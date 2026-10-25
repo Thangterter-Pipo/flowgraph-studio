@@ -12,8 +12,12 @@ import type {
   AgentStep,
 } from '../../agent/types';
 
+import { GENRE_SKILLS, genrePromptBlock } from './promptSkills/genres';
+
 // Persisted collapse state for the floating AI Director dock.
 const DOCK_COLLAPSED_KEY = 'flowgraph.copilotDock.collapsed';
+// Persisted genre selection so the user's chosen style sticks across sessions.
+const DOCK_GENRE_KEY = 'flowgraph.copilotDock.genre';
 import {
   Bot,
   ArrowRight,
@@ -213,6 +217,23 @@ export function FloatingCopilotDock({
     }
   }, [isCollapsed]);
 
+  // Selected genre skill ('' = none). Fed into the AI Director prompt so it
+  // generates genre-appropriate scenes (audit B1).
+  const [genreId, setGenreId] = useState<string>(() => {
+    try {
+      return localStorage.getItem(DOCK_GENRE_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(DOCK_GENRE_KEY, genreId);
+    } catch {
+      /* best-effort */
+    }
+  }, [genreId]);
+
   // Model AI hiện tại
   const [currentModel, setCurrentModel] = useState<string>(() => {
     try {
@@ -384,6 +405,13 @@ export function FloatingCopilotDock({
 
     if (docTexts) {
       fullPrompt = fullPrompt ? `${fullPrompt}\n\n${docTexts}` : docTexts;
+    }
+
+    // Prepend the selected genre skill so the agent builds genre-appropriate
+    // scenes with the right style line and prompt discipline.
+    const genreBlock = genrePromptBlock(genreId);
+    if (genreBlock && fullPrompt) {
+      fullPrompt = `[GENRE SKILL — apply to every scene]\n${genreBlock}\n\n${fullPrompt}`;
     }
 
     const hasContent = Boolean(fullPrompt || attachedFiles.some((f) => f.supported));
@@ -861,6 +889,20 @@ export function FloatingCopilotDock({
             >
               <Plus size={14} strokeWidth={1.75} />
             </button>
+
+            {/* Chọn thể loại — AI Director sẽ dựng cảnh theo phong cách thể loại này. */}
+            <select
+              className="composer-genre-select"
+              value={genreId}
+              onChange={(e) => setGenreId(e.target.value)}
+              title="Thể loại video (AI sẽ áp phong cách tương ứng)"
+              aria-label="Thể loại video"
+            >
+              <option value="">Thể loại: Tự do</option>
+              {GENRE_SKILLS.map((g) => (
+                <option key={g.id} value={g.id}>{g.label}</option>
+              ))}
+            </select>
 
             {/* Model Selector kết nối trực tiếp Settings Store */}
             <div className="composer-model-selector" ref={modelDropdownRef}>
