@@ -16,7 +16,10 @@ describe('run split button', () => {
     const p = props();
     const tree = RunModeControl({ ...p, menuOpen: true });
     const html = renderToStaticMarkup(tree);
-    expect(html).toContain('Tiếp tục chạy');
+    // Default label is the plain "Chạy" (not "Tiếp tục chạy"), which was
+    // misleading on a fresh canvas (audit C2).
+    expect(html).toContain('Chạy');
+    expect(html).not.toContain('Tiếp tục chạy');
     expect((html.match(/role="menuitem"/g) ?? [])).toHaveLength(1);
     const items = buttons(tree);
     items[0].props.onClick();

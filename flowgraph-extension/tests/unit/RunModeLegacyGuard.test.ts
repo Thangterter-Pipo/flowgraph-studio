@@ -37,20 +37,32 @@ function harness(connectionOverrides: Record<string, unknown> = {}) {
 }
 
 describe('main run-mode gate guard', () => {
-  it('runs Continue through an unlocked gate: receipt-less success nodes are auto-upgraded into the plan', async () => {
+  it('Continue with receipt-less nodes now asks for credit confirmation instead of silently re-running', async () => {
+    // Behavior change (audit C2): a continue run that would re-generate
+    // receipt-less nodes (which spends credits) must open the confirmation modal
+    // first rather than silently upgrading them into the plan.
     const h = harness();
     const before = JSON.stringify(h.nodes);
     await h.run();
-    expect(h.runtime.run).toHaveBeenCalledOnce();
-    expect(h.provider.generate).toHaveBeenCalledOnce();
+    expect(h.setConfirmRerun).toHaveBeenCalledOnce();
+    expect(h.runtime.run).not.toHaveBeenCalled();
+    expect(h.provider.generate).not.toHaveBeenCalled();
     expect(h.setRunError).not.toHaveBeenCalled();
     expect(h.setRunStatus).not.toHaveBeenCalledWith('error');
     // Gate was never locked, so the bounded health reconciliation must not run.
     expect(h.connection.refreshAccount).not.toHaveBeenCalled();
     expect(h.connection.refreshFlow).not.toHaveBeenCalled();
-    expect(h.setConfirmRerun).not.toHaveBeenCalled();
     expect(h.runStartingRef.current).toBe(false);
     expect(JSON.stringify(h.nodes)).toBe(before);
+  });
+
+  it('Continue proceeds once the credit confirmation is given (restartConfirmed=true)', async () => {
+    const h = harness();
+    await h.run(false, true, true, 'continue');
+    expect(h.setConfirmRerun).not.toHaveBeenCalled();
+    expect(h.runtime.run).toHaveBeenCalledOnce();
+    expect(h.provider.generate).toHaveBeenCalledOnce();
+    expect(h.runStartingRef.current).toBe(false);
   });
 
   it('blocks a stale locked gate before provider/runtime work when live reconciliation confirms the block', async () => {
@@ -71,7 +83,9 @@ describe('main run-mode gate guard', () => {
 
   it('self-heals a stale locked gate when live reconciliation reports a healthy connection', async () => {
     const h = harness({ isCanvasUnlocked: false });
-    await h.run();
+    // restartConfirmed=true so we test only the gate self-heal path, past the
+    // (separately tested) credit confirmation for receipt-less nodes.
+    await h.run(false, true, true, 'continue');
     expect(h.connection.refreshAccount).toHaveBeenCalledOnce();
     expect(h.connection.refreshFlow).toHaveBeenCalledOnce();
     expect(h.setRunError).not.toHaveBeenCalled();
@@ -89,7 +103,9 @@ describe('main run-mode gate guard', () => {
     await h.run(false, true, true, 'restart');
     expect(h.runtime.run).toHaveBeenCalledOnce();
     expect(h.provider.generate).toHaveBeenCalledOnce();
-    expect(source).toContain('CREDIT WARNING');
-    expect(source).toContain("runWorkflow(false, true, true, 'restart')");
+    // The confirmation modal shows a credit warning and re-runs with the pending
+    // mode once confirmed (restartConfirmed=true).
+    expect(source).toContain('CẢNH BÁO CREDIT');
+    expect(source).toContain('runWorkflow(false, true, true, pendingRunModeRef.current)');
   });
 });

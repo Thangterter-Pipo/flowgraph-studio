@@ -9940,3 +9940,61 @@ html[data-theme="cyber-dark"] .run-mode-menu button.fg-btn.run-restart-btn svg {
   border-color: var(--mf-accent, #4e9fff);
   color: var(--mf-accent, #4e9fff);
 }
+
+/* ── Run error / validation banner (themed, replaces hard-coded #fee2e2) ───── */
+.validation-alert-banner {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 99999;
+  background: color-mix(in srgb, var(--mf-danger, #e5484d) 16%, var(--mf-surface, #121d28));
+  border: 1px solid color-mix(in srgb, var(--mf-danger, #e5484d) 55%, transparent);
+  border-radius: 8px;
+  padding: 8px 14px;
+  color: var(--mf-text, #f1f5f9);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 640px;
+}
+.validation-alert-flowui {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 11px;
+  border-radius: 6px;
+  border: none;
+  background: var(--mf-accent, #4e9fff);
+  color: #ffffff;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.validation-alert-flowui:hover {
+  filter: brightness(1.08);
+}
+.validation-alert-close {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--mf-muted, #94a3b8);
+  font-weight: bold;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+}
+.validation-alert-close:hover {
+  color: var(--mf-text, #f1f5f9);
+}
+
+/* ── Credit-warning badge (distinct from the green "verified" badge) ───────── */
+.capability-badge.credit-warning {
+  background: color-mix(in srgb, var(--yellow, #eab308) 20%, transparent);
+  color: var(--yellow, #eab308);
+  border: 1px solid color-mix(in srgb, var(--yellow, #eab308) 50%, transparent);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}

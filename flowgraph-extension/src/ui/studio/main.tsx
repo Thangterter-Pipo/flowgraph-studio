@@ -127,6 +127,7 @@ import {
 } from './projectMediaUploadUi';
 import { MediaLibrary } from './MediaLibrary';
 import { RunModeControl } from './RunModeControl';
+import { friendlyError } from './errorCopy';
 import { FloatingCopilotDock } from './FloatingCopilotDock';
 import { NodeLibrary } from './NodeLibrary';
 import { buildRunModePlan, createRunReceipt, runNodeSignatures, type WorkflowRunMode } from './workflowRunMode';
@@ -1168,13 +1169,10 @@ function Studio() {
       runPlan.bypassCacheNodeIds = new Set(runPlan.run);
       runPlan.blocked = [];
       runPlan.blockReason = undefined;
-    } else if (runPlan.blocked.length) {
-      // Nếu ở chế độ continue mà bị thiếu receipt, tự động chuyển đổi an toàn sang restart cho các node thiếu receipt
-      runPlan.run = Array.from(new Set([...runPlan.run, ...runPlan.blocked]));
-      runPlan.bypassCacheNodeIds = new Set([...Array.from(runPlan.bypassCacheNodeIds), ...runPlan.blocked]);
-      runPlan.blocked = [];
-      runPlan.blockReason = undefined;
     }
+    // Note: the continue-mode "receipt-less nodes need a re-run" decision is made
+    // AFTER the gate check below, so a locked gate is reported first (not a credit
+    // modal).
     // Stale gate resilience: if canvas is locked, attempt a single bounded health reconciliation before deciding to block
     let currentUnlocked = connection.isCanvasUnlocked;
     let currentBlock = connection.runBlockReason;
@@ -1220,6 +1218,21 @@ function Studio() {
       return;
     }
 
+    // Continue mode with receipt-less nodes: these will be re-generated (spends
+    // credits). Confirm with the user first (audit C2) unless already confirmed.
+    if (mode !== 'restart' && runPlan.blocked.length) {
+      if (!restartConfirmed) {
+        pendingRunModeRef.current = mode;
+        setConfirmRerun(runPlan.blocked);
+        runStartingRef.current = false;
+        return;
+      }
+      runPlan.run = Array.from(new Set([...runPlan.run, ...runPlan.blocked]));
+      runPlan.bypassCacheNodeIds = new Set([...Array.from(runPlan.bypassCacheNodeIds), ...runPlan.blocked]);
+      runPlan.blocked = [];
+      runPlan.blockReason = undefined;
+    }
+
     const report = validate();
     console.log('[runWorkflow] Validation report:', report);
     (window as any).__lastValidationReport = report;
@@ -1252,6 +1265,7 @@ function Studio() {
       return;
     }
     if (mode === 'restart' && !restartConfirmed) {
+      pendingRunModeRef.current = 'restart';
       setConfirmRerun(runPlan.run);
       return;
     }
@@ -2374,41 +2388,41 @@ function Studio() {
         document.body,
       ) : null}
 
-      {(validationIssues.length > 0 || Boolean(runError?.message)) && runStatus === 'error' && (
-        <div role="alert" className="validation-alert-banner nodrag nopan" style={{
-          position: 'fixed',
-          top: '56px',
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 99999,
-          background: '#fee2e2',
-          border: '1px solid #ef4444',
-          borderRadius: '8px',
-          padding: '8px 16px',
-          color: '#991b1b',
-          fontSize: '12px',
-          fontWeight: '500',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.1)',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-        }}>
-          <span>⚠️ {runError?.message?.includes('PUBLIC_ERROR_UNUSUAL_ACTIVITY')
-            ? 'Google Flow từ chối yêu cầu do phát hiện hoạt động bất thường (UNUSUAL_ACTIVITY). Hãy bấm mũi tên ở nút Chạy và chọn "Chạy qua Giao diện Flow (Flow UI)" để tiếp tục.'
-            : (runError?.message || validationIssues[0])}</span>
-          <button
-            onClick={() => {
-              setValidationIssues([]);
-              setRunError(undefined);
-            }}
-            style={{ border: 'none', outline: 'none', boxShadow: 'none', background: 'transparent', cursor: 'pointer', color: '#991b1b', fontWeight: 'bold', padding: '0 4px', fontSize: '13px', lineHeight: 1 }}
-            title="Đóng thông báo"
-            aria-label="Đóng thông báo"
-          >
-            ✕
-          </button>
-        </div>
-      )}
+      {(validationIssues.length > 0 || Boolean(runError?.message)) && runStatus === 'error' && (() => {
+        const fe = runError?.message ? friendlyError(runError.message, runError.code) : undefined;
+        const bannerText = fe?.message || runError?.message || validationIssues[0];
+        const showFlowUi = fe?.action?.kind === 'FLOW_UI';
+        return (
+          <div role="alert" className="validation-alert-banner nodrag nopan">
+            <span>⚠️ {bannerText}</span>
+            {showFlowUi && (
+              <button
+                className="validation-alert-flowui"
+                onClick={() => {
+                  setValidationIssues([]);
+                  setRunError(undefined);
+                  window.dispatchEvent(new CustomEvent('flowgraph:run-workflow', {
+                    detail: { mode: 'continue', transport: 'FLOW_UI', confirmed: true },
+                  }));
+                }}
+              >
+                Chạy qua Flow UI
+              </button>
+            )}
+            <button
+              className="validation-alert-close"
+              onClick={() => {
+                setValidationIssues([]);
+                setRunError(undefined);
+              }}
+              title="Đóng thông báo"
+              aria-label="Đóng thông báo"
+            >
+              ✕
+            </button>
+          </div>
+        );
+      })()}
 
       <main className={`studio-main ${sidebarOpen ? 'has-sidebar' : 'collapsed-sidebar'}`}>
         {/* Navigation Dock Rail ngoài cùng bên trái */}
@@ -2621,7 +2635,7 @@ function Studio() {
           <div className="experimental-modal">
             <div className="experimental-modal-icon">⚡</div>
             <div className="experimental-modal-copy">
-              <span className="capability-badge verified">CREDIT WARNING</span>
+              <span className="capability-badge credit-warning">CẢNH BÁO CREDIT</span>
               <h3>Chạy lại từ đầu?</h3>
               <p>Các bước trong phạm vi đầu ra sẽ chạy lại, không dùng cache và có thể tiêu tốn credit:
                 {confirmRerun.map((id) => nodes.find((node) => node.id === id)?.data.title ?? id).join(', ')}
@@ -2629,8 +2643,8 @@ function Studio() {
               <p className="experimental-policy">Giữ nguyên lịch sử, dữ liệu đầu vào và cấu hình. Không bỏ qua giới hạn quota, thanh toán hoặc bảo mật của nhà cung cấp.</p>
             </div>
             <div className="experimental-modal-actions">
-              <button className="fg-btn" onClick={() => setConfirmRerun([])}>Cancel</button>
-              <button className="fg-btn fg-btn-primary" disabled={runStatus === 'running'} onClick={() => { setConfirmRerun([]); void runWorkflow(false, true, true, 'restart'); }}><Play size={13} /> Xác nhận chạy lại</button>
+              <button className="fg-btn" onClick={() => setConfirmRerun([])}>Hủy</button>
+              <button className="fg-btn fg-btn-primary" disabled={runStatus === 'running'} onClick={() => { setConfirmRerun([]); void runWorkflow(false, true, true, pendingRunModeRef.current); }}><Play size={13} /> Xác nhận chạy lại</button>
             </div>
           </div>
         </div>
