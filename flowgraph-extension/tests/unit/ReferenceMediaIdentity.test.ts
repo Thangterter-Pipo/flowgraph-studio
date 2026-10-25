@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+const requireSource = () => readFileSync(resolve(process.cwd(), 'src/background/service-worker.ts'), 'utf8');
+import { asbFingerprint, sameReferenceThumbnail, chipReferenceIdentity } from '../../src/background/referenceMediaIdentity';
+
+describe('Reference Media: exact source identity', () => {
+  const hero = 'b01ea02a-b033-4b25-a2a8-ab5f221acb9f';
+  const token = 'ANqvLOYAKy5G4p4Xe7tTyFvDeZaDchtLAtRCr72D-B';
+  it('matches the provider thumbnail independently of resizing', () => {
+    expect(asbFingerprint('https://flow-content.google/asb/'+token+'=s1600-rw')).toBe(token);
+    expect(sameReferenceThumbnail('https://flow-content.google/asb/'+token+'=s1600-rw', 'https://flow-content.google/asb/'+token+'=s240')).toBe(true);
+    expect(sameReferenceThumbnail('https://flow-content.google/asb/'+token+'=s1600-rw', 'https://flow-content.google/asb/DIFFERENT_ID_012345678901=s240')).toBe(false);
+    expect(sameReferenceThumbnail('', 'https://flow-content.google/asb/'+token+'=s240')).toBe(false);
+  });
+  it('uses the gallery title control rather than favorite or rerun buttons', () => {
+    const source = requireSource();
+    expect(source).toContain("button.footer-left[aria-label]");
+    expect(source).not.toContain("tile?.querySelector('button[aria-label]')");
+    expect(source).toContain("flow-add-menu-asset-item");
+  });
+  it('reads the actual media identity in a bound composer chip', () => {
+    expect(chipReferenceIdentity('https://flow-content.google/image/'+hero+'?foo=1')).toBe(hero);
+    expect(chipReferenceIdentity('https://flow-content.google/image/'+hero)).toBe(hero);
+    expect(chipReferenceIdentity('https://flow-content.google/asb/'+token)).toBeUndefined();
+    expect(chipReferenceIdentity('', hero)).toBe(hero);
+    expect(chipReferenceIdentity('https://flow-content.google/image/'+hero, 'other')).toBe(hero);
+    expect(chipReferenceIdentity('', '')).toBeUndefined();
+  });
+});

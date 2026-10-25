@@ -2,6 +2,38 @@ import { RuntimeError } from '../RuntimeError';
 import type { StitchArtifact } from './StitchArtifactStore';
 import { finalizeWebmDuration } from './WebmDuration';
 
+/**
+ * Edit duration is independent of model-generation duration. Cooking/tutorial
+ * Shorts can use a 10s source for a 3s hook or 9s sauté shot. Never pad,
+ * duplicate, or extend a source silently to meet the plan.
+ */
+export function selectStitchClipDurations(
+  sourceDurations: number[],
+  config: Record<string, unknown>,
+): number[] {
+  const raw = config.clipDurationsSeconds;
+  if (raw === undefined || raw === null || raw === '') return [...sourceDurations];
+  let requested: unknown;
+  try {
+    requested = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  } catch {
+    throw new RuntimeError('INVALID_INPUT', 'Stitch clipDurationsSeconds must be a JSON array of seconds.');
+  }
+  if (!Array.isArray(requested) || requested.length !== sourceDurations.length) {
+    throw new RuntimeError('INVALID_INPUT', 'Stitch clip duration count must match the number of source clips.');
+  }
+  return requested.map((entry, i) => {
+    const seconds = Number(entry);
+    const sourceSeconds = sourceDurations[i];
+    if (!Number.isFinite(seconds) || seconds < 0.5 || !Number.isFinite(sourceSeconds)
+      || sourceSeconds < seconds - 0.12) {
+      throw new RuntimeError('INVALID_INPUT', 'Stitch segment ' + (i + 1) + ' requests ' +
+        String(entry) + ' seconds but its decoded source lasts ' + String(sourceSeconds) + '.');
+    }
+    return seconds;
+  });
+}
+
 export function planStitchTimeline(durations: number[], config: Record<string, unknown>) {
   const transition = config.transition ?? 'cut';
   if (!['cut', 'crossfade', 'crossfade_1s'].includes(String(transition))) {
@@ -99,7 +131,14 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
         throw new RuntimeError('MEDIA_FAILED', 'Stitch requires a decoded video with finite duration.');
       }
     }
-    const timeline = planStitchTimeline(videos.map((video) => video.duration), config);
+    const editDurations = selectStitchClipDurations(videos.map((video) => video.duration), config);
+    const timeline = planStitchTimeline(editDurations, config);
+    if (config.expectedDurationSeconds !== undefined) {
+      const expected = Number(config.expectedDurationSeconds);
+      if (!Number.isFinite(expected) || expected <= 0 || Math.abs(timeline.duration - expected) > Math.max(0.75, expected * 0.015)) {
+        throw new RuntimeError('INVALID_INPUT', 'Stitch cannot deliver target duration ' + String(config.expectedDurationSeconds) + 's; decoded sources total ' + timeline.duration.toFixed(2) + 's.');
+      }
+    }
     const canvas = document.createElement('canvas');
     canvas.width = videos[0].videoWidth;
     canvas.height = videos[0].videoHeight;
@@ -156,14 +195,39 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
     gains[0].gain.value = 1;
     // Cho video[0] thực sự bắt đầu phát frame đầu tiên
     await stitchWait(videos[0].play(), operationSignal);
-    await new Promise<void>((resolve) => {
-      const checkFirstFrame = () => {
-        if (videos[0].currentTime > 0.01 || operationSignal.aborted) resolve();
-        else requestAnimationFrame(checkFirstFrame);
-      };
-      checkFirstFrame();
-    });
+    // A paused/hidden tab can starve requestAnimationFrame indefinitely.
+    // Bound the first decoded frame before starting the recorder, and cancel
+    // its callback on abort/timeout so a failed run cannot later restart.
+    let firstFrame = 0;
+    try {
+      await stitchWait(new Promise<void>((resolve, reject) => {
+        const checkFirstFrame = () => {
+          if (operationSignal.aborted) {
+            reject(new RuntimeError('CANCELLED', 'Stitch was cancelled before first frame.'));
+            return;
+          }
+          if (document.hidden) {
+            reject(new RuntimeError('USER_ACTION_REQUIRED', 'Keep Studio visible while Stitch starts.'));
+            return;
+          }
+          if (videos[0].error) {
+            reject(new RuntimeError('MEDIA_FAILED', 'First Stitch video failed decoding.'));
+            return;
+          }
+          if (videos[0].currentTime > 0.01) {
+            resolve();
+            return;
+          }
+          firstFrame = requestAnimationFrame(checkFirstFrame);
+        };
+        checkFirstFrame();
+      }), operationSignal, 12_000);
+    } finally {
+      cancelAnimationFrame(firstFrame);
+    }
 
+    // Keep bounded MediaRecorder chunks. Some Chrome versions emit a trailing
+    // Opus packet warning; final MP4 delivery is independently decoded/QC'd.
     recorder.start(250);
     // Cho recorder khởi tạo xong capture stream qua 1 animation frame rồi mới chốt mốc epoch
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -197,8 +261,8 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
           let activeCount = 0;
           videos.forEach((video, i) => {
             const localTime = time - timeline.starts[i];
-            const active = localTime >= 0 && localTime < video.duration;
-            if (!active) { gains[i].gain.value = 0; if (localTime >= video.duration) video.pause(); return; }
+            const active = localTime >= 0 && localTime < editDurations[i];
+            if (!active) { gains[i].gain.value = 0; if (localTime >= editDurations[i]) video.pause(); return; }
             if (video.error || videoPlayErrors[i]) {
               throw new RuntimeError('MEDIA_FAILED', `Stitch source ${i + 1} decode error.`);
             }
@@ -220,12 +284,12 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
             }
 
             const fadeIn = i > 0 && timeline.overlap ? Math.min(1, localTime / timeline.overlap) : 1;
-            const fadeOut = i < videos.length - 1 && timeline.overlap ? Math.min(1, (video.duration - localTime) / timeline.overlap) : 1;
+            const fadeOut = i < videos.length - 1 && timeline.overlap ? Math.min(1, (editDurations[i] - localTime) / timeline.overlap) : 1;
             gains[i].gain.setValueAtTime(Math.max(0, Math.min(fadeIn, fadeOut)), audio!.currentTime);
             draw(video, activeCount++ === 0 ? 1 : fadeIn);
           });
           if (time >= timeline.duration) {
-            if (videos.some((video) => video.currentTime < video.duration - 0.5)) throw new RuntimeError('MEDIA_FAILED', 'Stitch did not reach every clip ending.');
+            if (videos.some((video, i) => video.currentTime < editDurations[i] - 0.5)) throw new RuntimeError('MEDIA_FAILED', 'Stitch did not reach every planned clip ending.');
             resolve();
           } else frame = requestAnimationFrame(() => { tick(); });
         } catch (error) { reject(error); }
@@ -244,7 +308,17 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
     signal?.removeEventListener('abort', cancel);
     cancelAnimationFrame(frame);
     if (recorder && recorder.state !== 'inactive') recorder.stop();
-    videos.forEach((video) => { video.pause(); video.removeAttribute('src'); video.load(); });
+    videos.forEach((video) => {
+      video.pause();
+      video.onloadeddata = null;
+      video.onerror = null;
+      video.removeAttribute('src');
+      video.load();
+      // mediaReady() temporarily appended these decoders to the document.
+      // Always remove them, including aborted/error runs, or repeated film
+      // stitching leaks hidden players and degrades playback scheduling.
+      video.remove();
+    });
     nodes.forEach((node) => node.disconnect());
     streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
     if (audio && audio.state !== 'closed') await audio.close();

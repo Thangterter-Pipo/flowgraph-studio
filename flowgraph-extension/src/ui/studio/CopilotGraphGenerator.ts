@@ -302,12 +302,12 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
         title: 'Storyboard 9-Grid Splitter',
         subtitle: 'Auto Crop & Clean Borders',
         tone: 'blue',
-        config: { cleanBorders: 'true', gridLayout: '3x3' },
+        config: { cleanBorders: 'true', gridFormat: '3x3' },
       }),
     );
-    edges.push(makeEdge('e-t2i-to-split', 'cp-t2i-master', 'image', 'cp-sb-split', 'imageIn', W_IMAGE));
+    edges.push(makeEdge('e-t2i-to-split', 'cp-t2i-master', 'image', 'cp-sb-split', 'image', W_IMAGE));
 
-    const shotsToGenerate = Math.min(story.scenes.length || 4, 4);
+    const shotsToGenerate = 9;
     const videoNodeIds: string[] = [];
 
     for (let i = 1; i <= shotsToGenerate; i++) {
@@ -339,17 +339,17 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
         title: 'Stitch / Timeline',
         subtitle: 'Video Sequencer',
         tone: 'orange',
-        config: { transition: 'fade', outputName: 'Master_Film.mp4' },
+        config: { transition: 'cut', outputName: 'Master_Film.webm' },
       }),
     );
 
     videoNodeIds.forEach((vId, idx) => {
-      edges.push(makeEdge(`e-v${idx + 1}-to-stitch`, vId, 'video', 'cp-stitch-timeline', 'video', W_VIDEO));
+      edges.push(makeEdge(`e-v${idx + 1}-to-stitch`, vId, 'video', 'cp-stitch-timeline', 'videos', W_VIDEO));
     });
 
     nodes.push(
       node('cp-master-output', 'download', 2080, 240, {
-        title: 'Phim Master 40s',
+        title: 'Phim Master · 9 Shot',
         subtitle: 'Full Film Export',
         tone: 'orange',
       }),
@@ -432,12 +432,12 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
         title: 'Stitch / Timeline',
         subtitle: 'Timeline Sequencer',
         tone: 'orange',
-        config: { transition: 'fade' },
+        config: { transition: 'cut' },
       }),
     );
 
     videoNodeIds.forEach((vId, idx) => {
-      edges.push(makeEdge(`e-v${idx + 1}-to-concat`, vId, 'video', 'cp-stitch-timeline', 'video', W_VIDEO));
+      edges.push(makeEdge(`e-v${idx + 1}-to-concat`, vId, 'video', 'cp-stitch-timeline', 'videos', W_VIDEO));
     });
 
     nodes.push(

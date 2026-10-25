@@ -5,13 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "npm run build:bridge && tsc -b && vite build",
+    "build": "tsc -b && vite build && npm run build:bridge",
     "build:bridge": "node scripts/build-bridge.mjs",
     "package": "npm run build && node scripts/package-extension.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "film:master": "python scripts/film_master.py",
+    "film:production": "python scripts/film_production.py",
+    "film:qc": "python scripts/film_editorial_qc.py"
   },
   "dependencies": {
     "@xyflow/react": "^12.8.4",

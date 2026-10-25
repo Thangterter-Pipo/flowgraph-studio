@@ -40,15 +40,46 @@ export class DownloadExecutor implements NodeExecutor {
     }
 
     const fileName = String(context.config.fileName ?? `flowgraph-${media.mediaId.slice(0, 8)}`);
+    // User preference: never download finished media unexpectedly.
+    const autoDownload = context.config.autoDownload === 'true' || context.config.autoDownload === true;
     if (isStitchArtifact(media.mediaId)) {
       const previewUrl = await stitchArtifactUrl(media.mediaId, activeProject);
-      return { outputs: { file: { type: 'file', value: media.mediaId } },
-        result: { type: 'video', mediaId: media.mediaId, projectId: activeProject, previewUrl, mimeType: media.mimeType } };
+      let savedFile = media.mediaId;
+      if (autoDownload) {
+        if (typeof chrome === 'undefined' || !chrome.downloads?.download) {
+          throw new RuntimeError('MEDIA_FAILED', 'Native Stitch export requires the Chrome downloads permission.');
+        }
+        const baseName = fileName.replace(/[\\/]/g, '/').split('/').pop() || 'FlowGraph_Stitch';
+        const safeName = baseName.replace(/[\\/:*?"<>|\x00-\x1F]/g, '_');
+        const filename = safeName.toLowerCase().endsWith('.webm') ? safeName : safeName + '.webm';
+        const id = await chrome.downloads.download({
+          url: previewUrl, filename, saveAs: false, conflictAction: 'uniquify',
+        });
+        if (!Number.isSafeInteger(id) || id <= 0) {
+          throw new RuntimeError('MEDIA_FAILED', 'Chrome did not accept the Stitch artifact download.');
+        }
+        const startedAt = Date.now();
+        let completed: string | undefined;
+        while (Date.now() - startedAt < 90_000) {
+          context.context.throwIfAborted();
+          const [item] = await chrome.downloads.search({ id });
+          if (item?.state === 'interrupted') {
+            throw new RuntimeError('MEDIA_FAILED', 'Stitch artifact download was interrupted.');
+          }
+          if (item?.state === 'complete') {
+            completed = item.filename || filename;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        if (!completed) throw new RuntimeError('TIMEOUT', 'Stitch artifact browser download did not complete.');
+        savedFile = completed;
+      }
+      return { outputs: { file: { type: 'file', value: savedFile } },
+        result: { type: 'video', mediaId: media.mediaId, projectId: activeProject,
+          previewUrl, mimeType: media.mimeType, fileName: autoDownload ? savedFile : undefined } };
     }
 
-    // Bố yêu cầu: Không tự động tải xuống file về máy khi hoàn thành video
-    // Chỉ tải khi autoDownload === 'true', tránh làm phiền và spam popup browser download
-    const autoDownload = context.config.autoDownload === 'true';
     let savedFilename = fileName;
 
     if (autoDownload) {

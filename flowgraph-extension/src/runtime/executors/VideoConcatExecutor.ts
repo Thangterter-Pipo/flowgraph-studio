@@ -15,6 +15,13 @@ export class VideoConcatExecutor implements NodeExecutor {
     if (!videos.length || videos.length !== values.length || videos.some((video) => video.type !== 'VIDEO' || !video.mediaId)) {
       throw new RuntimeError('INVALID_INPUT', 'Stitch / Timeline requires at least 1 video input; every connected input must be a video.');
     }
+    const expectedRaw = context.config.expectedClipCount;
+    if (expectedRaw !== undefined) {
+      const expected = Number(expectedRaw);
+      if (!Number.isInteger(expected) || expected < 1 || videos.length !== expected) {
+        throw new RuntimeError('INVALID_INPUT', 'Stitch planned ' + String(expectedRaw) + ' clips but received ' + videos.length + '; refusing an incomplete film.');
+      }
+    }
     return videos;
   }
   validate(context: NodeExecutionContext): ValidationResult {
@@ -37,18 +44,48 @@ export class VideoConcatExecutor implements NodeExecutor {
           sources.push(await stitchWait(stitchArtifactUrl(video.mediaId, projectId), signal));
           continue;
         }
-        // Nếu upstream đã có previewUrl hợp lệ và còn sống (ví dụ freshly resolved), ưu tiên dùng trực tiếp
-        if (video.previewUrl && typeof video.previewUrl === 'string' && video.previewUrl.startsWith('https://')) {
-          sources.push(video.previewUrl);
+        // Provider video refs can carry a poster/image URL while the exact
+        // video is still being hydrated. Never send /asb/ or JPEG to the Stitch
+        // video decoder merely because the URL is HTTPS.
+        const candidate = typeof video.previewUrl === 'string' ? video.previewUrl : '';
+        const isPoster = /\/asb\/|\/image\/|\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(candidate);
+        if (candidate.startsWith('https://') && !isPoster) {
+          sources.push(candidate);
           continue;
         }
         if (!this.options.adapter) throw new RuntimeError('MEDIA_FAILED', 'Stitch requires the exact provider source resolver.');
-        const response = await stitchWait(this.options.adapter.waitForMedia({ mediaId: video.mediaId, projectId, playbackRecovery: true }), signal);
+        // Generation may finish with a verified video mediaId but no signed
+        // preview URL. Passive probe first, then resolve this exact media via
+        // Flow's own download action (never regenerate the scene).
+        const response = await stitchWait(
+          this.options.adapter.waitForMedia({ mediaId: video.mediaId, projectId, playbackRecovery: true }), signal,
+        );
         const media = response.media;
-        if (response.status !== 'SUCCESSFUL' || media?.mediaId !== video.mediaId || media.projectId !== projectId || media.type !== 'VIDEO' || !media.previewUrl) {
-          throw new RuntimeError('MEDIA_FAILED', 'Cannot resolve an exact playable Stitch source; open that source in Flow first.');
+        let sourceUrl = response.status === 'SUCCESSFUL'
+          && media?.mediaId === video.mediaId && media.projectId === projectId && media.type === 'VIDEO'
+          ? media.previewUrl : undefined;
+        if (!sourceUrl) {
+          if (!this.options.adapter.captureStitchVideo) {
+            throw new RuntimeError('MEDIA_FAILED', 'Stitch adapter cannot capture the exact provider VIDEO source.');
+          }
+          // Flow serves original MP4 as a page-owned blob: URL which is revoked
+          // as soon as its editor is closed. Capture the bytes inside that exact
+          // editor session and send a self-contained data:video/mp4 URI to this
+          // browser compositor. No new generation is submitted.
+          const captured = await stitchWait(
+            this.options.adapter.captureStitchVideo(video.mediaId, projectId),
+            signal, 330_000,
+          );
+          if (captured.mediaId === video.mediaId && captured.projectId === projectId
+            && captured.mimeType === 'video/mp4'
+            && captured.dataUrl.startsWith('data:video/mp4;base64,')) {
+            sourceUrl = captured.dataUrl;
+          }
         }
-        sources.push(media.previewUrl);
+        if (!sourceUrl || !(/^(?:https:\/\/|data:video\/mp4;base64,)/i.test(sourceUrl))) {
+          throw new RuntimeError('MEDIA_FAILED', 'Cannot resolve exact VIDEO for Stitch. The clip may exist in Flow but its playable source is not accessible; no regeneration attempted.');
+        }
+        sources.push(sourceUrl);
       }
       const artifact = await stitchInBrowser(sources, context.config, signal);
       const mediaId = await saveStitchArtifact(projectId, artifact, signal);
@@ -58,7 +95,10 @@ export class VideoConcatExecutor implements NodeExecutor {
       return { outputs: { video: mediaValue(media) }, result: { ...media, type: 'video' } };
     } catch (error) {
       if (error instanceof RuntimeError) throw error;
-      throw new RuntimeError('MEDIA_FAILED', 'Stitch failed; no completed output was published.', { nodeId: context.nodeId });
+      // Preserve only the exception class; raw provider error strings may
+      // contain signed media URLs and must never leak into workflow logs.
+      const failureClass = error instanceof Error ? error.name : 'UnknownError';
+      throw new RuntimeError('MEDIA_FAILED', 'Stitch failed (' + failureClass + '); no completed output was published.', { nodeId: context.nodeId });
     }
   }
 }

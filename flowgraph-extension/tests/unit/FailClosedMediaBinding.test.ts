@@ -119,13 +119,15 @@ describe('fail-closed media binding', () => {
     expect(source).not.toContain("|| [...(dialog?.querySelectorAll('img, [data-media-id]') || [])].find(el => el.getBoundingClientRect().width > 30)");
   });
 
-  it('binds Reference/Ingredients from the live composer add-menu without stale Components-mode switching', () => {
+  it('uses the verified live Components picker and rejects missing exact identities', () => {
     const source = workerSource();
     expect(source).toContain("button.add-menu-trigger");
-    expect(source).toContain('Thêm thành phần vào ô nhập câu lệnh');
-    expect(source).toContain("throw bridgeError('UI_NOT_READY', 'Flow Reference/Ingredients add-menu was not available.'");
+    expect(source).toContain("Flow Components mode option was not visible.");
+    expect(source).toContain("button.footer-left[aria-label]");
+    expect(source).toContain("flow-add-menu-asset-item");
+    expect(source).toContain("sameReferenceThumbnail(gallery.thumbnail");
+    expect(source).toContain("button.chip-container[aria-label=\"Thành phần\"]");
     expect(source).not.toContain("type: 'FLOWGRAPH_INTERNAL_SET_COMPONENT_MODE'");
-    expect(source).not.toContain("Flow Components mode was not available in Settings.");
     expect(source).toContain('rect.width > 0 && rect.height > 0');
   });
 });

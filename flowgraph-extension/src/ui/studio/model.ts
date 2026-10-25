@@ -212,6 +212,16 @@ const allPaletteSpecs: PaletteSpec[] = [
     config: { targetResolution: '1080p', model: 'Veo 3.1 - Upsampler 1080P', serviceTier: 'SERVICE_TIER_INTERMEDIATE', duration: '60 seconds', aspectRatio: '16:9 (Landscape)', estimatedCredits: '0 credits', videoSource: 'Input MediaRef' },
   },
   {
+    kind: 'videoLastFrame',
+    title: 'Video Last Frame',
+    subtitle: 'Trích frame cuối → Flow Image',
+    tone: 'blue',
+    group: 'Video',
+    preview: 'image',
+    experimental: true,
+    config: {},
+  },
+  {
     kind: 'videoConcat',
     title: 'Stitch / Timeline',
     subtitle: 'Ghép nhiều clip thành 1 video',

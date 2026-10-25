@@ -151,6 +151,11 @@ Demonstrate genuine filmmaking craft. Never take lazy shortcuts.`;
     const maxTurns = this.options.maxTurns || 15;
     let turnCount = 0;
     let finalSummary = '';
+    let completedDialogue = false;
+    let validatedGraph = false;
+    let renderStarted = false;
+    let unresolvedError = '';
+    let approvalDeclined = false;
 
     try {
       while (turnCount < maxTurns) {
@@ -174,6 +179,7 @@ Demonstrate genuine filmmaking craft. Never take lazy shortcuts.`;
 
         const toolCalls = assistantMsg.tool_calls;
         if (!toolCalls || toolCalls.length === 0) {
+          completedDialogue = true;
           break;
         }
 
@@ -200,6 +206,25 @@ Demonstrate genuine filmmaking craft. Never take lazy shortcuts.`;
           let result: any;
           try {
             result = await this.toolRunner.executeTool(call.function.name, args);
+            if (['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(call.function.name) && result?.success === true && result?.changed !== false) {
+              validatedGraph = false;
+            }
+            if (call.function.name === 'validate_graph') {
+              validatedGraph = result?.valid === true;
+              unresolvedError = validatedGraph ? '' : 'Đồ thị chưa hợp lệ: ' + (result?.errors?.map((issue: { message: string }) => issue.message).join('; ') || 'Không có xác nhận hợp lệ.');
+            }
+            if (call.function.name === 'request_render_approval') {
+              approvalDeclined = result?.approved !== true;
+              if (approvalDeclined) unresolvedError = 'Người dùng không chấp thuận đề xuất render.';
+              else if (unresolvedError === 'Người dùng không chấp thuận đề xuất render.') unresolvedError = '';
+            }
+            if (call.function.name === 'trigger_render' && result?.success === true) {
+              validatedGraph = true; // trigger_render revalidates before requesting the actual run
+              renderStarted = true;
+            }
+            if (result?.success === false || result?.error) {
+              unresolvedError = String(result?.message || result?.error || 'Công cụ không thành công.');
+            }
             this.emitStep({
               type: 'tool_result',
               title: `✓ Hoàn thành: ${call.function.name}`,
@@ -209,6 +234,7 @@ Demonstrate genuine filmmaking craft. Never take lazy shortcuts.`;
             });
           } catch (toolErr: any) {
             result = { error: toolErr?.message || 'Lỗi thực thi công cụ' };
+            unresolvedError = result.error;
             this.emitStep({
               type: 'error',
               title: `✗ Lỗi công cụ: ${call.function.name}`,
@@ -226,17 +252,25 @@ Demonstrate genuine filmmaking craft. Never take lazy shortcuts.`;
         }
       }
 
+      if (!completedDialogue || !validatedGraph || unresolvedError || approvalDeclined) {
+        const reason = approvalDeclined
+          ? 'Người dùng đã từ chối duyệt render.'
+          : unresolvedError || (!completedDialogue
+            ? 'Agent đã hết lượt trước khi xác nhận hoàn thành công việc.'
+            : 'Agent chưa xác minh đồ thị bằng validate_graph.');
+        this.setStatus('error');
+        this.emitStep({ type: 'error', title: 'Chưa hoàn tất thiết kế phim', details: reason });
+        return { success: false, error: reason, summary: finalSummary };
+      }
       this.setStatus('success');
       this.emitStep({
         type: 'success',
-        title: 'Quy trình điện ảnh đã sẵn sàng',
-        details: finalSummary || 'Agent đã hoàn tất phân tích kịch bản và thiết kế đồ thị điện ảnh.',
+        title: renderStarted ? 'Đã gửi lệnh bắt đầu render' : 'Đồ thị điện ảnh đã được xác minh',
+        details: renderStarted
+          ? 'Lệnh render đã gửi tới runtime; cần theo dõi tiến trình và kiểm tra media thực trước khi nghiệm thu phim.'
+          : finalSummary || 'Đồ thị đã đạt bước validate_graph; chưa kích hoạt render.',
       });
-
-      return {
-        success: true,
-        summary: finalSummary,
-      };
+      return { success: true, summary: finalSummary };
     } catch (err: any) {
       if (signal.aborted) {
         return { success: false, error: 'Tác vụ đã bị hủy bởi người dùng.' };

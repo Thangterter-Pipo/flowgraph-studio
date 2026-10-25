@@ -119,12 +119,18 @@ export function resolveFlowCapabilityRoute(
   }
 }
 
-export function mayFallbackFromBatch(errorCode: string): boolean {
+export function mayFallbackFromBatch(errorCode: string, reason?: string): boolean {
+  // An RPC error may arrive after the provider accepted the generation. Never
+  // submit the same request again over Flow UI without proving non-acceptance.
+  // Respect unusual-activity provider refusals rather than routing around them.
+  if (reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY' || reason === 'BATCH_RPC_ERROR') {
+    return false;
+  }
   return new Set([
     'NO_AT_TOKEN',
     'NO_INJECTION_RESULT',
-    'BATCH_HTTP_ERROR',
-    'BATCH_PROTOCOL_ERROR',
+    // A HTTP/protocol error can arrive after the provider accepted the paid
+    // generation. Only an unavailable transport is safe for a new submission.
     'BATCH_RPC_UNAVAILABLE',
   ]).has(errorCode);
 }

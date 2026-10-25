@@ -1,4 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+vi.mock('../../src/adapters/gemini/GatewayGeminiAdapter', () => ({
+  GatewayGeminiAdapter: class {
+    async enhancePrompt(): Promise<string> { throw new Error('Test-only offline AI fallback'); }
+  },
+}));
 import {
   parseCopilotPromptFallback,
   generateWorkflowFromPrompt,
@@ -6,6 +11,23 @@ import {
 import { validateGraph } from '../../src/runtime/GraphValidator';
 import { supportedKinds } from '../../src/runtime/executors';
 import { registryModelResolver } from '../../src/runtime/registryModelResolver';
+import { portsForKind } from '../../src/ui/studio/ports';
+
+
+function validateGenerated(template: Awaited<ReturnType<typeof generateWorkflowFromPrompt>>['template']) {
+  const nodes = template.nodes.map((n) => ({
+    id: n.id,
+    kind: n.data.kind,
+    config: n.data.config || {},
+    inputs: portsForKind(n.data.kind).inputs,
+    outputs: portsForKind(n.data.kind).outputs,
+  }));
+  return validateGraph(nodes, template.edges, {
+    activeProject: { projectId: 'test-proj' },
+    supportedKinds,
+    modelResolver: registryModelResolver,
+  });
+}
 
 describe('CopilotGraphGenerator - AI Director Engine', () => {
   it('phân tích chính xác prompt có từ khóa Cửu Cung 9 Ô', () => {
@@ -55,27 +77,14 @@ describe('CopilotGraphGenerator - AI Director Engine', () => {
     expect(template.edges.length).toBeGreaterThanOrEqual(7);
     expect(summary).toContain('Cửu Cung 9 Ô');
 
-    const validationNodes = template.nodes.map((n) => ({
-      id: n.id,
-      kind: n.data.kind,
-      config: n.data.config || {},
-      inputs: [],
-      outputs: [],
-    }));
-    const validationEdges = template.edges.map((e) => ({
-      ...e,
-      sourceHandle: e.sourceHandle || undefined,
-      targetHandle: e.targetHandle || undefined,
-    }));
+    const report = validateGenerated(template);
+    expect(report.valid, JSON.stringify(report.errors, null, 2)).toBe(true);
+    expect(template.nodes.filter((n) => n.data.kind === 'i2v')).toHaveLength(9);
+    const videoEdges = template.edges.filter((e) => e.target === 'cp-stitch-timeline');
+    expect(videoEdges).toHaveLength(9);
+    expect(videoEdges.every((e) => e.targetHandle === 'videos')).toBe(true);
+    expect(template.nodes.find((n) => n.id === 'cp-stitch-timeline')?.data.config.transition).toBe('cut');
 
-    const report = validateGraph(validationNodes, validationEdges, {
-      activeProject: { projectId: 'test-proj' } as any,
-      supportedKinds,
-      modelResolver: registryModelResolver,
-    });
-
-    const fatalErrors = report.errors.filter((e) => ['CYCLE_DETECTED', 'DANGLING_EDGE'].includes(e.code));
-    expect(fatalErrors).toHaveLength(0);
   });
 
   it('tạo đồ thị Multi-Scene tuần tự và kiểm tra kết nối Stitch Timeline', async () => {
@@ -88,5 +97,13 @@ describe('CopilotGraphGenerator - AI Director Engine', () => {
     expect(template.nodes.some((n) => n.id === 'cp-stitch-timeline')).toBe(true);
     expect(template.nodes.some((n) => n.id === 'cp-final-film')).toBe(true);
     expect(summary).toContain('phân cảnh');
+    const report = validateGenerated(template);
+    expect(report.valid, JSON.stringify(report.errors, null, 2)).toBe(true);
+  });
+
+  it('builds a valid single-shot workflow with real port definitions', async () => {
+    const { template } = await generateWorkflowFromPrompt('Một chú mèo đi dưới mưa.');
+    const report = validateGenerated(template);
+    expect(report.valid, JSON.stringify(report.errors, null, 2)).toBe(true);
   });
 });

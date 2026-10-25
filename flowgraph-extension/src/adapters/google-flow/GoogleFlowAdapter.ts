@@ -51,6 +51,7 @@ export interface GoogleFlowAdapter {
   generate(payload: GeneratePayload, abortOrOptions?: GenerateAbort): Promise<NormalizedMediaRef>;
   waitForMedia(payload: MediaStatusPayload): Promise<MediaStatusData>;
   resolvePreviewUrl(mediaId: string, projectId: string): Promise<string | undefined>;
+  captureStitchVideo?(mediaId: string, projectId: string): Promise<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>;
   downloadMedia(payload: { mediaId: string; projectId: string; fileName?: string; mediaType?: 'IMAGE' | 'VIDEO'; url?: string }): Promise<{ ok: boolean; downloadId?: number; filename?: string; error?: string }>;
   cancel(payload: { projectId: string; mediaId: string }): Promise<Record<string, unknown>>;
 }
@@ -179,6 +180,14 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
 
   waitForMedia(payload: MediaStatusPayload) {
     return this.call<MediaStatusData>('FLOWGRAPH_MEDIA_STATUS', payload);
+  }
+
+  captureStitchVideo(mediaId: string, projectId: string) {
+    return this.call<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>(
+      'FLOWGRAPH_STITCH_CAPTURE',
+      { mediaId, projectId },
+      this.downloadTimeoutMs,
+    );
   }
 
   async resolvePreviewUrl(mediaId: string, projectId: string): Promise<string | undefined> {

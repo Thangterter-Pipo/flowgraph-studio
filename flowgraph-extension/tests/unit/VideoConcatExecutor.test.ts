@@ -35,6 +35,13 @@ describe('VideoConcatExecutor', () => {
     expect(valid.valid).toBe(true);
   });
 
+  it('fails closed when the planned six-shot film is missing a source', () => {
+    const videos = Array.from({ length: 5 }, (_, i) => mediaValue(createMockVideo('video-' + i)));
+    const ctx = createMockContext({ videos }, { expectedClipCount: '6', expectedDurationSeconds: '60' });
+    expect(executor.validate(ctx).valid).toBe(false);
+    expect(executor.validate(ctx).errors[0]).toContain('refusing an incomplete film');
+  });
+
   it('throws INVALID_INPUT when no video inputs are provided in execute', async () => {
     const ctx = createMockContext({});
     await expect(executor.execute(ctx)).rejects.toThrow('Stitch / Timeline requires at least 1 video input');

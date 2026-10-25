@@ -32,7 +32,7 @@ describe('Storyboard 9-Grid & Scene Group Container (LibTV Architecture)', () =>
       const executor = new StoryboardSplitterExecutor();
       const res = executor.validate(baseContext({ inputs: {}, config: {} }));
       expect(res.valid).toBe(false);
-      expect(res.errors[0]).toContain('requires an input grid image');
+      expect(res.errors[0]).toContain('requires an IMAGE input');
     });
 
     it('fails validation when input is not an IMAGE type', () => {
@@ -46,68 +46,86 @@ describe('Storyboard 9-Grid & Scene Group Container (LibTV Architecture)', () =>
       expect(res.errors[0]).toContain('only accepts IMAGE inputs');
     });
 
-    it('splits 3x3 grid into 9 individual shot image outputs', async () => {
-      const executor = new StoryboardSplitterExecutor();
-      const inputMedia = {
-        provider: 'GOOGLE_FLOW' as const,
-        type: 'IMAGE' as const,
-        mediaId: 'grid-9-image',
-        projectId: 'proj-123',
-        previewUrl: 'https://example.com/grid.jpg',
+    const fakeImage = {
+      provider: 'GOOGLE_FLOW' as const,
+      type: 'IMAGE' as const,
+      mediaId: 'source-grid',
+      projectId: 'proj-123',
+      previewUrl: 'https://example.com/grid.jpg',
+    };
+    const jpeg = 'data:image/jpeg;base64,ZmFrZQ==';
+    function mockAdapter() {
+      let number = 0;
+      return {
+        uploadImage: vi.fn(async ({ projectId, imageBytesBase64 }: { projectId: string; imageBytesBase64: string }) => ({
+          mediaId: 'uploaded-shot-' + (++number),
+          projectId,
+          type: 'IMAGE' as const,
+        })),
+        resolvePreviewUrl: vi.fn(async () => fakeImage.previewUrl),
       };
+    }
 
-      const out = await executor.execute(baseContext({
-        inputs: {
-          image: mediaValue(inputMedia),
-        },
-        config: {
-          gridFormat: '3x3',
-          cleanBorders: 'true',
-        },
-      }));
+    it.each([['3x3', 9], ['2x2', 4]] as const)(
+      'uploads %s storyboard panels as %i real project IMAGE refs',
+      async (format, count) => {
+        const adapter = mockAdapter();
+        const slicer = vi.fn(async () => Array.from({ length: count }, () => jpeg));
+        const executor = new StoryboardSplitterExecutor({ adapter, imageSlicer: slicer });
+        const context = baseContext({
+          inputs: { image: mediaValue(fakeImage) },
+          config: { gridFormat: format, cleanBorders: 'true' },
+        });
+        expect(executor.validate(context).valid).toBe(true);
+        const out = await executor.execute(context);
+        expect(slicer).toHaveBeenCalledWith(fakeImage.previewUrl, format, true, undefined);
+        expect(adapter.uploadImage).toHaveBeenCalledTimes(count);
+        expect(Object.keys(out.outputs)).toHaveLength(count);
+        for (let i = 1; i <= count; i++) {
+          const media = out.outputs['shot' + i].value as any;
+          expect(media.mediaId).toBe('uploaded-shot-' + i);
+          expect(media.projectId).toBe('proj-123');
+          expect(media.type).toBe('IMAGE');
+          expect(adapter.uploadImage.mock.calls[i - 1][0].imageBytesBase64).toBe('ZmFrZQ==');
+        }
+        expect(out.result?.mediaId).toBe('uploaded-shot-1');
+      },
+    );
 
-      expect(Object.keys(out.outputs)).toHaveLength(9);
-      for (let i = 1; i <= 9; i++) {
-        const shotKey = `shot${i}`;
-        expect(out.outputs[shotKey]).toBeDefined();
-        expect(out.outputs[shotKey].type).toBe('image');
-        const val = out.outputs[shotKey].value as any;
-        expect(val.mediaId).toBe(`grid-9-image-shot-${i}`);
-        expect(val.type).toBe('IMAGE');
-      }
-      expect(out.result?.type).toBe('image');
-      expect(out.result?.fileName).toBe('storyboard-split-3x3.jpg');
+    it('fails closed rather than publishing #shot synthetic refs when image crop fails', async () => {
+      const adapter = mockAdapter();
+      const executor = new StoryboardSplitterExecutor({
+        adapter,
+        imageSlicer: vi.fn(async () => { throw new Error('CORS blocked'); }),
+      });
+      await expect(executor.execute(baseContext({ inputs: { image: mediaValue(fakeImage) } })))
+        .rejects.toThrow('CORS blocked');
+      expect(adapter.uploadImage).not.toHaveBeenCalled();
     });
 
-    it('splits 2x2 grid into 4 individual shot image outputs', async () => {
-      const executor = new StoryboardSplitterExecutor();
-      const inputMedia = {
-        provider: 'GOOGLE_FLOW' as const,
-        type: 'IMAGE' as const,
-        mediaId: 'grid-4-image',
-        projectId: 'proj-123',
-        previewUrl: 'https://example.com/grid4.jpg',
-      };
-
-      const out = await executor.execute(baseContext({
-        inputs: {
-          image: mediaValue(inputMedia),
-        },
-        config: {
-          gridFormat: '2x2',
-          cleanBorders: 'false',
-        },
-      }));
-
-      expect(Object.keys(out.outputs)).toHaveLength(4);
-      for (let i = 1; i <= 4; i++) {
-        const shotKey = `shot${i}`;
-        expect(out.outputs[shotKey]).toBeDefined();
-        expect(out.outputs[shotKey].type).toBe('image');
-        const val = out.outputs[shotKey].value as any;
-        expect(val.mediaId).toBe(`grid-4-image-shot-${i}`);
-      }
+    it('does not return a partial set if provider returns the wrong project or an empty ID', async () => {
+      const adapter = mockAdapter();
+      adapter.uploadImage.mockResolvedValueOnce({ mediaId: '', projectId: 'foreign', type: 'IMAGE' });
+      const executor = new StoryboardSplitterExecutor({
+        adapter,
+        imageSlicer: async () => Array.from({ length: 9 }, () => jpeg),
+      });
+      await expect(executor.execute(baseContext({ inputs: { image: mediaValue(fakeImage) } })))
+        .rejects.toThrow('not verified');
     });
+
+    it('rejects images from another Flow project before any upload', async () => {
+      const adapter = mockAdapter();
+      const executor = new StoryboardSplitterExecutor({
+        adapter,
+        imageSlicer: async () => Array.from({ length: 9 }, () => jpeg),
+      });
+      await expect(executor.execute(baseContext({
+        inputs: { image: mediaValue({ ...fakeImage, projectId: 'other-project' }) },
+      }))).rejects.toThrow('different Google Flow project');
+      expect(adapter.uploadImage).not.toHaveBeenCalled();
+    });
+
   });
 
   describe('SceneGroupExecutor', () => {

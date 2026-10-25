@@ -89,7 +89,9 @@ export class TextToImageExecutor implements NodeExecutor {
   }
 
   retryable(error: { code: string }): boolean {
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED' || error.code === 'TIMEOUT';
+    // A timed-out request may already have generated a paid image in Google Flow.
+    // Never resubmit without exact provider reconciliation.
+    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
   }
 }
 

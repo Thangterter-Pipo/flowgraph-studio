@@ -98,6 +98,12 @@ export const capabilityRegistry: Record<string, CapabilityMeta> = {
     summary: 'Video Upscale (1080p/4K) executor wired with exact upstream VIDEO MediaRef; live attempted, blocked by provider security boundary (reCAPTCHA).',
     evidence: '§8.6 Video Upsample (FG-1205)',
   },
+  videoLastFrame: {
+    maturity: 'RUNTIME_PARTIAL',
+    label: 'EXPERIMENTAL',
+    experimental: true,
+    summary: 'Decode last displayed video frame, upload real JPEG to the active project; live CORS/provider verification pending.',
+  },
   videoConcat: {
     maturity: 'RUNTIME_VERIFIED',
     label: 'VERIFIED',
@@ -257,6 +263,7 @@ export const runtimeCapabilityMatrix: RuntimeCapabilityRow[] = [
   { kind: 'interpolation', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'Start + End Frame interpolation executor + UI binding; live Runs 1 & 2 verified 2026-09-05.' },
   { kind: 'reference', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'Ordered Reference Images video executor + UI binding; live Runs 1 & 2 verified 2026-09-05.' },
   { kind: 'videoUpscale', runtime: 'RUNTIME_PARTIAL', executor: true, adapter: true, note: 'Video upscale executor (1080p/4K) wired; live verification pending. RPC alias remains kind=upscale.' },
+  { kind: 'videoLastFrame', runtime: 'RUNTIME_PARTIAL', executor: true, adapter: true, note: 'Browser final-frame extraction and Flow image upload, mock-tested only; live verification pending.' },
   { kind: 'videoConcat', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: false, note: 'Client-side WebCodecs / Canvas 2D stitcher.' },
   { kind: 'uploadImage', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'UploadImageExecutor uploads the dropped local image via flow/uploadImage and outputs a real MediaRef.' },
   { kind: 'imageTransform', runtime: 'RUNTIME_PARTIAL', executor: false, adapter: false, note: 'Provider shape partially verified (HTTP 400 on incomplete payload).' },

@@ -91,6 +91,14 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
       });
       continue;
     }
+    if ((sourceNode.kind === 't2v' || sourceNode.kind === 'i2v') && edge.sourceHandle === 'lastFrame') {
+      errors.push({
+        severity: 'ERROR',
+        code: 'UNVERIFIED_LAST_FRAME',
+        message: 'Direct Frame Bridge is disabled until a real ending frame is extracted and uploaded as project IMAGE media.',
+        nodeIds: [edge.source, edge.target],
+      });
+    }
     const sourcePort = edge.sourceHandle ? sourceNode.outputs.find((port) => port.id === edge.sourceHandle) : undefined;
     const targetPort = edge.targetHandle ? targetNode.inputs.find((port) => port.id === edge.targetHandle) : undefined;
     if (!sourcePort || !targetPort) {

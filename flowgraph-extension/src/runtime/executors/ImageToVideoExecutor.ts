@@ -93,15 +93,10 @@ export class ImageToVideoExecutor implements NodeExecutor {
     // fall back to the poller below.
     if (ref.completedViaUi || ref.previewUrl) {
       const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
-      const lastFrameMedia = mediaRefFromPayload({
-        mediaId: ref.mediaId,
-        projectId: ref.projectId,
-        previewUrl: (ref as { thumbnailUrl?: string }).thumbnailUrl || ref.previewUrl,
-        type: 'IMAGE',
-        provider: 'GOOGLE_FLOW',
-      });
+      // A provider VIDEO mediaId or thumbnail is not an actual last frame IMAGE.
+      // Do not expose fabricated continuity references to downstream I2V nodes.
       return {
-        outputs: { video: media, lastFrame: lastFrameMedia, image: lastFrameMedia },
+        outputs: { video: media },
         result: {
           type: 'video',
           mediaId: ref.mediaId,
@@ -125,15 +120,10 @@ export class ImageToVideoExecutor implements NodeExecutor {
 
       const pollMedia = status.data as { previewUrl?: string; thumbnailUrl?: string } | undefined;
       const media = mediaRefFromPayload({ ...ref, previewUrl: pollMedia?.previewUrl });
-      const lastFrameMedia = mediaRefFromPayload({
-        mediaId: ref.mediaId,
-        projectId: ref.projectId,
-        previewUrl: pollMedia?.thumbnailUrl || pollMedia?.previewUrl || '',
-        type: 'IMAGE',
-        provider: 'GOOGLE_FLOW',
-      });
+      // A provider VIDEO mediaId or thumbnail is not an actual last frame IMAGE.
+      // Do not expose fabricated continuity references to downstream I2V nodes.
       return {
-        outputs: { video: media, lastFrame: lastFrameMedia, image: lastFrameMedia },
+        outputs: { video: media },
         result: {
           type: 'video',
           mediaId: ref.mediaId,
@@ -147,7 +137,9 @@ export class ImageToVideoExecutor implements NodeExecutor {
   }
 
   retryable(error: { code: string }): boolean {
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED' || error.code === 'TIMEOUT';
+    // Once generation was submitted, a timeout can mean the provider finished
+    // but Studio failed to attribute the clip. Never submit a duplicate on retry.
+    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
   }
 }
 

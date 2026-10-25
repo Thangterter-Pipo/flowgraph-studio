@@ -72,7 +72,7 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
     inputs: [p('prompt', 'Prompt', 'PROMPT', 'Mô tả video', { required: true, configKey: 'customPrompt' })],
     outputs: [
       p('video', 'Video', 'VIDEO', 'Video ra'),
-      p('lastFrame', 'Cuối', 'IMAGE', 'Khung cuối nối tiếp', { required: false }),
+      p('lastFrame', 'Cuối', 'IMAGE', 'Chưa hỗ trợ: cần trích xuất và upload frame cuối thật', { required: false, connectable: false }),
     ],
   },
   i2v: {
@@ -83,7 +83,7 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
     ],
     outputs: [
       p('video', 'Video', 'VIDEO', 'Video ra'),
-      p('lastFrame', 'Cuối', 'IMAGE', 'Khung cuối nối tiếp', { required: false }),
+      p('lastFrame', 'Cuối', 'IMAGE', 'Chưa hỗ trợ: cần trích xuất và upload frame cuối thật', { required: false, connectable: false }),
     ],
   },
   extend: {
@@ -114,6 +114,10 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('video', 'Video', 'VIDEO', 'Video gốc', { required: true }),
     ],
     outputs: [p('video', 'Video', 'VIDEO', 'Video 1080p/4K')],
+  },
+  videoLastFrame: {
+    inputs: [p('video', 'Video', 'VIDEO', 'Video nguồn', { required: true })],
+    outputs: [p('image', 'Cuối', 'IMAGE', 'Ảnh khung cuối đã tải lên')],
   },
   videoConcat: {
     inputs: [

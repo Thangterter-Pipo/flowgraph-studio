@@ -1,4 +1,6 @@
 import { cloneInitialNodes, initialEdges, node, type FlowEdge, type FlowNode } from './model';
+import { buildProfessionalFilm60 } from './ProfessionalFilmWorkflow';
+import { buildCookingShortsWorkflow } from './CookingShortsWorkflow';
 
 export interface WorkflowTemplate {
   id: string;
@@ -44,6 +46,10 @@ const edge = (
  * - Chạy trơn tru và sinh ra artifact thật sự trên cả FlowGraph Studio và Google Flow.
  */
 export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
+  // 60-second narrative filmmaking workflow with one shared character identity.
+  buildProfessionalFilm60(),
+  // Dynamic vertical food tutorial: step-specific cuts and 10s Omni source clips.
+  buildCookingShortsWorkflow(),
   // 1. LIVE TEST 01: Standard T2I -> I2V (Kinh điển sinh ảnh tạo video)
   {
     id: 'tpl-standard-t2i-i2v',

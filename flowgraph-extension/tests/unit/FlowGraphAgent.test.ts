@@ -277,4 +277,55 @@ describe('FlowGraph Agent System — Real Toolset & Architecture', () => {
     expect(cancelRes.success).toBe(true);
     expect(onCancelRun).toHaveBeenCalledTimes(1);
   });
+  it('does not report success when the LLM stops without validating the graph', async () => {
+    const agent = new FlowGraphAgent(createTestContext());
+    const chat = vi.spyOn((agent as any).client, 'chat').mockResolvedValue({
+      message: { role: 'assistant', content: 'Here is the plan.' },
+    });
+    const result = await agent.runPrompt('Lập kế hoạch quay phim');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('validate_graph');
+    expect(agent.getStatus()).toBe('error');
+    chat.mockRestore();
+  });
+
+  it('reports graph-ready only after a valid tool response and a terminal LLM reply', async () => {
+    const agent = new FlowGraphAgent(createTestContext());
+    const chat = vi.spyOn((agent as any).client, 'chat')
+      .mockResolvedValueOnce({ message: { role: 'assistant', tool_calls: [
+        { id: 'call-1', type: 'function', function: { name: 'validate_graph', arguments: '{}' } },
+      ] } })
+      .mockResolvedValueOnce({ message: { role: 'assistant', content: 'Graph validated.' } });
+    const result = await agent.runPrompt('Kiểm tra graph hiện tại');
+    expect(result.success).toBe(true);
+    expect(agent.getStatus()).toBe('success');
+    chat.mockRestore();
+  });
+
+  it('marks max-turn exhaustion as incomplete, even after a successful tool call', async () => {
+    const agent = new FlowGraphAgent(createTestContext(), { maxTurns: 1 });
+    const chat = vi.spyOn((agent as any).client, 'chat').mockResolvedValue({
+      message: { role: 'assistant', tool_calls: [
+        { id: 'call-1', type: 'function', function: { name: 'validate_graph', arguments: '{}' } },
+      ] },
+    });
+    const result = await agent.runPrompt('Kiểm tra tiến độ');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('hết lượt');
+    chat.mockRestore();
+  });
+
+  it('does not report success when an agent tool failed', async () => {
+    const agent = new FlowGraphAgent(createTestContext());
+    const chat = vi.spyOn((agent as any).client, 'chat')
+      .mockResolvedValueOnce({ message: { role: 'assistant', tool_calls: [
+        { id: 'bad-1', type: 'function', function: { name: 'add_node', arguments: '{"kind":"not_a_kind"}' } },
+      ] } })
+      .mockResolvedValueOnce({ message: { role: 'assistant', content: 'Done.' } });
+    const result = await agent.runPrompt('Tạo node cho phim');
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('không tồn tại');
+    chat.mockRestore();
+  });
+
 });

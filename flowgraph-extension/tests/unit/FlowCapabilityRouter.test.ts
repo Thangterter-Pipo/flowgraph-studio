@@ -24,9 +24,14 @@ describe('FlowCapabilityRouter', () => {
 
   it('only permits fallback for transport/protocol readiness failures', () => {
     expect(mayFallbackFromBatch('NO_AT_TOKEN')).toBe(true);
-    expect(mayFallbackFromBatch('BATCH_HTTP_ERROR')).toBe(true);
+    expect(mayFallbackFromBatch('BATCH_HTTP_ERROR')).toBe(false);
+    expect(mayFallbackFromBatch('BATCH_PROTOCOL_ERROR')).toBe(false);
+    expect(mayFallbackFromBatch('BATCH_RPC_UNAVAILABLE')).toBe(true);
     expect(mayFallbackFromBatch('CAPTCHA_REQUIRED')).toBe(false);
     expect(mayFallbackFromBatch('INVALID_INPUT')).toBe(false);
     expect(mayFallbackFromBatch('PROVIDER_ERROR')).toBe(false);
+    expect(mayFallbackFromBatch('PROVIDER_ERROR', 'BATCH_RPC_ERROR')).toBe(false);
+    expect(mayFallbackFromBatch('PROVIDER_ERROR', 'PUBLIC_ERROR_UNUSUAL_ACTIVITY')).toBe(false);
+    expect(mayFallbackFromBatch('PROVIDER_ERROR', 'OTHER')).toBe(false);
   });
 });

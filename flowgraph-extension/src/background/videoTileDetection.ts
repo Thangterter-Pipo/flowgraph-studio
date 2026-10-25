@@ -113,15 +113,24 @@ export function editorPromptMatches(editorPrompt: string, expectedPrompt: string
 
 export function exactEditorPromptMatches(editorPrompt: string, expectedPrompt: string): boolean {
   const expected = normalizePrompt(expectedPrompt);
-  if (!expected) return false;
   const seen = normalizePrompt(editorPrompt);
-  if (!seen) return false;
-  if (seen === expected) return true;
-  const minLen = Math.min(seen.length, expected.length);
-  if (minLen >= 150 && seen.slice(0, minLen) === expected.slice(0, minLen)) {
-    return true;
+  if (!expected || !seen) return false;
+  if (seen === expected || seen.includes(expected)) return true;
+  // The provider may truncate the visible prompt or surround it with editor UI
+  // text. A shared introductory style Bible is NOT identity proof: require
+  // substantial overlap and the unique end of the displayed text as well.
+  // Never accept only the initial 150 characters of several related shots.
+  const overlap = Math.min(seen.length, expected.length);
+  if (overlap < 300) return false;
+  const head = expected.slice(0, Math.min(200, expected.length));
+  const tail = expected.slice(Math.max(0, overlap - 120), overlap);
+  if (seen.startsWith(head) && seen.startsWith(expected.slice(0, overlap))) {
+    return overlap >= expected.length * 0.8;
   }
-  return false;
+  // Metadata can precede the true prompt: compare two distant independent
+  // windows inside the provider's displayed prompt.
+  return seen.includes(head) && seen.includes(tail)
+    && overlap >= expected.length * 0.8;
 }
 
 function normalizePrompt(value: string): string {

@@ -7,6 +7,7 @@ import { portsForKind, portTypesCompatible } from '../../src/ui/studio/ports';
 import { TextToVideoExecutor } from '../../src/runtime/executors/TextToVideoExecutor';
 import { ImageToVideoExecutor } from '../../src/runtime/executors/ImageToVideoExecutor';
 import { ExecutionContext } from '../../src/runtime/ExecutionContext';
+import { validateGraph } from '../../src/runtime/GraphValidator';
 import type { GoogleFlowAdapter } from '../../src/adapters/google-flow/GoogleFlowAdapter';
 
 describe('Video Generation Speed Optimization (Unconstrained & Constrained)', () => {
@@ -53,12 +54,14 @@ describe('Video Generation Speed Optimization (Unconstrained & Constrained)', ()
       expect(t2vLastFrame).toBeDefined();
       expect(t2vLastFrame?.type).toBe('IMAGE');
       expect(t2vLastFrame?.required).toBe(false);
+      expect(t2vLastFrame?.connectable).toBe(false);
 
       const i2vPorts = portsForKind('i2v');
       const i2vLastFrame = i2vPorts.outputs.find((p) => p.id === 'lastFrame');
       expect(i2vLastFrame).toBeDefined();
       expect(i2vLastFrame?.type).toBe('IMAGE');
       expect(i2vLastFrame?.required).toBe(false);
+      expect(i2vLastFrame?.connectable).toBe(false);
     });
 
     it('validates port compatibility between Scene 1 lastFrame (IMAGE) and Scene 2 Start Image (IMAGE)', () => {
@@ -68,7 +71,7 @@ describe('Video Generation Speed Optimization (Unconstrained & Constrained)', ()
       expect(portTypesCompatible(t2vLastFrame.type, i2vStartImage.type)).toBe(true);
     });
 
-    it('emits lastFrame as valid IMAGE media output on Video generation completion', async () => {
+    it('does not fabricate a lastFrame IMAGE from a video thumbnail', async () => {
       const mockAdapter = {
         generate: vi.fn(async () => ({
           mediaId: 'v-scene1-1234',
@@ -103,11 +106,9 @@ describe('Video Generation Speed Optimization (Unconstrained & Constrained)', ()
       expect(output.outputs.video).toBeDefined();
       expect(output.outputs.video.type).toBe('video');
 
-      // Direct Frame Bridge: lastFrame output is emitted as IMAGE
-      expect(output.outputs.lastFrame).toBeDefined();
-      expect(output.outputs.lastFrame.type).toBe('image');
-      expect((output.outputs.lastFrame.value as any).mediaId).toBe('v-scene1-1234');
-      expect((output.outputs.lastFrame.value as any).provider).toBe('GOOGLE_FLOW');
+      // The provider video ID/thumbnail cannot be masqueraded as an IMAGE.
+      expect(output.outputs.lastFrame).toBeUndefined();
+      expect(output.outputs.image).toBeUndefined();
 
       // Draft mode capped duration to 4s
       expect(mockAdapter.generate).toHaveBeenCalledWith(
@@ -117,6 +118,17 @@ describe('Video Generation Speed Optimization (Unconstrained & Constrained)', ()
         }),
         expect.anything(),
       );
+    });
+
+    it('rejects imported workflows trying to use an unverified video lastFrame', () => {
+      const nodes = [
+        { id: 'source', kind: 't2v', config: { model: 'Veo 3.1 - Fast', prompt: '' }, ...portsForKind('t2v') },
+        { id: 'next', kind: 'i2v', config: { model: 'Omni 1.1 Flash', prompt: 'Continue the action' }, ...portsForKind('i2v') },
+      ];
+      const edges = [{ id: 'unsupported-lastframe', source: 'source', target: 'next', sourceHandle: 'lastFrame', targetHandle: 'image' }];
+      const result = validateGraph(nodes, edges, { activeProject: { projectId: 'proj-1' } });
+      expect(result.valid).toBe(false);
+      expect(result.errors.some((issue) => issue.code === 'UNVERIFIED_LAST_FRAME')).toBe(true);
     });
   });
 });

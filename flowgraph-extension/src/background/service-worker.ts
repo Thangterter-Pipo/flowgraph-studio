@@ -47,6 +47,7 @@ import {
   type ProjectCreateData,
   type ProjectListData,
 } from '../shared/bridge';
+import { asbFingerprint, chipReferenceIdentity, sameReferenceThumbnail } from './referenceMediaIdentity';
 import {
   decideVideoTileArrival,
   editorPromptMatches,
@@ -546,7 +547,9 @@ function toFlowBatchBridgeError(error: unknown): Error & { code?: string; retrya
       return err;
     }
     const transient = detailStr === '[8]';
-    return bridgeError('PROVIDER_ERROR', error.message, transient);
+    const err = bridgeError('PROVIDER_ERROR', error.message, transient) as Error & { code?: string; retryable?: boolean; reason?: string };
+    err.reason = 'BATCH_RPC_ERROR';
+    return err;
   }
   if (typeof error === 'object' && error !== null && 'code' in error) {
     return error as Error & { code?: string; retryable?: boolean; reason?: string };
@@ -1182,8 +1185,11 @@ async function pollOnce(payload: MediaStatusPayload, resolvePreview = false): Pr
 // chrome.downloads, which follows it with the site cookie jar. No token or
 // cookie ever leaves the worker; only the resolved same-origin URL crosses the
 // bridge once.
-async function resolveMediaUrl(mediaId: string, mediaType?: 'IMAGE' | 'VIDEO'): Promise<string> {
-  const tab = await findFlowTab();
+async function resolveMediaUrl(mediaId: string, mediaType?: 'IMAGE' | 'VIDEO', expectedProjectId?: string): Promise<string> {
+  const tab = await findFlowTab(expectedProjectId);
+  if (expectedProjectId && projectIdFromUrl(tab?.url ?? '') !== expectedProjectId) {
+    throw bridgeError('PROJECT_MISMATCH', 'Media source recovery must stay in the exact Flow project.', false);
+  }
   if (!tab || tab.id === undefined) throw bridgeError('NO_FLOW_TAB', 'No Google Flow tab is open.', false);
   // Videos: the signed CDN URL only materialises once Angular renders a
   // <video> in the editor, and the editor only opens in response to a genuine
@@ -1318,6 +1324,8 @@ async function resolveVideoUrlViaDebugger(
   tabId: number,
   galleryUrl: string | undefined,
   mediaId: string,
+  downloadToDisk = false,
+  captureForStitch = false,
 ): Promise<string> {
   const target: chrome.debugger.Debuggee = { tabId };
   let attachedHere = false;
@@ -1359,13 +1367,14 @@ async function resolveVideoUrlViaDebugger(
     // resolution menu ("720p Kích thước gốc" = the real generated MP4). We drive
     // that genuine pointer interaction over the debugger and capture the exact
     // request the app fires. We never forge activation or bypass security.
-    const editUrl = galleryUrl
-      ? `${galleryUrl.replace(/\/edit\/[^/]+.*$/, '')}/edit/${mediaId}`
-      : '';
-    // The clip editor has no composer, so while we are here the content script
-    // reports uiVerified=false and the next Generate is blocked by preflight.
-    // Remember the project gallery so we can hand the tab back in that state.
-    projectUrl = galleryUrl ? galleryUrl.replace(/\/edit\/[^/]+.*$/, '') : '';
+    const exactProjectId = projectIdFromUrl(galleryUrl ?? '');
+    if (!exactProjectId || !/^[0-9a-f-]{36}$/i.test(mediaId)) {
+      throw bridgeError('PROJECT_MISMATCH', 'Cannot resolve video from an unknown Flow project or media ID.', false);
+    }
+    // Construct /edit only from the verified project root. Never append it to
+    // a stale /404 or an existing editor route.
+    projectUrl = `https://flow.google.com/project/${exactProjectId}`;
+    const editUrl = `${projectUrl}/edit/${mediaId}`;
     // The download button only exists once Angular has rendered the clip tile in
     // this editor, so wait for the real element instead of a fixed sleep.
     // Lưu ý: Nút download nằm ở thanh action bar của trang /edit/, không nằm trong 'flow-video-tile button'
@@ -1389,6 +1398,61 @@ async function resolveVideoUrlViaDebugger(
     }
 
     let signedUrl = '';
+    const downloadsBefore = downloadToDisk || captureForStitch
+      ? new Set((await chrome.downloads.search({ limit: 50, orderBy: ['-startTime'] })).map((item) => item.id))
+      : new Set<number>();
+    const checkExactUiDownload = async (): Promise<string | undefined> => {
+      if (!downloadToDisk && !captureForStitch) return undefined;
+      const fresh = (await chrome.downloads.search({ limit: 50, orderBy: ['-startTime'] }))
+        .filter((item) => !downloadsBefore.has(item.id)
+          && (item.url || '').startsWith('blob:https://flow.google.com/')
+          && (captureForStitch || item.mime === 'video/mp4'));
+      if (fresh.length > 1) {
+        throw bridgeError('MEDIA_FAILED', 'Several Flow downloads appeared during exact video recovery; refusing ambiguous attribution.', false);
+      }
+      const item = fresh[0];
+      if (item?.state === 'interrupted') {
+        throw bridgeError('MEDIA_FAILED', 'Exact Flow video download was interrupted.', false);
+      }
+      // A page-owned blob can be revoked after Chrome finishes downloading it.
+      // For media capture, fetch as soon as the download item is created; the
+      // entire MP4 Blob already exists at this point, even if Chrome is still
+      // writing the local copy.
+      if (!item || (item.state !== 'complete' && !captureForStitch)) return undefined;
+      if (!captureForStitch) return 'download-id:' + item.id;
+      // The provider-generated blob: URL only works in the original Flow page.
+      // Read it BEFORE navigating back to the gallery, where it is revoked.
+      // A max size prevents a UI download from exhausting Studio memory.
+      const transferred = await chrome.scripting.executeScript({
+        target: { tabId }, world: 'MAIN', args: [item.url],
+        func: async (blobUrl: string) => {
+          try {
+            if (!blobUrl.startsWith('blob:https://flow.google.com/')) return { error: 'Non-Flow media blob' };
+            const response = await fetch(blobUrl);
+            if (!response.ok) return { error: 'Provider blob unavailable' };
+            const blob = await response.blob();
+            if (blob.size < 1_000 || blob.size > 24 * 1024 * 1024 || !/^video\/mp4(?:;|$)/i.test(blob.type)) {
+              return { error: 'Invalid or oversized video/mp4 blob' };
+            }
+            const buffer = new Uint8Array(await blob.arrayBuffer());
+            if (buffer.length < 12 || buffer[4] !== 0x66 || buffer[5] !== 0x74
+              || buffer[6] !== 0x79 || buffer[7] !== 0x70) {
+              return { error: 'Exact provider download did not contain MP4 ftyp bytes' };
+            }
+            const chunks: string[] = [];
+            for (let start = 0; start < buffer.length; start += 32_768) {
+              chunks.push(String.fromCharCode(...buffer.subarray(start, start + 32_768)));
+            }
+            return { base64: btoa(chunks.join('')), bytes: blob.size };
+          } catch (error) { return { error: 'Provider blob capture: ' + String(error instanceof Error ? error.message : error).slice(0, 90) }; }
+        },
+      });
+      const captured = transferred?.[0]?.result;
+      if (!captured?.base64 || captured.bytes < 1_000) {
+        throw bridgeError('MEDIA_FAILED', captured?.error || 'Exact video blob could not be captured.', false);
+      }
+      return 'data:video/mp4;base64,' + captured.base64;
+    };
     // Video only — the same asset id also appears under /image/ for the poster.
     const isSignedVideo = (url: string): boolean =>
       /\/video\/[0-9a-f-]{20,}\?/i.test(url) && !/\.gif/i.test(url);
@@ -1429,12 +1493,14 @@ async function resolveVideoUrlViaDebugger(
     };
     chrome.debugger.onEvent.addListener(pausedCopy);
     try {
-      await chrome.debugger.sendCommand(target, 'Network.enable').catch(() => {});
-      await chrome.debugger
-        .sendCommand(target, 'Fetch.enable', {
-          patterns: [{ urlPattern: 'https://flow-content.google/video/*', requestStage: 'Request' }],
-        })
-        .catch(() => {});
+      if (!downloadToDisk && !captureForStitch) {
+        await chrome.debugger.sendCommand(target, 'Network.enable').catch(() => {});
+        await chrome.debugger
+          .sendCommand(target, 'Fetch.enable', {
+            patterns: [{ urlPattern: 'https://flow-content.google/video/*', requestStage: 'Request' }],
+          })
+          .catch(() => {});
+      }
       const openMenuAndPick = async (): Promise<boolean> => {
         const btn = await downloadBtnXY();
         if (!btn) return false;
@@ -1449,8 +1515,9 @@ async function resolveVideoUrlViaDebugger(
       };
       for (let attempt = 0; attempt < 3 && !signedUrl; attempt += 1) {
         await openMenuAndPick();
-        for (let k = 0; k < 15 && !signedUrl; k += 1) {
-          await new Promise((r) => setTimeout(r, 400));
+        for (let k = 0; k < 35 && !signedUrl; k += 1) {
+          await new Promise((r) => setTimeout(r, 160));
+          signedUrl = (await checkExactUiDownload()) ?? signedUrl;
         }
         if (!signedUrl && editUrl) {
           // The menu can close without firing (stale overlay); reload the editor.
@@ -1465,7 +1532,19 @@ async function resolveVideoUrlViaDebugger(
       await chrome.debugger.sendCommand(target, 'Network.disable').catch(() => {});
     }
     if (signedUrl) return signedUrl;
-    throw bridgeError('MEDIA_FAILED', 'Could not resolve a signed video URL for this media on the Flow page.', false);
+    const recentDownloads = captureForStitch
+      ? (await chrome.downloads.search({ limit: 6, orderBy: ['-startTime'] }))
+        .map((item) => ({
+          fresh: !downloadsBefore.has(item.id),
+          state: item.state,
+          flowBlob: (item.url || '').startsWith('blob:https://flow.google.com/'),
+        }))
+      : [];
+    throw bridgeError('MEDIA_FAILED', captureForStitch
+      ? 'Exact clip capture did not get an accessible Flow blob: ' + JSON.stringify(recentDownloads)
+      : downloadToDisk
+        ? 'Flow did not complete the exact 720p video download.'
+        : 'Could not resolve a signed video URL for this media on the Flow page.', false);
   } finally {
     if (attachedHere) {
       try {
@@ -1510,7 +1589,33 @@ async function downloadMedia(payload: MediaDownloadPayload): Promise<MediaDownlo
   let url = payload.url;
   if (!url) {
     try {
-      url = await resolveMediaUrl(payload.mediaId, payload.mediaType);
+      const current = await findFlowTab(payload.projectId);
+      if (!current?.id || projectIdFromUrl(current.url ?? '') !== payload.projectId) {
+        return { ok: false, error: 'Download requires the exact Google Flow project tab.' };
+      }
+      if (payload.mediaType === 'VIDEO') {
+        // New Google Flow serves "720p · original" through a page-owned
+        // blob:https://flow.google.com/... download, not a publicly fetchable
+        // /video/<id> URL. Use its exact /edit/<mediaId> action and return
+        // the browser's verified completed receipt. Never download twice.
+        const receipt = await timeoutable(
+          resolveVideoUrlViaDebugger(current.id, current.url, payload.mediaId, true),
+          DOWNLOAD_TIMEOUT_MS,
+        );
+        if (!receipt.startsWith('download-id:')) {
+          return { ok: false, error: 'Provider did not return an original video download receipt.' };
+        }
+        const downloadId = Number(receipt.slice('download-id:'.length));
+        if (!Number.isSafeInteger(downloadId)) {
+          return { ok: false, error: 'Invalid exact-video download identifier.' };
+        }
+        const [saved] = await chrome.downloads.search({ id: downloadId });
+        if (saved?.state !== 'complete' || saved.mime !== 'video/mp4') {
+          return { ok: false, error: 'Exact Flow video download was not verified.' };
+        }
+        return { ok: true, downloadId, filename: saved.filename };
+      }
+      url = await resolveMediaUrl(payload.mediaId, payload.mediaType, payload.projectId);
     } catch (error) {
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
@@ -2198,28 +2303,41 @@ async function generateImageUpscaleViaFlowUi(
 
 const generationUiMutex = new FlowUiMutex();
 const claimedVideoIds = new Set<string>();
+const claimedImageIds = new Set<string>();
 
-async function isVideoIdClaimed(projectId: string, mediaId: string): Promise<boolean> {
+async function isMediaIdClaimed(projectId: string, mediaId: string, type: 'IMAGE' | 'VIDEO'): Promise<boolean> {
+  const set = type === 'IMAGE' ? claimedImageIds : claimedVideoIds;
   const key = `${projectId}:${mediaId}`;
-  if (claimedVideoIds.has(key)) return true;
+  if (set.has(key)) return true;
   try {
-    const data = await chrome.storage.session.get('flowgraph_claimed_video_ids');
-    if (Array.isArray(data?.flowgraph_claimed_video_ids)) {
-      for (const id of data.flowgraph_claimed_video_ids) claimedVideoIds.add(id);
+    const storageKey = type === 'IMAGE' ? 'flowgraph_claimed_image_ids' : 'flowgraph_claimed_video_ids';
+    const data = await chrome.storage.session.get(storageKey);
+    if (Array.isArray(data?.[storageKey])) {
+      for (const id of data[storageKey]) set.add(id);
     }
   } catch {}
-  return claimedVideoIds.has(key);
+  return set.has(key);
+}
+
+async function markMediaIdClaimed(projectId: string, mediaId: string, type: 'IMAGE' | 'VIDEO'): Promise<void> {
+  const set = type === 'IMAGE' ? claimedImageIds : claimedVideoIds;
+  const key = `${projectId}:${mediaId}`;
+  set.add(key);
+  if (set.size > 512) set.delete(set.values().next().value!);
+  try {
+    const storageKey = type === 'IMAGE' ? 'flowgraph_claimed_image_ids' : 'flowgraph_claimed_video_ids';
+    await chrome.storage.session.set({
+      [storageKey]: Array.from(set),
+    });
+  } catch {}
+}
+
+async function isVideoIdClaimed(projectId: string, mediaId: string): Promise<boolean> {
+  return isMediaIdClaimed(projectId, mediaId, 'VIDEO');
 }
 
 async function markVideoIdClaimed(projectId: string, mediaId: string): Promise<void> {
-  const key = `${projectId}:${mediaId}`;
-  claimedVideoIds.add(key);
-  if (claimedVideoIds.size > 512) claimedVideoIds.delete(claimedVideoIds.values().next().value!);
-  try {
-    await chrome.storage.session.set({
-      flowgraph_claimed_video_ids: Array.from(claimedVideoIds),
-    });
-  } catch {}
+  return markMediaIdClaimed(projectId, mediaId, 'VIDEO');
 }
 
 async function handleGenerate(payload: GeneratePayload, requestId?: string): Promise<NormalizedMediaRef> {
@@ -2271,7 +2389,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
     } catch (error) {
       const batchError = toFlowBatchBridgeError(error);
       const code = String(batchError.code ?? 'BATCH_RPC_UNAVAILABLE');
-      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code)) {
+      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code, batchError.reason)) {
         throw batchError;
       }
       console.warn(
@@ -2287,7 +2405,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       const batchError = toFlowBatchBridgeError(error);
       recordBatchDiagnostic('t2v', batchError);
       const code = String(batchError.code ?? 'BATCH_RPC_UNAVAILABLE');
-      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code)) {
+      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code, batchError.reason)) {
         throw batchError;
       }
       console.warn(
@@ -2303,7 +2421,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       const batchError = toFlowBatchBridgeError(error);
       recordBatchDiagnostic('i2v', batchError);
       const code = String(batchError.code ?? 'BATCH_RPC_UNAVAILABLE');
-      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code)) {
+      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code, batchError.reason)) {
         throw batchError;
       }
       console.warn(
@@ -2319,7 +2437,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       const batchError = toFlowBatchBridgeError(error);
       recordBatchDiagnostic('interpolation', batchError);
       const code = String(batchError.code ?? 'BATCH_RPC_UNAVAILABLE');
-      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code)) {
+      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code, batchError.reason)) {
         throw batchError;
       }
       console.warn(
@@ -2335,7 +2453,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       const batchError = toFlowBatchBridgeError(error);
       recordBatchDiagnostic('reference', batchError);
       const code = String(batchError.code ?? 'BATCH_RPC_UNAVAILABLE');
-      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code)) {
+      if (capabilityRoute.fallback !== 'FLOW_UI' || !mayFallbackFromBatch(code, batchError.reason)) {
         throw batchError;
       }
       console.warn(
@@ -2498,22 +2616,12 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           const attr = el.getAttribute('data-media-id');
           if (attr && UUID.test(attr)) ids.add(attr);
         });
-        // Legacy labs.google/fx UI: id embedded in a getMediaUrlRedirect / /media/ URL.
+        // Legacy labs.google/fx UI + new Angular Flow CDN URLs:
         document.querySelectorAll('img, video, a').forEach((el) => {
           const src = el.currentSrc || el.src || el.href || '';
-          const m = src.match(/getMediaUrlRedirect\\?name=([0-9a-f-]{36})/i) || src.match(/\\/media\\/([0-9a-f-]{36})/i);
-          if (m && m[1]) ids.add(m[1]);
-        });
-        // New Angular Flow UI video tiles (flow.google.com): a generated video is
-        // rendered as <flow-video-tile> whose thumbnail <img class="thumbnail">
-        // points at https://flow-content.google/image/<UUID>?... . These tiles do
-        // NOT expose data-media-id, so without this branch freshly generated video
-        // media is invisible to polling and the run falsely reports TIMEOUT even
-        // though the video exists on the canvas. Read the UUID from the thumbnail
-        // src so video generation is detected the same way images are.
-        document.querySelectorAll('flow-video-tile img').forEach((el) => {
-          const src = el.currentSrc || el.src || '';
-          const m = src.match(/flow-content\\.google\\/image\\/([0-9a-f-]{36})/i);
+          const m = src.match(/getMediaUrlRedirect\\?name=([0-9a-f-]{36})/i)
+            || src.match(/\\/media\\/([0-9a-f-]{36})/i)
+            || src.match(/flow-content\\.google\\/image\\/([0-9a-f-]{36})/i);
           if (m && m[1]) ids.add(m[1]);
         });
         return Array.from(ids);
@@ -2614,7 +2722,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           for (let k = 0; k < 10; k += 1) {
             const t = read();
             if (t) return t.slice(0, 2000);
-            await waitWhileNotAborted(500, requestId);
+            await new Promise((resolve) => setTimeout(resolve, 500));
           }
           return '';
         })()`)) ?? '';
@@ -2773,12 +2881,13 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         const bindCheck = await evalOnPage<{ ok?: boolean; reason?: string }>(`((mediaId) => {
           const imgs = Array.from(document.querySelectorAll('img, video')).filter((el) => {
             const s = (el.currentSrc || el.src || el.getAttribute('src') || '').toString();
-            return s.includes('getMediaUrlRedirect') && s.includes(mediaId);
+            const attr = (el.getAttribute('data-media-id') || '').toString();
+            return s.includes(mediaId) || attr === mediaId;
           }).filter((el) => {
             const r = el.getBoundingClientRect();
             // The bound start thumbnail sits in the composer band near the
             // prompt editor. Grid tiles are large; the composer thumb is small.
-            return r.top >= 700 && r.width <= 120 && r.height <= 120;
+            return r.top >= 600 && r.width <= 140 && r.height <= 140;
           });
           return { ok: imgs.length > 0, reason: imgs.length > 0 ? undefined : 'bound-thumbnail-not-found' };
         })(${JSON.stringify(startImageId)})`);
@@ -3186,15 +3295,20 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           await assertModelReadyToSubmit();
           await assertMediaReadyToSubmit();
           await assertPromptReadyToSubmit();
-          await clickAtCenter(fresh.x, fresh.y - 60);
+          await evalOnPage(`(() => {
+            const ed = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
+              || document.querySelector('.ProseMirror[contenteditable="true"]')
+              || document.querySelector('[role="textbox"][contenteditable="true"]');
+            if (ed) ed.focus();
+          })()`);
           await waitWhileNotAborted(300, requestId);
           await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent', {
-            type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
+            type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
           });
           await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent', {
             type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
           });
-          for (let settle = 0; settle < 8 && !submitAccepted; settle += 1) {
+          for (let settle = 0; settle < 12 && !submitAccepted; settle += 1) {
             throwIfGenerationAborted(requestId);
             await waitWhileNotAborted(500, requestId);
             if (await promptConsumed()) submitAccepted = true;
@@ -3285,23 +3399,41 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           // Images: read candidates from newly appeared mediaIds, then open/verify editor text
           const current = (await readMediaIds()) ?? [];
           const newIds = current.filter((id) => !initialSet.has(id));
-          if (newIds.length > 0) {
+          const candidatesToInspect = newIds.length > 0 ? newIds : current.slice(0, 3);
+          if (candidatesToInspect.length > 0) {
             const candidates: ImageCandidateAttribution[] = [];
-            for (const candidateId of newIds.slice(0, 4)) {
-              const text = await evalOnPage<string>(`((id) => {
+            for (const candidateId of candidatesToInspect.slice(0, 4)) {
+              if (await isMediaIdClaimed(payload.projectId, candidateId, 'IMAGE')) {
+                continue;
+              }
+              const text = await evalOnPage<string>(`(async (id) => {
                 const el = Array.from(document.querySelectorAll('img, [data-media-id]')).find((candidate) => {
                   const src = String(candidate.getAttribute('src') || candidate.src || '');
                   const attr = String(candidate.getAttribute('data-media-id') || '');
                   return attr === id || src.includes(id);
                 });
-                const tile = el?.closest('[role="button"]') || el?.parentElement;
-                return tile ? (tile.innerText || '').replace(/\\s+/g, ' ').trim() : '';
+                if (!el) return '';
+                const tile = el.closest('flow-tile-container, flow-image-tile') || el.closest('[role="button"]') || el.parentElement;
+                if (!tile) return '';
+                const footerBtn = tile.querySelector('.footer-left');
+                if (footerBtn) {
+                  footerBtn.click();
+                  await new Promise((r) => setTimeout(r, 160));
+                  const infoPanel = document.querySelector('flow-info-panel');
+                  const promptEl = infoPanel?.querySelector('flow-expandable-prompt .prompt-text') || infoPanel;
+                  const fullText = promptEl ? (promptEl.innerText || '') : '';
+                  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                  footerBtn.click();
+                  if (fullText) return fullText.replace(/\\s+/g, ' ').trim();
+                }
+                return (tile.innerText || '').replace(/\\s+/g, ' ').trim();
               })(${JSON.stringify(candidateId)})`) ?? '';
               const matchedPrompt = editorPromptMatches(text, prompt);
               candidates.push({ mediaId: candidateId, editorPrompt: text, matchedPrompt });
             }
             const attributedId = selectAttributedImageMediaId({ candidates, expectedPrompt: prompt });
             if (attributedId) {
+              await markMediaIdClaimed(payload.projectId, attributedId, 'IMAGE');
               emitGenerateProgress(requestId, attributedId);
               const previewUrl = await resolveRedirectSafe(attributedId, 'IMAGE');
               return completeGenerate(requestId, { mediaId: attributedId, type: 'IMAGE', projectId: payload.projectId, previewUrl, completedViaUi: true }, payload.projectId);
@@ -3425,11 +3557,12 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           // late-hydrating editor gets another chance before the deadline.
           continue;
         }
-        const previewUrl = await resolveRedirectSafe(matched.mediaId, 'VIDEO');
-        if (!previewUrl) {
-          submitTrace.push('matched-video-not-playable-yet');
-          continue;
-        }
+        // The exact /edit/<mediaId> route and verified prompt prove the media
+        // exists. A signed playback URL may hydrate later or need a separate
+        // download operation; that must not turn a completed generation into a
+        // false TIMEOUT and skip downstream narrative nodes.
+        const previewUrl = await resolveRedirectSafe(matched.mediaId, 'VIDEO').catch(() => undefined);
+        if (!previewUrl) submitTrace.push('matched-video-playback-pending');
         await markVideoIdClaimed(payload.projectId, matched.mediaId);
         // The tile only appears once Flow finishes rendering the clip, its id was
         // recovered from the /edit/<mediaId> URL, and its prompt matches, so
@@ -3476,7 +3609,9 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
 
 async function handleMediaStatus(payload: MediaStatusPayload): Promise<MediaStatusData> {
   if (payload.playbackRecovery) {
-    const tab = await findFlowTab();
+    // Never select a stale /404 tab or another Flow project when recovering
+    // the exact completed video. Recovery is scoped by the requested project.
+    const tab = await findFlowTab(payload.projectId);
     if (tab?.id === undefined) return { status: 'FAILED' };
     const tabPath = (() => {
       try { return new URL(tab.url || '').pathname; } catch { return ''; }
@@ -3819,6 +3954,27 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
         return makeResponse(request.requestId, await handleMediaStatus(request.payload as MediaStatusPayload));
       case 'FLOWGRAPH_MEDIA_DOWNLOAD':
         return makeResponse(request.requestId, await downloadMedia(request.payload as MediaDownloadPayload));
+      case 'FLOWGRAPH_STITCH_CAPTURE': {
+        const payload = request.payload as { mediaId?: string; projectId?: string };
+        if (!payload || !/^[0-9a-f-]{36}$/i.test(payload.mediaId ?? '') || !/^[0-9a-f-]{36}$/i.test(payload.projectId ?? '')) {
+          throw bridgeError('INVALID_INPUT', 'Stitch capture requires exact project and VIDEO media IDs.', false);
+        }
+        const tab = await findFlowTab(payload.projectId);
+        if (!tab?.id || projectIdFromUrl(tab.url ?? '') !== payload.projectId) {
+          throw bridgeError('PROJECT_MISMATCH', 'Stitch capture must stay in the correct Flow project.', false);
+        }
+        // This is a read of an already-completed VIDEO; it does not Generate.
+        // Flow's 720p download action creates a browser blob URL which must be
+        // consumed before leaving the editor. Return a data URI to Studio; do
+        // not pass the revoked blob: URL across browser origins.
+        const dataUrl = await resolveVideoUrlViaDebugger(tab.id, tab.url, payload.mediaId!, true, true);
+        if (!dataUrl.startsWith('data:video/mp4;base64,')) {
+          throw bridgeError('MEDIA_FAILED', 'Provider returned no verified video bytes.', false);
+        }
+        return makeResponse(request.requestId, {
+          mediaId: payload.mediaId, projectId: payload.projectId, mimeType: 'video/mp4', dataUrl,
+        });
+      }
       case 'FLOWGRAPH_CANCEL':
         return makeResponse(request.requestId, await handleCancel(request.payload as { projectId: string; mediaId: string }));
       case 'FLOWGRAPH_PROXY_FETCH': {
@@ -4606,7 +4762,10 @@ async function bindRealtimeReferenceMedia(
     throw bridgeError('NO_FLOW_TAB', 'No Google Flow tab is open.', false);
   }
   const expectedProjectId = projectIdFromUrl(tab.url ?? '');
-  const mediaIds = [...new Set(values.map((value) => value.mediaId.trim()).filter(Boolean))];
+  const mediaIds = [...new Set(values.map((value) => value.mediaId.trim().toLowerCase()).filter(Boolean))];
+  if (mediaIds.some((id) => chipReferenceIdentity('', id) !== id)) {
+    throw bridgeError('INVALID_VALUE', 'Reference Media requires valid exact UUIDs.', false);
+  }
   if (!expectedProjectId) {
     throw bridgeError('PROJECT_MISMATCH', 'Reference Media requires an exact Flow project.', false);
   }
@@ -4644,39 +4803,37 @@ async function bindRealtimeReferenceMedia(
   };
   const clickAt = (point: { x: number; y: number }): Promise<void> => cdpClickAt(target, point.x, point.y, 70);
   const referenceIdsExpression = `(() => {
-    const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    // In live Google Flow a committed reference is button.chip-container
+    // aria-label="Thành phần", with img.src = /image/<exact-media-uuid>.
+    // The asset chooser's virtualized list does NOT expose data-media-id.
+    // Never mistake the open picker or a Start/End Frame for a committed chip.
     const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
       || document.querySelector('.ProseMirror[contenteditable="true"]')
       || document.querySelector('[role="textbox"][contenteditable="true"]');
     if (!editor) return [];
-    const editorRect = editor.getBoundingClientRect();
-    const swap = [...document.querySelectorAll('button')].find((button) =>
-      [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
-        .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
-    const frameRoots = [swap?.previousElementSibling, swap?.nextElementSibling].filter(Boolean);
-    const ids = [...document.querySelectorAll('button')]
-      .filter((button) => [...button.querySelectorAll('i.google-symbols, .google-symbols')]
-        .some((icon) => (icon.textContent || '').trim() === 'cancel'))
-      .filter((button) => !frameRoots.some((root) => root.contains(button)))
-      .filter((button) => {
-        const rect = button.getBoundingClientRect();
-        return rect.width > 0 && rect.height > 0 && rect.width <= 90 && rect.height <= 90
-          && rect.bottom >= editorRect.top - 220 && rect.top <= editorRect.bottom + 80;
+    const top = editor.getBoundingClientRect().top;
+    const uuid = /\\/image\\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i;
+    return [...document.querySelectorAll('button.chip-container[aria-label="Thành phần"]')]
+      .filter(button => {
+        const r = button.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.bottom >= top - 200 && r.top <= top + 70;
       })
-      .map((button) => [...button.querySelectorAll('img, video, [data-media-id]')]
-        .flatMap((element) => [
-          element.getAttribute?.('data-media-id'), element.getAttribute?.('src'),
-          element.currentSrc, element.src,
-        ].filter(Boolean).map(String))
-        .map((value) => value.match(uuid)?.[0]).find(Boolean))
+      .map(button => {
+        const img = button.querySelector('img.chip-image, img');
+        return img?.getAttribute('src')?.match(uuid)?.[1]?.toLowerCase()
+          || button.getAttribute('data-media-id') || null;
+      })
       .filter(Boolean);
-    return [...new Set(ids)];
   })()`;
 
   try {
     await chrome.debugger.attach(target, '1.3');
     attached = true;
     await ensureInputReachable(target);
+    // Idempotency: an exact bound set is already valid. Do not destroy it.
+    if (JSON.stringify(await evaluate<string[]>(referenceIdsExpression)) === JSON.stringify(mediaIds)) {
+      return { ok: true, mediaIds };
+    }
 
     // Remove existing component chips one at a time. Re-query after each React
     // update so stale nodes cannot remove an adjacent frame slot.
@@ -4735,102 +4892,127 @@ async function bindRealtimeReferenceMedia(
       return rect.width > 0 && rect.height > 0;
     })()`);
     if (!referenceAddReady) {
-      throw bridgeError('UI_NOT_READY', 'Flow Reference/Ingredients add-menu was not available.', true);
+      // Live Google Flow exposes the component picker after choosing the
+      // "Thành phần" sub-mode in Settings. It remains available without a
+      // Generate click and must be selected via the real provider UI.
+      const settings = await evaluate<{ x: number; y: number } | null>(`(() => {
+        const b = document.querySelector('button.settings-trigger-button');
+        if (!b) return null;
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? { x:r.x+r.width/2, y:r.y+r.height/2 } : null;
+      })()`);
+      if (!settings) throw bridgeError('UI_NOT_READY', 'Flow Settings cannot enable Components mode.', true);
+      await clickAt(settings);
+      await new Promise(resolve => setTimeout(resolve, 280));
+      const components = await evaluate<{ x: number; y: number } | null>(`(() => {
+        const panes = [...document.querySelectorAll('.cdk-overlay-pane')]
+          .filter(x => x.getBoundingClientRect().width > 0);
+        const b = panes.flatMap(p => [...p.querySelectorAll('button')])
+          .find(x => /Thành phần|Components/i.test(x.innerText || ''));
+        if (!b) return null;
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? { x:r.x+r.width/2, y:r.y+r.height/2 } : null;
+      })()`);
+      if (!components) throw bridgeError('UI_NOT_READY', 'Flow Components mode option was not visible.', true);
+      await clickAt(components);
+      await new Promise(resolve => setTimeout(resolve, 350));
+      const activated = await evaluate<boolean>('Boolean(document.querySelector(\'button.add-menu-trigger\'))');
+      if (!activated) throw bridgeError('UI_NOT_READY', 'Flow did not activate Components picker.', true);
     }
 
-    for (const mediaId of mediaIds) {
-      const addTrigger = await evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
-        const button = document.querySelector('button.add-menu-trigger')
-          || document.querySelector('button[aria-label="Thêm thành phần vào ô nhập câu lệnh"]')
-          || Array.from(document.querySelectorAll('button')).find((b) => {
-              const aria = b.getAttribute('aria-label') || '';
-              return (aria.includes('Thêm thành phần')) && b.getBoundingClientRect().top > 500;
-            });
-        if (!button) return { ok: false };
-        const rect = button.getBoundingClientRect();
-        return rect.width && rect.height
-          ? { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-          : { ok: false };
-      })()`);
-      if (!addTrigger.ok || addTrigger.x === undefined || addTrigger.y === undefined) {
-        throw bridgeError('UI_NOT_READY', 'Flow Reference Media picker trigger was not available.', true);
-      }
-      await clickAt({ x: addTrigger.x, y: addTrigger.y });
-      await new Promise((resolve) => setTimeout(resolve, 350));
+    for (const [index, mediaId] of mediaIds.entries()) {
+      // Find exact identity in the project gallery before searching the virtualized picker.
+      const gallery = await evaluate<{ title: string; thumbnail: string } | null>(`((id) => {
+        const img = [...document.querySelectorAll('flow-image-tile img[data-media-id]')]
+          .find(x => x.getAttribute('data-media-id') === id);
+        if (!img) return null;
+        const tile = img.closest('flow-image-tile');
+        const title = tile?.querySelector('button.footer-left[aria-label]')?.getAttribute('aria-label')
+          || (tile?.innerText || '').split('\\n').filter(Boolean).slice(1).join(' ').trim();
+        return title && img.getAttribute('src') ? { title: String(title).trim(), thumbnail: img.getAttribute('src') } : null;
+      })(${JSON.stringify(mediaId)})`);
+      if (!gallery?.title || !asbFingerprint(gallery.thumbnail))
+        throw bridgeError('MEDIA_FAILED', 'Exact Reference Media was not found in the project gallery.', false);
 
-      // Bounded retry for option discovery in freshly opened dialog
-      let option: { ok: boolean; selected?: boolean; x?: number; y?: number } = { ok: false };
-      for (let attempt = 0; attempt < 8; attempt += 1) {
-        option = await evaluate<{ ok: boolean; selected?: boolean; x?: number; y?: number }>(`((mediaId) => {
-          // Resolve media token on grid if available
-          const gridMedia = document.querySelector('[data-media-id="' + mediaId + '"]')
-            || Array.from(document.querySelectorAll('flow-tile-container, [data-media-id], img')).find(el => {
-                const id = el.getAttribute('data-media-id') || el.querySelector?.('img')?.getAttribute('data-media-id');
-                const src = el.src || el.querySelector?.('img')?.src || '';
-                return id === mediaId || src.includes(mediaId);
-            });
-          const gridImg = gridMedia?.tagName === 'IMG' ? gridMedia : gridMedia?.querySelector?.('img');
-          const gridSrc = gridImg?.src || gridMedia?.src || '';
-          const match = gridSrc.match(/\\/asb\\/([A-Za-z0-9_-]{20,})/);
-          const asbToken = match ? match[1] : null;
-
-          const dialogs = [...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
-            .filter((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
-          // Find dialog containing media elements
-          const dialog = dialogs.find(d => d.querySelector('img, video, [data-media-id], .asset-item')) || dialogs[dialogs.length - 1];
-          const shortPrefix = mediaId.slice(0, 16);
-          const media = [...(dialog?.querySelectorAll('img, video, [data-media-id]') || [])]
-            .find((element) => {
-              const src = String(element.getAttribute?.('src') || element.currentSrc || element.src || '');
-              const attr = String(element.getAttribute?.('data-media-id') || '');
-              return attr === mediaId || src.includes(mediaId) || src.includes(shortPrefix) || (asbToken && src.includes(asbToken.slice(0, 25)));
-            });
-          if (!media) return { ok: false, reason: 'dialog-has-no-media' };
-          const row = media.closest?.('.asset-item') || media.closest?.('flow-tile-container') || media.closest?.('[role="button"]') || media.closest?.('button') || media.parentElement || media;
-          const rect = row.getBoundingClientRect();
-          return row && rect.width && rect.height
-            ? { ok: true, selected: row.getAttribute?.('aria-selected') === 'true' || row.classList?.contains('selected') || row.classList?.contains('asset-item-active'), x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-            : { ok: false, reason: 'row-not-visible' };
-        })(${JSON.stringify(mediaId)})`);
-        if (option.ok) break;
-        await new Promise((resolve) => setTimeout(resolve, 300));
+      // Recover a stale Components popup left open by an earlier failed bind.
+      const stalePicker = await evaluate<boolean>(`[...document.querySelectorAll('.cdk-overlay-pane')]
+        .some(p => p.getBoundingClientRect().width > 0
+          && p.querySelector('input[placeholder="Tìm kiếm thành phần"]'))`);
+      if (stalePicker) {
+        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent', {
+          type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+        });
+        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent', {
+          type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+        });
+        await new Promise(resolve => setTimeout(resolve, 180));
       }
-      if (!option.ok || option.x === undefined || option.y === undefined) {
-        throw bridgeError('MEDIA_FAILED', `Exact Reference Media ${mediaId} was not found in the Flow picker.`, true);
-      }
-      if (!option.selected) {
-        await clickAt({ x: option.x, y: option.y });
-        await new Promise((resolve) => setTimeout(resolve, 300));
-      }
-      // Check if dialog has confirm/add button, or clicking the tile already selects it
-      const addButton = await evaluate<{ ok: boolean; x?: number; y?: number; reason?: string }>(`(() => {
-        const dialog = [...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
-          .find((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
-        const button = [...(dialog?.querySelectorAll('button') || [])]
-          .find((candidate) => candidate.classList.contains('detail-add-to-prompt-btn')
-            || /Thêm vào câu lệnh|Thêm|Add|Xác nhận|Confirm|Chọn|Select/i.test(candidate.innerText || ''));
-        if (!button) return { ok: false, reason: 'add-button-not-found' };
-        if (button.disabled || button.getAttribute('aria-disabled') === 'true') {
-          return { ok: false, reason: 'add-button-disabled' };
-        }
-        const rect = button.getBoundingClientRect();
-        return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const trigger = await evaluate<{ x:number; y:number } | null>(`(() => {
+        const b=document.querySelector('button.add-menu-trigger'); if(!b) return null;
+        const r=b.getBoundingClientRect(); return r.width && r.height ? {x:r.x+r.width/2,y:r.y+r.height/2} : null;
       })()`);
-      if (addButton.ok && addButton.x !== undefined && addButton.y !== undefined) {
-        await clickAt({ x: addButton.x, y: addButton.y });
-        await new Promise((resolve) => setTimeout(resolve, 550));
-      } else {
-        // Double click option or close dialog
-        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent', {
-          type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13,
-        }).catch(() => undefined);
-        await chrome.debugger.sendCommand(target, 'Input.dispatchKeyEvent', {
-          type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13,
-        }).catch(() => undefined);
-        await new Promise((resolve) => setTimeout(resolve, 400));
+      if (!trigger) throw bridgeError('UI_NOT_READY', 'Flow Components add button is missing.', true);
+      await clickAt(trigger);
+      await new Promise(resolve=>setTimeout(resolve,300));
+      const search = await evaluate<{ x:number; y:number } | null>(`(() => {
+        const pane=[...document.querySelectorAll('.cdk-overlay-pane')]
+          .find(p=>p.getBoundingClientRect().width>0&&p.querySelector('input[placeholder="Tìm kiếm thành phần"]'));
+        const input=pane?.querySelector('input[placeholder="Tìm kiếm thành phần"]');
+        if(!input) return null;
+        const r=input.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null;
+      })()`);
+      if(!search) throw bridgeError('UI_NOT_READY','Flow Components search input is missing.',true);
+      await clickAt(search);
+      await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',
+        {type:'keyDown',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65});
+      await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',
+        {type:'keyUp',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65});
+      await chrome.debugger.sendCommand(target,'Input.insertText',{text:gallery.title});
+      await new Promise(resolve=>setTimeout(resolve,380));
+
+      let matched: {x:number;y:number}|undefined;
+      for(let attempt=0;attempt<12;attempt++){
+        const candidates=await evaluate<Array<{x:number;y:number;thumbnail:string;title:string}>>(`(() => {
+          const pane=[...document.querySelectorAll('.cdk-overlay-pane')]
+            .find(p=>p.getBoundingClientRect().width>0&&p.querySelector('input[placeholder="Tìm kiếm thành phần"]'));
+          return [...(pane?.querySelectorAll('flow-add-menu-asset-item')||[])].map(row=>{
+            const img=row.querySelector('img[src*="/asb/"]');
+            const r=(row.querySelector('.asset-thumbnail') || img || row).getBoundingClientRect();
+            return img&&r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2,thumbnail:img.src,title:row.innerText||''}:null;
+          }).filter(Boolean);
+        })()`);
+        const exact=candidates.filter(c=>sameReferenceThumbnail(gallery.thumbnail,c.thumbnail)&&c.title.includes(gallery.title));
+        if(exact.length>1)throw bridgeError('MEDIA_FAILED','Multiple identical assets in Flow picker.',false);
+        if(exact.length===1){matched={x:exact[0].x,y:exact[0].y};break}
+        await new Promise(resolve=>setTimeout(resolve,280));
       }
-      const applied = await evaluate<string[]>(referenceIdsExpression);
-      console.info('[FlowGraph Sync] Applied reference media after commit:', applied);
+      if(!matched)throw bridgeError('MEDIA_FAILED','Exact Reference Media thumbnail missing from picker.',true);
+      await clickAt(matched);
+      await new Promise(resolve=>setTimeout(resolve,350));
+      const confirm=await evaluate<{x:number;y:number}|null>(`(() => {
+        const panes=[...document.querySelectorAll('.cdk-overlay-pane')].filter(x=>x.getBoundingClientRect().width>0);
+        const b=panes.flatMap(p=>[...p.querySelectorAll('button')])
+          .find(b=>/Thêm vào câu lệnh|Add to prompt/i.test(b.innerText||'')&&!b.disabled);
+        if(!b)return null;const r=b.getBoundingClientRect();
+        return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null;
+      })()`);
+      // Some Flow picker variants commit immediately on thumbnail selection
+      // and close the dialog; others require an explicit "Add to prompt".
+      // Never report an error when the exact composer chip is already present.
+      const expected = JSON.stringify(mediaIds.slice(0, index + 1));
+      const directCommit = JSON.stringify(await evaluate<string[]>(referenceIdsExpression)) === expected;
+      if (!directCommit) {
+        if (!confirm) throw bridgeError('UI_NOT_READY', 'Flow Add to prompt unavailable and no exact media chip was committed.', true);
+        await clickAt(confirm);
+      }
+
+      let confirmed=false;
+      for(let attempt=0;attempt<12;attempt++){
+        const applied=await evaluate<string[]>(referenceIdsExpression);
+        if(JSON.stringify(applied)===JSON.stringify(mediaIds.slice(0,index+1))){confirmed=true;break}
+        await new Promise(resolve=>setTimeout(resolve,280));
+      }
+      if(!confirmed)throw bridgeError('MEDIA_FAILED','Flow did not commit the exact media ID in its reference chip.',true);
     }
 
     // Never verify while the asset picker is still visible: picker media can look

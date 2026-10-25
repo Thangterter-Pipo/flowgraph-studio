@@ -476,11 +476,13 @@ function SafeImage({
   src,
   alt,
   mediaId,
+  projectId,
   onAspectDetected,
 }: {
   src: string;
   alt: string;
   mediaId?: string;
+  projectId?: string;
   onAspectDetected?: (aspect: string) => void;
 }) {
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
@@ -488,6 +490,8 @@ function SafeImage({
 
   React.useEffect(() => {
     let active = true;
+    let ownedBlobUrl: string | undefined;
+    setBlobUrl(null);
     setIsLoading(true);
     if (!src && !mediaId) {
       setBlobUrl(null);
@@ -518,7 +522,7 @@ function SafeImage({
       try {
         if (typeof chrome !== 'undefined' && chrome.tabs && mediaId) {
           const tabs = await chrome.tabs.query({ url: '*://flow.google.com/*' });
-          const flowTab = tabs[0];
+          const flowTab = projectId ? tabs.find((tab) => (tab.url || '').includes('/project/' + projectId)) : undefined;
           if (flowTab?.id) {
             const injected = await chrome.scripting.executeScript({
               target: { tabId: flowTab.id },
@@ -535,17 +539,42 @@ function SafeImage({
             // 1) /asb/AB-n...
             // 2) flow-content.google/image/...
             if (domSrc && (domSrc.includes('/asb/AB-n') || domSrc.includes('flow-content.google')) && active) {
-              const res = await fetch(domSrc);
-              const blob = await res.blob();
-              if (active) {
-                setBlobUrl(URL.createObjectURL(blob));
-                setIsLoading(false);
+              try {
+                const res = await fetch(domSrc);
+                if (!res.ok) throw new Error('Preview request failed');
+                const blob = await res.blob();
+                if (!blob.type.startsWith('image/')) throw new Error('Not an image');
+                ownedBlobUrl = URL.createObjectURL(blob);
+                if (active) setBlobUrl(ownedBlobUrl);
+              } catch {
+                if (active) setBlobUrl(domSrc);
               }
+              if (active) setIsLoading(false);
               return;
             }
           }
         }
       } catch {}
+
+      // Recover exact image metadata from the active Flow project without
+      // generating new media or inventing an image URL.
+      if (mediaId && projectId) {
+        try {
+          const status = await new RealGoogleFlowAdapter().waitForMedia({ mediaId, projectId });
+          const image = status.media;
+          if (status.status === 'SUCCESSFUL' && image?.mediaId === mediaId
+            && image.projectId === projectId && image.type === 'IMAGE'
+            && image.previewUrl && /^https:\/\//i.test(image.previewUrl)) {
+            if (active) {
+              setBlobUrl(image.previewUrl);
+              setIsLoading(false);
+            }
+            return;
+          }
+        } catch {
+          // Exact media preview could not be verified; do not modify workflow state.
+        }
+      }
 
       // Nếu src là URL hợp lệ không phải dạng /asb/<uuid>
       if (src && !src.includes('/asb/') && (src.startsWith('http://') || src.startsWith('https://'))) {
@@ -572,13 +601,14 @@ function SafeImage({
 
     return () => {
       active = false;
+      if (ownedBlobUrl) URL.revokeObjectURL(ownedBlobUrl);
     };
-  }, [src, mediaId]);
+  }, [src, mediaId, projectId]);
 
   if (!blobUrl && !src) {
     return (
       <div className="placeholder-art empty-media-well" aria-hidden="true">
-        <span className="empty-media-copy">Chưa có ảnh</span>
+        <span className="empty-media-copy">{mediaId ? (isLoading ? "Đang khôi phục ảnh…" : "Không tải được bản xem trước") : "Chưa có ảnh"}</span>
       </div>
     );
   }
@@ -587,7 +617,7 @@ function SafeImage({
   if (!finalSrc) {
     return (
       <div className="placeholder-art empty-media-well" aria-hidden="true">
-        <span className="empty-media-copy">Chưa có ảnh</span>
+        <span className="empty-media-copy">{mediaId ? (isLoading ? "Đang khôi phục ảnh…" : "Không tải được bản xem trước") : "Chưa có ảnh"}</span>
       </div>
     );
   }
@@ -1163,6 +1193,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                 <SafeImage
                   src={result.previewUrl || ''}
                   mediaId={result.mediaId}
+                  projectId={result.projectId || data.config.projectId}
                   alt={data.config.displayName || data.title || 'Character DNA'}
                   onAspectDetected={setDetectedAspect}
                 />
@@ -1459,6 +1490,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                   <SafeImage
                     src={result.previewUrl || ''}
                     mediaId={result.mediaId}
+                  projectId={result.projectId || data.config.projectId}
                     alt="Generated Preview"
                     onAspectDetected={setDetectedAspect}
                   />
