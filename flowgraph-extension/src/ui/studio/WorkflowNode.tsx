@@ -1071,6 +1071,9 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
               ? (result?.type === 'image' ? 'Xuất ảnh' : result?.type === 'video' ? 'Xuất video' : 'Xuất media')
               : data.kind === 'preview' ? 'Xem trước' : (data.title || data.kind)}
           </strong>
+          {data.experimental ? (
+            <span className="node-experimental-badge" title="Tính năng thử nghiệm, có thể bị nhà cung cấp chặn">Thử nghiệm</span>
+          ) : null}
         </div>
 
         <div className="card-header-right">

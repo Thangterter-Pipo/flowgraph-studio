@@ -2351,7 +2351,15 @@ function Studio() {
   return (
     <div className="fg-shell studio-app">
       <header className="studio-topbar">
-        <div className="fg-brand"><div className="fg-logo"><Workflow size={19} /></div><div className="fg-brand-title">FlowGraph <span>Studio</span></div></div>
+        <div className="fg-brand">
+          <div className="fg-logo"><Workflow size={19} /></div>
+          <div className="fg-brand-title">FlowGraph <span>Studio</span></div>
+          {connection.activeProject?.projectName ? (
+            <div className="fg-brand-project" title={connection.activeProject.projectName}>
+              {connection.activeProject.projectName}
+            </div>
+          ) : null}
+        </div>
         <div className="topbar-actions">
           <ConnectionPill
             state={accountState === 'CONNECTED' ? 'online' : accountState === 'CHECKING' ? 'checking' : accountState === 'SESSION_EXPIRED' ? 'warn' : accountState === 'DISCONNECTED' ? 'offline' : 'error'}

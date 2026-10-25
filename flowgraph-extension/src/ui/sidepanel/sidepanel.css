@@ -168,3 +168,40 @@ html, body.sidepanel-body {
 .sp-dialog-actions button { min-width: 76px; }
 
 @media (max-width: 340px) { .sp-header { padding: 14px 12px; } .sp-content { padding: 16px 12px; } .sp-bottom-actions { padding: 12px; } .sp-account-label { display: none; } .sp-dialog { padding: 16px; } }
+
+/* ── Narrow sidepanel (~320px) fixes, audit B2/B3 ────────────────────────────
+   The "Đang chọn" badge was wrapping into vertical letters and the project
+   title truncated to a single char. Keep the badge on one line and let the
+   title use up to two lines. */
+.sp-selected {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sp-project-info strong {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.3;
+}
+
+/* Restore a slim scrollbar so a long project list is discoverable (was hidden). */
+.sidepanel-body .sp-project-list {
+  scrollbar-width: thin;
+}
+.sidepanel-body .sp-project-list::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+}
+.sidepanel-body .sp-project-list::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.4);
+  border-radius: 4px;
+}
+
+@media (max-width: 360px) {
+  /* Hide the in-card "Mở Studio" label to free width; the whole card still opens Studio. */
+  .sp-open-studio-btn span {
+    display: none;
+  }
+}

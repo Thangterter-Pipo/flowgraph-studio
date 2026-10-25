@@ -151,6 +151,9 @@ export function NodeLibrary({
                         <NodeIcon kind={node.kind} size={15} />
                       </span>
                       <span className="palette-node-title">{node.title}</span>
+                      {node.experimental ? (
+                        <span className="palette-experimental-badge" title="Tính năng thử nghiệm, có thể bị nhà cung cấp chặn">Thử nghiệm</span>
+                      ) : null}
                     </div>
                   );
                 })}
