@@ -2368,8 +2368,8 @@ function Studio() {
             icon={<CircleUserRound size={14} />}
             className="account-pill"
           />
-          <button className="fg-btn" onClick={saveCurrent}><Save size={14} /> Lưu</button>
-          <button className="fg-btn" onClick={exportCurrent}><FileDown size={14} /> Xuất</button>
+          <button className="fg-btn" onClick={saveCurrent} title="Lưu"><Save size={14} /> <span className="fg-btn-label">Lưu</span></button>
+          <button className="fg-btn" onClick={exportCurrent} title="Xuất"><FileDown size={14} /> <span className="fg-btn-label">Xuất</span></button>
           {/* Nút chuyển đổi nhanh Light/Dark trong cùng một theme family. */}
           <button
             className="fg-btn fg-icon-btn"

@@ -348,6 +348,27 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   .fg-brand-project {
     display: none;
   }
+  /* Collapse Save/Export to icons and the account pill to its icon so the Run
+     control stays fully on screen in the narrow extension viewport (audit H1).
+     The Run button keeps its label. */
+  .studio-topbar .fg-btn-label {
+    display: none;
+  }
+  .studio-topbar .account-pill .connection-label {
+    display: none;
+  }
+  .studio-topbar .account-pill {
+    max-width: 44px;
+    padding: 0 8px;
+  }
+  .studio-topbar .fg-brand {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .studio-topbar .topbar-actions {
+    flex-wrap: nowrap;
+  }
 }
 .connection-pill { min-height:34px; display:flex; align-items:center; gap:8px; padding:0 10px; border:1px solid var(--line); border-radius:9px; background:var(--panel-2); font-size:11px; color:var(--muted); }
 .studio-main {
@@ -10053,7 +10074,7 @@ html[data-theme="cyber-dark"] .run-mode-menu button.fg-btn.run-restart-btn svg {
 .node-experimental-badge {
   margin-left: auto;
   flex: 0 0 auto;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
   padding: 2px 6px;
@@ -10065,4 +10086,17 @@ html[data-theme="cyber-dark"] .run-mode-menu button.fg-btn.run-restart-btn svg {
 }
 .node-experimental-badge {
   margin-left: 6px;
+}
+/* In the palette row, let the title keep its space (may wrap to 2 lines) and the
+   badge wrap onto its own line rather than squeezing the title into "I... U...". */
+.palette-node.compact {
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.palette-node.compact .palette-node-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.palette-node.compact .palette-experimental-badge {
+  margin-left: 4px;
 }
