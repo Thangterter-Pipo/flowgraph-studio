@@ -908,13 +908,24 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     setDetectedAspect(null);
   }, [result?.mediaId, result?.previewUrl]);
   const previewAspect = detectedAspect || configuredPreviewAspect;
+  // While a media node is actively generating (badge shows "Đang xử lý") the body
+  // used to still read "Chưa có video", which looks like a failure. Show a
+  // progress-aware copy instead — video takes minutes on Flow, so set expectations.
+  const isGeneratingMedia = data.status === 'running'
+    && !result?.mediaId
+    && (spec.isMediaHolder || isVideoNode)
+    && !['preview', 'videoInput', 'mediaInput', 'download'].includes(data.kind);
   const emptyMediaCopy = data.kind === 'preview'
     ? 'Nối một nhánh để chạy'
     : data.kind === 'videoInput'
     ? 'Chưa chọn video'
     : ['download', 'mediaInput'].includes(data.kind)
     ? 'Chưa có media'
-    : isVideoNode
+    : isGeneratingMedia
+      ? isVideoNode
+        ? 'Đang tạo video… (có thể mất vài phút)'
+        : 'Đang tạo ảnh…'
+      : isVideoNode
       ? 'Chưa có video'
       : 'Chưa có ảnh';
   const portTop = (index: number, count: number, side: 'in' | 'out') => {
