@@ -9,6 +9,7 @@ export interface RuntimePlanEdge extends Omit<PlanEdge, 'sourceHandle' | 'target
   targetHandle?: string | null;
 }
 import { portTypesCompatible, type PortDataType } from '../ui/studio/ports';
+import { auditPrompt } from '../ui/studio/promptSkills/promptRules';
 
 export { portTypesCompatible };
 
@@ -193,13 +194,29 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
     // Config validation: prompt nodes must have a prompt; generation nodes need a model
     if (!isDisconnectedLeaf) {
       const configNode = node.config as Record<string, unknown>;
-      if (node.kind === 'prompt' && !String(configNode.prompt ?? '').trim()) {
+      const promptText = String(configNode.prompt ?? '').trim();
+      if (node.kind === 'prompt' && !promptText) {
         errors.push({
           severity: 'ERROR',
           code: 'MISSING_CONFIG',
           message: 'Prompt node has an empty prompt.',
           nodeIds: [nodeId],
         });
+      }
+      // Advisory prompt-quality audit (never blocks a run): catches backward
+      // references, frame-bleed tokens, em dashes and malformed @handles that
+      // make Flow/Veo generations drift. Only ERROR/WARNING issues surface here;
+      // INFO-level advisories stay out of the run report to avoid noise.
+      if (node.kind === 'prompt' && promptText) {
+        for (const issue of auditPrompt(promptText)) {
+          if (issue.severity === 'INFO') continue;
+          warnings.push({
+            severity: 'WARNING',
+            code: `PROMPT_${issue.code}`,
+            message: issue.message,
+            nodeIds: [nodeId],
+          });
+        }
       }
       if (['t2i', 'i2v', 't2v', 'extend', 'interpolation', 'reference'].includes(node.kind) && !configNode.model) {
         errors.push({

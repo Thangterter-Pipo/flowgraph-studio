@@ -1,0 +1,155 @@
+// promptRules.ts — Mechanical prompt-quality rules for Google Flow / Veo prompts.
+//
+// Ported to TypeScript from the open-source MIT skill
+// "google-flow-scripting-skill" by agbelemi
+// (https://github.com/agbelemi/google-flow-scripting-skill, scripts/validate.py).
+// Copyright (c) agbelemi, MIT License. Adapted for FlowGraph's in-browser runtime.
+//
+// These are MECHANICAL lint checks, not a semantic continuity model: they catch
+// the prompt faults that most often make Flow/Veo generations drift or fail to
+// cut together (backward references the generator cannot resolve, tokens that
+// bleed into the frame as captions, em dashes, missing text policy, malformed
+// character handles). They never block a run — they surface as advisories.
+
+export type PromptIssueSeverity = 'ERROR' | 'WARNING' | 'INFO';
+
+export interface PromptIssue {
+  code: string;
+  severity: PromptIssueSeverity;
+  /** Short Vietnamese explanation shown to the user. */
+  message: string;
+  /** The offending substring, when applicable. */
+  match?: string;
+}
+
+interface Pattern {
+  code: string;
+  re: RegExp;
+  message: string;
+}
+
+// Backward references the generator cannot resolve — each produces a *different*
+// subject than intended. "the same vendor as before" yields a new vendor.
+const BACKWARD_REFS: Pattern[] = [
+  { code: 'BACKWARD_SEGMENT', re: /\bfrom (?:segment|seg|shot)\s+\d+/i, message: 'Prompt tham chiếu ngược tới cảnh khác ("from segment N"); hãy mô tả đầy đủ, tự chứa.' },
+  { code: 'BACKWARD_AS_IN', re: /\b(?:as|like) in (?:scene|segment|seg|shot)\s+\d+/i, message: 'Tham chiếu ngược ("as in scene N"); mô tả lại trọn vẹn thay vì trỏ cảnh cũ.' },
+  { code: 'BACKWARD_IDENTICAL', re: /\bidentical to (?:scene|segment|seg|shot)\s+\d+/i, message: 'Tham chiếu ngược ("identical to scene N"); mô tả lại trọn vẹn.' },
+  { code: 'BACKWARD_RETURNS', re: /\breturns? to (?:scene|segment|seg|shot)\s+\d+/i, message: 'Tham chiếu ngược ("returns to scene N"); mô tả lại trọn vẹn.' },
+  { code: 'BACKWARD_THE_SAME', re: /\bthe same (?:trader|vendor|man|woman|person|character|customer|dog|cat|child|guy|lady|prop|costume|vehicle|room|location)\b/i, message: '"the same X" giả định AI nhớ cảnh trước; Flow không nhớ — hãy mô tả lại hoặc dùng ảnh tham chiếu.' },
+  { code: 'BACKWARD_AS_BEFORE', re: /\bas (?:before|established|previously|earlier)\b/i, message: 'Tham chiếu bối cảnh trước ("as before/established"); mô tả lại trọn vẹn.' },
+  { code: 'BACKWARD_CONTINUING', re: /\bcontinuing from (?:before|the previous|earlier)\b/i, message: 'Nối tiếp mơ hồ ("continuing from before"); hãy mô tả đầy đủ khung hình vào.' },
+  { code: 'BACKWARD_STILL', re: /\bstill (?:wet|dirty|torn|bleeding|holding|wearing|soaked|muddy)\b/i, message: '"still X" giả định AI nhớ trạng thái; hãy nêu rõ trạng thái ngay trong prompt.' },
+  { code: 'BACKWARD_SAME_AS', re: /\bsame as (?:above|before|previous)\b/i, message: 'Tham chiếu nội dung trước ("same as above"); mô tả lại trọn vẹn.' },
+  { code: 'BACKWARD_PREVIOUSLY', re: /\bpreviously (?:seen|shown|established)\b/i, message: 'Tham chiếu nội dung trước ("previously seen/shown"); mô tả lại trọn vẹn.' },
+];
+
+// Label-shaped tokens that get painted into the frame as captions/watermarks.
+const TOKEN_LEAKS: Pattern[] = [
+  { code: 'TOKEN_COLOR_TEMP', re: /\b\d{3,5}\s?K\b/, message: 'Giá trị nhiệt độ màu (vd 3500K) có thể bị vẽ thành chữ trong khung; dùng từ ngữ mô tả.' },
+  { code: 'TOKEN_HEX', re: /#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})\b/, message: 'Mã màu hex (#RRGGBB) có thể bị vẽ thành chữ; dùng tên màu.' },
+  { code: 'TOKEN_SET_NAME', re: /\((?:[A-Z][A-Za-z']*\s+){1,4}(?:Lane|Market|Street|Room|Interior|Exterior|House|Shop|Studio|Stall|Path|Clearing)\)/, message: 'Tên bối cảnh trong ngoặc có thể bị render thành caption; đưa ra ngoài phần mô tả.' },
+];
+
+// This workflow targets native 16:9 or 9:16; other ratios should be cropped in post.
+const SPEC_VIOLATIONS: Pattern[] = [
+  { code: 'SPEC_RATIO', re: /\b(?:aspect ratio|ratio)\s*[:-]?\s*(?:1:1|4:3|2\.39:1|21:9)\b/i, message: 'Quy trình này xuất gốc 16:9 hoặc 9:16; tỉ lệ khác nên crop ở hậu kỳ.' },
+  { code: 'SPEC_RATIO_NAMED', re: /\b(?:square 1:1|classic 4:3|cinemascope 2\.39:1)\b/i, message: 'Quy trình này xuất gốc 16:9 hoặc 9:16; tỉ lệ khác nên crop ở hậu kỳ.' },
+];
+
+// Em dash is prohibited: it is frequently mis-rendered and reads as a caption glyph.
+const EM_DASH_RE = /[\u2014]/;
+
+// The first semantic line of an image/video prompt should declare a text policy.
+const TEXT_POLICY_RE = /^(?:NO TEXT IN THE IMAGE\b|INTENTIONAL TEXT(?: IN THE IMAGE)?\s*:)/i;
+
+// Canonical reference handle: @ + PascalCase alphanumeric, no spaces/punctuation.
+const CANONICAL_HANDLE_RE = /^@[A-Za-z][A-Za-z0-9]*$/;
+// Any @token with punctuation that is NOT a clean PascalCase handle, e.g.
+// "@Sidewalk-Cafe", "@cafe_ladies", "@Cafe-Ladies". Matches the source
+// validator's @token shape (no spaces). The classic "@Cafe Ladies" (split by a
+// space) is detected separately below.
+const ANY_AT_TOKEN_RE = /@[A-Za-z0-9_-]+/g;
+// "@Word SpacedWord" — a handle accidentally split by a space, where the second
+// word is capitalized (so it reads as part of the intended handle, not prose).
+const SPACED_HANDLE_RE = /@[A-Za-z][A-Za-z0-9]*\s+[A-Z][A-Za-z0-9]*\b/;
+
+function runPatterns(text: string, patterns: Pattern[], severity: PromptIssueSeverity): PromptIssue[] {
+  const out: PromptIssue[] = [];
+  for (const p of patterns) {
+    const m = text.match(p.re);
+    if (m) out.push({ code: p.code, severity, message: p.message, match: m[0] });
+  }
+  return out;
+}
+
+export interface AuditPromptOptions {
+  /** Whether this prompt feeds an image/video generator (text policy expected). */
+  requireTextPolicy?: boolean;
+}
+
+/**
+ * Mechanically audit a single prompt string. Returns a (possibly empty) list of
+ * advisory issues. Pure and side-effect free.
+ */
+export function auditPrompt(prompt: string, opts: AuditPromptOptions = {}): PromptIssue[] {
+  const text = (prompt ?? '').trim();
+  if (!text) return [];
+  const issues: PromptIssue[] = [];
+
+  issues.push(...runPatterns(text, BACKWARD_REFS, 'WARNING'));
+  issues.push(...runPatterns(text, TOKEN_LEAKS, 'WARNING'));
+  issues.push(...runPatterns(text, SPEC_VIOLATIONS, 'INFO'));
+
+  if (EM_DASH_RE.test(text)) {
+    issues.push({ code: 'EM_DASH', severity: 'WARNING', message: 'Có dấu gạch ngang dài (—); Flow hay render sai. Dùng dấu phẩy, hai chấm hoặc gạch nối có cách.', match: '—' });
+  }
+
+  // Malformed @handles: an @token that is not a clean PascalCase handle
+  // (contains a hyphen/underscore, starts lowercase or with a digit, ...).
+  const seenBadHandles = new Set<string>();
+  const atTokens = text.match(ANY_AT_TOKEN_RE) ?? [];
+  for (const token of atTokens) {
+    if (!CANONICAL_HANDLE_RE.test(token) && !seenBadHandles.has(token)) {
+      seenBadHandles.add(token);
+      issues.push({
+        code: 'BAD_HANDLE',
+        severity: 'WARNING',
+        message: `Tên tham chiếu "${token}" chưa chuẩn; dùng @PascalCase không dấu cách/gạch (vd @CafeLadies).`,
+        match: token,
+      });
+    }
+  }
+  // "@Cafe Ladies" — handle split by a space.
+  const spaced = text.match(SPACED_HANDLE_RE);
+  if (spaced && !seenBadHandles.has(spaced[0])) {
+    issues.push({
+      code: 'BAD_HANDLE',
+      severity: 'WARNING',
+      message: `Tên tham chiếu "${spaced[0]}" bị tách bởi dấu cách; gộp lại thành @PascalCase (vd @CafeLadies).`,
+      match: spaced[0],
+    });
+  }
+
+  if (opts.requireTextPolicy) {
+    const firstLine = (text.split('\n').find((l) => l.trim().length > 0) ?? '').trim();
+    if (!TEXT_POLICY_RE.test(firstLine)) {
+      issues.push({
+        code: 'MISSING_TEXT_POLICY',
+        severity: 'INFO',
+        message: 'Nên mở đầu bằng chính sách chữ: "NO TEXT IN THE IMAGE" hoặc "INTENTIONAL TEXT: ...".',
+      });
+    }
+  }
+
+  return issues;
+}
+
+/**
+ * Expected beat count for a segment of a given whole-second length: exactly one
+ * beat per second (the skill's beat-count contract). Returns null for lengths
+ * outside the supported 1..60s range.
+ */
+export function expectedBeatCount(segmentSeconds: number): number | null {
+  if (!Number.isInteger(segmentSeconds) || segmentSeconds < 1 || segmentSeconds > 60) return null;
+  return segmentSeconds;
+}
