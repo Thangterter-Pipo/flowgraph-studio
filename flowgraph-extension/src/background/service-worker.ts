@@ -2078,7 +2078,7 @@ async function generateImageUpscaleViaFlowUi(
 ): Promise<NormalizedMediaRef> {
   const tabId = tab.id;
   if (tabId === undefined) throw bridgeError('NO_FLOW_TAB', 'No Google Flow tab is open.', false);
-  const mediaId = payload.imageRefs?.[0]?.mediaId || (payload as any).mediaId;
+  const mediaId = payload.imageRefs?.[0]?.mediaId || (payload as { mediaId?: string }).mediaId;
   if (!mediaId) throw bridgeError('INVALID_INPUT', 'imageUpscale requires an image mediaId', false);
   const targetResolution = payload.targetResolution === 'UPSAMPLE_IMAGE_RESOLUTION_4K' || payload.targetResolution === '4K' ? '4K' : '2K';
   const projectUrl = `https://flow.google.com/project/${payload.projectId}`;
@@ -3028,7 +3028,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       }
       await waitWhileNotAborted(1_200, requestId);
 
-      let generateButton: any = null;
+      let generateButton: { ok?: boolean; reason?: string; x?: number; y?: number } | null | undefined = null;
       for (let attempt = 0; attempt < 12; attempt++) {
         throwIfGenerationAborted(requestId);
         generateButton = await evalOnPage<{
@@ -3700,8 +3700,8 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload): Promise<{ 
             }
           }
           return { ok: false, error: 'Timeout waiting for uploaded media in Google Flow' };
-        } catch (e: any) {
-          return { ok: false, error: e?.message || String(e) };
+        } catch (e) {
+          return { ok: false, error: e instanceof Error ? e.message : String(e) };
         }
       },
     }),
@@ -3757,8 +3757,9 @@ async function handleMediaUpload(payload: MediaUploadPayload): Promise<Normalize
         fileName: payload.fileName,
       };
     }
-  } catch (domErr: any) {
-    console.warn('[FlowGraph] uploadImageViaFlowTabDom failed, trying API fallback:', domErr?.message, domErr?.stack);
+  } catch (domErr) {
+    const err = domErr instanceof Error ? domErr : undefined;
+    console.warn('[FlowGraph] uploadImageViaFlowTabDom failed, trying API fallback:', err?.message, err?.stack);
   }
 
   // 2. Fallback qua API
@@ -3768,23 +3769,29 @@ async function handleMediaUpload(payload: MediaUploadPayload): Promise<Normalize
     payload.mimeType,
     payload.fileName,
   );
-  let json: Record<string, any>;
+  let json: Record<string, unknown>;
   try {
-    json = await uploadImageViaFlowTab(body) as Record<string, any>;
+    json = await uploadImageViaFlowTab(body) as Record<string, unknown>;
   } catch (error) {
     const code = (error as { code?: string }).code;
     if (code === 'NO_FLOW_TAB' || code === 'AUTH_EXPIRED') throw error;
-    json = await aisandboxFetch('flow/uploadImage', body) as Record<string, any>;
+    json = await aisandboxFetch('flow/uploadImage', body) as Record<string, unknown>;
   }
   // Google Flow upload response returns `media: { name, ... }` (an object) OR `media: [{ name, ... }]` (an array)
-  const mediaObj = Array.isArray(json.media) ? json.media[0] : json.media;
-  const mediaName = mediaObj?.name || json.workflow?.metadata?.primaryMediaId;
+  type UploadMedia = { name?: string; projectId?: string; workflowId?: string };
+  type UploadResponse = {
+    media?: UploadMedia | UploadMedia[];
+    workflow?: { name?: string; metadata?: { primaryMediaId?: string } };
+  };
+  const uploadJson = json as UploadResponse;
+  const mediaObj = Array.isArray(uploadJson.media) ? uploadJson.media[0] : uploadJson.media;
+  const mediaName = mediaObj?.name || uploadJson.workflow?.metadata?.primaryMediaId;
   if (!mediaName) throw bridgeError('MEDIA_FAILED', 'Upload returned no media id', false);
   return {
     mediaId: mediaName,
     type: 'IMAGE',
     projectId: mediaObj?.projectId ?? payload.projectId,
-    workflowId: mediaObj?.workflowId ?? json.workflow?.name,
+    workflowId: mediaObj?.workflowId ?? uploadJson.workflow?.name,
     mimeType: payload.mimeType,
     fileName: payload.fileName,
   };
