@@ -265,7 +265,9 @@ function Studio() {
 
   const fitWorkflowView = useCallback((duration = 300) => {
     if (!reactFlow) return;
-    void reactFlow.fitView({ padding: 0.22, maxZoom: 0.88, duration });
+    // maxZoom 1.0 (was 0.88): never shrink a small/medium workflow below 100%,
+    // so node text stays at its real size (>=12px) instead of ~10px at 0.77.
+    void reactFlow.fitView({ padding: 0.18, maxZoom: 1.0, duration });
   }, [reactFlow]);
 
   useEffect(() => {
@@ -2564,7 +2566,7 @@ function Studio() {
                     onNodeClick={(_, node) => { if (connection.isCanvasUnlocked) setSelectedNodeId(node.id); }}
                     onPaneClick={() => setSelectedNodeId('')}
                     fitView
-                    fitViewOptions={{ padding: .22, maxZoom: .88 }}
+                    fitViewOptions={{ padding: .18, maxZoom: 1.0 }}
                     minZoom={.2}
                     maxZoom={1.8}
                     snapToGrid={settings.gridSnap}

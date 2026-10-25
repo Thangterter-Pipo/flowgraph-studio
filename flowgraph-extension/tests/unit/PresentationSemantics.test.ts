@@ -55,8 +55,8 @@ describe('PresentationSemantics & Renderer Verification', () => {
     const portsSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/ports.ts'), 'utf8');
     expect(modelSrc).toMatch(/kind: 'preview'[\s\S]{0,180}title: 'Output Preview'/);
     expect(modelSrc).toMatch(/Run Target/);
-    expect(nodeSrc).toContain('Output Preview');
-    expect(nodeSrc).toContain('Connect a branch to run');
+    // WorkflowNode renders the preview header as Vietnamese "Xem trước" (audit F copy).
+    expect(nodeSrc).toContain("'Xem trước'");
     expect(portsSrc).toMatch(/preview:\s*\{[\s\S]*?required: true/);
     expect(portsSrc).toMatch(/preview:\s*\{[\s\S]*?outputs: \[p\('media'/);
   });

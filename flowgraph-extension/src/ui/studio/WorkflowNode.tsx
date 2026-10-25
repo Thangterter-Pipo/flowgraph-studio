@@ -13,7 +13,6 @@ import {
   Image,
   Maximize2,
   MessageSquareText,
-  MoreHorizontal,
   Play,
   Settings2,
   Sparkles,
@@ -854,7 +853,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       if (recoveryGeneration.current === gen && currentPlaybackIdentity.current === identity) {
         recoveryStatusRef.current = 'failed';
         setRecoveryStatus('failed');
-        setPlaybackMessage('Cannot recover exact video. Retry to refresh this clip from Flow; no generation was started.');
+        setPlaybackMessage('Chưa tải lại được video. Bấm Thử lại để lấy lại clip từ Flow; không tạo mới.');
       }
     }
   };
@@ -910,7 +909,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
   }, [result?.mediaId, result?.previewUrl]);
   const previewAspect = detectedAspect || configuredPreviewAspect;
   const emptyMediaCopy = data.kind === 'preview'
-    ? 'Connect a branch to run'
+    ? 'Nối một nhánh để chạy'
     : data.kind === 'videoInput'
     ? 'Chưa chọn video'
     : ['download', 'mediaInput'].includes(data.kind)
@@ -956,7 +955,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
             setPlaybackMessage('');
           } else {
             setPlaybackVerified(false);
-            setPlaybackMessage('Playback did not advance. Retry to refresh this exact clip from Flow.');
+            setPlaybackMessage('Video chưa phát được. Bấm Thử lại để tải lại clip này từ Flow.');
           }
         });
       }
@@ -973,6 +972,11 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
   const handleDownloadClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     const targetUrl = recoveredVideoUrl || result?.previewUrl;
+    // Sensible default filename by media type (no fixed film-specific name).
+    const ext = result?.type === 'image' ? 'png' : 'mp4';
+    const configName = typeof data.config.fileName === 'string' ? data.config.fileName.trim() : '';
+    const baseName = (result?.fileName || configName || `flowgraph-${result?.type || 'media'}`).replace(/\.[a-z0-9]+$/i, '');
+    const downloadName = `${baseName}.${ext}`;
     if (targetUrl) {
       if (targetUrl.startsWith('data:')) {
         fetch(targetUrl)
@@ -981,7 +985,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
             const blobUrl = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = blobUrl;
-            a.download = result?.fileName ?? 'Buu_Thiep_Tu_Ngay_Mai_Master_Film.mp4';
+            a.download = downloadName;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -990,7 +994,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
           .catch(() => {
             const a = document.createElement('a');
             a.href = targetUrl;
-            a.download = result?.fileName ?? 'Buu_Thiep_Tu_Ngay_Mai_Master_Film.mp4';
+            a.download = downloadName;
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
@@ -998,7 +1002,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       } else {
         const a = document.createElement('a');
         a.href = targetUrl;
-        a.download = result?.fileName ?? 'Buu_Thiep_Tu_Ngay_Mai_Master_Film.mp4';
+        a.download = downloadName;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -1063,7 +1067,9 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
             <NodeIcon kind={data.kind} size={13} />
           </span>
           <strong className="card-title">
-            {data.kind === 'download' ? (result?.type === 'image' ? 'Output' : 'Output Video') : data.kind === 'preview' ? 'Output Preview' : (data.title || data.kind)}
+            {data.kind === 'download'
+              ? (result?.type === 'image' ? 'Xuất ảnh' : result?.type === 'video' ? 'Xuất video' : 'Xuất media')
+              : data.kind === 'preview' ? 'Xem trước' : (data.title || data.kind)}
           </strong>
         </div>
 
@@ -1416,7 +1422,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                         setPlaybackVerified(false);
                         recoveryStatusRef.current = 'failed';
                         setRecoveryStatus('failed');
-                        setPlaybackMessage('Recovered source failed to play. Retry to refresh this exact clip from Flow.');
+                        setPlaybackMessage('Nguồn vừa khôi phục không phát được. Bấm Thử lại để tải lại clip từ Flow.');
                       }
                     }}
                     onCanPlay={(eventSourceToken) => {
@@ -1438,8 +1444,8 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                   )}
                   <div className="player-meta-bottom">
                     <span className="timestamp" role="status">{playbackMessage || formatPlayerTimestamp(playbackClock.current, playbackClock.duration)}</span>
-                    {(recoveryStatus === "failed" || (playbackMessage || "").includes("retry")) && (
-                      <button className="retry-recovery-btn nodrag nopan" onClick={handleRetryRecovery} title="Retry exact video recovery" style={{marginLeft:"4px", fontSize:"9px", padding:"1px 3px", background:"transparent", border:"1px solid currentColor", color:"inherit", cursor:"pointer", verticalAlign:"middle"}}>Retry</button>
+                    {(recoveryStatus === "failed" || (playbackMessage || "").includes("Thử lại")) && (
+                      <button className="retry-recovery-btn nodrag nopan" onClick={handleRetryRecovery} title="Tải lại video chính xác từ Flow" style={{marginLeft:"4px", fontSize:"12px", padding:"2px 8px", borderRadius:"5px", background:"transparent", border:"1px solid currentColor", color:"inherit", cursor:"pointer", verticalAlign:"middle"}}>Thử lại</button>
                     )}
                     <span className="expand-icon" onClick={handleOpenClick} title="Toàn màn hình">
                       <Maximize2 size={11} />
@@ -1733,9 +1739,6 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
               </button>
               <button className="btn-stitch-secondary" onClick={handleOpenClick}>
                 <ExternalLink size={12} /> Mở
-              </button>
-              <button className="btn-stitch-icon" title="Chi tiết file" onClick={handleOpenClick}>
-                <MoreHorizontal size={13} />
               </button>
             </div>
           ) : isGemini ? (

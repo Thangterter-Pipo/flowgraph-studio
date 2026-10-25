@@ -363,7 +363,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .dock-tab-btn span {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 500;
   letter-spacing: -0.01em;
 }
@@ -377,12 +377,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .dock-tab-btn.active {
   background: rgba(141, 77, 247, 0.12);
   border-color: rgba(141, 77, 247, 0.5);
-  color: #c084fc;
+  /* Was #c084fc (3.35:1 on the dark dock) — brighter lavender for >=4.5:1. */
+  color: #d8b4fe;
   box-shadow: inset 0 0 8px rgba(141, 77, 247, 0.1);
 }
 
 .dock-tab-btn.active svg {
-  color: #c084fc;
+  color: #d8b4fe;
   filter: none;
 }
 
@@ -1607,8 +1608,8 @@ html[data-theme="studio-light"] .flowgraph-combobox-portal .custom-combobox-opti
   background: #0d1522;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 5px;
-  color: #cbd5e1;
-  font-size: 9.5px;
+  color: #e2e8f0;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -5537,9 +5538,10 @@ textarea.form-control { min-height: 66px; padding-top: 6px; }
   border: 1px solid var(--mf-line-soft) !important;
   border-radius: 10px !important;
   background: var(--mf-surface) !important;
-  color: #334155 !important;
+  /* Was #334155 (1.65:1 on the dark surface) — use the themed text token for >=4.5:1. */
+  color: var(--mf-text) !important;
   box-shadow: none !important;
-  font-size: 11px !important;
+  font-size: 12px !important;
 }
 .media-first-node .download-actions-toolbar .btn-stitch-primary {
   flex: 1 1 auto !important;
@@ -9997,4 +9999,12 @@ html[data-theme="cyber-dark"] .run-mode-menu button.fg-btn.run-restart-btn svg {
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+
+/* ── Chrome text floor >= 12px (topbar / account pill), audit requirement 2 ──
+   Scoped, additive overrides so we don't hunt through the large legacy file. */
+.studio-topbar .connection-label,
+.connection-pill.account-pill span,
+.connection-pill.account-pill .connection-label {
+  font-size: 12px;
 }
