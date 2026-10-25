@@ -51,6 +51,9 @@ export async function playVerified(
 
   return new Promise<boolean>((resolve) => {
     let settled = false;
+    // Declared before `finish` (which closes over it) but assigned after, so it
+    // must be `let`. ESLint's prefer-const cannot see the forward closure use.
+    // eslint-disable-next-line prefer-const
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (verified: boolean) => {
       if (settled) return;

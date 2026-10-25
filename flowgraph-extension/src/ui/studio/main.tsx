@@ -827,27 +827,32 @@ function Studio() {
                     });
                   }
                 } finally {
-                  if (targetVersion !== syncTargetVersionRef.current) return;
-                  syncPendingWritesRef.current = Math.max(0, syncPendingWritesRef.current - 1);
-                  if (syncPendingWritesRef.current === 0 && syncFailedFieldsRef.current.size === 0) {
-                    syncUiVerifiedRef.current = true;
-                    const limitations = [...syncNoCounterpartFieldsRef.current];
-                    setSyncStatus({
-                      state: 'synced',
-                      message: limitations.length
-                        ? `No Google Flow UI counterpart: ${limitations.join(', ')}.`
-                        : undefined,
-                    });
-                  } else if (syncPendingWritesRef.current === 0) {
-                    setSyncStatus({
-                      state: 'desynced',
-                      message: `Google Flow could not apply: ${[...syncFailedFieldsRef.current].join(', ')}.`,
-                    });
-                  } else {
-                    setSyncStatus({
-                      state: 'syncing',
-                      message: `${syncPendingWritesRef.current} sync write(s) pending.`,
-                    });
+                  // A newer sync target superseded this write: skip the trailing
+                  // status bookkeeping. Guarded with a conditional block rather
+                  // than `return` (returning from finally swallows try/catch
+                  // completion and is unsafe).
+                  if (targetVersion === syncTargetVersionRef.current) {
+                    syncPendingWritesRef.current = Math.max(0, syncPendingWritesRef.current - 1);
+                    if (syncPendingWritesRef.current === 0 && syncFailedFieldsRef.current.size === 0) {
+                      syncUiVerifiedRef.current = true;
+                      const limitations = [...syncNoCounterpartFieldsRef.current];
+                      setSyncStatus({
+                        state: 'synced',
+                        message: limitations.length
+                          ? `No Google Flow UI counterpart: ${limitations.join(', ')}.`
+                          : undefined,
+                      });
+                    } else if (syncPendingWritesRef.current === 0) {
+                      setSyncStatus({
+                        state: 'desynced',
+                        message: `Google Flow could not apply: ${[...syncFailedFieldsRef.current].join(', ')}.`,
+                      });
+                    } else {
+                      setSyncStatus({
+                        state: 'syncing',
+                        message: `${syncPendingWritesRef.current} sync write(s) pending.`,
+                      });
+                    }
                   }
                 }
               });

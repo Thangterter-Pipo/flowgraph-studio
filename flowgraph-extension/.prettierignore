@@ -1,0 +1,7 @@
+dist
+node_modules
+public/background
+public/content
+scripts
+packages
+*.min.js

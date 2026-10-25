@@ -50,6 +50,9 @@ export class DownloadExecutor implements NodeExecutor {
           throw new RuntimeError('MEDIA_FAILED', 'Native Stitch export requires the Chrome downloads permission.');
         }
         const baseName = fileName.replace(/[\\/]/g, '/').split('/').pop() || 'FlowGraph_Stitch';
+        // Intentionally strips ASCII control characters (0x00–0x1F) along with
+        // path/reserved chars so the download filename is filesystem-safe.
+        // eslint-disable-next-line no-control-regex
         const safeName = baseName.replace(/[\\/:*?"<>|\x00-\x1F]/g, '_');
         const filename = safeName.toLowerCase().endsWith('.webm') ? safeName : safeName + '.webm';
         const id = await chrome.downloads.download({
