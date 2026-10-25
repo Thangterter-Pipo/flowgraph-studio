@@ -1,0 +1,116 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import {
+  ProjectDropdown,
+  ProjectGateOverlay,
+  accountPillLabel,
+  flowPillLabel,
+} from '../../src/ui/studio/ProjectGate';
+import type { StudioConnection } from '../../src/ui/studio/useStudioConnection';
+
+// A minimal StudioConnection stub. Only the fields each test touches need to be
+// realistic; the rest are inert defaults.
+function makeConnection(overrides: Partial<StudioConnection> = {}): StudioConnection {
+  return {
+    account: { state: 'CONNECTED', email: 'user@example.com', credits: 100 },
+    flow: { state: 'READY', url: 'https://flow.google.com/project/abc', projectId: 'abc12345' },
+    activeProject: { projectId: 'abc12345', projectName: 'My Project' },
+    isCanvasUnlocked: true,
+    runBlockReason: undefined,
+    projects: [],
+    projectsLoading: false,
+    projectsError: undefined,
+    refreshProjects: vi.fn(),
+    refreshFlow: vi.fn(),
+    refreshAccount: vi.fn(),
+    createProject: vi.fn(),
+    selectProject: vi.fn(),
+    ...overrides,
+  } as unknown as StudioConnection;
+}
+
+describe('ProjectGate label helpers', () => {
+  it('accountPillLabel reflects connection state', () => {
+    expect(accountPillLabel('CHECKING')).toContain('kiểm tra');
+    expect(accountPillLabel('CONNECTED', 'a@b.com', 42)).toContain('a@b.com');
+    expect(accountPillLabel('CONNECTED', 'a@b.com', 42)).toContain('42');
+    expect(accountPillLabel('SESSION_EXPIRED')).toContain('hết hạn');
+  });
+
+  it('flowPillLabel shows a truncated project id when ready', () => {
+    expect(flowPillLabel('READY', 'abcdefgh-ijkl')).toContain('abcdefgh');
+    expect(flowPillLabel('PROJECT_REQUIRED')).toContain('Cần Project');
+  });
+});
+
+describe('ProjectGateOverlay — fail-closed canvas lock', () => {
+  it('renders children directly when the canvas is unlocked', () => {
+    const connection = makeConnection({ isCanvasUnlocked: true });
+    render(
+      <ProjectGateOverlay connection={connection}>
+        <div data-testid="canvas">CANVAS</div>
+      </ProjectGateOverlay>,
+    );
+    expect(screen.getByTestId('canvas')).toBeInTheDocument();
+    // No gate overlay dialog when unlocked.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('shows a minimal lock screen when no project is active', () => {
+    const connection = makeConnection({ isCanvasUnlocked: false, activeProject: undefined });
+    render(
+      <ProjectGateOverlay connection={connection}>
+        <div data-testid="canvas">CANVAS</div>
+      </ProjectGateOverlay>,
+    );
+    expect(screen.getByText('Chưa có Project')).toBeInTheDocument();
+    // The real canvas must not render behind the minimal lock screen.
+    expect(screen.queryByTestId('canvas')).not.toBeInTheDocument();
+  });
+
+  it('shows the gate dialog with a project selector when locked but a project exists', () => {
+    const connection = makeConnection({
+      isCanvasUnlocked: false,
+      account: { state: 'CONNECTED', email: 'u@e.com', credits: 5 } as StudioConnection['account'],
+      flow: { state: 'READY', url: 'https://flow.google.com/x', projectId: 'abc12345' } as StudioConnection['flow'],
+      activeProject: { projectId: 'abc12345', projectName: 'P' },
+    });
+    render(
+      <ProjectGateOverlay connection={connection}>
+        <div data-testid="canvas">CANVAS</div>
+      </ProjectGateOverlay>,
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('CẦN CHỌN PROJECT')).toBeInTheDocument();
+  });
+});
+
+describe('ProjectDropdown — create flow', () => {
+  it('disables the create button until a non-empty title is entered', () => {
+    const createProject = vi.fn();
+    const connection = makeConnection({ createProject });
+    render(<ProjectDropdown connection={connection} />);
+
+    // Open the dropdown.
+    fireEvent.click(screen.getByText('My Project'));
+
+    const createBtn = screen.getByRole('button', { name: /Tạo Project/i });
+    expect(createBtn).toBeDisabled();
+
+    fireEvent.change(screen.getByPlaceholderText('New project title…'), {
+      target: { value: 'New Film' },
+    });
+    expect(createBtn).not.toBeDisabled();
+  });
+
+  it('does not open the menu while a run is locked', () => {
+    const connection = makeConnection();
+    render(<ProjectDropdown connection={connection} runLocked />);
+    const trigger = screen.getByRole('button', { name: /My Project/i });
+    fireEvent.click(trigger);
+    // Trigger is disabled and the menu never opens.
+    expect(trigger).toBeDisabled();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+});
