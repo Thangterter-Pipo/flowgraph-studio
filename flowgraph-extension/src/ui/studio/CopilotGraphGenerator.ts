@@ -1,6 +1,7 @@
 import { node, type FlowEdge, type FlowNode } from './model';
 import type { WorkflowTemplate } from './workflowTemplates';
 import { GatewayGeminiAdapter } from '../../adapters/gemini/GatewayGeminiAdapter';
+import { genrePromptBlock } from './promptSkills/genres';
 
 export interface StoryScene {
   index: number;
@@ -46,7 +47,7 @@ const makeEdge = (
  * Gửi prompt của người dùng sang LLM (Gemini / GPT qua Gateway/9Router)
  * để AI phân tích kịch bản, lập dàn ý các shot và quyết định kiến trúc node.
  */
-export async function consultAiDirector(rawPrompt: string): Promise<ParsedStory> {
+export async function consultAiDirector(rawPrompt: string, genreId?: string): Promise<ParsedStory> {
   const text = (rawPrompt || '').trim();
   if (!text) {
     return parseCopilotPromptFallback('');
@@ -54,7 +55,18 @@ export async function consultAiDirector(rawPrompt: string): Promise<ParsedStory>
 
   const adapter = new GatewayGeminiAdapter();
 
-  const systemPrompt = `You are an expert AI Film Director and Graph Architect for FlowGraph Studio.
+  const genreBlock = genrePromptBlock(genreId);
+  const genreSection = genreBlock
+    ? `\n\nAPPLY THIS GENRE SKILL to every scene prompt and the chosen style:\n${genreBlock}\n`
+    : '';
+
+  const systemPrompt = `You are an expert AI Film Director and Graph Architect for FlowGraph Studio.${genreSection}
+PROMPT DISCIPLINE (mechanical rules — follow in every scene prompt you write):
+- Make each prompt fully self-contained. Never use backward references like "the same person", "as before", "from segment N".
+- Use canonical @PascalCase handles for any recurring character or location (e.g. @Kwame, @SidewalkCafe), no spaces or hyphens.
+- Do not use em dashes. Do not embed colour-temperature values (3500K), hex codes (#1A2B3C) or bracketed set names — they bleed into the frame as text.
+- Begin image/video prompts with a text policy: "NO TEXT IN THE IMAGE" unless text is intentional.
+
 The user provides a filmmaking request, script, or story in ANY format (Vietnamese or English, natural language paragraph, numbered scenes, bullet points, single-sentence idea, etc.).
 
 Analyze the user's creative vision and return a strictly valid JSON object representing the film structure:
@@ -258,13 +270,13 @@ export function parseCopilotPromptFallback(raw: string): ParsedStory {
  * Tự động sinh toàn bộ đồ thị Node và tự động nối dây (Auto-wiring)
  * dựa trên phân tích từ AI Director.
  */
-export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
+export async function generateWorkflowFromPrompt(rawPrompt: string, genreId?: string): Promise<{
   template: WorkflowTemplate;
   summary: string;
   story: ParsedStory;
 }> {
-  // 1. Tham vấn AI Director (LLM thật)
-  const story = await consultAiDirector(rawPrompt);
+  // 1. Tham vấn AI Director (LLM thật), áp dụng genre skill nếu có.
+  const story = await consultAiDirector(rawPrompt, genreId);
   const nodes: FlowNode[] = [];
   const edges: FlowEdge[] = [];
 
