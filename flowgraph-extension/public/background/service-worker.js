@@ -5849,6 +5849,23 @@
         }
       }
       await ensureInputReachable(target);
+      {
+        let triggerReady = false;
+        for (let wait = 0; wait < 40; wait += 1) {
+          triggerReady = Boolean(await evaluate(
+            `document.readyState === 'complete' && !!document.querySelector('button.settings-trigger-button')`
+          ).catch(() => false));
+          if (triggerReady) break;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        if (!triggerReady) {
+          throw bridgeError(
+            "UI_NOT_READY",
+            `Flow composer Settings trigger did not mount before model switch "${requested}" (page not ready). Likely mid-navigation (e.g. Extend /edit editor still loading).`,
+            true
+          );
+        }
+      }
       await closeModelMenu();
       let chip = "";
       for (let switchAttempt = 0; switchAttempt < 3; switchAttempt += 1) {
@@ -5868,17 +5885,19 @@
           }
           const trigger = await evaluate(`(() => {
         const btn = document.querySelector('button.settings-trigger-button');
-        if (!btn) return { ok: false };
+        if (!btn) return { exists: false, hasGeom: false };
         btn.scrollIntoView({ block: 'center', inline: 'center' });
         const r = btn.getBoundingClientRect();
-        return r.width && r.height ? { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 } : { ok: false };
+        return (r.width && r.height)
+          ? { exists: true, hasGeom: true, x: r.left + r.width / 2, y: r.top + r.height / 2 }
+          : { exists: true, hasGeom: false };
       })()`);
-          if (!trigger.ok || trigger.x === void 0 || trigger.y === void 0) {
+          if (!trigger.exists) {
             await new Promise((resolve) => setTimeout(resolve, 250));
             continue;
           }
           const domOpened = await evaluate(`(()=>{const b=document.querySelector('button.settings-trigger-button');if(!b)return false;b.click();return true})()`);
-          if (!domOpened) {
+          if (!domOpened && trigger.hasGeom && trigger.x !== void 0 && trigger.y !== void 0) {
             await clickAt(trigger.x, trigger.y);
           }
           await new Promise((resolve) => setTimeout(resolve, 500));

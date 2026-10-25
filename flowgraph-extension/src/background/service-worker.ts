@@ -5339,6 +5339,29 @@ async function bindRealtimeModel(
     // Model changes are realtime Studio sync. Keep Google Flow fully in the
     // background; never activate/foreground its tab just to mirror a combobox.
     await ensureInputReachable(target);
+    // The Extend/Edit flow navigates the Flow tab to /edit/<mediaId> via
+    // bindRealtimeVideoInput right before submit. If that navigation is still in
+    // flight, document.readyState is not 'complete' and button.settings-trigger-button
+    // has not mounted yet, so every switch attempt opened nothing and the function
+    // failed with "chip: none". Wait for the page to settle AND the Settings trigger
+    // to exist before touching overlays.
+    {
+      let triggerReady = false;
+      for (let wait = 0; wait < 40; wait += 1) {
+        triggerReady = Boolean(await evaluate<boolean>(
+          `document.readyState === 'complete' && !!document.querySelector('button.settings-trigger-button')`,
+        ).catch(() => false));
+        if (triggerReady) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!triggerReady) {
+        throw bridgeError(
+          'UI_NOT_READY',
+          `Flow composer Settings trigger did not mount before model switch "${requested}" (page not ready). Likely mid-navigation (e.g. Extend /edit editor still loading).`,
+          true,
+        );
+      }
+    }
     await closeModelMenu();
     let chip = '';
     for (let switchAttempt = 0; switchAttempt < 3; switchAttempt += 1) {
@@ -5357,22 +5380,31 @@ async function bindRealtimeModel(
       if (composerChipMatchesRequestedModel(chip, requested)) {
         return { ok: true, model: requested };
       }
-      const trigger = await evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
+      const trigger = await evaluate<{ exists: boolean; hasGeom: boolean; x?: number; y?: number }>(`(() => {
         const btn = document.querySelector('button.settings-trigger-button');
-        if (!btn) return { ok: false };
+        if (!btn) return { exists: false, hasGeom: false };
         btn.scrollIntoView({ block: 'center', inline: 'center' });
         const r = btn.getBoundingClientRect();
-        return r.width && r.height ? { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 } : { ok: false };
+        return (r.width && r.height)
+          ? { exists: true, hasGeom: true, x: r.left + r.width / 2, y: r.top + r.height / 2 }
+          : { exists: true, hasGeom: false };
       })()`);
-      if (!trigger.ok || trigger.x === undefined || trigger.y === undefined) {
+      if (!trigger.exists) {
         await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
       }
       // Use the app's own DOM click for the Settings trigger after stale overlays
       // are drained. A physical pointer click can still land on a transient
       // Angular backdrop even when the button geometry is correct.
+      //
+      // In the Extend/Edit /edit/<mediaId> surface the Settings trigger exists in
+      // the DOM but getBoundingClientRect() can report zero size (it lives in a
+      // collapsed/transformed container). The old code treated that as "not ready"
+      // and skipped the click entirely, so Settings never opened and the switch
+      // failed with "chip: none". A DOM .click() does not need geometry and opens
+      // the pane reliably there, so fall back to it when a pointer click is impossible.
       const domOpened = await evaluate<boolean>(`(()=>{const b=document.querySelector('button.settings-trigger-button');if(!b)return false;b.click();return true})()`);
-      if (!domOpened) {
+      if (!domOpened && trigger.hasGeom && trigger.x !== undefined && trigger.y !== undefined) {
         await clickAt(trigger.x, trigger.y);
       }
       await new Promise((resolve) => setTimeout(resolve, 500));

@@ -40,10 +40,12 @@ function switchHarness(readChip: (reads: number, clicks: number) => string, miss
       // The production reader now proves model identity from the parent Settings
       // model trigger. That expression also contains `aria-haspopup`, so it must be
       // recognized before the generic submenu-trigger branch below.
-      if (expression.includes('const settingsPane = panes.find')) value = readChip(++reads, clicks);
+      // Page-settle gate before the switch loop: the Settings trigger is mounted.
+      if (expression.includes("document.readyState === 'complete'")) value = true;
+      else if (expression.includes('const settingsPane = panes.find')) value = readChip(++reads, clicks);
       else if (expression.includes('const modelPane = panes.find')) value = ++optionLists <= missingOptionLists ? [] : [{ text: 'Nano Banana 2', x: 20, y: 20 }];
       else if (expression.includes('const roots =')) value = { ok: false };
-      else if (expression.includes('scrollIntoView')) value = { ok: true, x: 10, y: 10 };
+      else if (expression.includes('scrollIntoView')) value = { exists: true, hasGeom: true, x: 10, y: 10 };
       else if (expression.includes("b.click();return true")) value = true;
       // Settings-pane "opened" probe: relaxed detection counts a single model
       // trigger instead of requiring a standalone mode button.
