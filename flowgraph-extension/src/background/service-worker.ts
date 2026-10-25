@@ -16,17 +16,11 @@ installDiagnostics('service-worker');
 import {
   buildCancelRequest,
   buildCreateProjectRequest,
-  buildExtendRequest,
-  buildI2vRequest,
-  buildInterpolationRequest,
   buildPollRequest,
-  buildReferenceRequest,
-  buildT2iRequest,
-  buildT2vRequest,
   buildUploadRequest,
-  buildUpsampleRequest,
-  clientContext,
 } from '../shared/flowPayloads';
+// Generation request builders (buildT2iRequest, buildI2vRequest, …) and
+// clientContext now live behind swPayloadRouter.buildRequestPayload.
 import {
   makeError,
   makeResponse,
@@ -138,6 +132,20 @@ import {
   isVideoKind,
 } from './swConstants';
 
+// ─── Module: swHelpers.ts ───────────────────────────────────────────────────
+// Pure, stateless helpers extracted to keep this file focused and unit-testable.
+import {
+  bridgeError,
+  projectIdFromUrl,
+  isFlowUrl,
+  focusTelemetryAction,
+  mapMediaStatus,
+} from './swHelpers';
+
+// ─── Module: swPayloadRouter.ts ─────────────────────────────────────────────
+// Generation payload → endpoint/body routing extracted to keep this file focused.
+import { endpointFor, buildRequestPayload } from './swPayloadRouter';
+
 // Configure sidePanel to open automatically when clicking the extension icon
 try {
   if (typeof chrome !== 'undefined' && chrome.sidePanel && chrome.sidePanel.setPanelBehavior) {
@@ -236,13 +244,6 @@ async function fetchSessionDirect(): Promise<{ ok: boolean; token?: string; user
   }
 }
 
-function bridgeError(code: string, message: string, retryable: boolean): Error & { code: string; retryable: boolean } {
-  const error = new Error(message) as Error & { code: string; retryable: boolean };
-  error.code = code;
-  error.retryable = retryable;
-  return error;
-}
-
 function bearerHeaders(): HeadersInit {
   return {
     Authorization: `Bearer ${session!.accessToken}`,
@@ -330,17 +331,6 @@ async function ensureFlowContentScript(tabId: number): Promise<void> {
 // (/project/<uuid>). Deriving it from the real tab URL lets us report a definitive
 // gate state even when the content-script relay has not finished injecting after a
 // navigation, instead of silently dropping the update and leaving the gate fail-open.
-function projectIdFromUrl(url: string): string | undefined {
-  const match = url.match(/\/project\/([0-9a-f-]{36})/i);
-  return match?.[1] ?? undefined;
-}
-
-// Google migrated Flow from labs.google/fx to flow.google.com. Accept both
-// surfaces so the bridge keeps working during and after the migration.
-function isFlowUrl(url: string): boolean {
-  return url.includes('labs.google/fx') || /^https:\/\/(www\.)?flow\.google\.com\//.test(url);
-}
-
 async function pingFlowTab(): Promise<FlowStatus> {
   const tab = await findFlowTab();
   if (!tab || tab.id === undefined) {
@@ -393,14 +383,6 @@ interface AiSandboxResponse {
   workflows?: Array<{ name: string; projectId?: string }>;
   remainingCredits?: number;
   error?: { code?: string; message?: string; status?: string };
-}
-
-function mapStatus(st: string): MediaStatusData['status'] {
-  if (st === 'MEDIA_GENERATION_STATUS_ACTIVE' || st === 'MEDIA_GENERATION_STATUS_PROCESSING') return 'ACTIVE';
-  if (st === 'MEDIA_GENERATION_STATUS_SUCCESSFUL' || st === 'MEDIA_GENERATION_STATUS_COMPLETE') return 'SUCCESSFUL';
-  if (st === 'MEDIA_GENERATION_STATUS_FAILED') return 'FAILED';
-  if (st === 'MEDIA_GENERATION_STATUS_CANCELED') return 'CANCELED';
-  return 'UNKNOWN';
 }
 
 function providerError(status: number, body: unknown): Error & { code: string; retryable: boolean; reason?: string } {
@@ -1029,68 +1011,6 @@ async function pollFlowBatchMediaStatus(
   }
 }
 
-const ENDPOINT_BY_KIND: Record<string, string> = {
-  t2i: 'projects/{projectId}/flowMedia:batchGenerateImages',
-  i2v: 'video:batchAsyncGenerateVideoStartImage',
-  t2v: 'video:batchAsyncGenerateVideoText',
-  extend: 'video:batchAsyncGenerateVideoEditVideo',
-  interpolation: 'video:batchAsyncGenerateVideoStartAndEndImage',
-  reference: 'video:batchAsyncGenerateVideoReferenceImages',
-  upscale: 'video:batchAsyncGenerateVideoUpsampleVideo',
-  videoUpscale: 'video:batchAsyncGenerateVideoUpsampleVideo',
-  imageUpscale: 'flow/upsampleImage',
-};
-
-function endpointFor(payload: GeneratePayload): string {
-  const template = ENDPOINT_BY_KIND[payload.kind];
-  return template.replace('{projectId}', payload.projectId);
-}
-
-function buildRequestPayload(payload: GeneratePayload): Record<string, unknown> {
-  const ctx = clientContext(payload.projectId, payload.recaptchaToken ?? '');
-  const batchId = crypto.randomUUID();
-  switch (payload.kind) {
-    case 't2i': return buildT2iRequest(payload, ctx, batchId);
-    case 'i2v': {
-      if (!payload.startImage) throw bridgeError('INVALID_INPUT', 'i2v requires a start image mediaId', false);
-      return buildI2vRequest(payload as GeneratePayload & { startImage: { mediaId: string } }, ctx, batchId);
-    }
-    case 't2v': return buildT2vRequest(payload, ctx, batchId);
-    case 'extend': {
-      if (!payload.videoInput) throw bridgeError('INVALID_INPUT', 'extend requires a video input mediaId', false);
-      return buildExtendRequest(payload as GeneratePayload & { videoInput: { mediaId: string } }, ctx, batchId);
-    }
-    case 'interpolation': {
-      if (!payload.startImage || !payload.endImage) throw bridgeError('INVALID_INPUT', 'interpolation requires start and end images', false);
-      return buildInterpolationRequest(payload as GeneratePayload & { startImage: { mediaId: string }; endImage: { mediaId: string } }, ctx, batchId);
-    }
-    case 'reference': {
-      const refs = payload.imageRefs ?? [];
-      if (!refs.length) throw bridgeError('INVALID_INPUT', 'reference requires at least one image', false);
-      return buildReferenceRequest(payload as GeneratePayload & { imageRefs: Array<{ mediaId: string; imageUsageType?: string }> }, ctx, batchId);
-    }
-    case 'upscale':
-    case 'videoUpscale': {
-      if (!payload.videoInput) throw bridgeError('INVALID_INPUT', 'upscale requires a video input mediaId', false);
-      return buildUpsampleRequest(payload as GeneratePayload & { videoInput: { mediaId: string } }, ctx, batchId);
-    }
-    case 'imageUpscale': {
-      const mediaId = payload.imageRefs?.[0]?.mediaId || (payload as any).mediaId;
-      if (!mediaId) throw bridgeError('INVALID_INPUT', 'imageUpscale requires an image mediaId', false);
-      let targetResolution = payload.targetResolution || 'UPSAMPLE_IMAGE_RESOLUTION_2K';
-      if (targetResolution === '2K') targetResolution = 'UPSAMPLE_IMAGE_RESOLUTION_2K';
-      if (targetResolution === '4K') targetResolution = 'UPSAMPLE_IMAGE_RESOLUTION_4K';
-      return {
-        mediaId,
-        targetResolution,
-        clientContext: ctx,
-      };
-    }
-    default:
-      throw bridgeError('UNSUPPORTED_KIND', `Unsupported generation kind: ${payload.kind}`, false);
-  }
-}
-
 // Direct API generation path (uses verified aisandbox-pa.googleapis.com endpoints).
 // If the backend returns 403 reCAPTCHA evaluation failed, this function throws
 // CAPTCHA_REQUIRED so the user is prompted for legitimate security interaction.
@@ -1147,7 +1067,7 @@ async function pollOnce(payload: MediaStatusPayload, resolvePreview = false): Pr
   const json = await aisandboxFetch('video:batchCheckAsyncVideoGenerationStatus', buildPollRequest(payload.mediaId, payload.projectId)) as AiSandboxResponse;
   const item = json.media?.[0];
   const rawStatus = String(item?.mediaMetadata?.mediaStatus?.mediaGenerationStatus ?? '');
-  const status = mapStatus(rawStatus);
+  const status = mapMediaStatus(rawStatus);
   const data: MediaStatusData = {
     status,
     remainingCredits: json.remainingCredits,
@@ -2906,7 +2826,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       // echo before Chrome exposes it as a trusted `beforeinput` event.
       // Google Flow hard caps prompt input at 1,200 characters. If model enhancement produced > 1200 chars,
       // safely slice at word boundary so Google Flow Generate button never gets disabled.
-      let safePrompt = truncateFlowPrompt(prompt);
+      const safePrompt = truncateFlowPrompt(prompt);
       const normalizedPrompt = expectedSubmittedPrompt(prompt);
       const readComposerText = async (): Promise<string> => String(await evalOnPage<string>(`(() => {
         const ed = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
@@ -4061,13 +3981,6 @@ const FOCUS_TELEMETRY_REQUEST_TYPES = new Set<string>([
   'FLOWGRAPH_MEDIA_DOWNLOAD',
   'FLOWGRAPH_GENERATE',
 ]);
-
-function focusTelemetryAction(type: string): string {
-  if (type.startsWith('FLOWGRAPH_SYNC_')) {
-    return `sync:${type.replace(/^FLOWGRAPH_SYNC_/, '').toLowerCase()}`;
-  }
-  return type.replace(/^FLOWGRAPH_/, '').toLowerCase().replaceAll('_', ':');
-}
 
 async function withProviderFocusTelemetry<T>(
   action: string,
