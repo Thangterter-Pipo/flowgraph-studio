@@ -29,7 +29,7 @@ describe('Run Workflow Reliability & Availability Guard (cabaa2eba2f20f1a)', () 
     const block = computeRunBlockReason(connectedAccount, readyFlow, activeProj, 'running');
     expect(block).toEqual({
       code: 'RUN_IN_PROGRESS',
-      message: expect.stringContaining('already running'),
+      message: expect.stringContaining('Đang có một quy trình chạy'),
     });
   });
 

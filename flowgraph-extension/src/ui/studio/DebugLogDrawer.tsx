@@ -38,6 +38,13 @@ interface DebugLogDrawerProps {
   liveStatus?: string;
 }
 
+// Vietnamese labels for run status badges (was raw SUCCESS/FAILED/CANCELLED).
+const RUN_STATUS_LABELS: Record<string, string> = {
+  success: 'THÀNH CÔNG',
+  failed: 'LỖI',
+  cancelled: 'ĐÃ HỦY',
+};
+
 const RUN_HISTORY_KEY = 'flowgraph.runHistory.v1';
 
 export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvents = [], liveStatus }: DebugLogDrawerProps) {
@@ -240,7 +247,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                     </div>
                     <div className="debug-run-stats">
                       <span>Đạt: {successCount}/{totalCount} nodes</span>
-                      <span className={`debug-badge ${r.status}`}>{r.status.toUpperCase()}</span>
+                      <span className={`debug-badge ${r.status}`}>{RUN_STATUS_LABELS[r.status] ?? r.status}</span>
                     </div>
                   </div>
                 );

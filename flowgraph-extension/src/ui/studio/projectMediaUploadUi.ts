@@ -1,16 +1,16 @@
 import { isLocalMediaKey, trustedProjectIdForProviderMedia } from '../../runtime/mediaProvenance';
 import { bindProviderMediaInput, isPngOrJpeg, shortMediaId, type VerifiedGraphMedia } from './mediaInputUi';
 
-export const PROJECT_UPLOAD_TITLE = 'UPLOAD TO PROJECT';
-export const PROJECT_UPLOAD_DROP_COPY = 'Drop image or video here';
-export const PROJECT_UPLOAD_VIDEO_DISABLED = 'Video upload not runtime-verified yet';
+export const PROJECT_UPLOAD_TITLE = 'TẢI LÊN DỰ ÁN';
+export const PROJECT_UPLOAD_DROP_COPY = 'Kéo ảnh hoặc video vào đây';
+export const PROJECT_UPLOAD_VIDEO_DISABLED = 'Tải video lên chưa được kiểm chứng runtime';
 export const MEDIA_TAB_TITLE = 'Media';
-export const MEDIA_SESSION_LABEL = 'Recent media';
-export const MEDIA_EMPTY_TITLE = 'No recent media yet';
-export const MEDIA_EMPTY_HINT = 'Upload an image or paste with Ctrl+V.';
-export const MEDIA_ADD_TITLE = 'Add media';
-export const MEDIA_DROP_COPY = 'Drop files here or browse';
-export const MEDIA_AUDIO_COMING_SOON = 'Audio coming soon';
+export const MEDIA_SESSION_LABEL = 'Media gần đây';
+export const MEDIA_EMPTY_TITLE = 'Chưa có media gần đây';
+export const MEDIA_EMPTY_HINT = 'Tải lên một ảnh hoặc dán bằng Ctrl+V.';
+export const MEDIA_ADD_TITLE = 'Thêm media';
+export const MEDIA_DROP_COPY = 'Kéo tệp vào đây hoặc chọn tệp';
+export const MEDIA_AUDIO_COMING_SOON = 'Âm thanh sắp có';
 
 export type SessionMediaFilter = 'all' | 'IMAGE' | 'VIDEO' | 'AUDIO';
 

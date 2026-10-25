@@ -24,7 +24,7 @@ describe('sidebar project media uploader', () => {
     const mediaSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/MediaLibrary.tsx'), 'utf8');
     expect(mediaSrc).toContain('PROJECT_UPLOAD_VIDEO_DISABLED');
     expect(mainSrc).toContain('MediaLibrary');
-    expect(PROJECT_UPLOAD_VIDEO_DISABLED).toBe('Video upload not runtime-verified yet');
+    expect(PROJECT_UPLOAD_VIDEO_DISABLED).toBe('Tải video lên chưa được kiểm chứng runtime');
     expect(projectUploadAvailability({ activeProjectId: PROJECT, runStatus: 'ready', canvasUnlocked: true }).ok).toBe(true);
     expect(projectUploadAvailability({ activeProjectId: '', runStatus: 'ready', canvasUnlocked: true }).ok).toBe(false);
     expect(projectUploadAvailability({ activeProjectId: PROJECT, runStatus: 'running', canvasUnlocked: true }).ok).toBe(false);

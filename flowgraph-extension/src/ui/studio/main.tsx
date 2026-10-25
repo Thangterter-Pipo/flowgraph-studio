@@ -2657,23 +2657,23 @@ function Studio() {
           <div className="experimental-modal">
             <div className="experimental-modal-icon">!</div>
             <div className="experimental-modal-copy">
-              <span className="capability-badge experimental">RUNTIME_PARTIAL</span>
-              <h3>Experimental Google Flow capability</h3>
-              <p>The current workflow contains provider capabilities that are not runtime-stable. Their request shape may be known, but a successful end-to-end execution is not guaranteed for the current Flow session.</p>
+              <span className="capability-badge experimental">Thử nghiệm</span>
+              <h3>Tính năng Google Flow đang thử nghiệm</h3>
+              <p>Quy trình này có những tính năng chưa ổn định trên runtime. Cấu trúc yêu cầu có thể đã biết, nhưng không đảm bảo chạy trọn vẹn trên phiên Google Flow hiện tại.</p>
               <div className="experimental-node-list">
                 {nodes.filter((node) => node.data.experimental).map((node) => (
                   <div key={node.id}><NodeIcon kind={node.data.kind} size={13} /><span>{node.data.title}</span><strong>{node.data.capabilityLabel}</strong></div>
                 ))}
               </div>
-              <p className="experimental-policy">FlowGraph will not bypass reCAPTCHA, authentication, quota, billing or provider security controls.</p>
+              <p className="experimental-policy">FlowGraph sẽ không vượt qua reCAPTCHA, xác thực, hạn mức, thanh toán hay các cơ chế bảo mật của nhà cung cấp.</p>
             </div>
             <div className="experimental-modal-actions">
-              <button className="fg-btn" onClick={() => setExperimentalGate({ open: false, failureMode: false })}>Cancel</button>
+              <button className="fg-btn" onClick={() => setExperimentalGate({ open: false, failureMode: false })}>Hủy</button>
               <button className="fg-btn fg-btn-primary" onClick={() => {
                 const failureMode = experimentalGate.failureMode;
                 setExperimentalGate({ open: false, failureMode: false });
                 void runWorkflow(failureMode, true, false, pendingRunModeRef.current);
-              }}><Play size={13} /> Run anyway</button>
+              }}><Play size={13} /> Vẫn chạy</button>
             </div>
           </div>
         </div>

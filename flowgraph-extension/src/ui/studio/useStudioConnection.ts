@@ -25,43 +25,43 @@ export function computeRunBlockReason(
   runStatus?: string
 ): RunBlockReason | null {
   if (runStatus === 'running') {
-    return { code: 'RUN_IN_PROGRESS', message: 'A workflow is already running. Click Stop to cancel before starting another.' };
+    return { code: 'RUN_IN_PROGRESS', message: 'Đang có một quy trình chạy. Bấm Dừng để hủy trước khi chạy cái mới.' };
   }
   if (account.state !== 'CONNECTED') {
     if (account.state === 'CHECKING') {
-      return { code: 'ACCOUNT_CHECKING', message: 'Account status checking… Refresh or wait for live update.' };
+      return { code: 'ACCOUNT_CHECKING', message: 'Đang kiểm tra tài khoản… Hãy làm mới hoặc đợi cập nhật.' };
     }
     if (account.state === 'ERROR') {
-      return { code: 'ACCOUNT_ERROR', message: account.error || 'Account error detected. Click the account pill to refresh.' };
+      return { code: 'ACCOUNT_ERROR', message: account.error || 'Tài khoản gặp lỗi. Bấm vào thẻ tài khoản để làm mới.' };
     }
     if (account.state === 'SESSION_EXPIRED') {
-      return { code: 'AUTH_EXPIRED', message: 'Google session expired. Refresh the Google Flow tab and retry.' };
+      return { code: 'AUTH_EXPIRED', message: 'Phiên Google đã hết hạn. Hãy tải lại tab Google Flow rồi thử lại.' };
     }
     if (account.state === 'DISCONNECTED') {
-      return { code: 'ACCOUNT_DISCONNECTED', message: 'Google Account disconnected. Open a Google Flow tab and sign in.' };
+      return { code: 'ACCOUNT_DISCONNECTED', message: 'Tài khoản Google đã ngắt kết nối. Mở tab Google Flow và đăng nhập.' };
     }
-    return { code: 'ACCOUNT_NOT_CONNECTED', message: 'Google Account not connected. Open Flow tab to authenticate.' };
+    return { code: 'ACCOUNT_NOT_CONNECTED', message: 'Chưa kết nối tài khoản Google. Mở tab Flow để xác thực.' };
   }
   if (flow.state === 'CHECKING') {
-    return { code: 'FLOW_CHECKING', message: 'Flow connection checking… Click Flow pill or Run to trigger fresh health check.' };
+    return { code: 'FLOW_CHECKING', message: 'Đang kiểm tra kết nối Flow… Bấm thẻ Flow hoặc Chạy để kiểm tra lại.' };
   }
   if (flow.state === 'ERROR') {
-    return { code: 'FLOW_ERROR', message: flow.error || 'Flow tab in error state. Check console in Flow tab and refresh Studio.' };
+    return { code: 'FLOW_ERROR', message: flow.error || 'Tab Flow đang lỗi. Kiểm tra console trong tab Flow và tải lại Studio.' };
   }
   if (flow.state === 'DISCONNECTED' || !flow.url) {
-    return { code: 'NO_FLOW_TAB', message: 'No Google Flow tab detected. Open https://flow.google.com/ (or labs) in another tab.' };
+    return { code: 'NO_FLOW_TAB', message: 'Không thấy tab Google Flow. Hãy mở https://flow.google.com/ ở một tab khác.' };
   }
   const liveProjectId = flow.projectId;
   if (flow.state === 'PROJECT_REQUIRED' || !liveProjectId) {
-    return { code: 'FLOW_PROJECT_REQUIRED', message: 'Google Flow tab is not inside a project page. Navigate inside Flow to a project.' };
+    return { code: 'FLOW_PROJECT_REQUIRED', message: 'Tab Google Flow chưa ở trong trang dự án. Hãy mở một dự án trong Flow.' };
   }
   if (!activeProject?.projectId) {
-    return { code: 'NO_ACTIVE_PROJECT', message: 'No project selected in Studio. Use the project dropdown or create one.' };
+    return { code: 'NO_ACTIVE_PROJECT', message: 'Chưa chọn dự án trong Studio. Dùng ô chọn dự án hoặc tạo mới.' };
   }
   if (liveProjectId && activeProject.projectId !== liveProjectId) {
     return {
       code: 'PROJECT_MISMATCH',
-      message: `Studio project ${activeProject.projectId.slice(0, 8)}… does not match live Flow project ${liveProjectId.slice(0, 8)}…. Re-select project or refresh.`,
+      message: `Dự án Studio ${activeProject.projectId.slice(0, 8)}… không khớp dự án Flow đang mở ${liveProjectId.slice(0, 8)}…. Hãy chọn lại dự án hoặc làm mới.`,
       detail: `live=${liveProjectId} studio=${activeProject.projectId}`,
     };
   }

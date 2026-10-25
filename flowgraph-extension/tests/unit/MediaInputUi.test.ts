@@ -120,10 +120,10 @@ describe('media input UI contracts', () => {
     expect(nodeSrc).toContain('UPLOAD_BROWSE_COPY');
     expect(nodeSrc).toContain('UPLOAD_READY_COPY');
     expect(nodeSrc).toContain('PROVIDER_MEDIA_CTA');
-    expect(UPLOAD_DROP_COPY).toBe('Drop image here');
-    expect(UPLOAD_BROWSE_COPY).toBe('Browse file');
-    expect(UPLOAD_READY_COPY).toBe('Ready to upload');
-    expect(PROVIDER_MEDIA_CTA).toBe('Choose existing Flow media');
+    expect(UPLOAD_DROP_COPY).toBe('Kéo ảnh vào đây');
+    expect(UPLOAD_BROWSE_COPY).toBe('Chọn tệp');
+    expect(UPLOAD_READY_COPY).toBe('Sẵn sàng tải lên');
+    expect(PROVIDER_MEDIA_CTA).toBe('Chọn media Flow có sẵn');
     expect(mainSrc).toContain('localImageDropAction');
     expect(mainSrc).not.toMatch(/projectId: 'current'/);
     expect(nodeSrc).toContain('manualMediaType');

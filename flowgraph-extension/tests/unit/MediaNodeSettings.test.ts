@@ -20,17 +20,17 @@ describe('media node Settings', () => {
       result: { mediaId: 'dropped-1', type: 'image', previewUrl: 'blob:secret', fileName: 'hero.png' },
     });
     const text = values(rows);
-    expect(text).toContain('Source:Local file');
-    expect(text).toContain('File:hero.png');
-    expect(text).toContain('State:Ready to upload');
-    expect(text).not.toContain('Existing Flow media');
+    expect(text).toContain('Nguồn:Tệp cục bộ');
+    expect(text).toContain('Tệp:hero.png');
+    expect(text).toContain('Trạng thái:Sẵn sàng tải lên');
+    expect(text).not.toContain('Media Flow có sẵn');
     expect(text).not.toContain('blob:');
     expect(text).not.toContain('https://');
   });
 
   it('guides empty Upload Image without uploading from Settings', () => {
     const rows = mediaNodeSettingsRows({ kind: 'uploadImage', status: 'idle', config: {} });
-    expect(values(rows)).toContain('Action:Drop image here / Browse file');
+    expect(values(rows)).toContain('Thao tác:Kéo ảnh vào đây / Chọn tệp');
     const nodeSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/WorkflowNode.tsx'), 'utf8');
     expect(nodeSrc).toContain('mediaNodeSettingsRows');
     expect(nodeSrc).not.toMatch(/settings[\s\S]{0,200}uploadImage\(/i);
@@ -44,10 +44,10 @@ describe('media node Settings', () => {
       result: { mediaId: UUID, type: 'image', previewUrl: 'https://signed.example/x?token=1', projectId: PROJECT },
     });
     const text = values(bound);
-    expect(text).toContain('Source:Existing Flow media');
-    expect(text).toContain('Type:IMAGE');
+    expect(text).toContain('Nguồn:Media Flow có sẵn');
+    expect(text).toContain('Loại:IMAGE');
     expect(text).toContain(`Media:${UUID.slice(0, 8)}`);
-    expect(text).toContain(`Project:${PROJECT.slice(0, 8)}`);
+    expect(text).toContain(`Dự án:${PROJECT.slice(0, 8)}`);
     expect(text).not.toContain('signed.example');
     expect(text).not.toContain('current');
 
@@ -55,21 +55,21 @@ describe('media node Settings', () => {
       kind: 'mediaInput',
       config: { mediaId: UUID, mediaType: 'VIDEO', projectId: 'current' },
     });
-    expect(values(fakeCurrent)).not.toMatch(/Project:current/);
-    expect(values(fakeCurrent)).toContain('Provenance:Untrusted');
+    expect(values(fakeCurrent)).not.toMatch(/Dự án:current/);
+    expect(values(fakeCurrent)).toContain('Nguồn gốc:Chưa tin cậy');
   });
 
   it('guides unbound provider inputs toward Choose existing Flow media', () => {
     const rows = mediaNodeSettingsRows({ kind: 'videoInput', status: 'idle', config: { mediaType: 'VIDEO' } });
-    expect(values(rows)).toContain('Action:Choose existing Flow media');
-    expect(values(rows)).toContain('Type:VIDEO');
+    expect(values(rows)).toContain('Thao tác:Chọn media Flow có sẵn');
+    expect(values(rows)).toContain('Loại:VIDEO');
   });
 
   it('identifies Output Preview as a run target with safe metadata', () => {
     const empty = mediaNodeSettingsRows({ kind: 'preview', status: 'idle' });
-    expect(values(empty)).toContain('Role:Output Preview / Run Target');
-    expect(values(empty)).toContain('State:Empty');
-    expect(values(empty)).toContain('Note:Execution sink, pass-through');
+    expect(values(empty)).toContain('Vai trò:Xem trước / Điểm chạy');
+    expect(values(empty)).toContain('Trạng thái:Trống');
+    expect(values(empty)).toContain('Ghi chú:Điểm thực thi, truyền tiếp');
 
     const connected = mediaNodeSettingsRows({
       kind: 'preview',
@@ -77,10 +77,10 @@ describe('media node Settings', () => {
       result: { mediaId: UUID, type: 'video', previewUrl: 'https://cdn/x?sig=1', projectId: PROJECT },
     });
     const text = values(connected);
-    expect(text).toContain('State:Connected');
-    expect(text).toContain('Type:VIDEO');
+    expect(text).toContain('Trạng thái:Đã nối');
+    expect(text).toContain('Loại:VIDEO');
     expect(text).toContain(`Media:${UUID.slice(0, 8)}`);
-    expect(text).toContain(`Project:${PROJECT.slice(0, 8)}`);
+    expect(text).toContain(`Dự án:${PROJECT.slice(0, 8)}`);
     expect(text).not.toContain('https://');
     expect(isCacheableNodeKind('preview')).toBe(false);
   });

@@ -1,9 +1,9 @@
 import { isLocalMediaKey, trustedProjectIdForProviderMedia } from '../../runtime/mediaProvenance';
 
-export const UPLOAD_DROP_COPY = 'Drop image here';
-export const UPLOAD_BROWSE_COPY = 'Browse file';
-export const UPLOAD_READY_COPY = 'Ready to upload';
-export const PROVIDER_MEDIA_CTA = 'Choose existing Flow media';
+export const UPLOAD_DROP_COPY = 'Kéo ảnh vào đây';
+export const UPLOAD_BROWSE_COPY = 'Chọn tệp';
+export const UPLOAD_READY_COPY = 'Sẵn sàng tải lên';
+export const PROVIDER_MEDIA_CTA = 'Chọn media Flow có sẵn';
 
 export type LocalFileClass = 'image' | 'video' | 'other';
 export type LocalImageDropAction = 'stage-on-upload' | 'spawn-upload' | 'reject';
@@ -152,46 +152,46 @@ export function mediaNodeSettingsRows(args: {
 
   if (args.kind === 'uploadImage') {
     if (!mediaId) {
-      rows.push({ label: 'Source', value: 'Empty' });
-      rows.push({ label: 'State', value: 'Empty' });
-      rows.push({ label: 'Action', value: 'Drop image here / Browse file' });
+      rows.push({ label: 'Nguồn', value: 'Trống' });
+      rows.push({ label: 'Trạng thái', value: 'Trống' });
+      rows.push({ label: 'Thao tác', value: 'Kéo ảnh vào đây / Chọn tệp' });
       return rows;
     }
     if (isLocalMediaKey(mediaId)) {
-      rows.push({ label: 'Source', value: 'Local file' });
-      if (fileName) rows.push({ label: 'File', value: fileName });
-      rows.push({ label: 'State', value: 'Ready to upload' });
+      rows.push({ label: 'Nguồn', value: 'Tệp cục bộ' });
+      if (fileName) rows.push({ label: 'Tệp', value: fileName });
+      rows.push({ label: 'Trạng thái', value: 'Sẵn sàng tải lên' });
       return rows;
     }
-    rows.push({ label: 'Source', value: 'Provider media' });
-    rows.push({ label: 'State', value: 'Uploaded' });
+    rows.push({ label: 'Nguồn', value: 'Media nhà cung cấp' });
+    rows.push({ label: 'Trạng thái', value: 'Đã tải lên' });
     rows.push({ label: 'Media', value: shortMediaId(mediaId) });
-    if (projectId && projectId !== 'current') rows.push({ label: 'Project', value: shortMediaId(projectId) });
+    if (projectId && projectId !== 'current') rows.push({ label: 'Dự án', value: shortMediaId(projectId) });
     return rows;
   }
 
   if (isProviderInputKind(args.kind)) {
     const locked = args.kind === 'videoInput' ? 'VIDEO' : args.kind === 'imageInput' ? 'IMAGE' : mediaType;
-    if (locked) rows.push({ label: 'Type', value: locked });
+    if (locked) rows.push({ label: 'Loại', value: locked });
     if (!mediaId) {
-      rows.push({ label: 'Source', value: 'Unbound' });
-      rows.push({ label: 'Action', value: 'Choose existing Flow media' });
+      rows.push({ label: 'Nguồn', value: 'Chưa gán' });
+      rows.push({ label: 'Thao tác', value: 'Chọn media Flow có sẵn' });
       return rows;
     }
-    rows.push({ label: 'Source', value: 'Existing Flow media' });
+    rows.push({ label: 'Nguồn', value: 'Media Flow có sẵn' });
     rows.push({ label: 'Media', value: shortMediaId(mediaId) });
-    if (!projectId || projectId === 'current') rows.push({ label: 'Provenance', value: 'Untrusted' });
-    else rows.push({ label: 'Project', value: shortMediaId(projectId) });
+    if (!projectId || projectId === 'current') rows.push({ label: 'Nguồn gốc', value: 'Chưa tin cậy' });
+    else rows.push({ label: 'Dự án', value: shortMediaId(projectId) });
     return rows;
   }
 
   if (args.kind === 'preview') {
-    rows.push({ label: 'Role', value: 'Output Preview / Run Target' });
-    rows.push({ label: 'State', value: mediaId ? 'Connected' : 'Empty' });
-    if (mediaType) rows.push({ label: 'Type', value: mediaType });
+    rows.push({ label: 'Vai trò', value: 'Xem trước / Điểm chạy' });
+    rows.push({ label: 'Trạng thái', value: mediaId ? 'Đã nối' : 'Trống' });
+    if (mediaType) rows.push({ label: 'Loại', value: mediaType });
     if (mediaId && !isLocalMediaKey(mediaId)) rows.push({ label: 'Media', value: shortMediaId(mediaId) });
-    if (projectId && projectId !== 'current') rows.push({ label: 'Project', value: shortMediaId(projectId) });
-    rows.push({ label: 'Note', value: 'Execution sink, pass-through' });
+    if (projectId && projectId !== 'current') rows.push({ label: 'Dự án', value: shortMediaId(projectId) });
+    rows.push({ label: 'Ghi chú', value: 'Điểm thực thi, truyền tiếp' });
     return rows;
   }
 

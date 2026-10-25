@@ -17,14 +17,22 @@ export interface NodeLibraryProps {
 
 // 8 standard categories aligned with semantic UX architecture
 const CATEGORIES = [
-  { id: 'input',     name: 'INPUT',            kinds: ['prompt', 'imageInput', 'videoInput'] },
-  { id: 'ai',        name: 'AI & ENHANCEMENT', kinds: ['gemini', 'creationAgent'] },
-  { id: 'image',     name: 'IMAGE',            kinds: ['t2i', 'imageUpscale', 'imageTransform', 'storyboardSplit'] },
+  { id: 'input',     name: 'ĐẦU VÀO',          kinds: ['prompt', 'imageInput', 'videoInput'] },
+  { id: 'ai',        name: 'AI & TĂNG CƯỜNG',  kinds: ['gemini', 'creationAgent'] },
+  { id: 'image',     name: 'ẢNH',              kinds: ['t2i', 'imageUpscale', 'imageTransform', 'storyboardSplit'] },
   { id: 'video',     name: 'VIDEO',            kinds: ['t2v', 'i2v', 'interpolation', 'extend', 'reference', 'videoUpscale', 'videoConcat'] },
-  { id: 'character', name: 'CHARACTER',        kinds: ['characterCreate', 'characterAssign', 'likenessCheck', 'likenessList'] },
-  { id: 'output',    name: 'OUTPUT',           kinds: ['preview', 'download'] },
-  { id: 'logic',     name: 'LOGIC & CONTROL',  kinds: ['condition', 'delay', 'note', 'cancelGeneration', 'sceneGroup'] },
+  { id: 'character', name: 'NHÂN VẬT',         kinds: ['characterCreate', 'characterAssign', 'likenessCheck', 'likenessList'] },
+  { id: 'output',    name: 'ĐẦU RA',           kinds: ['preview', 'download'] },
+  { id: 'logic',     name: 'LOGIC & ĐIỀU KHIỂN', kinds: ['condition', 'delay', 'note', 'cancelGeneration', 'sceneGroup'] },
 ];
+
+// Filter keys stay as logic values; these are the Vietnamese display labels.
+const FILTER_LABELS: Record<'All' | 'Image' | 'Video' | 'Utility', string> = {
+  All: 'Tất cả',
+  Image: 'Ảnh',
+  Video: 'Video',
+  Utility: 'Tiện ích',
+};
 
 export function NodeLibrary({
   search,
@@ -100,7 +108,7 @@ export function NodeLibrary({
             className={`filter-pill-btn ${activeFilter === filter ? 'active' : ''}`}
             onClick={() => setActiveFilter(filter)}
           >
-            {filter}
+            {FILTER_LABELS[filter]}
           </button>
         ))}
       </div>

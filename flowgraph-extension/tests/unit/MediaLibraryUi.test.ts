@@ -57,22 +57,23 @@ describe('Media tab asset library', () => {
 
   it('empty copy is recent media, not a full project library or session-only claim', () => {
     expect(MEDIA_TAB_TITLE).toBe('Media');
-    expect(MEDIA_SESSION_LABEL).toBe('Recent media');
-    expect(MEDIA_EMPTY_TITLE).toBe('No recent media yet');
-    expect(MEDIA_EMPTY_HINT).toBe('Upload an image or paste with Ctrl+V.');
+    expect(MEDIA_SESSION_LABEL).toBe('Media gần đây');
+    expect(MEDIA_EMPTY_TITLE).toBe('Chưa có media gần đây');
+    expect(MEDIA_EMPTY_HINT).toBe('Tải lên một ảnh hoặc dán bằng Ctrl+V.');
     expect(MEDIA_EMPTY_TITLE.toLowerCase()).not.toMatch(/project library/);
     expect(MEDIA_EMPTY_HINT.toLowerCase()).not.toMatch(/project library/);
     const mediaSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/MediaLibrary.tsx'), 'utf8');
     expect(mediaSrc).toContain('MEDIA_EMPTY_TITLE');
     expect(mediaSrc).toContain('MEDIA_EMPTY_HINT');
-    expect(mediaSrc).not.toMatch(/Chưa có media/);
+    // Copy must come from the constants, not be hard-coded inline in the component.
+    expect(mediaSrc).not.toMatch(/Chưa có media gần đây/);
     expect(mediaSrc).not.toMatch(/Project library/i);
   });
 
   it('keeps video upload fail-closed and exposes Audio only as a disabled coming-soon filter', () => {
     expect(isVideoProjectUploadVerified()).toBe(false);
-    expect(PROJECT_UPLOAD_VIDEO_DISABLED).toBe('Video upload not runtime-verified yet');
-    expect(MEDIA_AUDIO_COMING_SOON).toBe('Audio coming soon');
+    expect(PROJECT_UPLOAD_VIDEO_DISABLED).toBe('Tải video lên chưa được kiểm chứng runtime');
+    expect(MEDIA_AUDIO_COMING_SOON).toBe('Âm thanh sắp có');
     const mediaSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/MediaLibrary.tsx'), 'utf8');
     expect(mediaSrc).toContain('PROJECT_UPLOAD_VIDEO_DISABLED');
     expect(mediaSrc).toContain('MEDIA_AUDIO_COMING_SOON');
@@ -105,8 +106,8 @@ describe('Media tab asset library', () => {
   });
 
   it('Add media area is compact and not UPLOAD TO PROJECT', () => {
-    expect(MEDIA_ADD_TITLE).toBe('Add media');
-    expect(MEDIA_DROP_COPY).toBe('Drop files here or browse');
+    expect(MEDIA_ADD_TITLE).toBe('Thêm media');
+    expect(MEDIA_DROP_COPY).toBe('Kéo tệp vào đây hoặc chọn tệp');
     const mediaSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/MediaLibrary.tsx'), 'utf8');
     expect(mediaSrc).toContain('MEDIA_ADD_TITLE');
     expect(mediaSrc).toContain('MEDIA_DROP_COPY');

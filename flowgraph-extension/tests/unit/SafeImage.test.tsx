@@ -12,7 +12,7 @@ import { SafeImage } from '../../src/ui/studio/media/SafeImage';
 describe('SafeImage', () => {
   it('shows a placeholder when there is no src and no mediaId', () => {
     render(<SafeImage src="" alt="empty" />);
-    expect(screen.getByText('No photo available')).toBeInTheDocument();
+    expect(screen.getByText('Chưa có ảnh')).toBeInTheDocument();
   });
 
   it('renders a data: URL directly as an <img>', () => {
@@ -33,6 +33,6 @@ describe('SafeImage', () => {
     // ZHVtbXk= is the sentinel for a dummy/placeholder payload — it must never
     // be shown as a real image.
     render(<SafeImage src="data:image/png;base64,ZHVtbXk=" alt="dummy" />);
-    expect(screen.getByText('No photo available')).toBeInTheDocument();
+    expect(screen.getByText('Chưa có ảnh')).toBeInTheDocument();
   });
 });

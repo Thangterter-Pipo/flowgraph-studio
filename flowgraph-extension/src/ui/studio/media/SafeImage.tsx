@@ -97,7 +97,7 @@ export function SafeImage({ src, alt, mediaId }: { src: string; alt: string; med
   if (!blobUrl && !src) {
     return (
       <div className="placeholder-art empty-media-well" aria-hidden="true">
-        <span className="empty-media-copy">No photo available</span>
+        <span className="empty-media-copy">Chưa có ảnh</span>
       </div>
     );
   }
@@ -106,7 +106,7 @@ export function SafeImage({ src, alt, mediaId }: { src: string; alt: string; med
   if (!finalSrc) {
     return (
       <div className="placeholder-art empty-media-well" aria-hidden="true">
-        <span className="empty-media-copy">No photo available</span>
+        <span className="empty-media-copy">Chưa có ảnh</span>
       </div>
     );
   }
