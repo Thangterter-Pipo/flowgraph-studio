@@ -55,6 +55,7 @@ import {
 import { isLocalMediaKey } from '../../runtime/mediaProvenance';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { playVerified, recoverExactVideo, shouldRecoverVideoSource } from './videoPlaybackRecovery';
+import { friendlyError } from './errorCopy';
 
 function NodeIcon({ kind, size = 13 }: { kind: string; size?: number }) {
   const spec = getPresentationSpec(kind);
@@ -487,6 +488,8 @@ function SafeImage({
 }) {
   const [blobUrl, setBlobUrl] = React.useState<string | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
+  // Bumped by the "Thử lại" button to re-run preview resolution without a new generation.
+  const [reloadKey, setReloadKey] = React.useState(0);
 
   React.useEffect(() => {
     let active = true;
@@ -603,23 +606,48 @@ function SafeImage({
       active = false;
       if (ownedBlobUrl) URL.revokeObjectURL(ownedBlobUrl);
     };
-  }, [src, mediaId, projectId]);
+  }, [src, mediaId, projectId, reloadKey]);
 
-  if (!blobUrl && !src) {
+  // Preview placeholder. When a real provider mediaId exists but we could not load
+  // its bytes, say so truthfully ("Đã tạo · chưa tải được bản xem trước") and offer
+  // a retry — never a bare failure and never a fake image.
+  const renderPlaceholder = () => {
+    const hasRealMedia = Boolean(mediaId && !mediaId.startsWith('local-') && !mediaId.startsWith('dropped-'));
+    if (isLoading) {
+      return (
+        <div className="placeholder-art empty-media-well">
+          <span className="empty-media-copy">{hasRealMedia ? 'Đang tải bản xem trước…' : 'Chưa có ảnh'}</span>
+        </div>
+      );
+    }
+    if (hasRealMedia) {
+      return (
+        <div className="placeholder-art empty-media-well preview-unavailable">
+          <span className="empty-media-copy">Đã tạo · chưa tải được bản xem trước</span>
+          <button
+            className="preview-retry-btn nodrag nopan"
+            onClick={(e) => { e.stopPropagation(); setReloadKey((k) => k + 1); }}
+            title="Thử tải lại bản xem trước"
+          >
+            Thử lại
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="placeholder-art empty-media-well" aria-hidden="true">
-        <span className="empty-media-copy">{mediaId ? (isLoading ? "Đang khôi phục ảnh…" : "Không tải được bản xem trước") : "Chưa có ảnh"}</span>
+        <span className="empty-media-copy">Chưa có ảnh</span>
       </div>
     );
+  };
+
+  if (!blobUrl && !src) {
+    return renderPlaceholder();
   }
 
   const finalSrc = blobUrl || (src && !src.includes('/asb/') && !src.includes('ZHVtbXk=') ? src : '');
   if (!finalSrc) {
-    return (
-      <div className="placeholder-art empty-media-well" aria-hidden="true">
-        <span className="empty-media-copy">{mediaId ? (isLoading ? "Đang khôi phục ảnh…" : "Không tải được bản xem trước") : "Chưa có ảnh"}</span>
-      </div>
-    );
+    return renderPlaceholder();
   }
 
   return (
@@ -653,6 +681,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
 
   // Trạng thái Thu Gọn / Mở Rộng Node Siêu Tối Giản
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const [showErrorDetail, setShowErrorDetail] = useState(false);
   const [isEditingPrompt, setIsEditingPrompt] = useState(false);
   const promptInputRef = React.useRef<HTMLTextAreaElement>(null);
   const [activeComboboxId, setActiveComboboxId] = useState<string | null>(null);
@@ -1066,6 +1095,51 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
           </button>
         </div>
       </div>
+
+      {/* Dòng lỗi thân thiện: hiện khi node thất bại. Dữ liệu errorMessage/errorCode
+          do runtime ghi vào node (applyError); trước đây không được render. */}
+      {data.status === 'failed' && (data.errorMessage || data.errorCode) ? (() => {
+        const fe = friendlyError(data.errorMessage, data.errorCode);
+        return (
+          <div className="node-error-banner nodrag nopan" role="alert">
+            <span className="node-error-text">{fe.message}</span>
+            <div className="node-error-actions">
+              {fe.action && fe.actionLabel ? (
+                <button
+                  className="node-error-action nodrag nopan"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (fe.action?.kind === 'FLOW_UI') {
+                      window.dispatchEvent(new CustomEvent('flowgraph:run-workflow', {
+                        detail: { mode: 'continue', transport: 'FLOW_UI', confirmed: true },
+                      }));
+                    } else if (fe.action?.kind === 'RETRY') {
+                      window.dispatchEvent(new CustomEvent('flowgraph:retry-node', { detail: { nodeId: id } }));
+                    } else if (fe.action?.kind === 'REFRESH_FLOW' || fe.action?.kind === 'OPEN_FLOW') {
+                      window.open('https://flow.google.com/', '_blank', 'noopener');
+                    }
+                  }}
+                >
+                  {fe.actionLabel}
+                </button>
+              ) : null}
+              <button
+                className="node-error-detail-toggle nodrag nopan"
+                onClick={(e) => { e.stopPropagation(); setShowErrorDetail((v) => !v); }}
+                aria-expanded={showErrorDetail}
+              >
+                {showErrorDetail ? 'Ẩn chi tiết' : 'Chi tiết'}
+              </button>
+            </div>
+            {showErrorDetail ? (
+              <pre className="node-error-raw">
+                {fe.raw}
+                {data.diagnosticId ? `\nMã chẩn đoán: ${data.diagnosticId}` : ''}
+              </pre>
+            ) : null}
+          </div>
+        );
+      })() : null}
 
       {/* 2. Media or Prompt Body */}
       <div className="flow-card-body">
