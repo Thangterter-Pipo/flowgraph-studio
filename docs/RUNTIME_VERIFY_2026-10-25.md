@@ -97,7 +97,38 @@ mở là Omni, buộc đi đúng đường đổi model). Kết quả: **vẫn b
 **Hành vi fail-closed vẫn đúng:** Extend báo lỗi minh bạch rồi dừng, không treo, không giả thành công.
 Mục tiêu A (không treo/không giả) vẫn được giữ cho Extend; nhưng Extend **chưa chạy ra video** được.
 
-## Việc tiếp theo cho Extend (đề xuất)
-Điều tra luồng UI Extend của Flow: xác định đúng nút/àpanel để mở Settings (hoặc đổi model) trong
-ngữ cảnh mở-rộng-clip, rồi dạy adapter mở đúng surface đó trước khi verify chip. Đây là một hạng
-mục riêng, tách khỏi fix `chipText()`.
+## Điều tra bug (B) Extend — ĐÃ SỬA (commit `303ec64`)
+
+Truy vết bằng log console service worker thật trong lúc chạy (`[MDLSW] ...`) cho thấy hai nguyên
+nhân nối tiếp khiến `bindRealtimeModel` không mở được Settings trong editor `/edit/<mediaId>`:
+
+1. **Race điều hướng.** `bindRealtimeVideoInput` điều hướng Flow tab sang `/edit/<mediaId>` ngay
+   trước submit; `bindRealtimeModel` chạy khi trang chưa ổn định. → Thêm cổng chờ: `readyState`
+   = `complete` **và** `button.settings-trigger-button` đã mount, trước khi vào vòng switch.
+2. **Nút Settings có kích thước 0 trong editor.** Trong `/edit/`, nút `settings-trigger-button`
+   tồn tại nhưng `getBoundingClientRect()` trả width/height = 0 (nằm trong container thu gọn),
+   nên guard "chỉ click khi có geometry" cũ **bỏ qua** cú click → Settings không mở →
+   `chip: none`. → Khi không có geometry, dùng **DOM `.click()`** (không cần toạ độ) làm fallback.
+
+**Bằng chứng chạy thật sau fix (log SW):**
+```
+[MDLSW] attempt 0 start, url=…/edit/290c029f…
+[MDLSW] a0 probe#0 {"domOpened":true,"paneCount":1,"trig":true,"paneModelBtns":[1]}
+[MDLSW] attempt 0 opened=true
+[MDLSW] attempt 0 chipAfterOpen="Omni 1.1 Flash"
+[MDLSW] attempt 0 clicking item="Veo 3.1 - Lite"
+[MDLSW] attempt 0 tick 0 chip="Veo 3.1 - Lite"
+[FlowGraph Sync] model PREFLIGHT SUCCESS 20925ms
+```
+→ Settings mở được, model chốt sang **"Veo 3.1 - Lite"** ngay trong editor Extend. `chip: none`
+đã hết. Full suite 1376 pass, lint 0 error. (Log chẩn đoán `[MDLSW]` chỉ dùng tạm khi điều tra,
+đã gỡ khỏi code trước khi commit.)
+
+## Vấn đề còn lại (riêng, chưa xử lý)
+Sau khi model chốt thành công, **bước Generate cuối** trong editor Extend **chưa phát sinh video**
+trong lượt chạy này — node không báo lỗi, nhưng cũng không ra media sau nhiều phút. Đây là một
+tầng khác (bước submit/Generate trong editor `/edit/`), **không phải** việc đổi model đã sửa.
+Cần một hạng mục điều tra riêng cho bước nhấn Generate + poll hoàn tất trong luồng Extend.
+
+**Tổng kết Extend:** đã gỡ được rào `chip: none` (model switch hoạt động đúng trong editor);
+còn một bước submit cuối cần xử lý để Extend ra video trọn vẹn.
