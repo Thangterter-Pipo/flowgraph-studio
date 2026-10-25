@@ -1389,6 +1389,125 @@
     return VIDEO_KINDS.has(kind);
   }
 
+  // src/background/swHelpers.ts
+  function bridgeError(code, message, retryable) {
+    const error = new Error(message);
+    error.code = code;
+    error.retryable = retryable;
+    return error;
+  }
+  function projectIdFromUrl(url) {
+    const match = url.match(/\/project\/([0-9a-f-]{36})/i);
+    return match?.[1] ?? void 0;
+  }
+  function isFlowUrl(url) {
+    return url.includes("labs.google/fx") || /^https:\/\/(www\.)?flow\.google\.com\//.test(url);
+  }
+  function focusTelemetryAction(type) {
+    if (type.startsWith("FLOWGRAPH_SYNC_")) {
+      return `sync:${type.replace(/^FLOWGRAPH_SYNC_/, "").toLowerCase()}`;
+    }
+    return type.replace(/^FLOWGRAPH_/, "").toLowerCase().replaceAll("_", ":");
+  }
+  function mapMediaStatus(st) {
+    if (st === "MEDIA_GENERATION_STATUS_ACTIVE" || st === "MEDIA_GENERATION_STATUS_PROCESSING")
+      return "ACTIVE";
+    if (st === "MEDIA_GENERATION_STATUS_SUCCESSFUL" || st === "MEDIA_GENERATION_STATUS_COMPLETE")
+      return "SUCCESSFUL";
+    if (st === "MEDIA_GENERATION_STATUS_FAILED") return "FAILED";
+    if (st === "MEDIA_GENERATION_STATUS_CANCELED") return "CANCELED";
+    return "UNKNOWN";
+  }
+
+  // src/background/swPayloadRouter.ts
+  var ENDPOINT_BY_KIND = {
+    t2i: "projects/{projectId}/flowMedia:batchGenerateImages",
+    i2v: "video:batchAsyncGenerateVideoStartImage",
+    t2v: "video:batchAsyncGenerateVideoText",
+    extend: "video:batchAsyncGenerateVideoEditVideo",
+    interpolation: "video:batchAsyncGenerateVideoStartAndEndImage",
+    reference: "video:batchAsyncGenerateVideoReferenceImages",
+    upscale: "video:batchAsyncGenerateVideoUpsampleVideo",
+    videoUpscale: "video:batchAsyncGenerateVideoUpsampleVideo",
+    imageUpscale: "flow/upsampleImage"
+  };
+  function endpointFor(payload) {
+    const template = ENDPOINT_BY_KIND[payload.kind];
+    return template.replace("{projectId}", payload.projectId);
+  }
+  function buildRequestPayload(payload) {
+    const ctx = clientContext(payload.projectId, payload.recaptchaToken ?? "");
+    const batchId = crypto.randomUUID();
+    switch (payload.kind) {
+      case "t2i":
+        return buildT2iRequest(payload, ctx, batchId);
+      case "i2v": {
+        if (!payload.startImage)
+          throw bridgeError("INVALID_INPUT", "i2v requires a start image mediaId", false);
+        return buildI2vRequest(
+          payload,
+          ctx,
+          batchId
+        );
+      }
+      case "t2v":
+        return buildT2vRequest(payload, ctx, batchId);
+      case "extend": {
+        if (!payload.videoInput)
+          throw bridgeError("INVALID_INPUT", "extend requires a video input mediaId", false);
+        return buildExtendRequest(
+          payload,
+          ctx,
+          batchId
+        );
+      }
+      case "interpolation": {
+        if (!payload.startImage || !payload.endImage)
+          throw bridgeError("INVALID_INPUT", "interpolation requires start and end images", false);
+        return buildInterpolationRequest(
+          payload,
+          ctx,
+          batchId
+        );
+      }
+      case "reference": {
+        const refs = payload.imageRefs ?? [];
+        if (!refs.length)
+          throw bridgeError("INVALID_INPUT", "reference requires at least one image", false);
+        return buildReferenceRequest(
+          payload,
+          ctx,
+          batchId
+        );
+      }
+      case "upscale":
+      case "videoUpscale": {
+        if (!payload.videoInput)
+          throw bridgeError("INVALID_INPUT", "upscale requires a video input mediaId", false);
+        return buildUpsampleRequest(
+          payload,
+          ctx,
+          batchId
+        );
+      }
+      case "imageUpscale": {
+        const mediaId = payload.imageRefs?.[0]?.mediaId || payload.mediaId;
+        if (!mediaId)
+          throw bridgeError("INVALID_INPUT", "imageUpscale requires an image mediaId", false);
+        let targetResolution = payload.targetResolution || "UPSAMPLE_IMAGE_RESOLUTION_2K";
+        if (targetResolution === "2K") targetResolution = "UPSAMPLE_IMAGE_RESOLUTION_2K";
+        if (targetResolution === "4K") targetResolution = "UPSAMPLE_IMAGE_RESOLUTION_4K";
+        return {
+          mediaId,
+          targetResolution,
+          clientContext: ctx
+        };
+      }
+      default:
+        throw bridgeError("UNSUPPORTED_KIND", `Unsupported generation kind: ${payload.kind}`, false);
+    }
+  }
+
   // src/background/service-worker.ts
   installDiagnostics("service-worker");
   try {
@@ -1464,12 +1583,6 @@
       return { ok: false, message: error instanceof Error ? error.message : "Direct session fetch failed" };
     }
   }
-  function bridgeError(code, message, retryable) {
-    const error = new Error(message);
-    error.code = code;
-    error.retryable = retryable;
-    return error;
-  }
   function bearerHeaders() {
     return {
       Authorization: `Bearer ${session.accessToken}`,
@@ -1531,13 +1644,6 @@
       true
     );
   }
-  function projectIdFromUrl(url) {
-    const match = url.match(/\/project\/([0-9a-f-]{36})/i);
-    return match?.[1] ?? void 0;
-  }
-  function isFlowUrl(url) {
-    return url.includes("labs.google/fx") || /^https:\/\/(www\.)?flow\.google\.com\//.test(url);
-  }
   async function pingFlowTab() {
     const tab = await findFlowTab();
     if (!tab || tab.id === void 0) {
@@ -1556,13 +1662,6 @@
       const projectId = projectIdFromUrl(tab.url ?? "");
       return projectId ? { state: "READY", url: tab.url, title: tab.title, projectId } : { state: "PROJECT_REQUIRED", url: tab.url, title: tab.title };
     }
-  }
-  function mapStatus(st) {
-    if (st === "MEDIA_GENERATION_STATUS_ACTIVE" || st === "MEDIA_GENERATION_STATUS_PROCESSING") return "ACTIVE";
-    if (st === "MEDIA_GENERATION_STATUS_SUCCESSFUL" || st === "MEDIA_GENERATION_STATUS_COMPLETE") return "SUCCESSFUL";
-    if (st === "MEDIA_GENERATION_STATUS_FAILED") return "FAILED";
-    if (st === "MEDIA_GENERATION_STATUS_CANCELED") return "CANCELED";
-    return "UNKNOWN";
   }
   function providerError(status, body) {
     const code = String(body?.error?.code ?? "");
@@ -2078,67 +2177,6 @@
       };
     }
   }
-  var ENDPOINT_BY_KIND = {
-    t2i: "projects/{projectId}/flowMedia:batchGenerateImages",
-    i2v: "video:batchAsyncGenerateVideoStartImage",
-    t2v: "video:batchAsyncGenerateVideoText",
-    extend: "video:batchAsyncGenerateVideoEditVideo",
-    interpolation: "video:batchAsyncGenerateVideoStartAndEndImage",
-    reference: "video:batchAsyncGenerateVideoReferenceImages",
-    upscale: "video:batchAsyncGenerateVideoUpsampleVideo",
-    videoUpscale: "video:batchAsyncGenerateVideoUpsampleVideo",
-    imageUpscale: "flow/upsampleImage"
-  };
-  function endpointFor(payload) {
-    const template = ENDPOINT_BY_KIND[payload.kind];
-    return template.replace("{projectId}", payload.projectId);
-  }
-  function buildRequestPayload(payload) {
-    const ctx = clientContext(payload.projectId, payload.recaptchaToken ?? "");
-    const batchId = crypto.randomUUID();
-    switch (payload.kind) {
-      case "t2i":
-        return buildT2iRequest(payload, ctx, batchId);
-      case "i2v": {
-        if (!payload.startImage) throw bridgeError("INVALID_INPUT", "i2v requires a start image mediaId", false);
-        return buildI2vRequest(payload, ctx, batchId);
-      }
-      case "t2v":
-        return buildT2vRequest(payload, ctx, batchId);
-      case "extend": {
-        if (!payload.videoInput) throw bridgeError("INVALID_INPUT", "extend requires a video input mediaId", false);
-        return buildExtendRequest(payload, ctx, batchId);
-      }
-      case "interpolation": {
-        if (!payload.startImage || !payload.endImage) throw bridgeError("INVALID_INPUT", "interpolation requires start and end images", false);
-        return buildInterpolationRequest(payload, ctx, batchId);
-      }
-      case "reference": {
-        const refs = payload.imageRefs ?? [];
-        if (!refs.length) throw bridgeError("INVALID_INPUT", "reference requires at least one image", false);
-        return buildReferenceRequest(payload, ctx, batchId);
-      }
-      case "upscale":
-      case "videoUpscale": {
-        if (!payload.videoInput) throw bridgeError("INVALID_INPUT", "upscale requires a video input mediaId", false);
-        return buildUpsampleRequest(payload, ctx, batchId);
-      }
-      case "imageUpscale": {
-        const mediaId = payload.imageRefs?.[0]?.mediaId || payload.mediaId;
-        if (!mediaId) throw bridgeError("INVALID_INPUT", "imageUpscale requires an image mediaId", false);
-        let targetResolution = payload.targetResolution || "UPSAMPLE_IMAGE_RESOLUTION_2K";
-        if (targetResolution === "2K") targetResolution = "UPSAMPLE_IMAGE_RESOLUTION_2K";
-        if (targetResolution === "4K") targetResolution = "UPSAMPLE_IMAGE_RESOLUTION_4K";
-        return {
-          mediaId,
-          targetResolution,
-          clientContext: ctx
-        };
-      }
-      default:
-        throw bridgeError("UNSUPPORTED_KIND", `Unsupported generation kind: ${payload.kind}`, false);
-    }
-  }
   async function generateApi(payload, requestId) {
     throwIfGenerationAborted(requestId);
     const token = await recaptchaToken(payload.projectId);
@@ -2181,7 +2219,7 @@
     const json = await aisandboxFetch("video:batchCheckAsyncVideoGenerationStatus", buildPollRequest(payload.mediaId, payload.projectId));
     const item = json.media?.[0];
     const rawStatus = String(item?.mediaMetadata?.mediaStatus?.mediaGenerationStatus ?? "");
-    const status = mapStatus(rawStatus);
+    const status = mapMediaStatus(rawStatus);
     const data = {
       status,
       remainingCredits: json.remainingCredits
@@ -3577,7 +3615,7 @@
             );
           }
         }
-        let safePrompt = truncateFlowPrompt(prompt);
+        const safePrompt = truncateFlowPrompt(prompt);
         const normalizedPrompt = expectedSubmittedPrompt(prompt);
         const readComposerText = async () => String(await evalOnPage(`(() => {
         const ed = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
@@ -4322,7 +4360,7 @@
             }
             return { ok: false, error: "Timeout waiting for uploaded media in Google Flow" };
           } catch (e) {
-            return { ok: false, error: e?.message || String(e) };
+            return { ok: false, error: e instanceof Error ? e.message : String(e) };
           }
         }
       }),
@@ -4378,7 +4416,8 @@
         };
       }
     } catch (domErr) {
-      console.warn("[FlowGraph] uploadImageViaFlowTabDom failed, trying API fallback:", domErr?.message, domErr?.stack);
+      const err = domErr instanceof Error ? domErr : void 0;
+      console.warn("[FlowGraph] uploadImageViaFlowTabDom failed, trying API fallback:", err?.message, err?.stack);
     }
     const body = buildUploadRequest(
       payload.projectId,
@@ -4394,14 +4433,15 @@
       if (code === "NO_FLOW_TAB" || code === "AUTH_EXPIRED") throw error;
       json = await aisandboxFetch("flow/uploadImage", body);
     }
-    const mediaObj = Array.isArray(json.media) ? json.media[0] : json.media;
-    const mediaName = mediaObj?.name || json.workflow?.metadata?.primaryMediaId;
+    const uploadJson = json;
+    const mediaObj = Array.isArray(uploadJson.media) ? uploadJson.media[0] : uploadJson.media;
+    const mediaName = mediaObj?.name || uploadJson.workflow?.metadata?.primaryMediaId;
     if (!mediaName) throw bridgeError("MEDIA_FAILED", "Upload returned no media id", false);
     return {
       mediaId: mediaName,
       type: "IMAGE",
       projectId: mediaObj?.projectId ?? payload.projectId,
-      workflowId: mediaObj?.workflowId ?? json.workflow?.name,
+      workflowId: mediaObj?.workflowId ?? uploadJson.workflow?.name,
       mimeType: payload.mimeType,
       fileName: payload.fileName
     };
@@ -4564,12 +4604,6 @@
     "FLOWGRAPH_MEDIA_DOWNLOAD",
     "FLOWGRAPH_GENERATE"
   ]);
-  function focusTelemetryAction(type) {
-    if (type.startsWith("FLOWGRAPH_SYNC_")) {
-      return `sync:${type.replace(/^FLOWGRAPH_SYNC_/, "").toLowerCase()}`;
-    }
-    return type.replace(/^FLOWGRAPH_/, "").toLowerCase().replaceAll("_", ":");
-  }
   async function withProviderFocusTelemetry(action, requestId, sender, task) {
     const provider = await findFlowTab().catch(() => void 0);
     const sourceTab = sender.tab;
