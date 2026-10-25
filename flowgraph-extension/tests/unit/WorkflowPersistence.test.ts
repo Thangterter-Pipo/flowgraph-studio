@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { cloneInitialNodes, initialEdges } from '../../src/ui/studio/model';
 import {
+  CORRUPTED_WORKFLOW_BACKUP_KEY,
   LEGACY_WORKFLOW_KEY,
   WORKFLOW_SCHEMA_VERSION,
   buildSavedWorkflow,
+  migrateSavedWorkflow,
   persistWorkflow,
   persistWorkflowIfHydrated,
   readSavedWorkflow,
@@ -239,5 +241,83 @@ describe('Film workflow persistence — project/shot isolation', () => {
     expect(restoredB.nodes).toEqual([]);
     expect(restoredB.edges).toEqual([]);
     expect(restoreWorkflow('project-a', 'main', storage).nodes[0].data.title).toBe('Project A Hero');
+  });
+});
+
+describe('Workflow persistence — schema migration & corruption recovery', () => {
+  it('migrates an older schema version instead of discarding it', () => {
+    const storage = new MemoryStorage();
+    // A legacy payload that pre-dates the current schema version but is otherwise
+    // structurally valid. Previously this was silently dropped (=== comparison).
+    const legacyV1 = {
+      schemaVersion: 1,
+      workflowId: 'main',
+      name: 'Legacy v1 Graph',
+      savedAt: new Date().toISOString(),
+      nodes: cloneInitialNodes(),
+      edges: initialEdges,
+      projectBinding: { projectId: 'project-a', projectName: 'A' },
+    };
+    storage.setItem(workflowStorageKey('project-a', 'main'), JSON.stringify(legacyV1));
+
+    const read = readSavedWorkflow('project-a', 'main', storage);
+    expect(read).toBeDefined();
+    expect(read?.name).toBe('Legacy v1 Graph');
+    expect(read?.schemaVersion).toBe(WORKFLOW_SCHEMA_VERSION);
+
+    // Migration is persisted once so later reads see the upgraded version.
+    const rewritten = JSON.parse(storage.getItem(workflowStorageKey('project-a', 'main'))!);
+    expect(rewritten.schemaVersion).toBe(WORKFLOW_SCHEMA_VERSION);
+  });
+
+  it('migrates a payload with no schemaVersion field at all', () => {
+    const storage = new MemoryStorage();
+    const noVersion = {
+      name: 'Versionless',
+      nodes: cloneInitialNodes(),
+      edges: initialEdges,
+    };
+    storage.setItem(workflowStorageKey('project-x', 'main'), JSON.stringify(noVersion));
+    const read = readSavedWorkflow('project-x', 'main', storage);
+    expect(read?.name).toBe('Versionless');
+    expect(read?.schemaVersion).toBe(WORKFLOW_SCHEMA_VERSION);
+  });
+
+  it('parks corrupted JSON in a backup slot rather than losing it silently', () => {
+    const storage = new MemoryStorage();
+    storage.setItem(workflowStorageKey('project-a', 'main'), '{ this is : not json');
+
+    const read = readSavedWorkflow('project-a', 'main', storage);
+    expect(read).toBeUndefined();
+
+    const backupRaw = storage.getItem(CORRUPTED_WORKFLOW_BACKUP_KEY);
+    expect(backupRaw).not.toBeNull();
+    const backup = JSON.parse(backupRaw!);
+    expect(backup.reason).toBe('invalid-json');
+    expect(backup.raw).toBe('{ this is : not json');
+  });
+
+  it('refuses to downgrade a future schema version and backs it up', () => {
+    const storage = new MemoryStorage();
+    const future = {
+      schemaVersion: WORKFLOW_SCHEMA_VERSION + 5,
+      name: 'From the future',
+      nodes: cloneInitialNodes(),
+      edges: initialEdges,
+    };
+    storage.setItem(workflowStorageKey('project-a', 'main'), JSON.stringify(future));
+
+    const read = readSavedWorkflow('project-a', 'main', storage);
+    expect(read).toBeUndefined();
+
+    const backup = JSON.parse(storage.getItem(CORRUPTED_WORKFLOW_BACKUP_KEY)!);
+    expect(backup.reason).toBe('unmigratable-schema');
+  });
+
+  it('rejects a payload missing nodes/edges arrays', () => {
+    expect(migrateSavedWorkflow({ schemaVersion: 4, name: 'x' })).toBeUndefined();
+    expect(migrateSavedWorkflow({ schemaVersion: 4, nodes: [], name: 'x' })).toBeUndefined();
+    expect(migrateSavedWorkflow(null)).toBeUndefined();
+    expect(migrateSavedWorkflow('string')).toBeUndefined();
   });
 });

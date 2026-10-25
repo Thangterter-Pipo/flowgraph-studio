@@ -1,7 +1,7 @@
 // useRunHistory.ts — Run history persistence and workflow save hook.
 // Extracted from main.tsx to reduce file size (FG refactor).
 // FG-1103: run history is project-scoped, no secrets/signed URLs stored.
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { RuntimeEvent } from '../../runtime/WorkflowRuntime';
 import type { FlowEdge, FlowNode } from './model';
 import type { ActiveProjectState } from './useStudioConnection';
@@ -96,6 +96,12 @@ export function recordRun(
 // ─── Workflow Persistence Hook (FG-1101/1102) ─────────────────────────────
 // Auth material is never saved: only node config + media ids (no signed URLs).
 
+// Debounce window for autosave. Dragging a node fires many state updates per
+// second; without debouncing we hit localStorage (and the QuotaExceeded fallback)
+// on every frame. 500ms coalesces a burst of edits into a single write while
+// still feeling instant to the user.
+export const AUTOSAVE_DEBOUNCE_MS = 500;
+
 export function useWorkflowPersistence(
   nodes: FlowNode[],
   edges: FlowEdge[],
@@ -121,17 +127,23 @@ export function useWorkflowPersistence(
     );
   }, [nodes, edges, workflowId, workflowName, projectBinding, persistableHydratedId]);
 
+  // Keep the latest save closure in a ref so the debounce timer always flushes
+  // the freshest state without re-arming on every keystroke.
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
   // Auto-persist only after this project's workflow is on canvas + autoSave enabled.
+  // Debounced so a burst of edits (node drag, typing) collapses to one write, and
+  // flushed on cleanup so no pending edit is lost on unmount/project switch.
   useEffect(() => {
     if (!autoSave) return;
-    persistWorkflowIfHydrated(
-      nodes,
-      edges,
-      workflowId,
-      workflowName,
-      projectBinding,
-      persistableHydratedId,
-    );
+    const timer = setTimeout(() => saveRef.current(), AUTOSAVE_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      // Flush the pending write immediately so switching projects or closing the
+      // Studio never drops the last edit.
+      saveRef.current();
+    };
   }, [autoSave, nodes, edges, workflowId, workflowName, projectBinding, persistableHydratedId]);
 
   const exportJson = useCallback(() => {

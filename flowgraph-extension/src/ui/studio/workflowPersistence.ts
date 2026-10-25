@@ -25,6 +25,58 @@ export interface SavedWorkflow {
 type ReadWriteStorage = Pick<Storage, 'getItem' | 'setItem'>;
 type WriteStorage = Pick<Storage, 'setItem'>;
 
+// Key under which the last corrupted/unreadable payload is parked so a user can
+// recover (or we can inspect) instead of losing it silently.
+export const CORRUPTED_WORKFLOW_BACKUP_KEY = 'flowgraph.workflow.corrupted.v1';
+
+/**
+ * Upgrade an older saved workflow to the current schema version.
+ *
+ * Historically {@link readSavedWorkflow} compared `schemaVersion === WORKFLOW_SCHEMA_VERSION`
+ * and silently discarded anything older, wiping the canvas. We instead accept any
+ * payload whose shape is structurally valid (nodes + edges arrays) and forward-migrate
+ * it, so legacy v1–v3 graphs survive an extension upgrade.
+ *
+ * Migration is intentionally conservative: node/edge shapes have been additive across
+ * schema bumps, so normalising the version and backfilling missing optional fields is
+ * sufficient. Returns `undefined` when the payload is too malformed to trust.
+ */
+export function migrateSavedWorkflow(raw: unknown): SavedWorkflow | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as Partial<SavedWorkflow>;
+  if (!Array.isArray(candidate.nodes) || !Array.isArray(candidate.edges)) return undefined;
+
+  const version = typeof candidate.schemaVersion === 'number' ? candidate.schemaVersion : 0;
+
+  // Future/unknown schema versions newer than this build: do not attempt to
+  // downgrade — the shape may contain fields we would drop. Treat as unreadable
+  // so the caller can park a backup rather than corrupt it.
+  if (version > WORKFLOW_SCHEMA_VERSION) return undefined;
+
+  return {
+    schemaVersion: WORKFLOW_SCHEMA_VERSION,
+    workflowId: candidate.workflowId,
+    name: typeof candidate.name === 'string' ? candidate.name : 'Untitled workflow',
+    savedAt: typeof candidate.savedAt === 'string' ? candidate.savedAt : new Date().toISOString(),
+    nodes: candidate.nodes as FlowNode[],
+    edges: candidate.edges as FlowEdge[],
+    projectBinding: candidate.projectBinding,
+    runtimeResults: candidate.runtimeResults,
+  };
+}
+
+function backupCorruptedPayload(raw: string, storage: ReadWriteStorage, reason: string): void {
+  try {
+    storage.setItem(
+      CORRUPTED_WORKFLOW_BACKUP_KEY,
+      JSON.stringify({ reason, backedUpAt: new Date().toISOString(), raw }),
+    );
+  } catch {
+    // Backup is best-effort; never throw from the read path.
+  }
+  console.warn(`workflowPersistence: parked unreadable payload (${reason})`);
+}
+
 function isLocalPseudoMediaId(mediaId?: string): boolean {
   return Boolean(mediaId && /^(?:local-|dropped-|local-vid-)/.test(mediaId));
 }
@@ -145,32 +197,56 @@ export function readSavedWorkflow(
   workflowId = 'main',
   storage: ReadWriteStorage = localStorage,
 ): SavedWorkflow | undefined {
-  try {
-    const primaryKey = projectId ? workflowStorageKey(projectId, workflowId) : LEGACY_WORKFLOW_KEY;
-    const raw = storage.getItem(primaryKey);
-    if (raw) {
-      const saved = JSON.parse(raw) as SavedWorkflow;
-      if (saved.schemaVersion === WORKFLOW_SCHEMA_VERSION && Array.isArray(saved.nodes) && Array.isArray(saved.edges)) return saved;
+  const primaryKey = projectId ? workflowStorageKey(projectId, workflowId) : LEGACY_WORKFLOW_KEY;
+  const raw = storage.getItem(primaryKey);
+  if (raw) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // Corrupted JSON: park it for recovery instead of losing it silently.
+      backupCorruptedPayload(raw, storage, 'invalid-json');
+      parsed = undefined;
     }
-
-    // One-time compatibility path for the pre-project-scoped V1 graph.
-    if (projectId && workflowId === 'main') {
-      const legacyRaw = storage.getItem(LEGACY_WORKFLOW_KEY);
-      if (!legacyRaw) return undefined;
-      const legacy = JSON.parse(legacyRaw) as SavedWorkflow;
-      if (
-        legacy.schemaVersion === WORKFLOW_SCHEMA_VERSION
-        && legacy.projectBinding?.projectId === projectId
-        && Array.isArray(legacy.nodes)
-        && Array.isArray(legacy.edges)
-      ) {
-        const migrated = { ...legacy, workflowId: 'main' };
-        storage.setItem(workflowStorageKey(projectId, 'main'), JSON.stringify(migrated));
+    if (parsed !== undefined) {
+      const migrated = migrateSavedWorkflow(parsed);
+      if (migrated) {
+        // Persist the upgraded payload so the migration happens once, not on every read.
+        if (migrated.schemaVersion !== (parsed as Partial<SavedWorkflow>).schemaVersion) {
+          try {
+            storage.setItem(primaryKey, JSON.stringify(migrated));
+          } catch {
+            // Rewrite is best-effort; the in-memory migration still stands.
+          }
+        }
         return migrated;
       }
+      // Structurally valid JSON but not a usable workflow (e.g. future schema).
+      backupCorruptedPayload(raw, storage, 'unmigratable-schema');
     }
-  } catch {
-    return undefined;
+  }
+
+  // One-time compatibility path for the pre-project-scoped V1 graph.
+  if (projectId && workflowId === 'main') {
+    const legacyRaw = storage.getItem(LEGACY_WORKFLOW_KEY);
+    if (!legacyRaw) return undefined;
+    let legacyParsed: unknown;
+    try {
+      legacyParsed = JSON.parse(legacyRaw);
+    } catch {
+      backupCorruptedPayload(legacyRaw, storage, 'invalid-json-legacy');
+      return undefined;
+    }
+    const legacy = migrateSavedWorkflow(legacyParsed);
+    if (legacy && legacy.projectBinding?.projectId === projectId) {
+      const migrated = { ...legacy, workflowId: 'main' };
+      try {
+        storage.setItem(workflowStorageKey(projectId, 'main'), JSON.stringify(migrated));
+      } catch {
+        // Best-effort; return the migrated value regardless.
+      }
+      return migrated;
+    }
   }
   return undefined;
 }

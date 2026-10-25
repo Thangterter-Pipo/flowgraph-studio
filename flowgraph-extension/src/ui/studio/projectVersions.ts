@@ -12,6 +12,9 @@ export interface ProjectVersion {
 
 const keyFor = (projectId: string) => `flowgraph.film.versions.${projectId}`;
 
+// Monotonic suffix so two snapshots in the same millisecond get distinct ids.
+let versionIdCounter = 0;
+
 export function listProjectVersions(projectId: string): ProjectVersion[] {
   try {
     const raw = localStorage.getItem(keyFor(projectId));
@@ -29,7 +32,7 @@ export function snapshotProject(project: FilmProject, kind: ProjectVersionKind =
     if (lastAuto && Date.now() - new Date(lastAuto.createdAt).getTime() < 60_000) return current;
   }
   const version: ProjectVersion = {
-    id: `version-${Date.now()}`,
+    id: `version-${Date.now()}-${versionIdCounter++}`,
     createdAt: new Date().toISOString(),
     kind,
     label: label || (kind === 'AUTO' ? 'Autosave' : `Version ${current.filter((item) => item.kind === 'MANUAL').length + 1}`),
