@@ -51,8 +51,11 @@ không treo, không báo thành công giả. Hành vi fail-closed là **đúng**
 `"Omni 1.1 Flash"` và `opened=true`, nơi logic cũ trả `""`/`false`. Full test 1376 pass, lint 0 error.
 
 ## Kết luận
-Mục tiêu A **đạt** theo định nghĩa đã chốt: hai đường tạo media chính (ảnh, video) chạy ra media thật;
-node còn lại báo lỗi minh bạch và dừng đúng lúc. Không có trường hợp treo hay giả thành công.
+Mục tiêu A (không treo / không giả thành công) **đạt** cho cả ba node: hai đường chính (T2I, I2V)
+ra media thật; Extend báo lỗi minh bạch rồi dừng. **Tuy nhiên Extend chưa tạo được video** do một
+bug riêng ở bước mở Settings trong luồng mở-rộng-clip (xem mục "Verify lại Extend sau fix"). Nếu
+yêu cầu của bạn bao gồm "Extend phải chạy ra video", thì phần đó **chưa hoàn thành** và cần một
+hạng mục điều tra riêng.
 
 ## Phát hiện phụ (UX)
 - Video Omni mất 2–4 phút, nhưng trong lúc chờ body node vẫn ghi "Chưa có video" trong khi badge
@@ -67,7 +70,34 @@ node còn lại báo lỗi minh bạch và dừng đúng lúc. Không có trư�
   không còn tồn tại), đã sửa — commit `2649b9f`, bundle `a14414f`.
 - ✅ Cải thiện copy trạng thái chờ của node video: "Đang tạo video… (có thể mất vài phút)" — commit `7e6a10e`.
 
-## Khuyến nghị verify lại
-Nên chạy thật lại một node Extend/Veo (tốn ~1 lượt credit) để xác nhận end-to-end rằng việc đổi
-model giờ chốt thành công và ra video. Điều tra ở trên đã chứng minh hàm đọc chip hoạt động đúng
-trên DOM thật, nhưng chưa chạy trọn một lượt Generate sau khi sửa.
+## Verify lại Extend sau fix (2026-10-25, có tốn credit) — PHÁT HIỆN ROOT CAUSE THỨ HAI
+
+Đã chạy thật lại node Extend trọn một lượt với model `Veo 3.1 - Lite` (khác model composer đang
+mở là Omni, buộc đi đúng đường đổi model). Kết quả: **vẫn báo `chip: none`** ở ~30–50s.
+
+Điều tra sâu hơn (không tốn thêm credit, chỉ đọc/thao tác DOM Flow thật):
+
+1. **Bundle đang chạy đã có fix.** Fetch `background/service-worker.js` từ chính extension:
+   `hasFix: true`, `hasOld: false` — code `chipText()` mới đang active.
+2. **Fix `chipText()` hoạt động đúng khi mô phỏng tay.** Tự mở Settings → mở submenu model →
+   chọn "Veo 3.1 - Lite": `chipText()` đọc đúng tuần tự `"Omni 1.1 Flash"` → sau khi chọn đọc
+   `"Veo 3.1 - Lite"`. Pane được nhận diện chính xác kể cả khi có 2 overlay cùng lúc.
+3. **Nhưng trong run thật, Settings overlay KHÔNG BAO GIỜ MỞ.** Lấy mẫu DOM Flow mỗi 2s suốt lượt
+   chạy: `paneCount = 0` ở mọi thời điểm, và có lúc `button.settings-trigger-button` biến mất
+   (`settingsTriggerExists: false`).
+
+**Kết luận chỉnh lại:** có **hai** nguyên nhân độc lập.
+- (A) `chipText()` đòi nút mode — **đã sửa** (`2649b9f`/`a14414f`), đúng và cần thiết; node dùng
+  composer chính (T2I/I2V) hưởng lợi.
+- (B) **Lỗi Extend thật sự còn lại:** adapter không mở được Settings overlay trong luồng Extend.
+  Rất có thể luồng "mở rộng video có sẵn" của Flow dùng một UI surface khác composer chính, nên
+  nút `settings-trigger-button` mà adapter bấm không áp dụng được ở đó. Đây là **bug riêng, chưa sửa**,
+  nằm ở bước mở Settings (không phải bước đọc chip).
+
+**Hành vi fail-closed vẫn đúng:** Extend báo lỗi minh bạch rồi dừng, không treo, không giả thành công.
+Mục tiêu A (không treo/không giả) vẫn được giữ cho Extend; nhưng Extend **chưa chạy ra video** được.
+
+## Việc tiếp theo cho Extend (đề xuất)
+Điều tra luồng UI Extend của Flow: xác định đúng nút/àpanel để mở Settings (hoặc đổi model) trong
+ngữ cảnh mở-rộng-clip, rồi dạy adapter mở đúng surface đó trước khi verify chip. Đây là một hạng
+mục riêng, tách khỏi fix `chipText()`.

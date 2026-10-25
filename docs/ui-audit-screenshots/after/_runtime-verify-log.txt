@@ -46,3 +46,177 @@ run: flow-ui-clicked
 [9s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
 [15s] {"hasMedia":false,"mediaSrc":null,"error":"Flow model did not commit \"Veo 3.1 - Lite\" (chip: none).","previewCopy":"Chưa có video"}
 FINAL: {"hasMedia":false,"mediaSrc":null,"error":"Flow model did not commit \"Veo 3.1 - Lite\" (chip: none).","previewCopy":"Chưa có video"}
+
+=== VERIFY extend (post-fix) @ 2026-10-25T19:20:10.310Z ===
+seeded: {"nodes":3,"edges":2}
+run-options: no-run-options
+run: no-flow-ui-item
+[0s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[9s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[18s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[27s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[36s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[45s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[54s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[63s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[72s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[81s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[90s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[99s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[108s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[117s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[126s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[135s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[144s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[153s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[162s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[171s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[180s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[189s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[198s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[207s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[216s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[225s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[234s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[243s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[252s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[261s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[270s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[279s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[288s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[297s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+FINAL: {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+runtimeResults: {"src":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","mimeType":"video/mp4","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+
+=== VERIFY extend (post-fix) @ 2026-10-25T19:29:23.850Z ===
+seeded: {"nodes":3,"edges":2,"model":"Veo 3.1 - Lite"}
+loaded nodeCount: 3
+run-options: opened
+run: flow-ui-clicked
+[0s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[9s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[18s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[27s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[36s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[45s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[54s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[63s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[72s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[81s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[90s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[99s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[108s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[117s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[126s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[135s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[144s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[153s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[162s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[171s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[180s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[189s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[198s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[207s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[216s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[225s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[234s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[243s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[252s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[261s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[270s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[279s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[288s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[297s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[306s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[315s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+[324s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+FINAL: {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":null,"badge":null}
+runtimeResults: {"src":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","mimeType":"video/mp4","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+
+=== TRIGGER extend run @ 2026-10-25T19:36:11.731Z ===
+run-options: opened
+menu items: ["Chạy"]
+flow-ui click: not-found
+after-click status: {"status":null,"events":null}
+
+=== RUN+WATCH extend @ 2026-10-25T19:37:17.801Z ===
+attempt 0: clicked
+[0s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[10s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[20s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[30s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[40s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[50s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[60s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[70s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[80s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[90s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[100s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[110s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[120s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[130s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[140s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[150s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[160s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[170s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[180s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[190s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[200s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[210s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[220s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[230s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[240s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[250s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[260s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[270s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[280s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[290s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[300s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[310s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[320s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+[330s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+FINAL: {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":"⚠️ [Base Video] Node requires \"Prompt\" input but nothing is connected. ✕"}
+runtimeResults: {"src":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","mimeType":"video/mp4","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+
+=== VERIFY extend (post-fix) @ 2026-10-25T19:44:04.506Z ===
+seeded: {"nodes":3,"edges":2,"model":"Veo 3.1 - Lite"}
+loaded nodeCount: 3 (seed+reload done; run via _run_and_watch.mjs)
+
+=== RUN+WATCH extend @ 2026-10-25T19:44:14.991Z ===
+attempt 0: clicked
+[0s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[10s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[20s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[30s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕","runErrText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕"}
+FINAL: {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕","runErrText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕"}
+runtimeResults: {"src":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+NO_STUDIO_TAB
+NO_STUDIO
+
+=== VERIFY extend (post-fix) @ 2026-10-25T19:46:04.665Z ===
+seeded: {"nodes":3,"edges":2,"model":"Veo 3.1 - Lite"}
+loaded nodeCount: 3 (seed+reload done; run via _run_and_watch.mjs)
+
+=== RUN+WATCH extend @ 2026-10-25T19:46:15.013Z ===
+attempt 0: clicked
+[0s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[10s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[20s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[30s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[40s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[50s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕","runErrText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕"}
+FINAL: {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕","runErrText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕"}
+runtimeResults: {"src":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+
+=== VERIFY extend (post-fix) @ 2026-10-25T19:49:27.849Z ===
+seeded: {"nodes":3,"edges":2,"model":"Veo 3.1 - Lite"}
+loaded nodeCount: 3 (seed+reload done; run via _run_and_watch.mjs)
+
+=== RUN+WATCH extend @ 2026-10-25T19:49:52.188Z ===
+attempt 0: clicked
+[0s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[10s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[20s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":null,"runErrText":null}
+[30s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕","runErrText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕"}
+FINAL: {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕","runErrText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕"}
+runtimeResults: {"src":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
