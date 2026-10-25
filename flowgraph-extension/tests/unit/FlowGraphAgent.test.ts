@@ -249,7 +249,7 @@ describe('FlowGraph Agent System — Real Toolset & Architecture', () => {
   it('11. trigger_render, get_run_status, cancel_render điều khiển quy trình render thật sự', async () => {
     const onRunWorkflow = vi.fn();
     const onCancelRun = vi.fn();
-    let currentRunStatus = 'ready';
+    const currentRunStatus = 'ready';
 
     const ctx = {
       ...createTestContext(),

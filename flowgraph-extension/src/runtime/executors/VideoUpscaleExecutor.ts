@@ -77,7 +77,7 @@ export class VideoUpscaleExecutor implements NodeExecutor {
       );
     }
 
-    let targetResolution = String(context.config.targetResolution ?? context.config.resolution ?? '1080p');
+    const targetResolution = String(context.config.targetResolution ?? context.config.resolution ?? '1080p');
     const is4k = targetResolution === '4K' || targetResolution === 'UPSAMPLE4K';
     const modelKey = String(context.config.usageKey ?? (is4k ? 'veo_3_1_upsampler_4k' : 'veo_3_1_upsampler_1080p'));
 

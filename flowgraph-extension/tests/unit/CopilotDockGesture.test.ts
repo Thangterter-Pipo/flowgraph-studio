@@ -41,7 +41,7 @@ describe('useDockGesture - Kéo tay để neo vị trí panel Copilot', () => {
 
     let sideVal = 'right';
     let previewVal: any = null;
-    let sizeVal = { width: 380, height: 300 };
+    const sizeVal = { width: 380, height: 300 };
 
     // Simulate begin
     const initial = { ...sizeVal };
@@ -90,7 +90,7 @@ describe('useDockGesture - Kéo tay để neo vị trí panel Copilot', () => {
 
     let sideVal = 'right';
     let previewVal: any = null;
-    let sizeVal = { width: 380, height: 300 };
+    const sizeVal = { width: 380, height: 300 };
 
     const bounds = host.getBoundingClientRect();
     let target: any = null;
