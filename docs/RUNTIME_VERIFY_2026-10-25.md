@@ -31,14 +31,24 @@ Preview đổi từ "Chưa có ảnh" sang blob ảnh thật trong ~36s. Không 
 Node image làm đầu vào, chạy ra video thật `video/mp4`, `mediaId` hợp lệ, badge chuyển
 "Đang xử lý" → "Đã hoàn thành". Tổng ~3.5 phút — nằm trong khoảng bình thường của Veo.
 
-### Extend — lỗi rõ ràng (đúng hành vi fail-closed)
+### Extend — lỗi rõ ràng (đúng hành vi fail-closed) → đã truy nguyên và sửa
 Node báo lỗi `Flow model did not commit "Veo 3.1 - Lite" (chip: none)` sau ~15s rồi **dừng**,
-không treo, không báo thành công giả. Đây **đúng** mục tiêu A: khi Google/Flow không chốt được
-model, node phải báo lỗi minh bạch thay vì quay vòng vô hạn.
+không treo, không báo thành công giả. Hành vi fail-closed là **đúng** mục tiêu A.
 
-Nguyên nhân có khả năng là **model-commit mismatch** ở cấu hình model của node Extend trong
-dữ liệu seed (chip model không khớp model mà Flow UI đang mở). **Chưa khẳng định đây là bug sản phẩm** —
-cần một lượt điều tra riêng để phân biệt "lỗi do seed/config" và "lỗi do adapter".
+**Điều tra tiếp theo (không tốn credit, chỉ đọc DOM thật qua CDP):**
+- `Veo 3.1 - Lite` **có thật** trong menu model của tài khoản (cùng với Omni 1.1 Flash,
+  Veo 3.1 - Fast, Veo 3.1 - Quality) → loại khả năng "seed chọn model không khả dụng".
+- Dump Settings overlay thật cho thấy pane có nút model (`aria-haspopup=menu` = "Omni 1.1 Flash")
+  nhưng **không có** nút mode văn bản "Hình ảnh/Video".
+- `chipText()` cũ yêu cầu pane phải có CẢ nút mode VÀ nút model → không nhận ra pane →
+  luôn trả `''` → mọi lần đổi model fail `chip: none`, kể cả khi model hợp lệ và hiển thị rõ.
+
+**Kết luận: đây là bug adapter, không phải lỗi seed/config.** Google Flow đã đổi layout Settings
+(bỏ nút mode độc lập; modality giờ suy từ chip khung hình/độ phân giải/thời lượng).
+
+**Đã sửa (commit `2649b9f` + `a14414f`):** nhận diện Settings pane bằng "đúng 1 model trigger
++ dưới 2 option model" thay vì đòi nút mode. Xác minh trên DOM Flow thật: `chipText()` mới đọc được
+`"Omni 1.1 Flash"` và `opened=true`, nơi logic cũ trả `""`/`false`. Full test 1376 pass, lint 0 error.
 
 ## Kết luận
 Mục tiêu A **đạt** theo định nghĩa đã chốt: hai đường tạo media chính (ảnh, video) chạy ra media thật;
@@ -52,6 +62,12 @@ node còn lại báo lỗi minh bạch và dừng đúng lúc. Không có trư�
   `Another debugger is already attached to the tab`. Chỉ ảnh hưởng quá trình verify, không phải lỗi sản phẩm;
   khắc phục bằng cách dọn tab thừa và nghỉ vài giây trước khi chạy.
 
-## Việc tiếp theo (đề xuất)
-- Điều tra lỗi Extend `model did not commit` để phân biệt seed/config vs bug adapter.
-- Cải thiện copy trạng thái chờ của node video.
+## Việc đã làm tiếp theo
+- ✅ Điều tra lỗi Extend `model did not commit`: xác định là **bug adapter** (chipText đòi nút mode
+  không còn tồn tại), đã sửa — commit `2649b9f`, bundle `a14414f`.
+- ✅ Cải thiện copy trạng thái chờ của node video: "Đang tạo video… (có thể mất vài phút)" — commit `7e6a10e`.
+
+## Khuyến nghị verify lại
+Nên chạy thật lại một node Extend/Veo (tốn ~1 lượt credit) để xác nhận end-to-end rằng việc đổi
+model giờ chốt thành công và ra video. Điều tra ở trên đã chứng minh hàm đọc chip hoạt động đúng
+trên DOM thật, nhưng chưa chạy trọn một lượt Generate sau khi sửa.
