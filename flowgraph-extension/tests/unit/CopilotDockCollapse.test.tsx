@@ -1,0 +1,62 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+
+// The dock constructs a FlowGraphAgent and binds gesture listeners; stub both so
+// the test exercises only the collapse-state / persistence behavior.
+vi.mock('../../src/agent/FlowGraphAgent', () => ({
+  FlowGraphAgent: class {
+    setApprovalHandler() {}
+    cancel() {}
+  },
+}));
+vi.mock('../../src/ui/studio/copilot/useDockGesture', () => ({
+  useDockGesture: () => ({ panelRef: { current: null }, side: 'right', begin: () => {} }),
+}));
+
+import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';
+
+const KEY = 'flowgraph.copilotDock.collapsed';
+
+function renderDock() {
+  return render(
+    <FloatingCopilotDock
+      nodes={[]}
+      edges={[]}
+      setNodes={vi.fn()}
+      setEdges={vi.fn()}
+      activeProject={undefined}
+      onApplyTemplate={vi.fn()}
+      onFitView={vi.fn()}
+      isCanvasLocked={false}
+      onRunWorkflow={vi.fn()}
+      onCancelRun={vi.fn()}
+    />,
+  );
+}
+
+describe('FloatingCopilotDock collapse persistence', () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => localStorage.clear());
+
+  it('is collapsed by default (no stored preference)', () => {
+    renderDock();
+    // Collapsed branch shows only the compact launcher, not the full panel.
+    expect(screen.getByLabelText('Mở AI Director')).toBeInTheDocument();
+    // Persists the default so the choice is remembered.
+    expect(localStorage.getItem(KEY)).toBe('true');
+  });
+
+  it('stays expanded when the stored preference is "false"', () => {
+    localStorage.setItem(KEY, 'false');
+    renderDock();
+    // Expanded: the collapsed launcher is absent.
+    expect(screen.queryByLabelText('Mở AI Director')).not.toBeInTheDocument();
+  });
+
+  it('expanding the dock writes the preference back', () => {
+    renderDock();
+    fireEvent.click(screen.getByLabelText('Mở AI Director'));
+    expect(localStorage.getItem(KEY)).toBe('false');
+  });
+});

@@ -11,6 +11,9 @@ import type {
   AgentStatus,
   AgentStep,
 } from '../../agent/types';
+
+// Persisted collapse state for the floating AI Director dock.
+const DOCK_COLLAPSED_KEY = 'flowgraph.copilotDock.collapsed';
 import {
   Bot,
   ArrowRight,
@@ -193,7 +196,22 @@ export function FloatingCopilotDock({
   const [showSteps, setShowSteps] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [approvalRequest, setApprovalRequest] = useState<AgentApprovalRequest | null>(null);
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  // Collapsed by default (audit C1: the dock was opening over ~25% of the canvas).
+  // Persist the user's choice so it is remembered across sessions.
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(DOCK_COLLAPSED_KEY) !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(DOCK_COLLAPSED_KEY, String(isCollapsed));
+    } catch {
+      /* storage unavailable; collapse state is best-effort */
+    }
+  }, [isCollapsed]);
 
   // Model AI hiện tại
   const [currentModel, setCurrentModel] = useState<string>(() => {
