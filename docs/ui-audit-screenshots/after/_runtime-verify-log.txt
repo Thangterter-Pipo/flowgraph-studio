@@ -1,0 +1,48 @@
+
+=== VERIFY t2i @ 2026-10-25T18:39:33.593Z ===
+seeded: {"nodes":3,"edges":2}
+run: flow-ui-clicked
+[0s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có ảnh"}
+[9s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có ảnh"}
+[18s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có ảnh"}
+[27s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có ảnh"}
+[36s] {"hasMedia":true,"mediaSrc":"blob:chrome-extension://doibgbebcgbecadimjcc","error":null,"previewCopy":null}
+FINAL: {"hasMedia":true,"mediaSrc":"blob:chrome-extension://doibgbebcgbecadimjcc","error":null,"previewCopy":null}
+runtimeResults: {"g":{"type":"image","mediaId":"c55af4f4-70cd-4c87-b57e-488653f2ef89","mimeType":"image/jpeg","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"},"d":{"type":"image","mediaId":"c55af4f4-70cd-4c87-b57e-488653f2ef89","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+
+=== VERIFY i2v @ 2026-10-25T18:41:07.192Z ===
+seeded: {"nodes":4,"edges":3}
+run: flow-ui-clicked
+[0s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[9s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[18s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[27s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[36s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[45s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[54s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[63s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[72s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[81s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[90s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[99s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[108s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[117s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+FINAL: {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+runtimeResults: {"img":{"type":"image","mediaId":"c55af4f4-70cd-4c87-b57e-488653f2ef89","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+DIAG: {"genNodeClasses":[],"genBadgeTitle":"Đang xử lý","runButtonText":"Chạy","validationReport":{"valid":true,"errors":[]}}
+runtimeResults: {"img":{"type":"image","mediaId":"c55af4f4-70cd-4c87-b57e-488653f2ef89","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"},"g":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","mimeType":"video/mp4","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"},"d":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+DIAG: {"genNodeClasses":[],"genBadgeTitle":"Đã hoàn thành","runButtonText":"Chạy","validationReport":{"valid":true,"errors":[]}}
+
+=== VERIFY extend @ 2026-10-25T18:45:59.995Z ===
+seeded: {"nodes":4,"edges":3}
+run: flow-ui-clicked
+[0s] {"hasMedia":false,"mediaSrc":null,"error":"Another debugger is already attached to the tab with id: 2027950871.","previewCopy":"Chưa có video"}
+FINAL: {"hasMedia":false,"mediaSrc":null,"error":"Another debugger is already attached to the tab with id: 2027950871.","previewCopy":"Chưa có video"}
+
+=== VERIFY extend @ 2026-10-25T18:47:21.720Z ===
+seeded: {"nodes":4,"edges":3}
+run: flow-ui-clicked
+[0s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[9s] {"hasMedia":false,"mediaSrc":null,"error":null,"previewCopy":"Chưa có video"}
+[15s] {"hasMedia":false,"mediaSrc":null,"error":"Flow model did not commit \"Veo 3.1 - Lite\" (chip: none).","previewCopy":"Chưa có video"}
+FINAL: {"hasMedia":false,"mediaSrc":null,"error":"Flow model did not commit \"Veo 3.1 - Lite\" (chip: none).","previewCopy":"Chưa có video"}
