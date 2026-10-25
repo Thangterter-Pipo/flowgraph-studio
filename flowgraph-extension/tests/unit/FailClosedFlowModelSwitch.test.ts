@@ -45,7 +45,9 @@ function switchHarness(readChip: (reads: number, clicks: number) => string, miss
       else if (expression.includes('const roots =')) value = { ok: false };
       else if (expression.includes('scrollIntoView')) value = { ok: true, x: 10, y: 10 };
       else if (expression.includes("b.click();return true")) value = true;
-      else if (expression.includes('hasMode') && expression.includes('hasModel')) value = true;
+      // Settings-pane "opened" probe: relaxed detection counts a single model
+      // trigger instead of requiring a standalone mode button.
+      else if (expression.includes('modelBtns') && expression.includes('.some((root)')) value = true;
       else if (expression.includes('length > 0')) value = true;
       else if (expression.includes("document.querySelectorAll('.cdk-overlay-pane") && expression.includes('.length')) value = 0;
       else if (expression.includes('aria-haspopup')) value = { ok: false };

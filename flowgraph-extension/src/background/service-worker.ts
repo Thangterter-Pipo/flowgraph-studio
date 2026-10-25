@@ -5259,15 +5259,26 @@ async function bindRealtimeModel(
       .replace(/\\s+/g, ' ')
       .trim();
     // Model identity is authoritative only on the parent Settings pane. A model
-    // submenu contains all options at once; scanning every overlay can therefore
-    // misread the first option (often Omni) as the selected model.
+    // submenu lists every option at once, so distinguish the two by the number of
+    // model entries: the Settings pane exposes exactly ONE model trigger
+    // (aria-haspopup=menu), while the submenu shows many selectable options.
+    // NOTE: Flow's Settings pane no longer always renders a standalone
+    // "Hình ảnh/Video" mode button (the composer modality now comes from aspect
+    // ratio / resolution / duration chips), so requiring a mode button here made
+    // chipText() silently return '' and every model switch fail with "chip: none".
     const panes = [...document.querySelectorAll('.cdk-overlay-pane, [role="menu"][data-state="open"]')];
     const settingsPane = panes.find((root) => {
       const buttons = [...root.querySelectorAll('button')];
-      const hasMode = buttons.some((button) => /(?:^|\\s)(?:Hình ảnh|Image|Video)$/i.test(clean(button.innerText)));
-      const hasModel = buttons.some((button) => button.getAttribute('aria-haspopup') === 'menu'
+      const modelButtons = buttons.filter((button) => button.getAttribute('aria-haspopup') === 'menu'
         && /banana|veo|omni|imagen/i.test(clean(button.innerText)));
-      return hasMode && hasModel;
+      // Exactly one model trigger => a Settings pane, not the model submenu.
+      if (modelButtons.length !== 1) return false;
+      // Guard against misreading the open model submenu, which lists options as
+      // plain menuitems rather than a single aria-haspopup trigger.
+      const optionCount = [...root.querySelectorAll('[role="menuitem"], [role="option"]')]
+        .map((el) => clean(el.innerText))
+        .filter((text) => /banana|veo|omni|imagen/i.test(text)).length;
+      return optionCount < 2;
     });
     const btn = settingsPane && [...settingsPane.querySelectorAll('button')]
       .find((button) => button.getAttribute('aria-haspopup') === 'menu'
@@ -5365,7 +5376,10 @@ async function bindRealtimeModel(
         await clickAt(trigger.x, trigger.y);
       }
       await new Promise((resolve) => setTimeout(resolve, 500));
-      opened = Boolean(await evaluate<boolean>(`(()=>{const clean=(v)=>(v||'').replace(/\\s+/g,' ').trim();return [...document.querySelectorAll('.cdk-overlay-pane')].some((root)=>{const buttons=[...root.querySelectorAll('button')];const hasMode=buttons.some((b)=>/(?:^|\\s)(?:Hình ảnh|Image|Video)$/i.test(clean(b.innerText)));const hasModel=buttons.some((b)=>b.getAttribute('aria-haspopup')==='menu'&&/banana|veo|omni|imagen/i.test(clean(b.innerText)));return hasMode&&hasModel})})()`));
+      // Settings pane is open once it exposes a single model trigger. Mirror the
+      // relaxed detection used by chipText(): do not require a standalone mode
+      // button, which Flow's current Settings layout no longer always renders.
+      opened = Boolean(await evaluate<boolean>(`(()=>{const clean=(v)=>(v||'').replace(/\\s+/g,' ').trim();return [...document.querySelectorAll('.cdk-overlay-pane')].some((root)=>{const modelBtns=[...root.querySelectorAll('button')].filter((b)=>b.getAttribute('aria-haspopup')==='menu'&&/banana|veo|omni|imagen/i.test(clean(b.innerText)));if(modelBtns.length!==1)return false;const opts=[...root.querySelectorAll('[role="menuitem"],[role="option"]')].map((el)=>clean(el.innerText)).filter((t)=>/banana|veo|omni|imagen/i.test(t)).length;return opts<2})})()`));
     }
     if (!opened) {
       continue;
