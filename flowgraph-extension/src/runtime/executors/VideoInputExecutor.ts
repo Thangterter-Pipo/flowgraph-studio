@@ -91,6 +91,7 @@ export class VideoInputExecutor implements NodeExecutor {
       result: {
         type: 'video',
         mediaId,
+        projectId: provenance.projectId,
         previewUrl: '',
       },
     };

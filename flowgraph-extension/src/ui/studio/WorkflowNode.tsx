@@ -72,13 +72,13 @@ function inferredResult(data: FlowNodeData): any {
   const previewUrl = data.config.resultUrl ?? data.config.previewUrl ?? data.config.outputUrl;
   const mediaId = data.result?.mediaId ?? data.config.mediaId;
   const explicitType = data.config.resultType?.toLowerCase();
-  if (data.result?.mediaId) {
+  if (data.result?.mediaId || data.config.mediaId) {
     return {
       type: explicitType === 'video' || data.preview === 'video' || isVideoPresentationNode(data.kind) ? 'video' : 'image',
-      previewUrl: data.result.previewUrl || previewUrl || '',
-      mediaId: data.result.mediaId,
-      mimeType: data.result.mimeType,
-      fileName: data.result.fileName,
+      previewUrl: data.result?.previewUrl || previewUrl || '',
+      mediaId: data.result?.mediaId ?? data.config.mediaId,
+      mimeType: data.result?.mimeType ?? data.config.mimeType,
+      fileName: data.result?.fileName ?? data.config.fileName,
       projectId: data.result?.projectId ?? data.config?.projectId,
     };
   }
@@ -666,6 +666,16 @@ function SafeImage({
 
 import { parseConfigFromPrompt } from './promptConfigParser';
 
+const PLAYBACK_NOT_VERIFIED = 'Chưa xác minh phát video';
+const PLAYBACK_UNAVAILABLE = 'Video không khả dụng. Hãy mở clip này trong Flow; không tạo mới.';
+const PLAYBACK_RECOVERING = 'Đang khôi phục video chính xác…';
+const PLAYBACK_REFRESHING = 'Đang làm mới video chính xác…';
+const PLAYBACK_READY = 'Video đã sẵn sàng — bấm phát để xác minh';
+const PLAYBACK_CHECKING = 'Đang kiểm tra phát…';
+const PLAYBACK_FAILED = 'Chưa tải lại được video. Bấm Thử lại để lấy lại clip từ Flow; không tạo mới.';
+const PLAYBACK_RECOVERED_FAILED = 'Nguồn vừa khôi phục không phát được. Bấm Thử lại để tải lại clip từ Flow.';
+const PLAYBACK_PLAY_FAILED = 'Video chưa phát được. Bấm Thử lại để tải lại clip này từ Flow.';
+
 export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
   const result = inferredResult(data);
   const spec = getPresentationSpec(data.kind);
@@ -782,7 +792,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     url: string;
     generation: number;
   } | null>(null);
-  const [playbackMessage, setPlaybackMessage] = useState('Video playback not verified');
+  const [playbackMessage, setPlaybackMessage] = useState(PLAYBACK_NOT_VERIFIED);
   const [recoveryStatus, setRecoveryStatus] = useState<'idle' | 'recovering' | 'recovered' | 'failed'>('idle');
   const [playbackVerified, setPlaybackVerified] = useState(false);
   const recoveryGeneration = React.useRef(0);
@@ -804,7 +814,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     setRecoveredVideoSource(null);
     setIsPlaying(false);
     setPlaybackClock({ current: 0, duration: 0 });
-    setPlaybackMessage('Video playback not verified');
+    setPlaybackMessage(PLAYBACK_NOT_VERIFIED);
     setRecoveryStatus('idle');
     recoveryStatusRef.current = 'idle';
     setPlaybackVerified(false);
@@ -825,7 +835,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     playAttemptGeneration.current += 1;
     const status = recoveryStatusRef.current;
     if ((status !== 'idle' && status !== 'failed') || !result?.mediaId || !result?.projectId) {
-      setPlaybackMessage('Video unavailable. Open this exact clip in Flow; no new generation was started.');
+      setPlaybackMessage(PLAYBACK_UNAVAILABLE);
       return;
     }
     const gen = ++recoveryGeneration.current;
@@ -833,7 +843,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     const currentSource = recoveredVideoUrl || result.previewUrl || '';
     recoveryStatusRef.current = 'recovering';
     setRecoveryStatus('recovering');
-    setPlaybackMessage(refresh ? 'Refreshing exact video…' : 'Recovering exact video…');
+    setPlaybackMessage(refresh ? PLAYBACK_REFRESHING : PLAYBACK_RECOVERING);
     try {
       const adapter = new RealGoogleFlowAdapter();
       const url = await recoverExactVideo(
@@ -847,13 +857,13 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       setRecoveredVideoSource({ identity, url, generation: gen });
       recoveryStatusRef.current = 'recovered';
       setRecoveryStatus('recovered');
-      setPlaybackMessage('Video ready — press play to verify');
+      setPlaybackMessage(PLAYBACK_READY);
       setPlaybackVerified(false);
     } catch {
       if (recoveryGeneration.current === gen && currentPlaybackIdentity.current === identity) {
         recoveryStatusRef.current = 'failed';
         setRecoveryStatus('failed');
-        setPlaybackMessage('Chưa tải lại được video. Bấm Thử lại để lấy lại clip từ Flow; không tạo mới.');
+        setPlaybackMessage(PLAYBACK_FAILED);
       }
     }
   };
@@ -885,10 +895,17 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       setPlaybackVerified(true);
       setPlaybackMessage((message) => (
         !message
+        || message === PLAYBACK_NOT_VERIFIED
         || message === 'Video playback not verified'
+        || message === PLAYBACK_RECOVERING
+        || message === PLAYBACK_REFRESHING
+        || message === PLAYBACK_CHECKING
         || message.includes('Recovering')
         || message.includes('Refreshing')
         || message.includes('Checking')
+        || message.includes('khôi phục')
+        || message.includes('làm mới')
+        || message.includes('kiểm tra')
           ? ''
           : message
       ));
@@ -915,12 +932,15 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     && !result?.mediaId
     && (spec.isMediaHolder || isVideoNode)
     && !['preview', 'videoInput', 'mediaInput', 'download'].includes(data.kind);
+  const hasConfiguredMedia = Boolean(data.config.mediaId || result?.mediaId);
   const emptyMediaCopy = data.kind === 'preview'
     ? 'Nối một nhánh để chạy'
     : data.kind === 'videoInput'
-    ? 'Chưa chọn video'
+    ? (hasConfiguredMedia ? 'Đã chọn video' : 'Chưa chọn video')
+    : data.kind === 'imageInput'
+    ? (hasConfiguredMedia ? 'Đã chọn ảnh' : 'Chưa chọn ảnh')
     : ['download', 'mediaInput'].includes(data.kind)
-    ? 'Chưa có media'
+    ? (hasConfiguredMedia ? 'Đã chọn media' : 'Chưa có media')
     : isGeneratingMedia
       ? isVideoNode
         ? 'Đang tạo video… (có thể mất vài phút)'
@@ -953,7 +973,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
         const identity = playbackIdentity;
         const sourceToken = playbackSourceToken;
         const attempt = ++playAttemptGeneration.current;
-        setPlaybackMessage('Checking playback…');
+        setPlaybackMessage(PLAYBACK_CHECKING);
         void playVerified(video).then((playing) => {
           if (
             currentPlaybackIdentity.current !== identity
@@ -966,7 +986,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
             setPlaybackMessage('');
           } else {
             setPlaybackVerified(false);
-            setPlaybackMessage('Video chưa phát được. Bấm Thử lại để tải lại clip này từ Flow.');
+            setPlaybackMessage(PLAYBACK_PLAY_FAILED);
           }
         });
       }
@@ -1436,7 +1456,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                         setPlaybackVerified(false);
                         recoveryStatusRef.current = 'failed';
                         setRecoveryStatus('failed');
-                        setPlaybackMessage('Nguồn vừa khôi phục không phát được. Bấm Thử lại để tải lại clip từ Flow.');
+                        setPlaybackMessage(PLAYBACK_RECOVERED_FAILED);
                       }
                     }}
                     onCanPlay={(eventSourceToken) => {
