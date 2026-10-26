@@ -1912,7 +1912,19 @@ async function syncAndVerifyBeforeGenerate(
   };
   const settingWrites: PreflightWrite[] = [];
   if (payload.modelLabel) settingWrites.push({ field: 'model', type: 'FLOWGRAPH_SYNC_SET_MODEL', value: payload.modelLabel });
-  const aspectRatio = payload.aspectRatio?.match(/\b\d{1,2}:\d{1,2}\b/)?.[0];
+  // Extend/Edit runs operate in Flow's /edit/<mediaId> editor. There, aspect ratio
+  // and output resolution are INHERITED from the source clip: neither has an
+  // independent writable control, and the collapsed editor chip never exposes
+  // their values (it only shows e.g. "8 giây"). Preflighting them made the scalar
+  // verifier fail closed with "did not verify aspectRatio/targetResolution before
+  // Generate" even though both were correct. Drop these two from preflight AND from
+  // the submit-time scalar gate for editor runs. Duration still verifies (the chip
+  // shows it), and fail-closed verification is unchanged for the main composer
+  // where the user can actually set these.
+  const editorInheritsScalars = Boolean(payload.videoInput?.mediaId);
+  const aspectRatio = editorInheritsScalars
+    ? undefined
+    : payload.aspectRatio?.match(/\b\d{1,2}:\d{1,2}\b/)?.[0];
   if (aspectRatio) settingWrites.push({ field: 'aspectRatio', type: 'FLOWGRAPH_SYNC_SET_ASPECT_RATIO', value: aspectRatio });
   if (payload.durationSeconds !== undefined && Number.isFinite(payload.durationSeconds)) {
     settingWrites.push({ field: 'durationSeconds', type: 'FLOWGRAPH_SYNC_SET_DURATION', value: payload.durationSeconds });
@@ -1920,10 +1932,12 @@ async function syncAndVerifyBeforeGenerate(
   if (payload.batchCount !== undefined && Number.isFinite(payload.batchCount) && payload.batchCount >= 1) {
     settingWrites.push({ field: 'batchCount', type: 'FLOWGRAPH_SYNC_SET_BATCH', value: String(Math.min(4, Math.floor(payload.batchCount))) });
   }
-    // Explicit video resolution cannot be dropped. Non-p values fail closed in the writer
-    // unless the live composer has no variable counterpart (NO_UI_COUNTERPART).
-    if (payload.targetResolution && isVideoKind(payload.kind)) {
-      settingWrites.push({ field: 'targetResolution', type: 'FLOWGRAPH_SYNC_SET_RESOLUTION', value: payload.targetResolution });
+    // Explicit video resolution cannot be dropped on the main composer. Non-p values
+    // fail closed in the writer unless the live composer has no variable counterpart
+    // (NO_UI_COUNTERPART). In the Extend/Edit editor resolution is inherited, so skip it.
+    const targetResolution = editorInheritsScalars ? undefined : payload.targetResolution;
+    if (targetResolution && isVideoKind(payload.kind)) {
+      settingWrites.push({ field: 'targetResolution', type: 'FLOWGRAPH_SYNC_SET_RESOLUTION', value: targetResolution });
     }
   if (payload.seed !== undefined && Number.isInteger(payload.seed)) {
     settingWrites.push({ field: 'seed', type: 'FLOWGRAPH_SYNC_SET_SEED', value: payload.seed });
@@ -1941,8 +1955,8 @@ async function syncAndVerifyBeforeGenerate(
     batchCount: payload.batchCount !== undefined && Number.isFinite(payload.batchCount) && payload.batchCount >= 1
       ? Math.min(4, Math.floor(payload.batchCount))
       : undefined,
-    targetResolution: payload.targetResolution && isVideoKind(payload.kind)
-      ? payload.targetResolution
+    targetResolution: targetResolution && isVideoKind(payload.kind)
+      ? targetResolution
       : undefined,
     seed: payload.seed !== undefined && Number.isInteger(payload.seed) ? payload.seed : undefined,
   };

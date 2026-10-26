@@ -2871,7 +2871,8 @@
     };
     const settingWrites = [];
     if (payload.modelLabel) settingWrites.push({ field: "model", type: "FLOWGRAPH_SYNC_SET_MODEL", value: payload.modelLabel });
-    const aspectRatio = payload.aspectRatio?.match(/\b\d{1,2}:\d{1,2}\b/)?.[0];
+    const editorInheritsScalars = Boolean(payload.videoInput?.mediaId);
+    const aspectRatio = editorInheritsScalars ? void 0 : payload.aspectRatio?.match(/\b\d{1,2}:\d{1,2}\b/)?.[0];
     if (aspectRatio) settingWrites.push({ field: "aspectRatio", type: "FLOWGRAPH_SYNC_SET_ASPECT_RATIO", value: aspectRatio });
     if (payload.durationSeconds !== void 0 && Number.isFinite(payload.durationSeconds)) {
       settingWrites.push({ field: "durationSeconds", type: "FLOWGRAPH_SYNC_SET_DURATION", value: payload.durationSeconds });
@@ -2879,8 +2880,9 @@
     if (payload.batchCount !== void 0 && Number.isFinite(payload.batchCount) && payload.batchCount >= 1) {
       settingWrites.push({ field: "batchCount", type: "FLOWGRAPH_SYNC_SET_BATCH", value: String(Math.min(4, Math.floor(payload.batchCount))) });
     }
-    if (payload.targetResolution && isVideoKind(payload.kind)) {
-      settingWrites.push({ field: "targetResolution", type: "FLOWGRAPH_SYNC_SET_RESOLUTION", value: payload.targetResolution });
+    const targetResolution = editorInheritsScalars ? void 0 : payload.targetResolution;
+    if (targetResolution && isVideoKind(payload.kind)) {
+      settingWrites.push({ field: "targetResolution", type: "FLOWGRAPH_SYNC_SET_RESOLUTION", value: targetResolution });
     }
     if (payload.seed !== void 0 && Number.isInteger(payload.seed)) {
       settingWrites.push({ field: "seed", type: "FLOWGRAPH_SYNC_SET_SEED", value: payload.seed });
@@ -2893,7 +2895,7 @@
       aspectRatio,
       durationSeconds: payload.durationSeconds,
       batchCount: payload.batchCount !== void 0 && Number.isFinite(payload.batchCount) && payload.batchCount >= 1 ? Math.min(4, Math.floor(payload.batchCount)) : void 0,
-      targetResolution: payload.targetResolution && isVideoKind(payload.kind) ? payload.targetResolution : void 0,
+      targetResolution: targetResolution && isVideoKind(payload.kind) ? targetResolution : void 0,
       seed: payload.seed !== void 0 && Number.isInteger(payload.seed) ? payload.seed : void 0
     };
     const applyWrites = async (writes) => {

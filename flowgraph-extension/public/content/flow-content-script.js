@@ -1318,7 +1318,14 @@
     clickMenuItemLike(btn);
     await syncSleep(400);
 
-    const applied = aspectRatioFromChip(findModelChip());
+    // The collapsed composer/editor chip ("8 giây") does NOT expose the aspect
+    // ratio, so aspectRatioFromChip(findModelChip()) reads null and the commit
+    // looks like it failed even when the correct ratio toggle is selected. Verify
+    // from the selected toggle INSIDE the open Settings menu, which is where the
+    // live ratio actually lives (editor /edit surface and modern composer alike).
+    const appliedInMenu = selectedAspectRatioInMenu(opened.menu);
+    const appliedInChip = aspectRatioFromChip(findModelChip());
+    const applied = appliedInMenu || appliedInChip;
     if (applied !== requested) {
       echoSuppression.delete('aspectRatio');
       await closeOpenMenus();
@@ -1327,6 +1334,33 @@
     await closeOpenMenus();
     emitSyncState();
     return { ok: true, value: requested, originEventId };
+  }
+
+  // Read the aspect ratio currently selected inside an open Settings menu. The
+  // selected toggle is marked by Material's checked class or aria-checked/pressed;
+  // its label holds either an explicit "16:9" text or a crop_* ligature.
+  function selectedAspectRatioInMenu(menu) {
+    if (!menu) return null;
+    const toggles = Array.from(menu.querySelectorAll(
+      'button.mat-button-toggle-button, [role="radio"], .mat-button-toggle, button',
+    ));
+    const isSelected = (el) => {
+      const cls = (el.className || '').toString().toLowerCase();
+      return el.getAttribute('aria-checked') === 'true'
+        || el.getAttribute('aria-pressed') === 'true'
+        || cls.includes('mat-button-toggle-checked')
+        || cls.includes('selected')
+        || cls.includes('active')
+        || Boolean(el.closest('.mat-button-toggle-checked'));
+    };
+    for (const el of toggles) {
+      const text = normalizeSettingText(el.innerText || '');
+      if (!/\b\d{1,2}:\d{1,2}\b/.test(text) && !/crop_/i.test(text)) continue;
+      if (!isSelected(el)) continue;
+      const ratio = aspectRatioFromChip(el);
+      if (ratio) return ratio;
+    }
+    return null;
   }
 
   async function writeBatch(value, originEventId) {
