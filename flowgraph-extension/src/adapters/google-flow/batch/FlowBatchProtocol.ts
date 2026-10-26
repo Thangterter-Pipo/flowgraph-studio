@@ -491,6 +491,23 @@ export function findFlowMediaId(payload: unknown, operationId: string): string |
   return undefined;
 }
 
+/**
+ * Resolve a video's asset id from a Zzl0ze (PROJECT_MEDIA) listing payload.
+ *
+ * For video, the workflow media id (`record[0]`) differs from the asset id that
+ * `as29s` needs; the asset id lives at `record[3][4]`. This mirrors
+ * {@link findFlowMediaId}'s list walk but matches on the workflow media id
+ * rather than an operation id. Pure: no Chrome/network, no input mutation.
+ */
+export function findFlowVideoAssetId(payload: unknown, workflowMediaId: string): string | undefined {
+  for (const node of walkLists(payload)) {
+    if (node.length < 4 || node[0] !== workflowMediaId || !Array.isArray(node[3])) continue;
+    const detail = node[3] as unknown[];
+    if (typeof detail[4] === 'string') return detail[4];
+  }
+  return undefined;
+}
+
 const MEDIA_SLOT_RE = /null,null,\\?"([0-9a-fA-F-]{36})\\?"/;
 
 export function findFlowMediaIdInText(text: string, operationId: string): string | undefined {

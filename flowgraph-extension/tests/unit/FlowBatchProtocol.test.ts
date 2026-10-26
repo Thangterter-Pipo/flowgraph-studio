@@ -6,6 +6,7 @@ import {
   buildFlowImageRequest,
   buildFlowFirstFrameVideoRequest,
   buildFlowTextVideoRequest,
+  findFlowVideoAssetId,
   firstFlowBatchPayload,
   parseFlowBatchEnvelope,
   readFlowGeneratedImages,
@@ -134,6 +135,33 @@ describe('FlowBatchProtocol codec and readers', () => {
       workflowId: 'workflow-1',
       status: 'PENDING',
     });
+  });
+
+  it('resolves a video asset id from the Zzl0ze listing by matching the workflow id', () => {
+    // Shape captured in docs/AS29S_VIDEO_RPC_INVESTIGATION_2026-10-26.md §3:
+    // workflow id at record[0], asset id at record[3][4].
+    const workflowId = '035082f4-64e5-4571-8e1f-41d09442681f';
+    const assetId = 'ccf32050-adcc-4054-8aa2-1f65e090062e';
+    const projectId = 'dfbb6531-5dee-4592-982a-f721e2aed98d';
+    const record = [
+      workflowId,
+      null,
+      null,
+      ['Red fox walking in snow', [1793035492], null, null, assetId, '2EC55EF6-0000-0000-0000-000000000000', [1793035497]],
+      projectId,
+    ];
+
+    expect(findFlowVideoAssetId(record, workflowId)).toBe(assetId);
+    expect(findFlowVideoAssetId(record, 'unknown-workflow-id')).toBeUndefined();
+
+    const withoutAsset = [
+      workflowId,
+      null,
+      null,
+      ['Red fox walking in snow', [1793035492], null, null],
+      projectId,
+    ];
+    expect(findFlowVideoAssetId(withoutAsset, workflowId)).toBeUndefined();
   });
 
   it('extracts media ids from flow-content.google URLs', () => {

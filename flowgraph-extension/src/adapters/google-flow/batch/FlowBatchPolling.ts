@@ -5,9 +5,11 @@ import {
   buildFlowProjectMediaRequest,
   findFlowMediaId,
   findFlowMediaIdInText,
+  findFlowVideoAssetId,
   firstFlowBatchPayload,
   readFlowMediaUrls,
   readFlowOperation,
+  type FlowBatchMediaUrls,
 } from './FlowBatchProtocol';
 
 export interface FlowBatchRpcExecutor {
@@ -55,27 +57,88 @@ export class FlowBatchVideoPoller {
   }
 
   async pollMedia(mediaId: string, projectId?: string): Promise<FlowBatchVideoPollResult> {
-    const raw = await this.executor.run(
-      FLOW_BATCH_RPC.MEDIA,
-      buildFlowMediaRequest(mediaId),
-    );
-    const payload = firstFlowBatchPayload(raw, FLOW_BATCH_RPC.MEDIA);
-    const urls = readFlowMediaUrls(payload, mediaId);
-    if (!urls.video) {
+    let direct: FlowBatchMediaUrls;
+    try {
+      direct = await this.readMedia(mediaId);
+    } catch (error) {
+      // For video, `as29s(workflowMediaId)` returns [5] NOT_FOUND and surfaces
+      // as a thrown FlowBatchRpcError. Resolve the asset id via the project
+      // listing and retry once. Images never reach here (their first read
+      // succeeds). If the fallback cannot produce a video URL, re-throw the
+      // original error so the caller's error mapping is unchanged (fail-closed).
+      const fallback = await this.resolveVideoViaListing(mediaId, projectId);
+      if (fallback) {
+        return {
+          status: 'SUCCESSFUL',
+          projectId,
+          mediaId,
+          url: fallback.video,
+          posterUrl: fallback.image,
+        };
+      }
+      throw error;
+    }
+
+    if (direct.video) {
       return {
-        status: 'PENDING',
+        status: 'SUCCESSFUL',
         projectId,
         mediaId,
-        posterUrl: urls.image,
+        url: direct.video,
+        posterUrl: direct.image,
       };
     }
+
+    // Poster-only is the normal still-rendering state; keep it cheap (no listing
+    // round-trip) and report pending. The asset-id fallback only fires on the
+    // as29s [5] NOT_FOUND throw above.
     return {
-      status: 'SUCCESSFUL',
+      status: 'PENDING',
       projectId,
       mediaId,
-      url: urls.video,
-      posterUrl: urls.image,
+      posterUrl: direct.image,
     };
+  }
+
+  private async readMedia(id: string): Promise<FlowBatchMediaUrls> {
+    const raw = await this.executor.run(
+      FLOW_BATCH_RPC.MEDIA,
+      buildFlowMediaRequest(id),
+    );
+    const payload = firstFlowBatchPayload(raw, FLOW_BATCH_RPC.MEDIA);
+    return readFlowMediaUrls(payload, id);
+  }
+
+  /**
+   * Single-shot video fallback: resolve the asset id for a workflow media id via
+   * the Zzl0ze listing, then read the asset. Returns the urls only when a real
+   * video URL is present; otherwise undefined (fail-closed, never fabricated).
+   */
+  private async resolveVideoViaListing(
+    mediaId: string,
+    projectId?: string,
+  ): Promise<FlowBatchMediaUrls | undefined> {
+    if (!projectId) return undefined;
+
+    let assetId: string | undefined;
+    try {
+      const raw = await this.executor.run(
+        FLOW_BATCH_RPC.PROJECT_MEDIA,
+        buildFlowProjectMediaRequest(projectId),
+      );
+      assetId = findFlowVideoAssetId(
+        firstFlowBatchPayload(raw, FLOW_BATCH_RPC.PROJECT_MEDIA),
+        mediaId,
+      );
+    } catch {
+      // A listing parse/RPC failure degrades to no fallback rather than
+      // propagating past the single-shot resolver.
+      return undefined;
+    }
+    if (!assetId) return undefined;
+
+    const urls = await this.readMedia(assetId);
+    return urls.video ? urls : undefined;
   }
 
   async pollOperation(
