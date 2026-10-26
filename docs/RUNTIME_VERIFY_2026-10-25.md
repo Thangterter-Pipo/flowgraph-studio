@@ -124,11 +124,33 @@ nhân nối tiếp khiến `bindRealtimeModel` không mở được Settings tro
 đã hết. Full suite 1376 pass, lint 0 error. (Log chẩn đoán `[MDLSW]` chỉ dùng tạm khi điều tra,
 đã gỡ khỏi code trước khi commit.)
 
-## Vấn đề còn lại (riêng, chưa xử lý)
-Sau khi model chốt thành công, **bước Generate cuối** trong editor Extend **chưa phát sinh video**
-trong lượt chạy này — node không báo lỗi, nhưng cũng không ra media sau nhiều phút. Đây là một
-tầng khác (bước submit/Generate trong editor `/edit/`), **không phải** việc đổi model đã sửa.
-Cần một hạng mục điều tra riêng cho bước nhấn Generate + poll hoàn tất trong luồng Extend.
+## Điều tra bước Generate cuối của Extend — ĐÃ KHOANH VÙNG, CHƯA SỬA
 
-**Tổng kết Extend:** đã gỡ được rào `chip: none` (model switch hoạt động đúng trong editor);
-còn một bước submit cuối cần xử lý để Extend ra video trọn vẹn.
+Sau khi model chốt thành công, đã chạy thật thêm nhiều lượt và truy vết bằng log SW + đọc DOM
+Flow thật. Kết quả khoanh vùng:
+
+- SW log dừng ngay sau `model PREFLIGHT SUCCESS`; **không** có log submit, **không** có lỗi
+  `PROVIDER_ERROR`, **không** có log wait-tick.
+- `runBtn` quay về "Chạy" → lượt chạy **đã kết thúc** (không treo).
+- `flowgraph.runHistory.v1` **không** có bản ghi cho lượt chạy này → run kết thúc ngoài đường
+  chuẩn (không success/failed/timeout được ghi).
+- Flow tab vẫn ở `/edit/290c029f…` với **đúng 1 tile** (clip gốc), **không** có video mới,
+  **không** có chữ "đang tạo"/tiến trình → **Flow chưa hề nhận yêu cầu Generate**.
+
+**Kết luận:** bước **Generate không được thực thi** trong editor Extend — adapter dừng im lặng
+sau model preflight, trước khi cú click Generate kịp gửi yêu cầu lên Flow. Giả thuyết hàng đầu
+(khớp diag): trong editor `/edit/`, nút `generate-icon-button` **disabled** cho tới khi đủ điều
+kiện, và `promptConsumed()` trong editor có thể trả `true` nhầm (editor không chứa đúng chuỗi
+prompt mong đợi), khiến submit loop coi là "đã gửi" và bỏ qua click thật. Đây là một tầng
+**riêng** (tương tác prompt/nút Generate trong editor + ghi history phía studio), tách khỏi phần
+model switch đã sửa.
+
+**Phạm vi để sửa trọn (đề xuất, chưa làm):**
+1. Dạy submit loop nhận đúng nút Generate của editor Extend và điều kiện enable của nó.
+2. Sửa tín hiệu `promptConsumed()` cho ngữ cảnh editor (hiện có thể false-positive).
+3. Dạy wait phase đọc media kết quả trong editor `/edit/` (tile/poster ở đây khác composer chính).
+4. Đảm bảo lượt chạy luôn ghi vào `runHistory` kể cả khi kết thúc bất thường.
+
+**Tổng kết Extend:** rào `chip: none` đã được gỡ (model switch hoạt động đúng trong editor Extend,
+verify bằng log thật). Phần còn lại — bước Generate + poll trong editor — đã khoanh vùng rõ nhưng
+**chưa sửa**, vì là một tầng phức tạp cần instrument cả phía studio lẫn service worker.
