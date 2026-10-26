@@ -220,3 +220,11 @@ attempt 0: clicked
 [30s] {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕","runErrText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕"}
 FINAL: {"flowStatus":null,"events":null,"extHasVideo":false,"extBadge":null,"errText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕","runErrText":"⚠️ Flow model did not commit \"Veo 3.1 - Lite\" (chip: none). ✕"}
 runtimeResults: {"src":{"type":"video","mediaId":"290c029f-45da-4afa-9dfb-db5288fab83f","projectId":"dfbb6531-5dee-4592-982a-f721e2aed98d"}}
+
+=== VERIFY extend (post aspectRatio/resolution inherit fix) @ 2026-10-26T04:06-04:09 ===
+seeded: videoInput(290c029f) -> extend(Veo 3.1 - Lite) + prompt
+preflight: mode OK, videoInput OK, model OK (Veo 3.1 - Lite committed in /edit editor), durationSeconds OK, prompt OK
+(aspectRatio + targetResolution dropped from preflight: inherited from source clip in /edit editor)
+badge: Đang xử lý -> Đã hoàn thành
+FINAL: extHasVideo=true mediaId=1494baa5-45c2-4234-8f0b-38f04bdec990 mimeType=video/mp4 projectId=dfbb6531-5dee-4592-982a-f721e2aed98d
+=> Extend end-to-end PASS: real video/mp4 produced. Bug 4 resolved.

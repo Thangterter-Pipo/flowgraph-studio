@@ -124,6 +124,9 @@ nhân nối tiếp khiến `bindRealtimeModel` không mở được Settings tro
 đã hết. Full suite 1376 pass, lint 0 error. (Log chẩn đoán `[MDLSW]` chỉ dùng tạm khi điều tra,
 đã gỡ khỏi code trước khi commit.)
 
+> **CẬP NHẬT 2026-10-26: Extend đã chạy end-to-end ra video thật.** Xem mục
+> "Extend hoàn tất" ở cuối. Phần "khoanh vùng" bên dưới giữ lại để ghi lại quá trình điều tra.
+
 ## Điều tra bước Generate cuối của Extend — ĐÃ KHOANH VÙNG, CHƯA SỬA
 
 Sau khi model chốt thành công, đã chạy thật thêm nhiều lượt và truy vết bằng log SW + đọc DOM
@@ -154,3 +157,43 @@ model switch đã sửa.
 **Tổng kết Extend:** rào `chip: none` đã được gỡ (model switch hoạt động đúng trong editor Extend,
 verify bằng log thật). Phần còn lại — bước Generate + poll trong editor — đã khoanh vùng rõ nhưng
 **chưa sửa**, vì là một tầng phức tạp cần instrument cả phía studio lẫn service worker.
+
+## Extend hoàn tất — RA VIDEO THẬT (2026-10-26, commit `9f9b6b9`)
+
+Tiếp tục điều tra bằng log SW đầy đủ + ảnh chụp UI (lỗi hiện rõ trên node). Nguyên nhân thật của
+"bước Generate không chạy" KHÔNG phải promptConsumed như giả thuyết trước, mà là **preflight
+fail-closed chặn trước Generate**:
+
+- Sau model preflight, write `aspectRatio` ném `UI_NOT_READY` → node báo
+  **"Google Flow did not verify aspectRatio before Generate"**.
+- Sửa aspectRatio xong lại lộ **targetResolution** cùng kiểu lỗi.
+
+**Nguyên nhân gốc:** trong editor `/edit/<mediaId>` (luồng Extend), **aspect ratio và resolution
+kế thừa từ clip nguồn** — không có control độc lập để set, và chip composer thu gọn chỉ hiện
+thời lượng (vd "8 giây"), không phơi tỉ lệ/độ phân giải. Nên verifier scalar không bao giờ xác
+nhận được dù giá trị đã đúng (đã kiểm DOM: toggle `crop_16_9 16:9` có `aria-checked="true"`).
+
+**Fix (commit `9f9b6b9`):** khi lượt chạy có `videoInput` (luồng editor), **bỏ aspectRatio và
+targetResolution khỏi cả preflight lẫn cổng scalar lúc submit**. Duration vẫn verify (chip đọc
+được). Verify fail-closed cho composer chính giữ nguyên. Ngoài ra làm cứng `writeAspectRatio` của
+content script để đọc toggle đang chọn trong Settings menu (`selectedAspectRatioInMenu`) thay vì
+chip thu gọn.
+
+**Bằng chứng chạy thật end-to-end (log SW + node):**
+```
+mode OK · videoInput OK · model OK (Veo 3.1 - Lite committed in /edit)
+durationSeconds OK · prompt OK
+badge: Đang xử lý -> Đã hoàn thành
+extHasVideo=true  mediaId=1494baa5-45c2-4234-8f0b-38f04bdec990  video/mp4
+```
+→ **Extend PASS: ra video/mp4 thật.** Full suite 1376 pass, lint 0 errors.
+
+## Tổng kết toàn bộ Extend (4 bug, đã sửa hết)
+1. ✅ `chipText()` đòi nút mode không còn tồn tại — commit `2649b9f`.
+2. ✅ Race điều hướng `/edit/` trước khi đổi model — cổng chờ page-settle, `303ec64`.
+3. ✅ Nút Settings kích thước 0 trong editor — DOM-click fallback, `303ec64`.
+4. ✅ Preflight aspectRatio/resolution kế thừa chặn Generate — `9f9b6b9`.
+
+Node Extend giờ chạy trọn: đổi model trong editor → preflight qua → Generate → Veo render ra
+video MP4 thật. Cùng với T2I và I2V đã PASS trước đó, cả ba đường tạo media chính đều verify
+được bằng media thật.
