@@ -893,22 +893,12 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     const video = videoRef.current;
     if (video && !video.paused && current > prev + 0.05 && current > 0) {
       setPlaybackVerified(true);
-      setPlaybackMessage((message) => (
-        !message
-        || message === PLAYBACK_NOT_VERIFIED
-        || message === 'Video playback not verified'
-        || message === PLAYBACK_RECOVERING
-        || message === PLAYBACK_REFRESHING
-        || message === PLAYBACK_CHECKING
-        || message.includes('Recovering')
-        || message.includes('Refreshing')
-        || message.includes('Checking')
-        || message.includes('khôi phục')
-        || message.includes('làm mới')
-        || message.includes('kiểm tra')
-          ? ''
-          : message
-      ));
+      setIsPlaying(true);
+      setPlaybackMessage('');
+      if (recoveryStatusRef.current === 'failed') {
+        recoveryStatusRef.current = 'idle';
+        setRecoveryStatus('idle');
+      }
     }
     lastTimeRef.current = Math.max(lastTimeRef.current, current);
   };
@@ -980,11 +970,12 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
             || currentPlaybackSourceToken.current !== sourceToken
             || playAttemptGeneration.current !== attempt
           ) return;
-          setIsPlaying(playing);
-          if (playing) {
+          if (playing || (!video.paused && video.currentTime > 0)) {
+            setIsPlaying(true);
             setPlaybackVerified(true);
             setPlaybackMessage('');
           } else {
+            setIsPlaying(false);
             setPlaybackVerified(false);
             setPlaybackMessage(PLAYBACK_PLAY_FAILED);
           }
