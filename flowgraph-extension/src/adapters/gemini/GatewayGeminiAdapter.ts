@@ -1,4 +1,5 @@
 import type { GeminiAdapter, GeminiEnhanceOptions } from './GeminiAdapter';
+import { getAiApiKey } from '../../shared/secretStore';
 
 export interface GatewayClientOptions {
   baseUrl?: string;
@@ -26,12 +27,7 @@ export class GatewayGeminiAdapter implements GeminiAdapter {
       } catch { return undefined; }
     })() : undefined) || 'http://localhost:20128/v1';
 
-    const configuredKey = options.apiKey !== undefined ? options.apiKey : (typeof window !== 'undefined' ? (() => {
-      try {
-        const raw = localStorage.getItem('flowgraph.settings.v1');
-        return raw ? JSON.parse(raw).aiApiKey : undefined;
-      } catch { return undefined; }
-    })() : undefined);
+    const configuredKey = options.apiKey !== undefined ? options.apiKey : getAiApiKey();
     // Fail closed: never ship a baked-in credential. Configure aiApiKey in Studio
     // settings; enhancePrompt throws if the key is still empty.
     const apiKey = String(configuredKey ?? '').trim();

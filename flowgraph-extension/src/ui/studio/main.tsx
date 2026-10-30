@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { installDiagnostics } from '../../shared/devDiagnostics';
+import { hydrateSecrets } from '../../shared/secretStore';
 installDiagnostics('studio');
 import { createPortal } from 'react-dom';
 import {
@@ -2403,4 +2404,8 @@ function App() {
   return <ReactFlowProvider><Studio /></ReactFlowProvider>;
 }
 
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
+// Load the AI gateway key from chrome.storage.local before the first
+// loadSettings() call so Studio never renders with an empty cached key.
+void hydrateSecrets().finally(() => {
+  createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
+});

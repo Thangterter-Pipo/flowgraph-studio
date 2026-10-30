@@ -21,6 +21,7 @@ import {
   THEME_SETTINGS_STORAGE_KEY,
   type FlowGraphTheme,
 } from '../themeSystem';
+import { getAiApiKey, setAiApiKey } from '../../shared/secretStore';
 
 export interface FlowGraphSettings {
   // 1. AI & Gateway
@@ -49,7 +50,7 @@ export interface FlowGraphSettings {
 
 export const DEFAULT_SETTINGS: FlowGraphSettings = {
   aiGatewayUrl: 'http://localhost:20128/v1',
-  aiApiKey: '«redacted:sk-…»',
+  aiApiKey: '',
   aiModel: 'cx/gpt-5.6-luna',
   aiEnhanceStyle: 'AUTO',
   defaultAspectRatio: '16:9',
@@ -68,25 +69,43 @@ export const DEFAULT_SETTINGS: FlowGraphSettings = {
   flowUiPipeline: true,
 };
 
+// The AI gateway key never lives in localStorage: it is kept in
+// chrome.storage.local via secretStore. A key left in localStorage by an older
+// build is moved there once and then stripped.
+function migrateLegacyApiKey(parsed: Record<string, unknown>): void {
+  if (!('aiApiKey' in parsed)) return;
+  const legacy = typeof parsed.aiApiKey === 'string' ? parsed.aiApiKey.trim() : '';
+  if (legacy && !getAiApiKey()) setAiApiKey(legacy);
+  delete parsed.aiApiKey;
+  try {
+    localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    /* storage unavailable; the key is still dropped from the returned object */
+  }
+}
+
 export function loadSettings(): FlowGraphSettings {
   try {
     const raw = localStorage.getItem(THEME_SETTINGS_STORAGE_KEY);
     if (raw) {
-      const loaded = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) } as FlowGraphSettings;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      migrateLegacyApiKey(parsed);
+      const loaded = { ...DEFAULT_SETTINGS, ...parsed, aiApiKey: getAiApiKey() } as FlowGraphSettings;
       loaded.theme = normalizeTheme(loaded.theme);
       return loaded;
     }
   } catch (e) {
     console.warn('Could not load settings from storage:', e);
   }
-  return DEFAULT_SETTINGS;
+  return { ...DEFAULT_SETTINGS, aiApiKey: getAiApiKey() };
 }
 
 export function saveSettings(settings: FlowGraphSettings): void {
   try {
-    const normalized = { ...settings, theme: normalizeTheme(settings.theme) };
-    localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify(normalized));
-    applyTheme(normalized.theme);
+    setAiApiKey(settings.aiApiKey);
+    const { aiApiKey: _secret, ...rest } = { ...settings, theme: normalizeTheme(settings.theme) };
+    localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify(rest));
+    applyTheme(rest.theme);
   } catch (e) {
     console.warn('Could not save settings to storage:', e);
   }
