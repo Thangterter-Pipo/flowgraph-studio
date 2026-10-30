@@ -109,10 +109,11 @@ describe('Film media recovery regressions', () => {
 
   it('keeps delayed editor DOM polling self-contained in the page world', () => {
     const source=readFileSync(resolve(process.cwd(),'src/background/service-worker.ts'),'utf8');
-    const start=source.indexOf('const editorPrompt = (await evalOnPage<string>(');
-    const end=source.indexOf('?? ',start);
+    const flat=source.replace(/\s+/g,' ');
+    const start=flat.indexOf('const editorPrompt = (await evalOnPage<string>(');
+    const end=flat.indexOf('?? ',start);
     expect(start).toBeGreaterThan(-1);
-    const snippet=source.slice(start,end+40);
+    const snippet=flat.slice(start,end+40);
     expect(snippet).not.toContain('await waitWhileNotAborted(500, requestId)');
     expect(snippet).toContain('await new Promise((resolve) => setTimeout(resolve, 500))');
     expect(source).toContain('matched-video-playback-pending');
