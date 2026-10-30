@@ -80,11 +80,12 @@ describe('fail-closed scalar generation settings', () => {
   it('re-checks scalars immediately before Generate click and Enter fallback', () => {
     const source = workerSource();
     expect(source).toMatch(/await assertScalarReadyToSubmit\(\);\s*await assertModeReadyToSubmit\(\);/);
-    const enterIdx = source.indexOf("key: 'Enter', code: 'Enter'");
-    const clickIdx = source.indexOf('await clickAtCenter(fresh.x, fresh.y);');
+    const flat = source.replace(/\s+/g, ' ');
+    const enterIdx = flat.indexOf("key: 'Enter', code: 'Enter'");
+    const clickIdx = flat.indexOf('await clickAtCenter(fresh.x, fresh.y);');
     expect(clickIdx).toBeGreaterThan(-1);
     expect(enterIdx).toBeGreaterThan(clickIdx);
-    expect(source.slice(clickIdx, enterIdx)).toContain('await assertScalarReadyToSubmit()');
+    expect(flat.slice(clickIdx, enterIdx)).toContain('await assertScalarReadyToSubmit()');
   });
 
   it('gives the content settings-menu retry loop enough time to return a real outcome', () => {

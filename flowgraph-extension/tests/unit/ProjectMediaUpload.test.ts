@@ -32,7 +32,7 @@ describe('sidebar project media uploader', () => {
     const docs = readFileSync(resolve(__dirname, '../../docs/GOOGLE_FLOW_API_REFERENCE.md'), 'utf8');
     expect(docs).toMatch(/Video Upload `\[BUNDLE_VERIFIED\]`/);
     expect(docs).not.toMatch(/Video Upload `\[RUNTIME_VERIFIED\]`/);
-    expect(mediaSrc).toMatch(/disabled title=\{PROJECT_UPLOAD_VIDEO_DISABLED\}/);
+    expect(mediaSrc).toMatch(/disabled\s+title=\{PROJECT_UPLOAD_VIDEO_DISABLED\}/);
   });
 
   it('accepts PNG/JPEG image upload into the snapshot project and rejects video/other', () => {

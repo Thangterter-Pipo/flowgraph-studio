@@ -173,6 +173,6 @@ describe('Service Worker Upscale Boundary & Async Contract Verification (Task 4A
     expect(source).toContain("if ((current.url ?? '').includes('/edit/'))");
     expect(source).toContain('const composerTab = await ensureFlowProjectComposerReady(tab, payload.projectId);');
     expect(source).toContain('await ensureFlowContentScript(tabId);');
-    expect(source).toContain('syncAndVerifyBeforeGenerate(composerTab, { ...payload, prompt })');
+    expect(source).toMatch(/syncAndVerifyBeforeGenerate\(composerTab,\s*\{\s*\.\.\.payload,\s*prompt,?\s*\}\)/);
   });
 });

@@ -58,11 +58,12 @@ describe('fail-closed composer mode', () => {
   it('re-checks exact composer mode immediately before Generate click and Enter fallback', () => {
     const source = workerSource();
     expect(source).toMatch(/await assertModeReadyToSubmit\(\);\s*await assertModelReadyToSubmit\(\);\s*await assertMediaReadyToSubmit\(\);\s*await assertPromptReadyToSubmit\(\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
-    const enterIdx = source.indexOf("key: 'Enter', code: 'Enter'");
-    const clickIdx = source.indexOf('await clickAtCenter(fresh.x, fresh.y);');
+    const flat = source.replace(/\s+/g, ' ');
+    const enterIdx = flat.indexOf("key: 'Enter', code: 'Enter'");
+    const clickIdx = flat.indexOf('await clickAtCenter(fresh.x, fresh.y);');
     expect(clickIdx).toBeGreaterThan(-1);
     expect(enterIdx).toBeGreaterThan(clickIdx);
-    const betweenClickAndEnter = source.slice(clickIdx, enterIdx);
+    const betweenClickAndEnter = flat.slice(clickIdx, enterIdx);
     expect(betweenClickAndEnter).toContain('await assertModeReadyToSubmit()');
   });
 

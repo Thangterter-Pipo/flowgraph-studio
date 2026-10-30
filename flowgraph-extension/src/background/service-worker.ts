@@ -129,7 +129,6 @@ import {
   createFlowBatchGenerate,
   recordBatchDiagnostic,
   toFlowBatchBridgeError,
-  type FlowBatchGenerateApi,
 } from './swBatchGenerate';
 import { flowSession } from './swSession';
 import {
@@ -252,7 +251,6 @@ installFocusTelemetryListener();
 
 // Provider HTTP + reCAPTCHA: swProviderClient.ts
 // BATCH_RPC generate/poll: swBatchGenerate.ts (wired after completeGenerate).
-let flowBatch!: FlowBatchGenerateApi;
 
 // Direct API generation path (uses verified aisandbox-pa.googleapis.com endpoints).
 // If the backend returns 403 reCAPTCHA evaluation failed, this function throws
@@ -306,7 +304,7 @@ async function completeGenerate(
   return finalizeGenerateAgainstAbort(requestId, result, (mediaId) => handleCancel({ projectId, mediaId }));
 }
 
-flowBatch = createFlowBatchGenerate({
+const flowBatch = createFlowBatchGenerate({
   findFlowTab,
   recaptchaToken,
   completeGenerate,

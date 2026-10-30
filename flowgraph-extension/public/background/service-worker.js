@@ -2472,7 +2472,6 @@
   var broadcastCurrentFlow = () => flowSession.broadcastCurrentFlow();
   var withProviderFocusTelemetry2 = (action, requestId, sender, task) => withProviderFocusTelemetry(findFlowTab, action, requestId, sender, task);
   installFocusTelemetryListener();
-  var flowBatch;
   async function generateApi(payload, requestId) {
     throwIfGenerationAborted(requestId);
     const token = await recaptchaToken(payload.projectId);
@@ -2511,7 +2510,7 @@
     emitGenerateProgress(requestId, result.mediaId);
     return finalizeGenerateAgainstAbort(requestId, result, (mediaId) => handleCancel({ projectId, mediaId }));
   }
-  flowBatch = createFlowBatchGenerate({
+  var flowBatch = createFlowBatchGenerate({
     findFlowTab,
     recaptchaToken,
     completeGenerate,
