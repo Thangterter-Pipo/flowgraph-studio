@@ -4,12 +4,20 @@ import { resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 
-const source = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
+const sources = [
+  readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8'),
+  readFileSync(resolve(__dirname, '../../src/background/swProviderClient.ts'), 'utf8'),
+];
 function workerFunction(name: string, globals: Record<string, unknown> = {}) {
-  const ast = ts.createSourceFile('worker.ts', source, ts.ScriptTarget.Latest, true);
-  const declaration = ast.statements.find(s => ts.isFunctionDeclaration(s) && s.name?.text === name)!;
-  const code = ts.transpile(declaration.getText(ast), { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-  return runInNewContext(`${code}; ${name}`, { URL, ...globals });
+  for (const source of sources) {
+    const ast = ts.createSourceFile('worker.ts', source, ts.ScriptTarget.Latest, true);
+    const declaration = ast.statements.find(s => ts.isFunctionDeclaration(s) && s.name?.text === name);
+    if (!declaration) continue;
+    const raw = declaration.getText(ast).replace(/^export\s+/, '');
+    const code = ts.transpile(raw, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
+    return runInNewContext(`${code}; ${name}`, { URL, ...globals });
+  }
+  throw new Error(`worker function not found: ${name}`);
 }
 const bridgeError = (code: string, message: string) => Object.assign(new Error(message), { code });
 const unwrapTrpc = workerFunction('unwrapTrpc');
@@ -20,7 +28,10 @@ describe('project list legacy failures', () => {
       ensureSession: async () => ({}), timeoutable: (p: unknown) => p,
       FX_API_BASE: 'https://labs.google/fx/api', REQUEST_TIMEOUT_MS: 100,
       fetch: async () => ({ ok: false, status: 401, json: async () => ({ error: { json: { message: 'SECRET' } } }) }),
-      providerError: workerFunction('providerError', { bridgeError, session: null }),
+      providerError: workerFunction('providerError', {
+        bridgeError,
+        flowSession: { clearSession() {} },
+      }),
     });
     await expect(get('test')).rejects.toMatchObject({ code: 'AUTH_EXPIRED' });
   });

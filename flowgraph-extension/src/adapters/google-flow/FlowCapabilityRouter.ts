@@ -122,9 +122,12 @@ export function resolveFlowCapabilityRoute(
 export function mayFallbackFromBatch(errorCode: string, reason?: string): boolean {
   // An RPC error may arrive after the provider accepted the generation. Never
   // submit the same request again over Flow UI without proving non-acceptance.
-  // Respect unusual-activity provider refusals rather than routing around them.
-  if (reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY' || reason === 'BATCH_RPC_ERROR') {
+  if (reason === 'BATCH_RPC_ERROR') {
     return false;
+  }
+  // Refusals before acceptance — Flow UI is the documented recovery path.
+  if (reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY' || reason === 'BATCH_RPC_REJECTED') {
+    return true;
   }
   return new Set([
     'NO_AT_TOKEN',

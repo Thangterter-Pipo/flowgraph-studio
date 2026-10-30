@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "FlowGraph Extension",
   "description": "Visual node-based workflow builder for Google Flow",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "permissions": [
     "storage",
     "sidePanel",
@@ -29,16 +29,23 @@
     "default_title": "Open FlowGraph"
   },
   "background": {
-    "service_worker": "background/service-worker.js",
-    "type": "module"
+    "service_worker": "background/service-worker.js"
   },
   "side_panel": {
     "default_path": "sidepanel.html"
   },
   "content_scripts": [
     {
-      "matches": ["https://labs.google/fx/*", "https://labs.google/fx/vi/*", "https://labs.google/fx/en/*", "https://flow.google/*", "https://flow.google.com/*"],
-      "js": ["content/flow-content-script.js"],
+      "matches": [
+        "https://labs.google/fx/*",
+        "https://labs.google/fx/vi/*",
+        "https://labs.google/fx/en/*",
+        "https://flow.google/*",
+        "https://flow.google.com/*"
+      ],
+      "js": [
+        "content/flow-content-script.js"
+      ],
       "run_at": "document_idle"
     }
   ]

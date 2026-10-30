@@ -25,11 +25,13 @@ describe('normalizeError', () => {
   });
 
   it('requires a post-injection ping before treating the Flow content bridge as ready', () => {
-    const source = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
-    const helper = source.split('async function ensureFlowContentScript(tabId: number): Promise<void> {')[1]
-      ?.split('// The Google Flow project UUID')[0] ?? '';
+    const session = readFileSync(resolve(__dirname, '../../src/background/swSession.ts'), 'utf8');
+    const worker = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
+    const helper = session.split('async ensureFlowContentScript(tabId: number): Promise<void> {')[1]
+      ?.split('async findFlowTab(')[0] ?? '';
     expect(helper).toContain("files: ['content/flow-content-script.js']");
     expect(helper).toContain('if (await bridgeReady()) return;');
     expect(helper).toContain('Flow content bridge did not become ready after injection');
+    expect(worker).toContain('flowSession.ensureFlowContentScript(tabId)');
   });
 });

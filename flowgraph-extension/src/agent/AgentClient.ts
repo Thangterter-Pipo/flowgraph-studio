@@ -35,7 +35,9 @@ export class AgentClient {
     const settings = loadSettings();
     this.baseUrl = (customConfig?.baseUrl || settings.aiGatewayUrl || 'http://localhost:20128/v1').replace(/\/$/, '');
     const userDefinedToken = customConfig?.token !== undefined ? customConfig.token : settings.aiApiKey;
-    this.bearerToken = userDefinedToken || 'Thangterter';
+    // Fail closed: never ship a baked-in credential. Local gateways still need
+    // an explicit Settings → AI API key (can be any shared secret the gateway expects).
+    this.bearerToken = (userDefinedToken || '').trim();
     this.model = customConfig?.model || settings.aiModel || 'cx/gpt-5.6-luna';
   }
 

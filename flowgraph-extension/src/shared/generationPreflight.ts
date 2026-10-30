@@ -128,6 +128,13 @@ export function composerModalityFromChipText(text: string | undefined): Composer
   const chip = (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
   if (!chip) return 'unknown';
   if (chip.includes('video') || chip.includes('veo') || chip.includes('omni')) return 'video';
+  // Explicit image-model family markers on the settings trigger.
+  if (chip.includes('banana') || chip.includes('imagen')) return 'image';
+  // After a successful IMAGE→VIDEO switch, Flow often collapses the trigger to
+  // duration-only text (e.g. "8 giây") without the "Video ·" prefix. Treat that
+  // as video so bindRealtimeMode / setComposerMode do not false-fail.
+  if (/\d+\s*(giây|s\b|secs?|seconds?)\b/.test(chip)) return 'video';
+  if (/\b(720p|1080p|4k)\b/.test(chip)) return 'video';
   return 'image';
 }
 

@@ -6,15 +6,6 @@ export interface GatewayClientOptions {
   defaultModel?: string;
 }
 
-function isLocalGatewayUrl(url: string): boolean {
-  try {
-    const { hostname } = new URL(url);
-    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.localhost');
-  } catch {
-    return false;
-  }
-}
-
 export class GatewayGeminiAdapter implements GeminiAdapter {
   private baseUrl: string;
   private apiKey: string;
@@ -41,10 +32,9 @@ export class GatewayGeminiAdapter implements GeminiAdapter {
         return raw ? JSON.parse(raw).aiApiKey : undefined;
       } catch { return undefined; }
     })() : undefined);
-    // The bundled fallback key is only for the user's own local gateway. Remote
-    // gateways must bring their own key from Studio settings — never share a
-    // shipped credential with an arbitrary host.
-    const apiKey = configuredKey || (isLocalGatewayUrl(baseUrl) ? 'Thangterter' : '');
+    // Fail closed: never ship a baked-in credential. Configure aiApiKey in Studio
+    // settings; enhancePrompt throws if the key is still empty.
+    const apiKey = String(configuredKey ?? '').trim();
 
     this.baseUrl = baseUrl.replace(/\/$/, '');
     this.apiKey = apiKey;

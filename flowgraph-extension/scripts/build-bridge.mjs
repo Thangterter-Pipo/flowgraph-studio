@@ -17,6 +17,8 @@ async function main() {
     entryPoints: [resolve(root, 'src/background/service-worker.ts')],
     outfile: resolve(root, 'public/background/service-worker.js'),
     bundle: true,
+    // Classic IIFE bundle (self-contained). Manifest must NOT set
+    // background.type=module for IIFE, or Chrome reports Status code: 2.
     format: 'iife',
     platform: 'browser',
     target: 'chrome110',

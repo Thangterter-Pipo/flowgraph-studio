@@ -31,6 +31,10 @@ describe('fail-closed composer mode', () => {
   it('correctly verified mode still reaches the existing submit path', () => {
     expect(canSubmitGenerateWithComposerMode({ kind: 'i2v', liveChipText: 'Video · Veo' })).toBe(true);
     expect(canSubmitGenerateWithComposerMode({ kind: 't2i', liveChipText: 'Nano Banana 2' })).toBe(true);
+    // Collapsed video trigger after IMAGE→VIDEO switch.
+    expect(composerModalityFromChipText('8 giây')).toBe('video');
+    expect(canSubmitGenerateWithComposerMode({ kind: 'i2v', liveChipText: '8 giây' })).toBe(true);
+    expect(canSubmitGenerateWithComposerMode({ kind: 'i2v', liveChipText: '720p · 8s' })).toBe(true);
   });
 
   it('modeWrite preflight failure is tolerated only because CDP fallback must prove the final mode', () => {

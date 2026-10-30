@@ -217,7 +217,7 @@ describe('FlowGraph Agent System — Real Toolset & Architecture', () => {
       'flowgraph.settings.v1',
       JSON.stringify({
         aiGatewayUrl: 'http://localhost:20128/v1',
-        aiApiKey: 'Thangterter',
+        aiApiKey: 'test-gateway-token',
         aiModel: 'cx/gpt-5.6-luna',
       })
     );

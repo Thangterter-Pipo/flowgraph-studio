@@ -33,12 +33,15 @@ describe('background provider focus policy', () => {
   });
 
   it('records suspected focus steals while automatic provider work is active', () => {
-    const source = workerSource();
-    expect(source).toContain('activeProviderFocusActivities');
-    expect(source).toContain('chrome.tabs.onActivated.addListener');
-    expect(source).toContain("type: 'FLOWGRAPH_FOCUS_TELEMETRY'");
-    expect(source).toContain("code: 'SUSPECTED_FOCUS_STEAL'");
-    expect(source).toContain('withProviderFocusTelemetry(');
+    const worker = workerSource();
+    const telemetry = readFileSync(resolve(__dirname, '../../src/background/swFocusTelemetry.ts'), 'utf8');
+    expect(worker).toContain('installFocusTelemetryListener()');
+    expect(worker).toContain('withProviderFocusTelemetry(');
+    expect(telemetry).toContain('activeProviderFocusActivities');
+    expect(telemetry).toContain('chrome.tabs.onActivated.addListener');
+    expect(telemetry).toContain("type: 'FLOWGRAPH_FOCUS_TELEMETRY'");
+    expect(telemetry).toContain("code: 'SUSPECTED_FOCUS_STEAL'");
+    expect(telemetry).toContain('export async function withProviderFocusTelemetry');
   });
 
   it('surfaces focus telemetry in Studio realtime debug logs', () => {

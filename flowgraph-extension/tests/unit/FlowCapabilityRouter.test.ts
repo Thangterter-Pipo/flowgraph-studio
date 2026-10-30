@@ -31,7 +31,8 @@ describe('FlowCapabilityRouter', () => {
     expect(mayFallbackFromBatch('INVALID_INPUT')).toBe(false);
     expect(mayFallbackFromBatch('PROVIDER_ERROR')).toBe(false);
     expect(mayFallbackFromBatch('PROVIDER_ERROR', 'BATCH_RPC_ERROR')).toBe(false);
-    expect(mayFallbackFromBatch('PROVIDER_ERROR', 'PUBLIC_ERROR_UNUSUAL_ACTIVITY')).toBe(false);
+    expect(mayFallbackFromBatch('PROVIDER_ERROR', 'BATCH_RPC_REJECTED')).toBe(true);
+    expect(mayFallbackFromBatch('PROVIDER_ERROR', 'PUBLIC_ERROR_UNUSUAL_ACTIVITY')).toBe(true);
     expect(mayFallbackFromBatch('PROVIDER_ERROR', 'OTHER')).toBe(false);
   });
 });

@@ -87,7 +87,7 @@ import {
   resolveHydratedProjectId,
   restoreWorkflow,
 } from './workflowPersistence';
-import { recordRun, useWorkflowPersistence } from './useRunHistory';
+import { useWorkflowPersistence } from './useRunHistory';
 import { getMediaBlob, setMediaBlob } from './mediaStorage';
 import {
   getStoredActiveProjectId,
@@ -130,7 +130,7 @@ import { RunModeControl } from './RunModeControl';
 import { friendlyError } from './errorCopy';
 import { FloatingCopilotDock } from './FloatingCopilotDock';
 import { NodeLibrary } from './NodeLibrary';
-import { buildRunModePlan, createRunReceipt, runNodeSignatures, type WorkflowRunMode } from './workflowRunMode';
+import { type WorkflowRunMode } from './workflowRunMode';
 import {
   FLOWGRAPH_MEDIA_CLIP,
   FLOWGRAPH_MEDIA_DRAG,
@@ -153,7 +153,6 @@ import {
   paletteSpecForKind,
   type FlowEdge,
   type FlowNode,
-  type NodeStatus,
   type PaletteSpec,
   type RunStatus,
 } from './model';
@@ -163,16 +162,13 @@ import {
   modelFamilyOptions,
   type ServiceTier,
 } from './flowModelRegistry';
-import { inputPort, outputPort, portTypesCompatible, portsForKind } from './ports';
-import { useStudioConnection, type ActiveProjectState, computeRunBlockReason, type RunBlockReason } from './useStudioConnection';
+import { inputPort, outputPort, portTypesCompatible } from './ports';
+import { useStudioConnection } from './useStudioConnection';
 import { ConnectionPill, ProjectGateOverlay, accountPillLabel } from './ProjectGate';
 import {
-  PENDING_RUN_ID,
-  acceptRuntimeEvent,
   filterEdgeChangesDuringRun,
   filterNodeChangesDuringRun,
   generationAfterProjectChange,
-  isLiveRun,
   isProjectSelectLocked,
   isSemanticMutationLocked,
   type RunGeneration,
@@ -184,12 +180,16 @@ import {
 } from './reverseSyncInvalidation';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 
-import { WorkflowRuntime, type RuntimeEvent } from '../../runtime/WorkflowRuntime';
-import { RuntimeError } from '../../runtime/RuntimeError';
-import { validateGraph } from '../../runtime/GraphValidator';
-import { registryModelResolver } from '../../runtime/registryModelResolver';
-import { supportedKinds } from '../../runtime/executors';
+import { WorkflowRuntime } from '../../runtime/WorkflowRuntime';
 import { FlowSyncController } from '../../shared/sync/FlowSyncController';
+import {
+  executeRunWorkflow,
+  retryFailedNodeRun,
+  stopWorkflowRun,
+  validateWorkflowGraph,
+  type NodeErrorInfo,
+  type RunWorkflowExecutionContext,
+} from './runWorkflowExecution';
 import {
   isAuthoritativeFlowToStudioEvent,
   type FlowSyncEvent,
@@ -203,14 +203,6 @@ function colorForTone(tone: PaletteSpec['tone']) {
 
 
 
-
-interface NodeErrorInfo {
-  code: string;
-  message: string;
-  retryable: boolean;
-  diagnosticId?: string;
-  reason?: string;
-}
 
 function Studio() {
   // FG-1102 — restore a saved workflow on mount (schema 3; earlier schemas reset to the V1 chain).
@@ -1091,25 +1083,42 @@ function Studio() {
     }
   }, [activeProjectId]);
 
-  const updateStatus = useCallback((id: string, status: NodeStatus) => {
-    setNodes((current) => current.map((node) => node.id === id ? { ...node, data: { ...node.data, status } } : node));
-  }, [setNodes]);
-
-  const applyResult = useCallback((id: string, result: any) => {
-    setNodes((current) => current.map((node) => node.id === id ? { ...node, data: { ...node.data, result } } : node));
-  }, [setNodes]);
-
-  const applyError = useCallback((id: string, error: NodeErrorInfo) => {
-    setNodes((current) => current.map((node) => node.id === id ? { ...node, data: { ...node.data, status: 'failed', errorMessage: error.message, errorCode: error.code, errorRetryable: error.retryable, diagnosticId: error.diagnosticId } } : node));
-  }, [setNodes]);
-
-  const runtime = useCallback(() => {
-    if (!runtimeRef.current) {
-      runtimeRef.current = new WorkflowRuntime(new RealGoogleFlowAdapter());
-      (window as any).studioRuntime = runtimeRef.current;
-    }
-    return runtimeRef.current;
-  }, []);
+  const runExecutionCtx = useCallback((): RunWorkflowExecutionContext => ({
+    nodes,
+    edges,
+    setNodes,
+    connection,
+    settings,
+    qualityMode,
+    activeWorkflowId,
+    workflowName,
+    runStatus,
+    setRunStatus,
+    setRunError,
+    setValidationIssues,
+    setRunFeedback,
+    setRunMenuOpen,
+    setElapsed,
+    setCreditsBefore,
+    setCreditsAfter,
+    setLiveEvents,
+    setConfirmRerun,
+    setExperimentalGate,
+    creditsBefore,
+    pendingRunModeRef,
+    runStartingRef,
+    cancelRef,
+    timerRef,
+    runtimeRef,
+    runGenerationRef,
+    runEpochRef,
+    cancelledRunEpochsRef,
+    syncControllerRef,
+    syncWriteQueueRef,
+  }), [
+    nodes, edges, setNodes, connection, settings, qualityMode, activeWorkflowId, workflowName,
+    runStatus, creditsBefore,
+  ]);
 
   const resetWorkflow = useCallback(() => {
     if (isSemanticMutationLocked(runStatus)) return;
@@ -1128,21 +1137,7 @@ function Studio() {
   }, [nodes, edges, pushHistory, reactFlow, setEdges, setNodes, runStatus]);
 
   const validate = useCallback((nodesToValidate: FlowNode[] = nodes) => {
-    const specs = nodesToValidate.map((node) => {
-      const portSpec = portsForKind(node.data.kind);
-      return {
-        id: node.id,
-        kind: node.data.kind,
-        config: node.data.config,
-        inputs: portSpec.inputs.map((port) => ({ id: port.id, label: port.label, type: port.type, required: port.required, multiple: port.multiple, configKey: port.configKey })),
-        outputs: portSpec.outputs.map((port) => ({ id: port.id, label: port.label, type: port.type, required: port.required, multiple: port.multiple, configKey: port.configKey })),
-      };
-    });
-    return validateGraph(specs, edges, {
-      activeProject: connection.activeProject ? { projectId: connection.activeProject.projectId } : null,
-      supportedKinds,
-      modelResolver: registryModelResolver,
-    });
+    return validateWorkflowGraph(nodesToValidate, edges, connection.activeProject?.projectId);
   }, [nodes, edges, connection.activeProject]);
 
   const runWorkflow = useCallback(async (
@@ -1152,378 +1147,16 @@ function Studio() {
     mode: WorkflowRunMode = 'continue',
     forceTransport?: 'BATCH_RPC' | 'FLOW_UI',
   ) => {
-    void failureMode;
-    console.log('[runWorkflow] Triggered! Status:', runStatus, 'isCanvasUnlocked:', connection.isCanvasUnlocked, 'block:', connection.runBlockReason);
-
-    if (runStatus === 'running' || runStartingRef.current) {
-      console.log('[runWorkflow] Already running, click ignored.');
-      return;
-    }
-
-    runStartingRef.current = true;
-    setRunMenuOpen(false);
-    setRunFeedback('');
-    try {
-    // Khi chạy ở mode restart, tự động bypass cache toàn bộ các node để sinh ra kết quả tươi mới
-    const runPlan = buildRunModePlan(mode, nodes, edges, connection.activeProject?.projectId ?? '');
-    if (mode === 'restart') {
-      runPlan.run = nodes.map(n => n.id);
-      runPlan.bypassCacheNodeIds = new Set(runPlan.run);
-      runPlan.blocked = [];
-      runPlan.blockReason = undefined;
-    }
-    // Note: the continue-mode "receipt-less nodes need a re-run" decision is made
-    // AFTER the gate check below, so a locked gate is reported first (not a credit
-    // modal).
-    // Stale gate resilience: if canvas is locked, attempt a single bounded health reconciliation before deciding to block
-    let currentUnlocked = connection.isCanvasUnlocked;
-    let currentBlock = connection.runBlockReason;
-    if (!currentUnlocked) {
-      try {
-        console.log('[runWorkflow] Gate locked. Attempting bounded live health reconciliation...');
-        await Promise.all([connection.refreshAccount(), connection.refreshFlow()]);
-        // After refresh, re-read live state from storage/memory if updated
-        const freshAccountRaw = localStorage.getItem('flowgraph.accountStatus');
-        const freshFlowRaw = localStorage.getItem('flowgraph.flowStatus');
-        const freshAccount = freshAccountRaw ? JSON.parse(freshAccountRaw) : connection.account;
-        const freshFlow = freshFlowRaw ? JSON.parse(freshFlowRaw) : connection.flow;
-        currentBlock = computeRunBlockReason(freshAccount, freshFlow, connection.activeProject, runStatus);
-        currentUnlocked = currentBlock === null;
-      } catch (err) {
-        console.warn('[runWorkflow] Reconciliation failed, proceeding with displayed gate:', err);
-      }
-    }
-
-    // Lightweight diagnostic snapshot (safe fields only - no secrets, prompts, URLs with auth)
-    try {
-      (window as any).__runDiagnostic = {
-        ts: new Date().toISOString(),
-        runStatus,
-        accountState: connection.account?.state,
-        flowState: connection.flow?.state,
-        hasActiveProject: !!connection.activeProject?.projectId,
-        activeProjectShort: connection.activeProject?.projectId?.slice(0, 8),
-        blockCode: currentBlock?.code,
-        blockMessage: currentBlock?.message,
-        lastValidation: (window as any).__lastValidationReport ? {
-          valid: (window as any).__lastValidationReport.valid,
-          errorCodes: (window as any).__lastValidationReport.errors?.map((e: any) => e.code).slice(0, 5)
-        } : undefined,
-      };
-    } catch {}
-
-    if (!currentUnlocked) {
-      const block = currentBlock || { code: 'GATE_LOCKED', message: 'Canvas locked' };
-      console.warn('[runWorkflow] Blocked after reconciliation check:', block);
-      setRunError({ code: block.code, message: block.message, retryable: true });
-      setRunStatus('error');
-      return;
-    }
-
-    // Continue mode with receipt-less nodes: these will be re-generated (spends
-    // credits). Confirm with the user first (audit C2) unless already confirmed.
-    if (mode !== 'restart' && runPlan.blocked.length) {
-      if (!restartConfirmed) {
-        pendingRunModeRef.current = mode;
-        setConfirmRerun(runPlan.blocked);
-        runStartingRef.current = false;
-        return;
-      }
-      runPlan.run = Array.from(new Set([...runPlan.run, ...runPlan.blocked]));
-      runPlan.bypassCacheNodeIds = new Set([...Array.from(runPlan.bypassCacheNodeIds), ...runPlan.blocked]);
-      runPlan.blocked = [];
-      runPlan.blockReason = undefined;
-    }
-
-    const report = validate();
-    console.log('[runWorkflow] Validation report:', report);
-    (window as any).__lastValidationReport = report;
-    setValidationIssues(report.errors.map((issue) => `${issue.code}: ${issue.message}`));
-    if (!report.valid) {
-      console.warn('[runWorkflow] Validation failed:', report.errors);
-    const firstError = report.errors[0];
-    const nodeObj = firstError?.nodeIds?.[0] ? nodes.find((n) => n.id === firstError.nodeIds![0]) : null;
-    const nodeName = nodeObj?.data?.title || nodeObj?.data?.kind || 'Node';
-    const specificMessage = firstError
-      ? `[${nodeName}] ${firstError.message}`
-      : 'Quy trình còn lỗi kết nối, vui lòng kiểm tra các cổng bắt buộc.';
-    setRunError({
-      code: firstError?.code || 'VALIDATION_FAILED',
-      message: specificMessage,
-      retryable: false,
-    });
-      setRunStatus('error');
-      return;
-    }
-
-    if (!runPlan.run.length) {
-      setRunError(undefined);
-      setRunFeedback('Không có công việc cần chạy. Các đầu ra hiện tại vẫn hợp lệ.');
-      return;
-    }
-    if (!allowExperimental && !settings.skipExperimentalPrompt && nodes.some((node) => runPlan.run.includes(node.id) && node.data.experimental)) {
-      pendingRunModeRef.current = mode;
-      setExperimentalGate({ open: true, failureMode });
-      return;
-    }
-    if (mode === 'restart' && !restartConfirmed) {
-      pendingRunModeRef.current = 'restart';
-      setConfirmRerun(runPlan.run);
-      return;
-    }
-
-    // Generation nodes sync preflight: chỉ kiểm tra nếu UI đồng bộ yêu cầu, không chặn toàn bộ execution pipeline
-    const generationNode = nodes.find((node) => ['t2i', 'i2v', 't2v'].includes(node.data.kind));
-    if (generationNode && syncControllerRef.current) {
-      try {
-        await syncWriteQueueRef.current;
-        const values = syncValuesForNode(generationNode, nodes, edges);
-        const preflight = syncControllerRef.current.preflight({
-          projectId: connection.activeProject!.projectId,
-          nodeKind: generationNode.data.kind as SyncNodeKind,
-          values,
-          uiVerified: true,
-        });
-        console.log('[runWorkflow] Preflight result:', preflight);
-        // Warning only, không ngắt workflow ở preflight vì các node sẽ được executor xử lý tuần tự qua DAG
-      } catch (err) {
-        console.warn('[runWorkflow] Non-blocking preflight exception:', err);
-      }
-    }
-
-    cancelRef.current = false;
-    setElapsed(0);
-    setRunStatus('running');
-    setRunError(undefined);
-    const projectIdAtStart = connection.activeProject!.projectId;
-    const epochAtStart = ++runEpochRef.current;
-    runGenerationRef.current = { runId: PENDING_RUN_ID, projectId: projectIdAtStart };
-    setCreditsBefore(connection.credits?.credits);
-    setCreditsAfter(connection.credits?.credits);
-    setNodes((current) => current.map((node) => {
-      if (runPlan.initialCompleted.has(node.id)) {
-        return { ...node, data: { ...node.data, status: 'success' } };
-      }
-      if (!runPlan.bypassCacheNodeIds.has(node.id)) return node;
-      return {
-        ...node,
-        data: {
-          ...node.data,
-          status: 'queued',
-          runReceipt: undefined,
-          cacheHit: false,
-          result: ['imageInput', 'videoInput', 'mediaInput', 'uploadImage'].includes(node.data.kind) ? node.data.result : undefined,
-          errorMessage: undefined,
-          errorCode: undefined,
-          errorRetryable: undefined,
-          diagnosticId: undefined,
-        },
-      };
-    }));
-    timerRef.current = window.setInterval(() => setElapsed((value) => value + 1), 1000);
-
-    const specs = nodes.map((node) => {
-      const portSpec = portsForKind(node.data.kind);
-      return {
-        id: node.id,
-        kind: node.data.kind,
-        config: node.data.config,
-        inputs: portSpec.inputs.map((port) => ({ id: port.id, label: port.label, type: port.type, required: port.required, multiple: port.multiple, configKey: port.configKey })),
-        outputs: portSpec.outputs.map((port) => ({ id: port.id, label: port.label, type: port.type, required: port.required, multiple: port.multiple, configKey: port.configKey })),
-      };
-    });
-
-    const runEvents: RuntimeEvent[] = [];
-    let lastForwardedNodeError: { code?: string; message?: string; retryable?: boolean; reason?: string } | undefined;
-    const emit = (event: RuntimeEvent) => {
-      if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
-      if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
-        runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
-      }
-      runEvents.push(event);
-      // Cập nhật realtime events stream cho Debug Log Drawer & CDP watcher
-      setLiveEvents((prev) => [...prev, {
-        ...event,
-        timestamp: Date.now(),
-        kind: event.type === 'node' ? (event.state === 'success' ? 'node:result' : 'node:status') : 'run:state',
-      }]);
-      (window as any).__lastLiveEvent = event;
-      if (event.type === 'node') {
-        updateStatus(event.nodeId, event.state);
-        if (event.result) applyResult(event.nodeId, event.result);
-        if (event.state === 'success' && event.outputs) {
-          const runReceipt = createRunReceipt(runPlan.signatures.get(event.nodeId)!, event.outputs);
-          setNodes((current) => current.map((node) => node.id === event.nodeId
-            ? { ...node, data: { ...node.data, runReceipt } } : node));
-        }
-        if (event.error) {
-          applyError(event.nodeId, event.error);
-          lastForwardedNodeError = event.error;
-        }
-        if (event.cacheHit) {
-          setNodes((current) => current.map((node) => node.id === event.nodeId ? { ...node, data: { ...node.data, cacheHit: true } } : node));
-        }
-        if (event.creditsUsed !== undefined) {
-          setCreditsAfter((value) => (value ?? creditsBefore ?? 0) - event.creditsUsed!);
-        }
-
-        // Forward to extension runtime / Side Panel via chrome.runtime.sendMessage
-        try {
-          if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-            void chrome.runtime.sendMessage({
-              type: 'FLOWGRAPH_EVENT',
-              runId: event.runId,
-              kind: event.state === 'success' ? 'node:result' : 'node:status',
-              nodeId: event.nodeId,
-              status: event.state,
-              error: event.error ? { code: event.error.code, message: event.error.message, retryable: event.error.retryable } : undefined,
-              result: event.result ? { type: event.result.type, mediaId: event.result.mediaId, fileName: event.result.fileName } : undefined,
-            }).catch(() => {});
-          }
-        } catch {}
-      } else if (event.type === 'run') {
-        if (event.state === 'success') setRunStatus('success');
-        if (event.state === 'failed') setRunStatus('error');
-        if (event.state === 'cancelled') setRunStatus('ready');
-
-        // Forward run state change to extension runtime / Side Panel
-        try {
-          if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-            void chrome.runtime.sendMessage({
-              type: 'FLOWGRAPH_EVENT',
-              runId: event.runId,
-              kind: event.state === 'failed' ? 'run:error' : 'run:state',
-              status: event.state,
-              error: event.issues && event.issues.length > 0
-                ? { code: 'VALIDATION_FAILED', message: event.issues[0].message, retryable: false }
-                : event.state === 'failed' && lastForwardedNodeError
-                  ? { code: lastForwardedNodeError.code, message: lastForwardedNodeError.message, retryable: lastForwardedNodeError.retryable, reason: lastForwardedNodeError.reason }
-                  : undefined,
-            }).catch(() => {});
-          }
-        } catch {}
-      }
-    };
-
-    const { initialOutputs, initialCompleted, bypassCacheNodeIds } = runPlan;
-
-    const startedAt = new Date().toISOString();
-    try {
-      await runtime().run(
-        specs,
-        edges,
-        {
-          workflowId: activeWorkflowId,
-          activeProject: connection.activeProject!,
-          account: connection.account,
-          flow: connection.flow,
-          // FG-0904 — "Run anyway" in the credit-warning modal means the user
-          // consciously accepts regenerating expensive nodes, so bypass the cache.
-          bypassCacheNodeIds,
-          initialOutputs,
-          initialCompleted,
-          concurrency: qualityMode === 'DRAFT' ? 4 : 1,
-          flowUiPipeline: settings.flowUiPipeline === true,
-          transportPreference: forceTransport,
-          qualityMode,
-        },
-        emit,
-      );
-    } catch (error) {
-      if (isLiveRun(epochAtStart, runEpochRef.current, runGenerationRef.current, projectIdAtStart)) {
-        const runtimeError = error instanceof RuntimeError ? error : new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error));
-        // Hiển thị thông báo tiếng Việt thân thiện, rõ ràng, dựa trên reason có cấu trúc
-        const isUnusual = runtimeError.reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY'
-          || runtimeError.message.includes('PUBLIC_ERROR_UNUSUAL_ACTIVITY');
-        const displayMessage = isUnusual
-          ? 'Google Flow từ chối yêu cầu do phát hiện hoạt động bất thường (UNUSUAL_ACTIVITY). Hãy bấm mũi tên ở nút Chạy và chọn "Chạy qua Giao diện Flow (Flow UI)" để tiếp tục.'
-          : runtimeError.message;
-        setRunError({ code: runtimeError.code, message: displayMessage, retryable: runtimeError.retryable, diagnosticId: runtimeError.diagnosticId, reason: runtimeError.reason });
-        setRunStatus('error');
-      }
-    } finally {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-      const forcedStatus = cancelledRunEpochsRef.current.delete(epochAtStart) ? 'cancelled' as const : undefined;
-      if (settings.enableDebugLogs) {
-        recordRun(runEvents, startedAt, activeWorkflowId, workflowName, {
-          projectId: projectIdAtStart,
-          projectName: connection.activeProject?.projectName ?? projectIdAtStart,
-          selectedAt: connection.activeProject?.selectedAt ?? new Date().toISOString(),
-        }, forcedStatus);
-      }
-    }
-    } finally {
-      runStartingRef.current = false;
-    }
-  }, [nodes, edges, runStatus, connection.isCanvasUnlocked, connection.activeProject, connection.account, connection.flow, connection, updateStatus, applyResult, applyError, runtime, setNodes, setRunStatus, activeWorkflowId, workflowName, validate, settings.skipExperimentalPrompt, settings.enableDebugLogs, settings.flowUiPipeline]);
+    await executeRunWorkflow(runExecutionCtx(), failureMode, allowExperimental, restartConfirmed, mode, forceTransport);
+  }, [runExecutionCtx]);
 
   const stopWorkflow = () => {
-    cancelRef.current = true;
-    cancelledRunEpochsRef.current.add(runEpochRef.current);
-    runEpochRef.current += 1;
-    runGenerationRef.current = undefined;
-    if (timerRef.current) window.clearInterval(timerRef.current);
-    void runtime().cancel();
-    setNodes((current) => current.map((node) => node.data.status === 'running' || node.data.status === 'queued' ? { ...node, data: { ...node.data, status: 'idle' } } : node));
-    setRunStatus('ready');
+    stopWorkflowRun(runExecutionCtx());
   };
 
   const retryFailedNode = useCallback(async (nodeId: string) => {
-    if (!connection.isCanvasUnlocked) return;
-    const projectIdAtStart = connection.activeProject!.projectId;
-    const signatures = runNodeSignatures(nodes, edges, projectIdAtStart);
-    const epochAtStart = ++runEpochRef.current;
-    runGenerationRef.current = { runId: PENDING_RUN_ID, projectId: projectIdAtStart };
-    setRunStatus('running');
-    setElapsed(0);
-    if (timerRef.current) window.clearInterval(timerRef.current);
-    timerRef.current = window.setInterval(() => setElapsed((value) => value + 1), 1000);
-    const specs = nodes.map((node) => {
-      const portSpec = portsForKind(node.data.kind);
-      return {
-        id: node.id,
-        kind: node.data.kind,
-        config: node.data.config,
-        inputs: portSpec.inputs.map((port) => ({ id: port.id, label: port.label, type: port.type, required: port.required, multiple: port.multiple, configKey: port.configKey })),
-        outputs: portSpec.outputs.map((port) => ({ id: port.id, label: port.label, type: port.type, required: port.required, multiple: port.multiple, configKey: port.configKey })),
-      };
-    });
-    try {
-      await runtime().retryNode(nodeId, specs, edges, {
-        workflowId: activeWorkflowId,
-        activeProject: connection.activeProject!,
-        account: connection.account,
-        flow: connection.flow,
-      }, (event) => {
-        if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
-        if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
-          runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
-        }
-        if (event.type === 'node') {
-          updateStatus(event.nodeId, event.state);
-          if (event.result) applyResult(event.nodeId, event.result);
-          if (event.state === 'success' && event.outputs) {
-            const signature = signatures.get(event.nodeId);
-            if (signature) {
-              const runReceipt = createRunReceipt(signature, event.outputs);
-              setNodes((current) => current.map((node) => node.id === event.nodeId
-                ? { ...node, data: { ...node.data, runReceipt } } : node));
-            }
-          }
-          if (event.error) applyError(event.nodeId, event.error);
-        } else if (event.type === 'run') {
-          if (event.state === 'success') setRunStatus('success');
-          if (event.state === 'failed') setRunStatus('error');
-        }
-      });
-    } catch {
-      if (isLiveRun(epochAtStart, runEpochRef.current, runGenerationRef.current, projectIdAtStart)) {
-        setRunStatus('error');
-      }
-    } finally {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-    }
-  }, [connection.isCanvasUnlocked, connection.activeProject, connection.account, connection.flow, nodes, edges, updateStatus, applyResult, applyError, runtime, setNodes, setRunStatus, activeWorkflowId]);
+    await retryFailedNodeRun(runExecutionCtx(), nodeId);
+  }, [runExecutionCtx]);
 
   useEffect(() => {
     const onRetryEvent = (event: Event) => {

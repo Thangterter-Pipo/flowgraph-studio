@@ -1,0 +1,217 @@
+// swSession.ts — In-memory Flow OAuth session + Flow tab discovery.
+// Extracted from service-worker.ts. DO NOT import service-worker.ts from here.
+// Security: access token lives only in worker memory — never persist / never return to UI.
+import { timeoutable, type FlowStatus } from '../shared/bridge';
+import { FX_API_BASE, REQUEST_TIMEOUT_MS, TOKEN_TTL_MS } from './swConstants';
+import { bridgeError, isFlowUrl, projectIdFromUrl } from './swHelpers';
+
+export interface SessionState {
+  accessToken: string;
+  user?: { name?: string; email?: string; image?: string };
+  expiresAt: string;
+  obtainedAt: number;
+}
+
+export class FlowSessionBridge {
+  session: SessionState | null = null;
+  activeProjectId: string | null = null;
+
+  sessionFresh(): boolean {
+    return this.session !== null && Date.now() - this.session.obtainedAt < TOKEN_TTL_MS;
+  }
+
+  clearSession(): void {
+    this.session = null;
+  }
+
+  async fetchSessionDirect(): Promise<{
+    ok: boolean;
+    token?: string;
+    user?: { name?: string; email?: string };
+    expiresAt?: string;
+    message?: string;
+  }> {
+    try {
+      const response = await timeoutable(
+        fetch(`${FX_API_BASE}/auth/session`, { method: 'GET', credentials: 'include' }),
+        REQUEST_TIMEOUT_MS,
+      );
+      if (!response.ok) return { ok: false, message: `Session fetch failed: HTTP ${response.status}` };
+      const data = (await response.json()) as {
+        access_token?: string;
+        user?: { name?: string; email?: string };
+        expires?: string;
+      };
+      if (!data.access_token) return { ok: false, message: 'Session response missing access_token' };
+      return {
+        ok: true,
+        token: data.access_token,
+        user: { name: data.user?.name, email: data.user?.email },
+        expiresAt: data.expires,
+      };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Direct session fetch failed' };
+    }
+  }
+
+  async ensureSession(): Promise<SessionState> {
+    if (this.sessionFresh()) return this.session!;
+    const tab = await this.findFlowTab();
+    // STRICT RULE: Only authorize via an open Google Flow tab session.
+    // Never fallback to direct worker-side cookie fetch if no Flow tab exists.
+    if (!tab || tab.id === undefined) {
+      throw bridgeError('NO_FLOW_TAB', 'Google Flow tab required. Open flow.google.com to authorize session.', true);
+    }
+
+    let reply: {
+      ok?: boolean;
+      token?: string;
+      user?: { name?: string; email?: string };
+      expiresAt?: string;
+      message?: string;
+    } | null = null;
+    try {
+      reply = await timeoutable(chrome.tabs.sendMessage(tab.id, { type: 'GET_FX_SESSION' }), REQUEST_TIMEOUT_MS);
+    } catch {
+      reply = null;
+    }
+
+    if (!reply?.ok || !reply.token) {
+      reply = await this.fetchSessionDirect();
+    }
+
+    if (!reply?.ok || !reply.token) {
+      throw bridgeError(
+        'AUTH_EXPIRED',
+        reply?.message ?? 'Flow session could not be refreshed from the active Google Flow tab.',
+        true,
+      );
+    }
+    this.session = {
+      accessToken: reply.token as string,
+      user: reply.user,
+      expiresAt: reply.expiresAt ?? '',
+      obtainedAt: Date.now(),
+    };
+    return this.session;
+  }
+
+  bearerHeaders(): HeadersInit {
+    return {
+      Authorization: `Bearer ${this.session!.accessToken}`,
+      'Content-Type': 'application/json',
+      Origin: 'https://labs.google',
+    };
+  }
+
+  async ensureFlowContentScript(tabId: number): Promise<void> {
+    const bridgeReady = async (): Promise<boolean> => {
+      try {
+        const ping = await timeoutable(
+          chrome.tabs.sendMessage(tabId, { type: 'FLOWGRAPH_PING_FLOW' }),
+          700,
+        ) as { ok?: boolean } | undefined;
+        return Boolean(ping?.ok);
+      } catch {
+        return false;
+      }
+    };
+
+    if (await bridgeReady()) return;
+
+    let injectionError = '';
+    for (let injectAttempt = 0; injectAttempt < 3; injectAttempt += 1) {
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          files: ['content/flow-content-script.js'],
+        });
+        injectionError = '';
+      } catch (error) {
+        injectionError = error instanceof Error ? error.message : String(error);
+      }
+
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 200));
+        if (await bridgeReady()) return;
+      }
+
+      // After video/edit navigations the tab can still be committing a new
+      // document. Brief pause then re-inject before failing closed.
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+
+    throw bridgeError(
+      'BRIDGE_UNAVAILABLE',
+      `Flow content bridge did not become ready after injection${injectionError ? `: ${injectionError}` : '.'}`,
+      true,
+    );
+  }
+
+  async findFlowTab(expectedProjectId?: string): Promise<chrome.tabs.Tab | null> {
+    const tabs = await chrome.tabs.query({});
+    const candidates = tabs.filter(
+      (tab) => tab.id !== undefined && isFlowUrl(tab.url ?? ''),
+    );
+    if (candidates.length === 0) return null;
+
+    const activeProjectId = this.activeProjectId;
+    const score = (tab: chrome.tabs.Tab): number => {
+      const projectId = projectIdFromUrl(tab.url ?? '');
+      if (expectedProjectId && projectId === expectedProjectId) return 2_000;
+      if (activeProjectId && projectId === activeProjectId) return 1_000;
+      if (tab.active) return 500;
+      if (projectId) return 250;
+      return 0;
+    };
+    const chosenTab = candidates.sort((a, b) =>
+      score(b) - score(a) || (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0),
+    )[0] ?? null;
+
+    if (chosenTab && chosenTab.id !== undefined) {
+      void this.ensureFlowContentScript(chosenTab.id).catch(() => undefined);
+    }
+
+    return chosenTab;
+  }
+
+  async pingFlowTab(): Promise<FlowStatus> {
+    const tab = await this.findFlowTab();
+    if (!tab || tab.id === undefined) {
+      return { state: 'DISCONNECTED', error: 'No Google Flow tab found' };
+    }
+    try {
+      const reply = await timeoutable(chrome.tabs.sendMessage(tab.id, { type: 'FLOWGRAPH_PING_FLOW' }), 8_000);
+      const status: FlowStatus = {
+        state: 'CONNECTED',
+        url: reply?.url ?? tab.url,
+        title: reply?.title ?? tab.title,
+        projectId: reply?.projectId ?? undefined,
+      };
+      return status.projectId ? { ...status, state: 'READY' } : { ...status, state: 'PROJECT_REQUIRED' };
+    } catch {
+      const projectId = projectIdFromUrl(tab.url ?? '');
+      return projectId
+        ? { state: 'READY', url: tab.url, title: tab.title, projectId }
+        : { state: 'PROJECT_REQUIRED', url: tab.url, title: tab.title };
+    }
+  }
+
+  /** Broadcast current Flow gate state to Sidepanel/Studio listeners. */
+  async broadcastCurrentFlow(): Promise<void> {
+    let flow: FlowStatus;
+    try {
+      flow = await this.pingFlowTab();
+    } catch (error) {
+      flow = { state: 'ERROR', error: error instanceof Error ? error.message : String(error) };
+    }
+    await chrome.runtime.sendMessage({
+      type: 'FLOWGRAPH_EVENT',
+      requestId: 'sw:flow:changed',
+      payload: { flow },
+    }).catch(() => {});
+  }
+}
+
+/** Singleton used by the service worker facade. */
+export const flowSession = new FlowSessionBridge();

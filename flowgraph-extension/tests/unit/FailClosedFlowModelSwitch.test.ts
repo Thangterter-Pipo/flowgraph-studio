@@ -23,7 +23,11 @@ const switchCode = ts.transpileModule(`async function bindRealtimeModel(${switch
 // bindRealtimeModel's local clickAt delegates to the module-level cdpClickAt,
 // so the real helper must be extracted alongside it — never stubbed — to keep
 // the actual press/hold/release gesture sequence under test.
-const cdpClickAtSource = workerSource().split('async function cdpClickAt(')[1].split('// ---------------------------------------------------------------------------')[0];
+const debuggerSendSource = workerSource().split('async function debuggerSendCommand(')[1].split('async function ensureDebuggerAttached(')[0];
+const debuggerSendCode = ts.transpileModule(`async function debuggerSendCommand(${debuggerSendSource}`, {
+  compilerOptions: { target: ts.ScriptTarget.ES2022 },
+}).outputText;
+const cdpClickAtSource = workerSource().split('async function cdpClickAt(')[1].split('// Session + Flow tab discovery')[0];
 const cdpClickAtCode = ts.transpileModule(`async function cdpClickAt(${cdpClickAtSource}`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -41,7 +45,7 @@ function switchHarness(readChip: (reads: number, clicks: number) => string, miss
       // model trigger. That expression also contains `aria-haspopup`, so it must be
       // recognized before the generic submenu-trigger branch below.
       // Page-settle gate before the switch loop: the Settings trigger is mounted.
-      if (expression.includes("document.readyState === 'complete'")) value = true;
+      if (expression.includes("document.readyState === 'complete'") && expression.includes('settings-trigger-button')) value = true;
       else if (expression.includes('const settingsPane = panes.find')) value = readChip(++reads, clicks);
       else if (expression.includes('const modelPane = panes.find')) value = ++optionLists <= missingOptionLists ? [] : [{ text: 'Nano Banana 2', x: 20, y: 20 }];
       else if (expression.includes('const roots =')) value = { ok: false };
@@ -59,7 +63,7 @@ function switchHarness(readChip: (reads: number, clicks: number) => string, miss
     if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased' && params.x === 20) clicks += 1;
     return {};
   });
-  const bind = runInNewContext(`${cdpClickAtCode}\n${switchCode}\nbindRealtimeModel`, {
+  const bind = runInNewContext(`${debuggerSendCode}\n${cdpClickAtCode}\n${switchCode}\nbindRealtimeModel`, {
     chrome: { debugger: { attach: vi.fn(async () => undefined), detach, sendCommand } },
     ensureDesktopViewport: async () => undefined,
     ensureInputReachable: async () => undefined,

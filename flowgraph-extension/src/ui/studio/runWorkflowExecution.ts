@@ -1,0 +1,578 @@
+// runWorkflowExecution.ts — Studio run/stop/retry orchestration (extracted from main.tsx).
+import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
+import type { FlowGraphSettings } from './SettingsModal';
+import type { StudioConnection } from './useStudioConnection';
+import { computeRunBlockReason } from './useStudioConnection';
+import { buildRunModePlan, createRunReceipt, runNodeSignatures, type WorkflowRunMode } from './workflowRunMode';
+import {
+  PENDING_RUN_ID,
+  acceptRuntimeEvent,
+  isLiveRun,
+  type RunGeneration,
+} from './runGenerationGuard';
+import { portsForKind } from './ports';
+import type { FlowEdge, FlowNode, NodeStatus, RunStatus } from './model';
+import { syncValuesForNode } from './studioHelpers';
+import { recordRun } from './useRunHistory';
+import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
+import { WorkflowRuntime, type RuntimeEvent } from '../../runtime/WorkflowRuntime';
+import { RuntimeError } from '../../runtime/RuntimeError';
+import { validateGraph } from '../../runtime/GraphValidator';
+import { registryModelResolver } from '../../runtime/registryModelResolver';
+import { supportedKinds } from '../../runtime/executors';
+import type { FlowSyncController } from '../../shared/sync/FlowSyncController';
+import type { SyncNodeKind } from '../../shared/sync/SyncCapabilityRegistry';
+
+export interface NodeErrorInfo {
+  code: string;
+  message: string;
+  retryable: boolean;
+  diagnosticId?: string;
+  reason?: string;
+}
+
+export interface RunWorkflowExecutionContext {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  setNodes: Dispatch<SetStateAction<FlowNode[]>>;
+  connection: StudioConnection;
+  settings: FlowGraphSettings;
+  qualityMode: 'DRAFT' | 'MASTER';
+  activeWorkflowId: string;
+  workflowName: string;
+  runStatus: RunStatus;
+  setRunStatus: Dispatch<SetStateAction<RunStatus>>;
+  setRunError: Dispatch<SetStateAction<NodeErrorInfo | undefined>>;
+  setValidationIssues: Dispatch<SetStateAction<string[]>>;
+  setRunFeedback: Dispatch<SetStateAction<string>>;
+  setRunMenuOpen: Dispatch<SetStateAction<boolean>>;
+  setElapsed: Dispatch<SetStateAction<number>>;
+  setCreditsBefore: Dispatch<SetStateAction<number | undefined>>;
+  setCreditsAfter: Dispatch<SetStateAction<number | undefined>>;
+  setLiveEvents: Dispatch<SetStateAction<any[]>>;
+  setConfirmRerun: Dispatch<SetStateAction<string[]>>;
+  setExperimentalGate: Dispatch<SetStateAction<{ open: boolean; failureMode: boolean }>>;
+  creditsBefore: number | undefined;
+  pendingRunModeRef: MutableRefObject<WorkflowRunMode>;
+  runStartingRef: MutableRefObject<boolean>;
+  cancelRef: MutableRefObject<boolean>;
+  timerRef: MutableRefObject<number | null>;
+  runtimeRef: MutableRefObject<WorkflowRuntime | null>;
+  runGenerationRef: MutableRefObject<RunGeneration | undefined>;
+  runEpochRef: MutableRefObject<number>;
+  cancelledRunEpochsRef: MutableRefObject<Set<number>>;
+  syncControllerRef: MutableRefObject<FlowSyncController | null>;
+  syncWriteQueueRef: MutableRefObject<Promise<void>>;
+}
+
+function updateStatus(
+  setNodes: Dispatch<SetStateAction<FlowNode[]>>,
+  id: string,
+  status: NodeStatus,
+): void {
+  setNodes((current) => current.map((node) => (node.id === id ? { ...node, data: { ...node.data, status } } : node)));
+}
+
+function applyResult(setNodes: Dispatch<SetStateAction<FlowNode[]>>, id: string, result: any): void {
+  setNodes((current) => current.map((node) => (node.id === id ? { ...node, data: { ...node.data, result } } : node)));
+}
+
+function applyError(setNodes: Dispatch<SetStateAction<FlowNode[]>>, id: string, error: NodeErrorInfo): void {
+  setNodes((current) => current.map((node) => (node.id === id
+    ? {
+        ...node,
+        data: {
+          ...node.data,
+          status: 'failed',
+          errorMessage: error.message,
+          errorCode: error.code,
+          errorRetryable: error.retryable,
+          diagnosticId: error.diagnosticId,
+        },
+      }
+    : node)));
+}
+
+function getRuntime(runtimeRef: MutableRefObject<WorkflowRuntime | null>): WorkflowRuntime {
+  if (!runtimeRef.current) {
+    runtimeRef.current = new WorkflowRuntime(new RealGoogleFlowAdapter());
+    (window as any).studioRuntime = runtimeRef.current;
+  }
+  return runtimeRef.current;
+}
+
+function buildSpecs(nodes: FlowNode[]) {
+  return nodes.map((node) => {
+    const portSpec = portsForKind(node.data.kind);
+    return {
+      id: node.id,
+      kind: node.data.kind,
+      config: node.data.config,
+      inputs: portSpec.inputs.map((port) => ({
+        id: port.id,
+        label: port.label,
+        type: port.type,
+        required: port.required,
+        multiple: port.multiple,
+        configKey: port.configKey,
+      })),
+      outputs: portSpec.outputs.map((port) => ({
+        id: port.id,
+        label: port.label,
+        type: port.type,
+        required: port.required,
+        multiple: port.multiple,
+        configKey: port.configKey,
+      })),
+    };
+  });
+}
+
+export function validateWorkflowGraph(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  activeProjectId: string | undefined,
+) {
+  return validateGraph(buildSpecs(nodes), edges, {
+    activeProject: activeProjectId ? { projectId: activeProjectId } : null,
+    supportedKinds,
+    modelResolver: registryModelResolver,
+  });
+}
+
+export async function executeRunWorkflow(
+  ctx: RunWorkflowExecutionContext,
+  failureMode = false,
+  allowExperimental = false,
+  restartConfirmed = false,
+  mode: WorkflowRunMode = 'continue',
+  forceTransport?: 'BATCH_RPC' | 'FLOW_UI',
+): Promise<void> {
+  const {
+    nodes,
+    edges,
+    setNodes,
+    connection,
+    settings,
+    qualityMode,
+    activeWorkflowId,
+    workflowName,
+    runStatus,
+    setRunStatus,
+    setRunError,
+    setValidationIssues,
+    setRunFeedback,
+    setRunMenuOpen,
+    setElapsed,
+    setCreditsBefore,
+    setCreditsAfter,
+    setLiveEvents,
+    setConfirmRerun,
+    setExperimentalGate,
+    creditsBefore,
+    pendingRunModeRef,
+    runStartingRef,
+    cancelRef,
+    timerRef,
+    runtimeRef,
+    runGenerationRef,
+    runEpochRef,
+    cancelledRunEpochsRef,
+    syncControllerRef,
+    syncWriteQueueRef,
+  } = ctx;
+
+  void failureMode;
+  console.log('[runWorkflow] Triggered! Status:', runStatus, 'isCanvasUnlocked:', connection.isCanvasUnlocked, 'block:', connection.runBlockReason);
+
+  if (runStatus === 'running' || runStartingRef.current) {
+    console.log('[runWorkflow] Already running, click ignored.');
+    return;
+  }
+
+  runStartingRef.current = true;
+  setRunMenuOpen(false);
+  setRunFeedback('');
+  try {
+    const runPlan = buildRunModePlan(mode, nodes, edges, connection.activeProject?.projectId ?? '');
+    if (mode === 'restart') {
+      runPlan.run = nodes.map((n) => n.id);
+      runPlan.bypassCacheNodeIds = new Set(runPlan.run);
+      runPlan.blocked = [];
+      runPlan.blockReason = undefined;
+    }
+
+    let currentUnlocked = connection.isCanvasUnlocked;
+    let currentBlock = connection.runBlockReason;
+    if (!currentUnlocked) {
+      try {
+        console.log('[runWorkflow] Gate locked. Attempting bounded live health reconciliation...');
+        await Promise.all([connection.refreshAccount(), connection.refreshFlow()]);
+        const freshAccountRaw = localStorage.getItem('flowgraph.accountStatus');
+        const freshFlowRaw = localStorage.getItem('flowgraph.flowStatus');
+        const freshAccount = freshAccountRaw ? JSON.parse(freshAccountRaw) : connection.account;
+        const freshFlow = freshFlowRaw ? JSON.parse(freshFlowRaw) : connection.flow;
+        currentBlock = computeRunBlockReason(freshAccount, freshFlow, connection.activeProject, runStatus);
+        currentUnlocked = currentBlock === null;
+      } catch (err) {
+        console.warn('[runWorkflow] Reconciliation failed, proceeding with displayed gate:', err);
+      }
+    }
+
+    try {
+      (window as any).__runDiagnostic = {
+        ts: new Date().toISOString(),
+        runStatus,
+        accountState: connection.account?.state,
+        flowState: connection.flow?.state,
+        hasActiveProject: !!connection.activeProject?.projectId,
+        activeProjectShort: connection.activeProject?.projectId?.slice(0, 8),
+        blockCode: currentBlock?.code,
+        blockMessage: currentBlock?.message,
+        lastValidation: (window as any).__lastValidationReport
+          ? {
+              valid: (window as any).__lastValidationReport.valid,
+              errorCodes: (window as any).__lastValidationReport.errors?.map((e: any) => e.code).slice(0, 5),
+            }
+          : undefined,
+      };
+    } catch {
+      /* diagnostic best-effort */
+    }
+
+    if (!currentUnlocked) {
+      const block = currentBlock || { code: 'GATE_LOCKED', message: 'Canvas locked' };
+      console.warn('[runWorkflow] Blocked after reconciliation check:', block);
+      setRunError({ code: block.code, message: block.message, retryable: true });
+      setRunStatus('error');
+      return;
+    }
+
+    if (mode !== 'restart' && runPlan.blocked.length) {
+      if (!restartConfirmed) {
+        pendingRunModeRef.current = mode;
+        setConfirmRerun(runPlan.blocked);
+        runStartingRef.current = false;
+        return;
+      }
+      runPlan.run = Array.from(new Set([...runPlan.run, ...runPlan.blocked]));
+      runPlan.bypassCacheNodeIds = new Set([...Array.from(runPlan.bypassCacheNodeIds), ...runPlan.blocked]);
+      runPlan.blocked = [];
+      runPlan.blockReason = undefined;
+    }
+
+    const report = validateWorkflowGraph(nodes, edges, connection.activeProject?.projectId);
+    console.log('[runWorkflow] Validation report:', report);
+    (window as any).__lastValidationReport = report;
+    setValidationIssues(report.errors.map((issue) => `${issue.code}: ${issue.message}`));
+    if (!report.valid) {
+      console.warn('[runWorkflow] Validation failed:', report.errors);
+      const firstError = report.errors[0];
+      const nodeObj = firstError?.nodeIds?.[0] ? nodes.find((n) => n.id === firstError.nodeIds![0]) : null;
+      const nodeName = nodeObj?.data?.title || nodeObj?.data?.kind || 'Node';
+      const specificMessage = firstError
+        ? `[${nodeName}] ${firstError.message}`
+        : 'Quy trình còn lỗi kết nối, vui lòng kiểm tra các cổng bắt buộc.';
+      setRunError({
+        code: firstError?.code || 'VALIDATION_FAILED',
+        message: specificMessage,
+        retryable: false,
+      });
+      setRunStatus('error');
+      return;
+    }
+
+    if (!runPlan.run.length) {
+      setRunError(undefined);
+      setRunFeedback('Không có công việc cần chạy. Các đầu ra hiện tại vẫn hợp lệ.');
+      return;
+    }
+    if (!allowExperimental && !settings.skipExperimentalPrompt && nodes.some((node) => runPlan.run.includes(node.id) && node.data.experimental)) {
+      pendingRunModeRef.current = mode;
+      setExperimentalGate({ open: true, failureMode });
+      return;
+    }
+    if (mode === 'restart' && !restartConfirmed) {
+      pendingRunModeRef.current = 'restart';
+      setConfirmRerun(runPlan.run);
+      return;
+    }
+
+    const generationNode = nodes.find((node) => ['t2i', 'i2v', 't2v'].includes(node.data.kind));
+    if (generationNode && syncControllerRef.current) {
+      try {
+        await syncWriteQueueRef.current;
+        const values = syncValuesForNode(generationNode, nodes, edges);
+        const preflight = syncControllerRef.current.preflight({
+          projectId: connection.activeProject!.projectId,
+          nodeKind: generationNode.data.kind as SyncNodeKind,
+          values,
+          uiVerified: true,
+        });
+        console.log('[runWorkflow] Preflight result:', preflight);
+      } catch (err) {
+        console.warn('[runWorkflow] Non-blocking preflight exception:', err);
+      }
+    }
+
+    cancelRef.current = false;
+    setElapsed(0);
+    setRunStatus('running');
+    setRunError(undefined);
+    const projectIdAtStart = connection.activeProject!.projectId;
+    const epochAtStart = ++runEpochRef.current;
+    runGenerationRef.current = { runId: PENDING_RUN_ID, projectId: projectIdAtStart };
+    setCreditsBefore(connection.credits?.credits);
+    setCreditsAfter(connection.credits?.credits);
+    setNodes((current) => current.map((node) => {
+      if (runPlan.initialCompleted.has(node.id)) {
+        return { ...node, data: { ...node.data, status: 'success' } };
+      }
+      if (!runPlan.bypassCacheNodeIds.has(node.id)) return node;
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          status: 'queued',
+          runReceipt: undefined,
+          cacheHit: false,
+          result: ['imageInput', 'videoInput', 'mediaInput', 'uploadImage'].includes(node.data.kind) ? node.data.result : undefined,
+          errorMessage: undefined,
+          errorCode: undefined,
+          errorRetryable: undefined,
+          diagnosticId: undefined,
+        },
+      };
+    }));
+    timerRef.current = window.setInterval(() => setElapsed((value) => value + 1), 1000);
+
+    const specs = buildSpecs(nodes);
+    const runEvents: RuntimeEvent[] = [];
+    let lastForwardedNodeError: { code?: string; message?: string; retryable?: boolean; reason?: string } | undefined;
+    const emit = (event: RuntimeEvent) => {
+      if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
+      if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
+        runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
+      }
+      runEvents.push(event);
+      setLiveEvents((prev) => [...prev, {
+        ...event,
+        timestamp: Date.now(),
+        kind: event.type === 'node' ? (event.state === 'success' ? 'node:result' : 'node:status') : 'run:state',
+      }]);
+      (window as any).__lastLiveEvent = event;
+      if (event.type === 'node') {
+        updateStatus(setNodes, event.nodeId, event.state);
+        if (event.result) applyResult(setNodes, event.nodeId, event.result);
+        if (event.state === 'success' && event.outputs) {
+          const runReceipt = createRunReceipt(runPlan.signatures.get(event.nodeId)!, event.outputs);
+          setNodes((current) => current.map((node) => (node.id === event.nodeId
+            ? { ...node, data: { ...node.data, runReceipt } }
+            : node)));
+        }
+        if (event.error) {
+          applyError(setNodes, event.nodeId, event.error);
+          lastForwardedNodeError = event.error;
+        }
+        if (event.cacheHit) {
+          setNodes((current) => current.map((node) => (node.id === event.nodeId ? { ...node, data: { ...node.data, cacheHit: true } } : node)));
+        }
+        if (event.creditsUsed !== undefined) {
+          setCreditsAfter((value) => (value ?? creditsBefore ?? 0) - event.creditsUsed!);
+        }
+
+        try {
+          if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            void chrome.runtime.sendMessage({
+              type: 'FLOWGRAPH_EVENT',
+              runId: event.runId,
+              kind: event.state === 'success' ? 'node:result' : 'node:status',
+              nodeId: event.nodeId,
+              status: event.state,
+              error: event.error
+                ? { code: event.error.code, message: event.error.message, retryable: event.error.retryable }
+                : undefined,
+              result: event.result
+                ? { type: event.result.type, mediaId: event.result.mediaId, fileName: event.result.fileName }
+                : undefined,
+            }).catch(() => {});
+          }
+        } catch {
+          /* ignore */
+        }
+      } else if (event.type === 'run') {
+        if (event.state === 'success') setRunStatus('success');
+        if (event.state === 'failed') setRunStatus('error');
+        if (event.state === 'cancelled') setRunStatus('ready');
+
+        try {
+          if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+            void chrome.runtime.sendMessage({
+              type: 'FLOWGRAPH_EVENT',
+              runId: event.runId,
+              kind: event.state === 'failed' ? 'run:error' : 'run:state',
+              status: event.state,
+              error: event.issues && event.issues.length > 0
+                ? { code: 'VALIDATION_FAILED', message: event.issues[0].message, retryable: false }
+                : event.state === 'failed' && lastForwardedNodeError
+                  ? {
+                      code: lastForwardedNodeError.code,
+                      message: lastForwardedNodeError.message,
+                      retryable: lastForwardedNodeError.retryable,
+                      reason: lastForwardedNodeError.reason,
+                    }
+                  : undefined,
+            }).catch(() => {});
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+
+    const { initialOutputs, initialCompleted, bypassCacheNodeIds } = runPlan;
+    const startedAt = new Date().toISOString();
+    try {
+      await getRuntime(runtimeRef).run(
+        specs,
+        edges,
+        {
+          workflowId: activeWorkflowId,
+          activeProject: connection.activeProject!,
+          account: connection.account,
+          flow: connection.flow,
+          bypassCacheNodeIds,
+          initialOutputs,
+          initialCompleted,
+          concurrency: qualityMode === 'DRAFT' ? 4 : 1,
+          flowUiPipeline: settings.flowUiPipeline === true,
+          transportPreference: forceTransport,
+          qualityMode,
+        },
+        emit,
+      );
+    } catch (error) {
+      if (isLiveRun(epochAtStart, runEpochRef.current, runGenerationRef.current, projectIdAtStart)) {
+        const runtimeError = error instanceof RuntimeError
+          ? error
+          : new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error));
+        const isUnusual = runtimeError.reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY'
+          || runtimeError.message.includes('PUBLIC_ERROR_UNUSUAL_ACTIVITY');
+        const displayMessage = isUnusual
+          ? 'Google Flow từ chối yêu cầu do phát hiện hoạt động bất thường (UNUSUAL_ACTIVITY). Hãy bấm mũi tên ở nút Chạy và chọn "Chạy qua Giao diện Flow (Flow UI)" để tiếp tục.'
+          : runtimeError.message;
+        setRunError({
+          code: runtimeError.code,
+          message: displayMessage,
+          retryable: runtimeError.retryable,
+          diagnosticId: runtimeError.diagnosticId,
+          reason: runtimeError.reason,
+        });
+        setRunStatus('error');
+      }
+    } finally {
+      if (timerRef.current) window.clearInterval(timerRef.current);
+      const forcedStatus = cancelledRunEpochsRef.current.delete(epochAtStart) ? 'cancelled' as const : undefined;
+      if (settings.enableDebugLogs) {
+        recordRun(runEvents, startedAt, activeWorkflowId, workflowName, {
+          projectId: projectIdAtStart,
+          projectName: connection.activeProject?.projectName ?? projectIdAtStart,
+          selectedAt: connection.activeProject?.selectedAt ?? new Date().toISOString(),
+        }, forcedStatus);
+      }
+    }
+  } finally {
+    runStartingRef.current = false;
+  }
+}
+
+export function stopWorkflowRun(ctx: Pick<
+  RunWorkflowExecutionContext,
+  | 'cancelRef'
+  | 'cancelledRunEpochsRef'
+  | 'runEpochRef'
+  | 'runGenerationRef'
+  | 'timerRef'
+  | 'runtimeRef'
+  | 'setNodes'
+  | 'setRunStatus'
+>): void {
+  ctx.cancelRef.current = true;
+  ctx.cancelledRunEpochsRef.current.add(ctx.runEpochRef.current);
+  ctx.runEpochRef.current += 1;
+  ctx.runGenerationRef.current = undefined;
+  if (ctx.timerRef.current) window.clearInterval(ctx.timerRef.current);
+  void getRuntime(ctx.runtimeRef).cancel();
+  ctx.setNodes((current) => current.map((node) => (
+    node.data.status === 'running' || node.data.status === 'queued'
+      ? { ...node, data: { ...node.data, status: 'idle' } }
+      : node
+  )));
+  ctx.setRunStatus('ready');
+}
+
+export async function retryFailedNodeRun(
+  ctx: RunWorkflowExecutionContext,
+  nodeId: string,
+): Promise<void> {
+  const {
+    nodes,
+    edges,
+    setNodes,
+    connection,
+    activeWorkflowId,
+    setRunStatus,
+    setElapsed,
+    timerRef,
+    runtimeRef,
+    runGenerationRef,
+    runEpochRef,
+  } = ctx;
+
+  if (!connection.isCanvasUnlocked) return;
+  const projectIdAtStart = connection.activeProject!.projectId;
+  const signatures = runNodeSignatures(nodes, edges, projectIdAtStart);
+  const epochAtStart = ++runEpochRef.current;
+  runGenerationRef.current = { runId: PENDING_RUN_ID, projectId: projectIdAtStart };
+  setRunStatus('running');
+  setElapsed(0);
+  if (timerRef.current) window.clearInterval(timerRef.current);
+  timerRef.current = window.setInterval(() => setElapsed((value) => value + 1), 1000);
+  const specs = buildSpecs(nodes);
+  try {
+    await getRuntime(runtimeRef).retryNode(nodeId, specs, edges, {
+      workflowId: activeWorkflowId,
+      activeProject: connection.activeProject!,
+      account: connection.account,
+      flow: connection.flow,
+    }, (event) => {
+      if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
+      if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
+        runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
+      }
+      if (event.type === 'node') {
+        updateStatus(setNodes, event.nodeId, event.state);
+        if (event.result) applyResult(setNodes, event.nodeId, event.result);
+        if (event.state === 'success' && event.outputs) {
+          const signature = signatures.get(event.nodeId);
+          if (signature) {
+            const runReceipt = createRunReceipt(signature, event.outputs);
+            setNodes((current) => current.map((node) => (node.id === event.nodeId
+              ? { ...node, data: { ...node.data, runReceipt } }
+              : node)));
+          }
+        }
+        if (event.error) applyError(setNodes, event.nodeId, event.error);
+      } else if (event.type === 'run') {
+        if (event.state === 'success') setRunStatus('success');
+        if (event.state === 'failed') setRunStatus('error');
+      }
+    });
+  } catch {
+    if (isLiveRun(epochAtStart, runEpochRef.current, runGenerationRef.current, projectIdAtStart)) {
+      setRunStatus('error');
+    }
+  } finally {
+    if (timerRef.current) window.clearInterval(timerRef.current);
+  }
+}
