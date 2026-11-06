@@ -89,6 +89,15 @@ const allPaletteSpecs: PaletteSpec[] = [
     },
   },
   {
+    kind: 'imageSelect',
+    title: 'Select Image',
+    subtitle: 'Choose one image from a batch',
+    tone: 'blue',
+    group: 'Image',
+    preview: 'image',
+    config: { index: '0' },
+  },
+  {
     kind: 'uploadImage',
     title: 'Upload Image',
     subtitle: 'Upload PNG/JPEG to Flow',
@@ -171,7 +180,7 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'green',
     group: 'Video',
     preview: 'video',
-    config: { model: 'Veo 3.1 - Fast', serviceTier: 'SERVICE_TIER_INTERMEDIATE', mode: 'Extend Forward', duration: '8 seconds', aspectRatio: '16:9 (Landscape)', frameRate: '24 fps', videoSource: 'Input MediaRef' },
+    config: { model: 'Veo 3.1 - Lite', serviceTier: 'SERVICE_TIER_INTERMEDIATE', mode: 'Extend Forward', duration: '8 seconds', aspectRatio: '16:9 (Landscape)', frameRate: '24 fps', videoSource: 'Input MediaRef' },
   },
   {
     kind: 'interpolation',

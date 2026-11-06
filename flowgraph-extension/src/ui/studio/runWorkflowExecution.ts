@@ -580,7 +580,18 @@ export async function retryFailedNodeRun(
         if (event.state === 'failed') setRunStatus('error');
       }
     });
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/No run session to retry|has no retryable failure/.test(message)) {
+      // After a reload there is no in-memory run session, and a Flow refusal is
+      // not auto-retryable; the user's explicit "Thử lại" continues the workflow
+      // instead (upstream successes are reused by run receipt).
+      if (timerRef.current) window.clearInterval(timerRef.current);
+      setRunStatus('ready');
+      // Let React commit the ready status first, or runWorkflow sees 'running' and ignores it.
+      window.setTimeout(() => window.dispatchEvent(new CustomEvent('flowgraph:run-workflow', { detail: { mode: 'continue', confirmed: true } })), 300);
+      return;
+    }
     if (isLiveRun(epochAtStart, runEpochRef.current, runGenerationRef.current, projectIdAtStart)) {
       setRunStatus('error');
     }

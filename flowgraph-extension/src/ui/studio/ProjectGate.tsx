@@ -1,7 +1,7 @@
 // ProjectGate (FG-0205) — full canvas lock overlay + project dropdown/create UI.
 // When the canvas is locked the user sees PROJECT REQUIRED and can select or
 // create a real Google Flow project before the runtime will accept a Run.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, FolderKanban, Plus, RefreshCcw, X } from 'lucide-react';
 import type { ProjectInfo } from '../../shared/bridge';
 import type { ActiveProjectState, StudioConnection, RunBlockReason } from './useStudioConnection';
@@ -63,27 +63,44 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [actionError, setActionError] = useState<string>();
+  const busy = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const close = () => { setOpen(false); trigger.current?.focus(); };
+
+  useEffect(() => { if (open) menu.current?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')?.focus(); }, [open]);
 
   useEffect(() => {
     if (runLocked) setOpen(false);
   }, [runLocked]);
 
-  useEffect(() => {
-    if (open && connection.projects.length === 0 && !connection.projectsLoading) {
-      void connection.refreshProjects();
-    }
-  }, [open, connection.projects.length, connection.projectsLoading, connection]);
+  async function refresh() {
+    try { await connection.refreshProjects(); }
+    catch (error) { setActionError(error instanceof Error ? error.message : String(error)); }
+  }
+
+  async function select(projectId: string) {
+    if (runLocked || busy.current) return;
+    busy.current = true; setCreating(true); setActionError(undefined);
+    try { await connection.selectProject(projectId); close(); }
+    catch (error) { setActionError(error instanceof Error ? error.message : String(error)); }
+    finally { busy.current = false; setCreating(false); }
+  }
 
   async function createAndSelect() {
-    if (runLocked) return;
+    if (runLocked || busy.current) return;
     const title = newTitle.trim();
     if (!title) return;
-    setCreating(true);
+    busy.current = true; setCreating(true); setActionError(undefined);
     try {
       await connection.createProject(title);
       setNewTitle('');
-      setOpen(false);
+      close();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
     } finally {
+      busy.current = false;
       setCreating(false);
     }
   }
@@ -91,26 +108,31 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
   const activeId = connection.activeProject?.projectId;
 
   return (
-    <div className="project-dropdown">
+    <div className="project-dropdown" onKeyDown={event => {
+      event.stopPropagation();
+      if (event.key === 'Escape' && open) { event.preventDefault(); if (!busy.current) close(); }
+    }} onKeyUp={event => event.stopPropagation()}>
       <button
+        ref={trigger}
         className="fg-btn project-dropdown-trigger"
         disabled={runLocked}
         title={runLocked ? 'Dừng workflow trước khi đổi Project' : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => { if (runLocked) return; setOpen((value) => !value); }}
+        onClick={() => { if (runLocked || busy.current) return; if (open) close(); else { setOpen(true); setActionError(undefined); if (!connection.projects.length && !connection.projectsLoading) void refresh(); } }}
       >
         <FolderKanban size={13} />
         <span className="project-dropdown-active">{activeId ? connection.activeProject?.projectName ?? 'Flow Project' : 'Chọn Project'}</span>
         <ChevronDown size={12} />
       </button>
       {open && (
-        <div className="project-dropdown-menu" role="menu">
+        <div ref={menu} className="project-dropdown-menu" role="menu" aria-busy={creating}>
           <div className="project-menu-head">
             <strong>GOOGLE FLOW PROJECTS</strong>
-            <button className="fg-icon-btn" onClick={() => void connection.refreshProjects()} title="Làm mới danh sách Project" aria-label="Làm mới danh sách Project"><RefreshCcw size={12} /></button>
-            <button className="fg-icon-btn" onClick={() => setOpen(false)} aria-label="Đóng danh sách project"><X size={12} /></button>
+            <button className="fg-icon-btn" disabled={creating || connection.projectsLoading} onClick={() => void refresh()} title="Làm mới danh sách Project" aria-label="Làm mới danh sách Project"><RefreshCcw size={12} /></button>
+            <button className="fg-icon-btn" disabled={creating} onClick={close} aria-label="Đóng danh sách project"><X size={12} /></button>
           </div>
+          {actionError && <p role="alert">{actionError}</p>}
           <div className="project-menu-list">
             {connection.projectsLoading && <div className="project-menu-note" role="status" aria-live="polite">Đang tải danh sách Project…</div>}
             {!connection.projectsLoading && connection.projectsError && <div className="project-menu-note error">{connection.projectsError}</div>}
@@ -119,8 +141,8 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
               <button
                 className={`project-menu-item ${project.projectId === activeId ? 'active' : ''}`}
                 key={project.projectId}
-                onClick={() => { if (runLocked) return; void connection.selectProject(project.projectId); setOpen(false); }}
-                disabled={runLocked}
+                onClick={() => void select(project.projectId)}
+                disabled={runLocked || creating}
               >
                 <span className="project-menu-item-name">{project.projectTitle}</span>
                 <span className="project-menu-item-id">{project.projectId.slice(0, 8)}…</span>
@@ -133,9 +155,9 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
               className="form-control"
               placeholder="New project title…"
               value={newTitle}
-              disabled={runLocked}
+              disabled={runLocked || creating}
               onChange={(event) => setNewTitle(event.target.value)}
-              onKeyDown={(event) => { if (event.key === 'Enter') void createAndSelect(); }}
+              onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void createAndSelect(); } }}
             />
             <button className="fg-btn fg-btn-primary" onClick={() => void createAndSelect()} disabled={runLocked || creating || !newTitle.trim()}>
               <Plus size={12} /> {creating ? 'Đang tạo…' : 'Tạo Project'}
@@ -164,6 +186,9 @@ export function ProjectGateOverlay({ connection, children }: {
   const block = connection.runBlockReason;
 
   const getExplanation = () => {
+    if (connection.flow.url?.includes('/404?reason=project')) {
+      return 'Dự án Flow không tồn tại hoặc bạn không có quyền truy cập. Hãy chọn dự án khác hoặc kiểm tra tài khoản Google. Workflow đã lưu vẫn được giữ lại.';
+    }
     if (connection.account.state === 'CHECKING' || connection.flow.state === 'CHECKING') {
       return 'Đang xác minh tài khoản, tab Flow và Project hiện tại…';
     }

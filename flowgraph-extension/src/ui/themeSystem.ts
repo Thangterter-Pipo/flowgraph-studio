@@ -23,7 +23,7 @@ export const THEME_DEFINITIONS: readonly ThemeDefinition[] = [
     label: 'Modern Minimal — Light',
     mode: 'light',
     description: 'Clean, simple, modern, professional',
-    swatch: '#2563eb',
+    swatch: '#404040',
   },
   {
     id: 'modern-minimal-dark',
@@ -32,7 +32,7 @@ export const THEME_DEFINITIONS: readonly ThemeDefinition[] = [
     label: 'Modern Minimal — Dark',
     mode: 'dark',
     description: 'Clean, simple, modern, professional',
-    swatch: '#3b82f6',
+    swatch: '#d4d4d4',
   },
   {
     id: 'futuristic-ai-light',

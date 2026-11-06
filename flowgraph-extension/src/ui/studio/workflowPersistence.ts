@@ -289,11 +289,10 @@ export function restoreWorkflow(
           const media = saved.runtimeResults[node.id];
           restored.data.result = {
             type: media.type,
-            previewUrl: isStitchArtifactId(media.mediaId) ? '' : node.data.result?.previewUrl || (media.type === 'video'
-              ? (media.mediaId.startsWith('stitched-') || media.mediaId.startsWith('concat-')
-                  ? ''
-                  : `https://flow-content.google/video/${media.mediaId}`)
-              : ''),
+            // Provider preview URLs are transient and are intentionally stripped
+            // before persistence. Leave the source empty so VIDEO nodes use the
+            // existing exact-media recovery path instead of guessing a URL.
+            previewUrl: isStitchArtifactId(media.mediaId) ? '' : node.data.result?.previewUrl || '',
             mediaId: media.mediaId,
             mimeType: media.mimeType,
             fileName: media.fileName,

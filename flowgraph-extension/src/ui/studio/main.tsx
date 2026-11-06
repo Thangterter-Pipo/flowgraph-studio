@@ -198,6 +198,12 @@ import {
 } from '../../shared/sync/FlowSyncTypes';
 import { flowUiModelLabelsEquivalent, getSyncNodeCapability, isSyncGenerationNode, normalizeFlowUiModelLabel, type SyncNodeKind } from '../../shared/sync/SyncCapabilityRegistry';
 
+// Live Flow -> Graph setting sync: bounded retry for transient bridge errors
+// (Flow tab still loading/navigating) so they self-heal instead of desyncing.
+const SYNC_WRITE_ATTEMPTS = 3;
+const SYNC_WRITE_RETRY_DELAY_MS = 1_500;
+const SYNC_TRANSIENT_CODES = new Set(['UI_NOT_READY', 'NO_FLOW_TAB', 'TIMEOUT', 'PROVIDER_TIMEOUT', 'BRIDGE_TIMEOUT']);
+
 function colorForTone(tone: PaletteSpec['tone']) {
   return tone === 'purple' ? '#9a52f8' : tone === 'blue' ? '#4e9fff' : tone === 'green' ? '#3ad39c' : '#ff9941';
 }
@@ -462,7 +468,7 @@ function Studio() {
       }
       let previewUrl = '';
       try {
-        previewUrl = (await adapter.resolvePreviewUrl(ref.mediaId, snapshotProjectId)) ?? '';
+        previewUrl = (await adapter.resolvePreviewUrl(ref.mediaId, snapshotProjectId, 'IMAGE')) ?? '';
       } catch {}
       const accepted = acceptProjectUploadResult({
         snapshotProjectId,
@@ -780,7 +786,20 @@ function Studio() {
                       { code: 'MODE_MISMATCH', retryable: true },
                     );
                   }
-                  await adapterForSync().writeSync(event);
+                  // Bounded self-heal: Flow may still be loading (tab just opened
+                  // or navigated). Retry retryable sync errors before surfacing.
+                  for (let attempt = 1; ; attempt += 1) {
+                    try {
+                      await adapterForSync().writeSync(event);
+                      break;
+                    } catch (writeError) {
+                      const writeCode = (writeError as { code?: string }).code ?? '';
+                      const retryable = writeCode !== 'NO_UI_COUNTERPART'
+                        && ((writeError as { retryable?: boolean }).retryable === true || SYNC_TRANSIENT_CODES.has(writeCode));
+                      if (!retryable || attempt >= SYNC_WRITE_ATTEMPTS || targetVersion !== syncTargetVersionRef.current) throw writeError;
+                      await new Promise((resolve) => setTimeout(resolve, SYNC_WRITE_RETRY_DELAY_MS));
+                    }
+                  }
                   if (event.field) {
                     syncFailedFieldsRef.current.delete(event.field);
                     syncNoCounterpartFieldsRef.current.delete(event.field);

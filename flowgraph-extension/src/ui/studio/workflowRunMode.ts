@@ -1,5 +1,6 @@
 import { planGraph } from '../../runtime/GraphPlanner';
 import type { RuntimeValue } from '../../runtime/RuntimeValue';
+import type { RuntimeOutputs } from '../../engine/execution/NodeExecutor';
 import type { FlowEdge, FlowNode } from './model';
 import { portsForKind } from './ports';
 
@@ -7,13 +8,13 @@ export type WorkflowRunMode = 'restart' | 'continue';
 
 export interface RunReceipt {
   signature: string;
-  outputs: Record<string, RuntimeValue>;
+  outputs: RuntimeOutputs;
 }
 
-export function createRunReceipt(signature: string, outputs: Record<string, RuntimeValue>): RunReceipt {
+export function createRunReceipt(signature: string, outputs: RuntimeOutputs): RunReceipt {
   const safeOutputs = JSON.parse(JSON.stringify(outputs, (key, value) =>
     ['previewUrl', 'signedPreviewUrl', 'transientUrl', 'url', 'downloadUrl', 'uri'].includes(key) ? undefined : value,
-  )) as Record<string, RuntimeValue>;
+  )) as RuntimeOutputs;
   return { signature, outputs: safeOutputs };
 }
 
@@ -49,10 +50,22 @@ function validValue(value: RuntimeValue | undefined, projectId: string): boolean
   return ['character', 'json'].includes(value.type) && typeof value.value === 'object';
 }
 
-function validOutputs(node: FlowNode, outputs: Record<string, RuntimeValue>, projectId: string): boolean {
+function validOutputs(node: FlowNode, outputs: RuntimeOutputs, projectId: string): boolean {
+  if (node.data.kind === 't2i') {
+    const count = Number(node.data.config.batchCount ?? '1');
+    if (!Number.isInteger(count) || count < 1 || count > 4) return false;
+    if (count > 1) {
+      const images = outputs.images;
+      if (!Array.isArray(images) || images.length !== count || outputs.image !== undefined) return false;
+      const ids = images.map((image) => (image.value as { mediaId?: string } | null)?.mediaId);
+      return images.every((image) => validValue(image, projectId) && image.type === 'image')
+        && ids.every((id) => typeof id === 'string') && new Set(ids).size === count;
+    }
+  }
   return portsForKind(node.data.kind).outputs.every((port) => {
     if (port.required === false && !outputs[port.id]) return true;
     const value = outputs[port.id];
+    if (Array.isArray(value)) return false;
     if (!validValue(value, projectId)) return false;
     const expected = port.type.toLowerCase();
     return expected === 'any' || (expected === 'prompt' ? value.type === 'text'
@@ -70,7 +83,7 @@ export function buildRunModePlan(mode: WorkflowRunMode, nodes: FlowNode[], edges
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const run: string[] = [];
   const reuse: string[] = [];
-  const initialOutputs = new Map<string, Record<string, RuntimeValue>>();
+  const initialOutputs = new Map<string, RuntimeOutputs>();
   const initialCompleted = new Set<string>();
   const blocked = graph.cycles.flat();
   let blockReason = blocked.length ? 'Quy trình có vòng lặp; hãy sửa kết nối trước khi chạy.' : undefined;

@@ -55,6 +55,7 @@ import { isLocalMediaKey } from '../../runtime/mediaProvenance';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { playVerified, recoverExactVideo, shouldRecoverVideoSource } from './videoPlaybackRecovery';
 import { friendlyError } from './errorCopy';
+import { downloadFileName, saveMediaToDisk } from './mediaDownload';
 
 function NodeIcon({ kind, size = 13 }: { kind: string; size?: number }) {
   const spec = getPresentationSpec(kind);
@@ -64,7 +65,8 @@ function NodeIcon({ kind, size = 13 }: { kind: string; size?: number }) {
 
 function inferredResult(data: FlowNodeData): any {
   if ((data.result as any)?.text) return data.result;
-  if (data.result?.previewUrl) {
+  // Stable provider identity/type survives signed-URL stripping on reload.
+  if (data.result?.mediaId || data.result?.previewUrl) {
     const r = data.result;
     const withProj = (!r.projectId && data.config?.projectId) ? { ...r, projectId: data.config.projectId } : r;
     return withProj;
@@ -562,7 +564,7 @@ function SafeImage({
       // generating new media or inventing an image URL.
       if (mediaId && projectId) {
         try {
-          const status = await new RealGoogleFlowAdapter().waitForMedia({ mediaId, projectId });
+          const status = await new RealGoogleFlowAdapter().waitForMedia({ mediaId, projectId, mediaType: 'IMAGE' });
           const image = status.media;
           if (status.status === 'SUCCESSFUL' && image?.mediaId === mediaId
             && image.projectId === projectId && image.type === 'IMAGE'
@@ -622,14 +624,11 @@ function SafeImage({
     if (hasRealMedia) {
       return (
         <div className="placeholder-art empty-media-well preview-unavailable">
-          <span className="empty-media-copy">Đã tạo · chưa tải được bản xem trước</span>
-          <button
-            className="preview-retry-btn nodrag nopan"
+          <span
+            className="empty-media-copy"
+            title="Ảnh đã tạo trên Flow (bản xem trước không bắt buộc)"
             onClick={(e) => { e.stopPropagation(); setReloadKey((k) => k + 1); }}
-            title="Thử tải lại bản xem trước"
-          >
-            Thử lại
-          </button>
+          >Đã tạo</span>
         </div>
       );
     }
@@ -666,18 +665,33 @@ function SafeImage({
 
 import { parseConfigFromPrompt } from './promptConfigParser';
 
-const PLAYBACK_NOT_VERIFIED = 'Chưa xác minh phát video';
-const PLAYBACK_UNAVAILABLE = 'Video không khả dụng. Hãy mở clip này trong Flow; không tạo mới.';
-const PLAYBACK_RECOVERING = 'Đang khôi phục video chính xác…';
-const PLAYBACK_REFRESHING = 'Đang làm mới video chính xác…';
-const PLAYBACK_READY = 'Video đã sẵn sàng — bấm phát để xác minh';
-const PLAYBACK_CHECKING = 'Đang kiểm tra phát…';
-const PLAYBACK_FAILED = 'Chưa tải lại được video. Bấm Thử lại để lấy lại clip từ Flow; không tạo mới.';
-const PLAYBACK_RECOVERED_FAILED = 'Nguồn vừa khôi phục không phát được. Bấm Thử lại để tải lại clip từ Flow.';
-const PLAYBACK_PLAY_FAILED = 'Video chưa phát được. Bấm Thử lại để tải lại clip này từ Flow.';
+// Preview/playback is best-effort and never an error (user decision 2026-10-31):
+// a missing or expired preview stays in a quiet neutral state (timestamp only),
+// never an error overlay, and never blocks a node or the downstream chain.
+const PLAYBACK_NOT_VERIFIED = '';
+const PLAYBACK_UNAVAILABLE = '';
+const PLAYBACK_RECOVERING = '';
+const PLAYBACK_REFRESHING = '';
+const PLAYBACK_READY = '';
+const PLAYBACK_CHECKING = '';
+const PLAYBACK_FAILED = '';
+const PLAYBACK_RECOVERED_FAILED = '';
+const PLAYBACK_PLAY_FAILED = '';
 
 export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
   const result = inferredResult(data);
+  const expectedBatchCount = data.kind === 't2i' ? Number(data.config.batchCount ?? '1') : 1;
+  const rawBatchImages = (data.runReceipt as { outputs?: { images?: unknown } } | undefined)?.outputs?.images;
+  const batchImages = data.kind === 't2i' && data.status === 'success' && expectedBatchCount > 1
+    && Array.isArray(rawBatchImages) && rawBatchImages.length === expectedBatchCount
+    ? (rawBatchImages as Array<{ type?: string; value?: { mediaId?: string; projectId?: string; type?: string } }>)
+      .filter((item) => item?.type === 'image' && item.value?.type === 'IMAGE'
+        && typeof item.value.mediaId === 'string' && typeof item.value.projectId === 'string')
+    : [];
+  const batchProjectIds = new Set(batchImages.map((item) => item.value?.projectId));
+  const batchMediaIds = new Set(batchImages.map((item) => item.value?.mediaId));
+  const hasValidBatchImages = batchImages.length === expectedBatchCount
+    && batchProjectIds.size === 1 && batchMediaIds.size === expectedBatchCount;
   const spec = getPresentationSpec(data.kind);
   const archetype = spec.archetype;
   const isVideoNode = isVideoPresentationNode(data.kind);
@@ -867,11 +881,6 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       }
     }
   };
-  const handleRetryRecovery = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    void recoverPlayback(true);
-  };
-
   React.useEffect(() => {
     if (
       result?.type !== 'video'
@@ -923,7 +932,9 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     && (spec.isMediaHolder || isVideoNode)
     && !['preview', 'videoInput', 'mediaInput', 'download'].includes(data.kind);
   const hasConfiguredMedia = Boolean(data.config.mediaId || result?.mediaId);
-  const emptyMediaCopy = data.kind === 'preview'
+  const emptyMediaCopy = result?.type === 'video' && result?.mediaId
+    ? 'Video đã tạo'
+    : data.kind === 'preview'
     ? 'Nối một nhánh để chạy'
     : data.kind === 'videoInput'
     ? (hasConfiguredMedia ? 'Đã chọn video' : 'Chưa chọn video')
@@ -991,47 +1002,31 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     window.dispatchEvent(new CustomEvent('flowgraph:update-config', { detail: { nodeId: id, key, value } }));
   };
 
+  // Save through chrome.downloads only: a cross-origin <a download> made Chrome
+  // navigate the Studio tab to the mp4 (live 2026-10-31 09:11) and saved nothing.
   const handleDownloadClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const targetUrl = recoveredVideoUrl || result?.previewUrl;
-    // Sensible default filename by media type (no fixed film-specific name).
-    const ext = result?.type === 'image' ? 'png' : 'mp4';
-    const configName = typeof data.config.fileName === 'string' ? data.config.fileName.trim() : '';
-    const baseName = (result?.fileName || configName || `flowgraph-${result?.type || 'media'}`).replace(/\.[a-z0-9]+$/i, '');
-    const downloadName = `${baseName}.${ext}`;
-    if (targetUrl) {
-      if (targetUrl.startsWith('data:')) {
-        fetch(targetUrl)
-          .then((res) => res.blob())
-          .then((blob) => {
-            const blobUrl = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = blobUrl;
-            a.download = downloadName;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-            setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
-          })
-          .catch(() => {
-            const a = document.createElement('a');
-            a.href = targetUrl;
-            a.download = downloadName;
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-          });
-      } else {
-        const a = document.createElement('a');
-        a.href = targetUrl;
-        a.download = downloadName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+    void (async () => {
+      const mediaId = result?.mediaId || '';
+      const projectId = result?.projectId || '';
+      let url = recoveredVideoUrl || result?.previewUrl || '';
+      const needsFresh = !url || url.startsWith('blob:') || mediaId.startsWith('stitch-');
+      if (needsFresh && mediaId && projectId && result?.type !== 'image') {
+        try {
+          const adapter = new RealGoogleFlowAdapter();
+          url = await recoverExactVideo(mediaId, projectId, (payload) => adapter.waitForMedia(payload), false);
+        } catch { /* keep whatever source we had */ }
       }
-    }
+      const configName = typeof data.config.fileName === 'string' ? data.config.fileName.trim() : '';
+      const filename = downloadFileName({
+        base: result?.fileName || configName || `flowgraph-${result?.type || 'media'}`,
+        type: result?.type,
+        mediaId,
+      });
+      const saved = await saveMediaToDisk({ url, filename });
+      console.info('[FlowGraph] download', JSON.stringify(saved.ok ? { ok: true, file: saved.filename } : { ok: false, reason: saved.error }));
+    })();
   };
-
   const handleOpenClick = (e: React.MouseEvent) => {
     e.stopPropagation();
     const targetUrl = recoveredVideoUrl || result?.previewUrl;
@@ -1318,7 +1313,21 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
         ) : isLogicOrUtility ? (
           /* Specialized UI cho Logic & Utility: Hoàn toàn không dùng Media Preview khung đen */
           <div className="logic-utility-node-body nodrag nopan">
-            {data.kind === 'delay' ? (
+            {data.kind === 'imageSelect' ? (
+              <div className="inline-combobox-toolbar nodrag nopan" style={{ padding: '8px 10px' }}>
+                <CustomCombobox
+                  id={`${id}-image-index`}
+                  activeId={activeComboboxId}
+                  onToggle={setGlobalComboboxId}
+                  wrapClass="res-wrap"
+                  title="Chọn ảnh trong batch"
+                  label="Image index"
+                  value={data.config.index ?? '0'}
+                  options={[0, 1, 2, 3].map((index) => ({ value: String(index), label: `Image ${index + 1}` }))}
+                  onChange={(value) => dispatchUpdate('index', value)}
+                />
+              </div>
+            ) : data.kind === 'delay' ? (
               <div className="compact-delay-body">
                 <span className="delay-timer-icon">⏱</span>
                 <input
@@ -1469,14 +1478,23 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                   )}
                   <div className="player-meta-bottom">
                     <span className="timestamp" role="status">{playbackMessage || formatPlayerTimestamp(playbackClock.current, playbackClock.duration)}</span>
-                    {(recoveryStatus === "failed" || (playbackMessage || "").includes("Thử lại")) && (
-                      <button className="retry-recovery-btn nodrag nopan" onClick={handleRetryRecovery} title="Tải lại video chính xác từ Flow" style={{marginLeft:"4px", fontSize:"12px", padding:"2px 8px", borderRadius:"5px", background:"transparent", border:"1px solid currentColor", color:"inherit", cursor:"pointer", verticalAlign:"middle"}}>Thử lại</button>
-                    )}
                     <span className="expand-icon" onClick={handleOpenClick} title="Toàn màn hình">
                       <Maximize2 size={11} />
                     </span>
                   </div>
                 </div>
+                ) : null}
+                {result?.mediaId && result?.projectId && ((!recoveredVideoUrl && !result?.previewUrl) || recoveryStatus === 'failed') ? (
+                  <div className="upload-ready-bar nodrag nopan">
+                    <button
+                      type="button"
+                      className="upload-browse-btn"
+                      disabled={recoveryStatus === 'recovering'}
+                      onClick={(e) => { e.stopPropagation(); void recoverPlayback(true); }}
+                    >
+                      {recoveryStatus === 'recovering' ? 'Đang tải video…' : 'Xem video'}
+                    </button>
+                  </div>
                 ) : null}
                 {isProviderInput ? (
                   <div className="provider-media-hud nodrag nopan">
@@ -1591,7 +1609,17 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                   }
                 }}
               >
-                {result?.previewUrl || result?.mediaId ? (
+                {hasValidBatchImages ? (
+                  <div className="batch-image-result nodrag nopan" aria-label={`${batchImages.length} ảnh đã tạo`}>
+                    <strong>{batchImages.length} ảnh</strong>
+                    {batchImages.map((item, index) => (
+                      <div key={`${item.value!.mediaId}-${index}`} className="batch-image-result-item">
+                        Image {index + 1} · {item.value!.mediaId!.slice(0, 8)}…
+                      </div>
+                    ))}
+                    <span>Nối cổng Images với Select Image để chọn ảnh.</span>
+                  </div>
+                ) : result?.previewUrl || result?.mediaId ? (
                   <SafeImage
                     src={result.previewUrl || ''}
                     mediaId={result.mediaId}

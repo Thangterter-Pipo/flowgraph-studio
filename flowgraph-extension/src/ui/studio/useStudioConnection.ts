@@ -69,6 +69,17 @@ export function computeRunBlockReason(
 }
 
 
+/**
+ * A transient CHECKING (e.g. the Flow tab is reloading/navigating) must not
+ * lock a canvas that was CONNECTED a moment ago. Live 2026-10-31 02:25 (UTC+7):
+ * a Flow reload flashed the "Phiên đã hết hạn" overlay. Any other definite
+ * state (CONNECTED, SESSION_EXPIRED confirmed by the worker, ERROR, ...) wins.
+ */
+export function stabilizeAccountStatus(prev: AccountStatus, next: AccountStatus): AccountStatus {
+  if (next.state === 'CHECKING' && prev.state === 'CONNECTED') return prev;
+  return next;
+}
+
 const ACTIVE_PROJECT_KEY = 'flowgraph.activeProject';
 const ACCOUNT_PILL_KEY = 'flowgraph.accountStatus';
 const FLOW_PILL_KEY = 'flowgraph.flowStatus';
@@ -96,20 +107,7 @@ const FLOW_CHECKING: FlowStatus = { state: 'CHECKING' };
 
 function loadPersistedProject(): ActiveProjectState | undefined {
   try {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const params = new URLSearchParams(window.location.search);
-      const queryId = params.get('projectId');
-      if (queryId) {
-        const title = params.get('title') || 'Flow Project';
-        const project: ActiveProjectState = {
-          projectId: queryId,
-          projectName: title,
-          selectedAt: new Date().toISOString(),
-        };
-        localStorage.setItem(ACTIVE_PROJECT_KEY, JSON.stringify(project));
-        return project;
-      }
-    }
+    // Restore the last successful action, not a potentially stale Studio URL.
     const raw = localStorage.getItem(ACTIVE_PROJECT_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as ActiveProjectState;
@@ -149,7 +147,7 @@ export function useStudioConnection(): StudioConnection {
   const refreshAccount = useCallback(async () => {
     try {
       const { account: liveAccount, flow: liveFlow, credits: liveCredits } = await adapter().healthCheck();
-      setAccount(liveAccount);
+      setAccount((prev) => stabilizeAccountStatus(prev, liveAccount));
       setFlow(liveFlow);
       setCredits(liveCredits);
       localStorage.setItem(ACCOUNT_PILL_KEY, JSON.stringify(liveAccount));
@@ -295,18 +293,7 @@ export function useStudioConnection(): StudioConnection {
       const liveFlow = message.payload.flow;
       setFlow(liveFlow);
       localStorage.setItem(FLOW_PILL_KEY, JSON.stringify(liveFlow));
-      if (liveFlow.projectId) {
-        setActiveProject((current) => {
-          if (current?.projectId === liveFlow.projectId) return current;
-          const selected: ActiveProjectState = {
-            projectId: liveFlow.projectId!,
-            projectName: liveFlow.title?.replace(/^Google Flow\s*[-–]\s*/i, '').trim() || 'Flow project',
-            selectedAt: new Date().toISOString(),
-          };
-          persistActiveProject(selected);
-          return selected;
-        });
-      }
+      // Observation is not a user selection: keep the current workflow/project.
       // Re-read the live account state too. After a service-worker reload the
       // content-script relay is rebuilt lazily, so the pushed flow state alone
       // is not enough to clear a stale ERROR account pill; we reconcile both so
@@ -344,12 +331,8 @@ export function useStudioConnection(): StudioConnection {
       projectName: project?.projectTitle ?? projectId,
       selectedAt: new Date().toISOString(),
     };
-    try {
-      await adapter().selectProject(projectId);
-    } catch (error) {
-      // SW select is a memory-only confirm; keep going even if the confirm roundtrip failed.
-      console.warn('Project select confirm failed:', error);
-    }
+    const confirmed = await adapter().selectProject(projectId);
+    if (confirmed?.projectId !== projectId) throw new Error('Phản hồi chọn dự án không khớp.');
     setActiveProject(selected);
     persistActiveProject(selected);
     return selected;

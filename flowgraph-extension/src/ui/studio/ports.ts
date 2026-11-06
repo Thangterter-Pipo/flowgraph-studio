@@ -2,6 +2,7 @@ export type PortDataType =
   | 'PROMPT'
   | 'TEXT'
   | 'IMAGE'
+  | 'IMAGE_LIST'
   | 'VIDEO'
   | 'AUDIO'
   | 'CHARACTER'
@@ -52,7 +53,14 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('references', 'Ref', 'IMAGE', 'Ảnh tham chiếu', { multiple: true, role: 'REF' }),
       p('characters', 'Char', 'CHARACTER', 'DNA nhân vật', { multiple: true, role: 'CHAR' }),
     ],
-    outputs: [p('image', 'Image', 'IMAGE', 'Ảnh ra')],
+    outputs: [
+      p('image', 'Image', 'IMAGE', 'Ảnh ra'),
+      p('images', 'Images', 'IMAGE_LIST', 'Danh sách ảnh x2–x4', { required: false }),
+    ],
+  },
+  imageSelect: {
+    inputs: [p('images', 'Images', 'IMAGE_LIST', 'Danh sách ảnh', { required: true })],
+    outputs: [p('image', 'Image', 'IMAGE', 'Ảnh được chọn')],
   },
   uploadImage: {
     inputs: [p('file', 'File', 'FILE', 'File máy', { required: true, connectable: false, configKey: 'mediaId' })],
@@ -243,6 +251,7 @@ export function outputPort(kind: string, id?: string | null): NodePortDefinition
 }
 
 export function portTypesCompatible(source: PortDataType, target: PortDataType): boolean {
+  if (source === 'IMAGE_LIST' || target === 'IMAGE_LIST') return source === target;
   if (source === target) return true;
   if (source === 'ANY' || target === 'ANY') return true;
   if (target === 'MEDIA') return source === 'IMAGE' || source === 'VIDEO' || source === 'AUDIO' || source === 'MEDIA';

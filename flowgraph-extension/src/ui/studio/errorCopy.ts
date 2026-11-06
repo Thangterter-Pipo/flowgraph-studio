@@ -5,6 +5,8 @@
 // This is UI copy only: it never changes runtime behavior or hides the fact that
 // something failed. Unknown codes fall back to the raw message verbatim.
 
+import { parseFlowFailureKind } from '../../background/flowFailureClassifier';
+
 export type ErrorAction =
   | { kind: 'FLOW_UI' } // re-run through the real Flow UI (survives anti-abuse)
   | { kind: 'RETRY' } // retry the same node/run
@@ -28,6 +30,7 @@ const BATCH_RPC_RE = /\b[a-zA-Z0-9]{6}\s+failed:\s*\[\d+\]/;
 
 // A CDP media-wait timeout trace typically ends with "| undefined".
 const CDP_TIMEOUT_RE = /Timed out waiting for generated media|Trace\s+[a-z0-9:]+|\|\s*undefined\s*$/i;
+const STITCH_COVERAGE_RE = /^Stitch (?:encoded coverage failed:|recording is empty, failed, or exceeds the coverage validation size limit)/i;
 
 /**
  * Translate a raw provider/runtime error into friendly Vietnamese copy.
@@ -39,18 +42,22 @@ export function friendlyError(rawMessage: string | undefined, code?: string): Fr
   const raw = (rawMessage ?? '').trim();
   const combined = `${code ?? ''} ${raw}`;
 
-  // Anti-abuse rejection — the direct batch RPC path is blocked; the Flow UI path
-  // is the working alternative.
+  if ((code === 'PROVIDER_ERROR' || code === 'BATCH_PARTIAL_RESULT')
+      && (BATCH_RPC_RE.test(raw) || /BATCH_RPC_ERROR|BATCH_PARTIAL_RESULT|PUBLIC_ERROR_UNUSUAL_ACTIVITY/.test(combined))) {
+    return {
+      message: 'Google Flow đã nhận hoặc có thể đã nhận một phần yêu cầu nhưng trả về lỗi. Không tự gửi lại để tránh tạo trùng; hãy kiểm tra tab Flow trước khi tiếp tục.',
+      raw: raw || code || 'BATCH_RPC_ERROR',
+    };
+  }
+
+  // Legacy raw RPC strings are also fail-closed; do not offer a duplicate submit.
   if (
     combined.includes('UNUSUAL_ACTIVITY') ||
     combined.includes('PUBLIC_ERROR_UNUSUAL_ACTIVITY') ||
     BATCH_RPC_RE.test(raw)
   ) {
     return {
-      message:
-        'Google Flow tạm từ chối yêu cầu gửi trực tiếp. Hãy chạy lại qua giao diện Flow để tiếp tục.',
-      action: { kind: 'FLOW_UI' },
-      actionLabel: 'Chạy qua Flow UI',
+      message: 'Google Flow đã trả về lỗi RPC. Không tự gửi lại để tránh tạo trùng; hãy kiểm tra tab Flow trước khi tiếp tục.',
       raw: raw || code || 'BATCH_RPC_FAILED',
     };
   }
@@ -83,7 +90,104 @@ export function friendlyError(rawMessage: string | undefined, code?: string): Fr
     };
   }
 
-  if (code === 'TIMEOUT' || code === 'MEDIA_FAILED' || CDP_TIMEOUT_RE.test(raw)) {
+  if (combined.includes('EXTEND_MODE_NOT_ENGAGED')) {
+    return {
+      message: 'Flow chưa chuyển sang chế độ "Mở rộng" nên FlowGraph chưa gửi yêu cầu (không tốn credit). Hãy bấm Thử lại; nếu vẫn lỗi, mở tab Flow để kiểm tra trình chỉnh sửa video.',
+      action: { kind: 'RETRY' },
+      actionLabel: 'Thử lại',
+      raw: raw || code || 'EXTEND_MODE_NOT_ENGAGED',
+    };
+  }
+
+  // Live 2026-10-31: Flow's Extend editor only offered "Veo 3.1 - Lite".
+  if (combined.includes('EXTEND_MODEL_MISMATCH')) {
+    const detail = raw.replace(/^.*?EXTEND_MODEL_MISMATCH:\s*/s, '').trim();
+    return {
+      message: detail || 'Flow không hỗ trợ mô hình đã chọn khi Mở rộng video. Hãy chọn "Veo 3.1 - Lite" trên node Extend rồi bấm Thử lại.',
+      action: { kind: 'RETRY' },
+      actionLabel: 'Thử lại',
+      raw: raw || code || 'EXTEND_MODEL_MISMATCH',
+    };
+  }
+
+  // Live 2026-10-31 02:07: the Flow tab renderer died mid-generation.
+  if (code === 'FLOW_TAB_LOST' || combined.includes('FLOW_TAB_LOST')) {
+    const detail = raw.replace(/^.*?FLOW_TAB_LOST(?:\[[A-Z]+\])?:\s*/s, '').trim();
+    return {
+      message: detail || 'Mất kết nối với tab Google Flow trong lúc đang tạo media. Hãy tải lại tab Flow, kiểm tra kết quả rồi bấm Thử lại.',
+      action: { kind: 'RETRY' },
+      actionLabel: 'Thử lại',
+      raw: raw || code || 'FLOW_TAB_LOST',
+    };
+  }
+
+  if (code === 'UI_NOT_READY' || /did not become ready/i.test(raw)) {
+    return {
+      message: 'Trang Google Flow chưa sẵn sàng (tải chậm). Hãy đợi tab Flow tải xong rồi bấm Thử lại.',
+      action: { kind: 'RETRY' },
+      actionLabel: 'Thử lại',
+      raw: raw || code || 'UI_NOT_READY',
+    };
+  }
+
+  if (combined.includes('FLOW_GENERATION_FAILED')) {
+    const kind = parseFlowFailureKind(combined) ?? 'TRANSIENT';
+    const retries = Number(/retries=(\d+)/.exec(raw)?.[1] ?? 0);
+    const rawCode = raw || code || 'FLOW_GENERATION_FAILED';
+    if (kind === 'POLICY') {
+      return {
+        message: 'Google Flow từ chối nội dung này theo chính sách. Hãy sửa prompt (bỏ tên người thật, thương hiệu hoặc chi tiết nhạy cảm) rồi bấm Thử lại.',
+        action: { kind: 'RETRY' },
+        actionLabel: 'Thử lại',
+        raw: rawCode,
+      };
+    }
+    if (kind === 'QUOTA') {
+      return {
+        message: 'Google Flow báo đã chạm hạn mức hoặc giới hạn tốc độ. Hãy đợi vài phút (hoặc kiểm tra credit) rồi bấm Thử lại.',
+        action: { kind: 'RETRY' },
+        actionLabel: 'Thử lại',
+        raw: rawCode,
+      };
+    }
+    if (kind === 'SESSION') {
+      return {
+        message: 'Google Flow cần xác minh phiên: hãy mở tab Flow và đăng nhập/xác minh, rồi bấm Thử lại.',
+        action: { kind: 'REFRESH_FLOW' },
+        actionLabel: 'Mở tab Flow',
+        raw: rawCode,
+      };
+    }
+    if (kind === 'TIMEOUT') {
+      return {
+        message: 'Google Flow báo hết thời gian khi tạo media. Hãy thử lại sau ít phút.',
+        action: { kind: 'RETRY' },
+        actionLabel: 'Thử lại',
+        raw: rawCode,
+      };
+    }
+    return {
+      message: retries > 0
+        ? `Google Flow báo "Không thành công": không tạo được media này, kể cả sau ${retries} lần tự thử lại. Đây không phải lỗi hết thời gian; hãy đợi một lát rồi bấm Thử lại, hoặc đổi prompt/model.`
+        : 'Google Flow báo "Không thành công": không tạo được media này. Đây không phải lỗi hết thời gian; hãy đổi prompt/model hoặc thử lại sau.',
+      action: { kind: 'RETRY' },
+      actionLabel: 'Thử lại',
+      raw: rawCode,
+    };
+  }
+
+  // The bridge ceiling fired (often surfaced as PROVIDER_ERROR). The render may
+  // still be running in Flow, so ask the user to check the tab before retrying.
+  if (/Provider request timed out/i.test(raw)) {
+    return {
+      message: 'Quá thời gian chờ Google Flow phản hồi. Media có thể vẫn đang được tạo — hãy kiểm tra tab Flow rồi bấm Thử lại.',
+      action: { kind: 'RETRY' },
+      actionLabel: 'Thử lại',
+      raw,
+    };
+  }
+
+  if (code === 'TIMEOUT' || CDP_TIMEOUT_RE.test(raw)) {
     return {
       message: 'Quá thời gian chờ Google Flow tạo media. Hãy thử lại, hoặc chạy qua giao diện Flow.',
       action: { kind: 'RETRY' },
@@ -117,10 +221,21 @@ export function friendlyError(rawMessage: string | undefined, code?: string): Fr
     return { message: 'Đã hủy.', raw: raw || code || 'CANCELLED' };
   }
 
+  if ((!code || code === 'MEDIA_FAILED') && STITCH_COVERAGE_RE.test(raw)) {
+    return {
+      message: 'Stitch: video ghép chưa đạt kiểm tra độ đầy đủ. Chưa lưu hoặc xuất file. Giữ Studio mở, thử đoạn ngắn hơn rồi chạy lại.',
+      action: { kind: 'RETRY' },
+      actionLabel: 'Thử lại',
+      raw,
+    };
+  }
+
   // Unknown: show the raw message (or a generic line if there is none), and keep
   // the raw text so nothing is hidden from the user.
   return {
     message: raw || 'Đã xảy ra lỗi khi chạy node này.',
+    action: { kind: 'RETRY' },
+    actionLabel: 'Thử lại',
     raw: raw || code || 'UNKNOWN',
   };
 }

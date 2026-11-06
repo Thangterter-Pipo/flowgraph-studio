@@ -61,6 +61,17 @@ export function CreateProjectDialog({ busy, locked, error, createdProject, onClo
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState('');
+  const submitting = useRef(false);
+  const [localBusy, setLocalBusy] = useState(false);
+  const [localError, setLocalError] = useState<string>();
+  const pending = busy || localBusy;
+  async function submit() {
+    if (submitting.current || busy || locked) return;
+    submitting.current = true; setLocalBusy(true); setLocalError(undefined);
+    try { await onCreate(title); }
+    catch (error) { setLocalError(error instanceof Error ? error.message : String(error)); }
+    finally { submitting.current = false; setLocalBusy(false); }
+  }
   useEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement as HTMLElement | null;
@@ -68,18 +79,20 @@ export function CreateProjectDialog({ busy, locked, error, createdProject, onClo
     return () => { element?.close(); previous?.focus(); };
   }, []);
   return <dialog ref={dialog} className="sp-dialog" aria-modal="true" aria-labelledby="sp-create-heading" aria-describedby="sp-create-help"
-    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
-    <form aria-busy={busy} onSubmit={event => { event.preventDefault(); if (!busy && !locked) void onCreate(title); }}>
+    onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); if (!pending) onClose(); } }}
+    onKeyUp={event => event.stopPropagation()}
+    onCancel={event => { event.preventDefault(); if (!pending) onClose(); }}>
+    <form aria-busy={pending} onSubmit={event => { event.preventDefault(); void submit(); }}>
       <div className="sp-dialog-heading"><span className="sp-dialog-icon"><FolderOpen size={22} aria-hidden="true" /></span>
-        <button type="button" className="sp-icon-button" aria-label="Đóng hộp thoại" disabled={busy} onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
+        <button type="button" className="sp-icon-button" aria-label="Đóng hộp thoại" disabled={pending} onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
       <h2 id="sp-create-heading">{createdProject ? 'Đã tạo dự án' : 'Tạo dự án mới'}</h2><p className="sp-dialog-subtitle">{createdProject ? createdProject.projectTitle : 'Một không gian mới cho ý tưởng tiếp theo.'}</p>
       {createdProject ? <p id="sp-create-help">Dự án đã được giữ lại. Thử chọn lại, không tạo thêm dự án.</p> : <><div className="sp-label-row"><label htmlFor="sp-new-title">Tên dự án</label><span id="sp-title-count">{title.length}/100</span></div>
-      <input id="sp-new-title" autoFocus maxLength={100} value={title} placeholder="Ví dụ: Bộ phim đầu tiên của tôi" disabled={busy}
+      <input id="sp-new-title" autoFocus maxLength={100} value={title} placeholder="Ví dụ: Bộ phim đầu tiên của tôi" disabled={pending}
         aria-describedby="sp-title-count sp-create-help" onChange={event => setTitle(event.target.value)} />
       <p id="sp-create-help">Để trống để dùng tên “Dự án chưa đặt tên”.</p></>}
-      {error && <p role="alert" className="sp-error">{error}</p>}
-      <div className="sp-dialog-actions"><button type="button" disabled={busy} onClick={onClose}>Hủy</button>
-        <button type="submit" className="sp-primary" disabled={busy || locked}>{busy ? <><LoaderCircle size={16} className="sp-spin" aria-hidden="true" />{createdProject ? 'Đang chọn…' : 'Đang tạo…'}</> : createdProject ? 'Thử chọn lại' : 'Tạo'}</button></div>
+      {(localError || error) && <p role="alert" className="sp-error">{localError || error}</p>}
+      <div className="sp-dialog-actions"><button type="button" disabled={pending} onClick={onClose}>Hủy</button>
+        <button type="submit" className="sp-primary" disabled={pending || locked}>{pending ? <><LoaderCircle size={16} className="sp-spin" aria-hidden="true" />{createdProject ? 'Đang chọn…' : 'Đang tạo…'}</> : createdProject ? 'Thử chọn lại' : 'Tạo'}</button></div>
     </form>
   </dialog>;
 }
@@ -151,28 +164,35 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
   const [showCreate, setShowCreate] = useState(false);
   const [selectedProjectId, setSelectedProjectId] = useState<string>(state.flow.projectId ?? '');
 
-  const lastFlowProjectRef = useRef<string | undefined>(state.flow.projectId);
-  useEffect(() => {
-    const currentId = state.flow.projectId;
-    if (state.flow.state === 'READY' && currentId) {
-      if (lastFlowProjectRef.current !== undefined && lastFlowProjectRef.current !== currentId) {
-        const proj = state.projects.find((p) => p.projectId === currentId);
-        void openStudio(currentId, proj?.projectTitle);
-      }
-      lastFlowProjectRef.current = currentId;
-    }
-  }, [state.flow.projectId, state.flow.state, state.projects]);
+  const actionBusy = useRef(false);
+  // If window opening fails after creation, retry opening the same project.
+  const createdForOpen = useRef<{ projectId: string; title: string }>();
+  // The panel can mount while CHECKING (no projectId yet); fall back to the live Flow project.
+  const studioProjectId = selectedProjectId || state.flow.projectId || '';
   const credits = creditsView(state.credits, state.refreshing);
   const latestError = state.logs.find((log) => log.error);
-  const projectLocked = state.running || state.selecting;
+  const projectLocked = state.running || state.selecting || opening || creating;
   const checking = !state.selecting && (state.account.state === 'CHECKING' || state.flow.state === 'CHECKING');
   // PROJECT_REQUIRED is a connected Flow landing page: allow the first project to be created.
   const connected = state.account.state === 'CONNECTED'
     && (['READY', 'CONNECTED', 'PROJECT_REQUIRED'].includes(state.flow.state) || state.selecting);
   async function action(work: () => Promise<unknown>) {
+    if (actionBusy.current) return;
+    actionBusy.current = true;
     setActionError(undefined); setOpening(true);
     try { await work(); } catch (error) { setActionError(error instanceof Error ? error.message : String(error)); }
-    finally { setOpening(false); }
+    finally { actionBusy.current = false; setOpening(false); }
+  }
+  async function selectAndOpen(projectId: string, title?: string) {
+    if (projectLocked) return;
+    await action(async () => {
+      await controller.selectProject(projectId);
+      const snap = controller.getSnapshot();
+      if (snap.projectsError) throw new Error(snap.projectsError);
+      if (snap.flow.state !== 'READY' || snap.flow.projectId !== projectId) throw new Error('Google Flow chưa xác nhận dự án đã chọn.');
+      setSelectedProjectId(projectId);
+      await openStudio(projectId, title);
+    });
   }
   return <main className="sp-app" data-screen={checking ? 'connecting' : connected ? 'projects' : 'welcome'}>
     <header className="sp-header">
@@ -227,11 +247,7 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
             const hue = Array.from(project.projectId).reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 0);
             return <li className={`sp-project-card${selected ? ' is-selected' : ''}`} key={project.projectId}>
               <button type="button" className="sp-project-select" disabled={projectLocked} aria-label={`Chọn dự án ${title}`} aria-pressed={selected}
-                onClick={() => {
-                  setSelectedProjectId(project.projectId);
-                  void controller.selectProject(project.projectId);
-                  void action(() => openStudio(project.projectId, title));
-                }}>
+                onClick={() => void selectAndOpen(project.projectId, title)}>
                 <ProjectThumbnail url={project.thumbnailUrl} title={title} hue={hue} />
                 <span className="sp-project-info"><strong title={title}>{title}</strong>{selected && <span className="sp-selected"><Check size={11} aria-hidden="true" />Đang chọn</span>}
                   {date && Number.isFinite(date.getTime()) && <span className="sp-meta">Tạo {date.toLocaleDateString('vi-VN')}</span>}</span>
@@ -249,26 +265,31 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
       </>}
     </div>
     {connected && !checking ? <footer className="sp-bottom-actions">
-      <button type="button" className="sp-studio sp-wide" disabled={opening || !selectedProjectId} title={!selectedProjectId ? 'Chọn hoặc tạo Project trước khi mở Studio' : undefined} onClick={() => void action(() => openStudio(selectedProjectId))}><Workflow size={19} aria-hidden="true" />Mở Studio<ArrowUpRight size={17} aria-hidden="true" /></button>
+      <button type="button" className="sp-studio sp-wide" disabled={projectLocked || !studioProjectId} title={!studioProjectId ? 'Chọn hoặc tạo Project trước khi mở Studio' : undefined} onClick={() => void selectAndOpen(studioProjectId, state.projects.find(project => project.projectId === studioProjectId)?.projectTitle)}><Workflow size={19} aria-hidden="true" />Mở Studio<ArrowUpRight size={17} aria-hidden="true" /></button>
       <div className="sp-utilities"><button type="button" disabled={opening} onClick={() => void action(openFlow)}><ExternalLink size={15} aria-hidden="true" />Trang Flow</button>
         <button type="button" disabled={opening} onClick={() => void action(async () => {
           if (typeof chrome === 'undefined' || !chrome.downloads?.showDefaultFolder) throw new Error('Không mở được thư mục tải xuống.');
           await chrome.downloads.showDefaultFolder();
         })}><CloudDownload size={16} aria-hidden="true" />Tệp đã tải</button></div>
     </footer> : <footer className="sp-brand-footer">FLOWGRAPH STUDIO <span>Không gian sáng tạo của bạn</span></footer>}
-    {showCreate && <CreateProjectDialog busy={creating} locked={projectLocked} error={state.projectsError} createdProject={state.pendingCreated}
-      onClose={() => setShowCreate(false)} onCreate={async title => {
+    {showCreate && <CreateProjectDialog busy={creating} locked={projectLocked} error={state.projectsError} createdProject={createdForOpen.current ? { projectId: createdForOpen.current.projectId, projectTitle: createdForOpen.current.title } : state.pendingCreated}
+      onClose={() => { setShowCreate(false); }} onCreate={async title => {
         if (creating || projectLocked) return;
         setCreating(true);
         try {
-          await controller.createProject(title);
-          const snap = controller.getSnapshot();
-          if (!snap.projectsError) {
-            const nextId = snap.flow.projectId || snap.pendingCreated?.projectId || '';
-            setSelectedProjectId(nextId);
-            setShowCreate(false);
-            if (nextId) void action(() => openStudio(nextId, title));
+          if (!createdForOpen.current) {
+            await controller.createProject(title);
+            const snap = controller.getSnapshot();
+            if (snap.projectsError) throw new Error(snap.projectsError);
+            const nextId = snap.flow.projectId;
+            if (!nextId || snap.flow.state !== 'READY') throw new Error('Google Flow chưa xác nhận dự án đã tạo.');
+            createdForOpen.current = { projectId: nextId, title: snap.projects.find(project => project.projectId === nextId)?.projectTitle || title };
           }
+          const created = createdForOpen.current;
+          setSelectedProjectId(created.projectId);
+          await openStudio(created.projectId, created.title);
+          createdForOpen.current = undefined;
+          setShowCreate(false);
         }
         finally { setCreating(false); }
       }} />}

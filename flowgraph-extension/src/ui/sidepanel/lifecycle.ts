@@ -25,7 +25,8 @@ export function bindSidepanel(controller: Controller, history: () => void) {
   window.addEventListener('storage', storage);
   if (typeof chrome !== 'undefined') chrome.runtime?.onMessage?.addListener(listener);
   void controller.refresh(); void controller.loadProjects(); history();
-  const timer = setInterval(() => { void controller.refresh(); history(); }, 15_000);
+  // Fallback poll only: Flow/tab changes arrive as FLOWGRAPH_EVENT messages above.
+  const timer = setInterval(() => { void controller.refresh(); history(); }, 60_000);
   return () => {
     clearInterval(timer); controller.dispose();
     window.removeEventListener('storage', storage);
