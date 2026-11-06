@@ -81,7 +81,7 @@ describe('T2I batch per-variant diagnostics', () => {
     });
     await settle(batch.generateT2iBatchVariants({ kind: 't2i', projectId: PROJECT, prompt: PROMPT, modelKey: 'NARWHAL', batchCount: 2 }, 'req-2'));
     expect(rpc).toHaveBeenCalledTimes(1);
-    expect(records[0].variants[1]).toMatchObject({ index: 1, stage: 'captcha', ok: false, code: 'CAPTCHA_REQUIRED', mediaId: null, rpcPrimaryCode: null });
+    expect(records[0].variants[1]).toMatchObject({ index: 1, stage: 'captcha', ok: false, code: 'BATCH_RPC_UNAVAILABLE', mediaId: null, rpcPrimaryCode: null });
     expect(JSON.stringify(records[0])).not.toContain(TOKEN);
   });
 

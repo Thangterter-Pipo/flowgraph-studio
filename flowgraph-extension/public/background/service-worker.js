@@ -1816,6 +1816,13 @@
     }
     return bridgeError("BATCH_OUTCOME_UNKNOWN", error instanceof Error ? error.message : String(error), false);
   }
+  function toCaptchaStageError(error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : void 0;
+    const preSubmit = error instanceof BridgeTimeoutError || code === "CAPTCHA_REQUIRED" || code === void 0;
+    if (!preSubmit) return error;
+    const detail = error instanceof BridgeTimeoutError ? "timed out" : code === "CAPTCHA_REQUIRED" ? "not available" : "failed";
+    return bridgeError("BATCH_RPC_UNAVAILABLE", `BATCH_RPC_UNAVAILABLE: reCAPTCHA token ${detail} before submit; nothing was sent.`, true);
+  }
   async function waitForBatchOffset(ms, requestId) {
     if (ms <= 0) return;
     if (requestId) {
@@ -1850,6 +1857,13 @@
     }
   }
   function createFlowBatchGenerate(deps) {
+    const batchCaptchaToken = async (projectId, action) => {
+      try {
+        return await deps.recaptchaToken(projectId, action);
+      } catch (error) {
+        throw toCaptchaStageError(error);
+      }
+    };
     const flowBatchPollers = /* @__PURE__ */ new Map();
     function flowBatchPollerForTab(tabId) {
       const existing = flowBatchPollers.get(tabId);
@@ -1873,7 +1887,7 @@
       await waitForBatchOffset(launchOffsetMs, requestId);
       throwIfGenerationAborted(requestId);
       mark("captcha");
-      const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.IMAGE);
+      const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.IMAGE);
       throwIfGenerationAborted(requestId);
       mark("request");
       const seed = payload.seed !== void 0 ? payload.seed + variantIndex * 9973 : void 0;
@@ -2063,7 +2077,7 @@
         );
       }
       throwIfGenerationAborted(requestId);
-      const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+      const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
       throwIfGenerationAborted(requestId);
       const fReq = buildFlowTextVideoRequest({
         prompt,
@@ -2109,7 +2123,7 @@
         );
       }
       throwIfGenerationAborted(requestId);
-      const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+      const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
       const fReq = buildFlowFirstFrameVideoRequest({
         prompt,
         projectId: payload.projectId,
@@ -2152,7 +2166,7 @@
         );
       }
       throwIfGenerationAborted(requestId);
-      const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+      const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
       const fReq = buildFlowFirstLastVideoRequest({
         prompt,
         projectId: payload.projectId,
@@ -2197,7 +2211,7 @@
         );
       }
       throwIfGenerationAborted(requestId);
-      const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+      const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
       const fReq = buildFlowReferenceVideoRequest({
         prompt,
         projectId: payload.projectId,

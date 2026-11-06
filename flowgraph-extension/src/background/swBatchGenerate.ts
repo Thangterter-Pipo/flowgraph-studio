@@ -1,6 +1,7 @@
 // swBatchGenerate.ts — Flow BATCH_RPC generate + poll helpers.
 // Extracted from service-worker.ts. DO NOT import service-worker.ts from here.
 import {
+  BridgeTimeoutError,
   timeoutable,
   type GeneratePayload,
   type MediaStatusData,
@@ -250,6 +251,22 @@ export function toFlowBatchBridgeError(error: unknown): Error & { code?: string;
   return bridgeError('BATCH_OUTCOME_UNKNOWN', error instanceof Error ? error.message : String(error), false);
 }
 
+/**
+ * The captcha token is fetched before any batch request is built, so its own
+ * failures prove nothing was posted. Report them as BATCH_RPC_UNAVAILABLE, the
+ * pre-POST code that may safely fall back to Flow UI in the same run.
+ */
+export function toCaptchaStageError(error: unknown): unknown {
+  const code = typeof error === 'object' && error !== null && 'code' in error
+    ? String((error as { code: unknown }).code)
+    : undefined;
+  const preSubmit = error instanceof BridgeTimeoutError || code === 'CAPTCHA_REQUIRED' || code === undefined;
+  if (!preSubmit) return error;
+  const detail = error instanceof BridgeTimeoutError ? 'timed out'
+    : code === 'CAPTCHA_REQUIRED' ? 'not available' : 'failed';
+  return bridgeError('BATCH_RPC_UNAVAILABLE', `BATCH_RPC_UNAVAILABLE: reCAPTCHA token ${detail} before submit; nothing was sent.`, true);
+}
+
 async function waitForBatchOffset(ms: number, requestId?: string): Promise<void> {
   if (ms <= 0) return;
   if (requestId) {
@@ -286,6 +303,14 @@ function assertSingleBatchVideoSettingsSupported(payload: GeneratePayload, label
 }
 
 export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
+  const batchCaptchaToken = async (projectId: string, action: string): Promise<string> => {
+    try {
+      return await deps.recaptchaToken(projectId, action);
+    } catch (error) {
+      throw toCaptchaStageError(error);
+    }
+  };
+
   const flowBatchPollers = new Map<number, FlowBatchVideoPoller>();
 
   function flowBatchPollerForTab(tabId: number): FlowBatchVideoPoller {
@@ -320,7 +345,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     throwIfGenerationAborted(requestId);
 
     mark('captcha');
-    const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.IMAGE);
+    const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.IMAGE);
     throwIfGenerationAborted(requestId);
 
     mark('request');
@@ -538,7 +563,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     }
 
     throwIfGenerationAborted(requestId);
-    const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+    const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
     throwIfGenerationAborted(requestId);
 
     const fReq = buildFlowTextVideoRequest({
@@ -594,7 +619,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     }
 
     throwIfGenerationAborted(requestId);
-    const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+    const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
     const fReq = buildFlowFirstFrameVideoRequest({
       prompt,
       projectId: payload.projectId,
@@ -644,7 +669,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     }
 
     throwIfGenerationAborted(requestId);
-    const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+    const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
     const fReq = buildFlowFirstLastVideoRequest({
       prompt,
       projectId: payload.projectId,
@@ -696,7 +721,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     }
 
     throwIfGenerationAborted(requestId);
-    const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+    const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
     const fReq = buildFlowReferenceVideoRequest({
       prompt,
       projectId: payload.projectId,
