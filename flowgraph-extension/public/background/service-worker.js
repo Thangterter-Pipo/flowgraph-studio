@@ -519,7 +519,9 @@
   // src/shared/generationAbort.ts
   var GENERATE_PROGRESS_TYPE = "FLOWGRAPH_GENERATE_PROGRESS";
   var abortedIds = /* @__PURE__ */ new Set();
+  var tabLostErrors = /* @__PURE__ */ new Map();
   var inFlight = /* @__PURE__ */ new Map();
+  var cancelledMedia = /* @__PURE__ */ new Map();
   function generationAbortedError() {
     const error = new Error("Generation aborted");
     error.code = "CANCELLED";
@@ -527,7 +529,18 @@
     return error;
   }
   function markGenerationAborted(requestId) {
-    if (requestId) abortedIds.add(requestId);
+    if (requestId) {
+      abortedIds.add(requestId);
+      if (!cancelledMedia.has(requestId)) cancelledMedia.set(requestId, /* @__PURE__ */ new Set());
+    }
+  }
+  function claimGenerationMediaCancellation(requestId, mediaId) {
+    if (!requestId || !mediaId) return false;
+    const claimed = cancelledMedia.get(requestId) ?? /* @__PURE__ */ new Set();
+    if (claimed.has(mediaId)) return false;
+    claimed.add(mediaId);
+    cancelledMedia.set(requestId, claimed);
+    return true;
   }
   function isGenerationAborted(requestId) {
     return Boolean(requestId && abortedIds.has(requestId));
@@ -536,6 +549,8 @@
     if (requestId) abortedIds.delete(requestId);
   }
   function throwIfGenerationAborted(requestId) {
+    const lost = requestId ? tabLostErrors.get(requestId) : void 0;
+    if (lost) throw lost;
     if (isGenerationAborted(requestId)) throw generationAbortedError();
   }
   function trackGenerationStart(requestId, projectId) {
@@ -544,14 +559,20 @@
   function trackGenerationMedia(requestId, mediaId) {
     if (!requestId || !mediaId) return;
     const row = inFlight.get(requestId);
-    if (row) row.mediaId = mediaId;
-    else inFlight.set(requestId, { projectId: "", mediaId });
+    if (row) {
+      row.mediaId = mediaId;
+      row.mediaIds ??= [];
+      if (!row.mediaIds.includes(mediaId)) row.mediaIds.push(mediaId);
+    } else inFlight.set(requestId, { projectId: "", mediaId, mediaIds: [mediaId] });
   }
   function getGenerationFlight(requestId) {
     return requestId ? inFlight.get(requestId) : void 0;
   }
   function endGeneration(requestId) {
-    if (requestId) inFlight.delete(requestId);
+    if (requestId) {
+      inFlight.delete(requestId);
+      cancelledMedia.delete(requestId);
+    }
     clearGenerationAbort(requestId);
   }
   async function waitWhileNotAborted(ms, requestId, stepMs = 200) {
@@ -721,6 +742,29 @@
     return true;
   }
 
+  // src/runtime/executors/modelKeyPolicy.ts
+  function modelFamilyOfKey(key) {
+    const k = String(key ?? "").trim().toLowerCase();
+    if (!k) return "unknown";
+    if (k.startsWith("abra_") || k.startsWith("omni_")) return "omni";
+    if (k.startsWith("veo_")) return "veo";
+    if (k.includes("banana") || k === "narwhal") return "banana";
+    return "unknown";
+  }
+  function modelFamilyOfLabel(label) {
+    const l = String(label ?? "").toLowerCase();
+    if (!l.trim()) return "unknown";
+    if (/\bomni\b|\babra\b/.test(l)) return "omni";
+    if (/\bveo\b/.test(l)) return "veo";
+    if (/banana/.test(l)) return "banana";
+    return "unknown";
+  }
+  function modelKeyContradictsLabel(key, label) {
+    const kf = modelFamilyOfKey(key);
+    const lf = modelFamilyOfLabel(label);
+    return kf !== "unknown" && lf !== "unknown" && kf !== lf;
+  }
+
   // src/adapters/google-flow/FlowCapabilityRouter.ts
   function model(payload) {
     return String(payload.modelKey || "").trim().toLowerCase();
@@ -733,6 +777,12 @@
       };
     }
     const key = model(payload);
+    if (modelKeyContradictsLabel(key, payload.modelLabel)) {
+      return {
+        primary: "FLOW_UI",
+        reason: `Model key ${key} contradicts node model "${payload.modelLabel}"; batch route refused.`
+      };
+    }
     switch (payload.kind) {
       case "t2i":
         return {
@@ -813,17 +863,13 @@
     }
   }
   function mayFallbackFromBatch(errorCode, reason) {
-    if (reason === "BATCH_RPC_ERROR") {
+    if (reason !== void 0 && reason !== errorCode) {
       return false;
-    }
-    if (reason === "PUBLIC_ERROR_UNUSUAL_ACTIVITY" || reason === "BATCH_RPC_REJECTED") {
-      return true;
     }
     return (/* @__PURE__ */ new Set([
       "NO_AT_TOKEN",
-      "NO_INJECTION_RESULT",
-      // A HTTP/protocol error can arrive after the provider accepted the paid
-      // generation. Only an unavailable transport is safe for a new submission.
+      // Only a proven pre-POST unavailability may submit via another transport.
+      // Missing injection results and HTTP errors can follow an accepted POST.
       "BATCH_RPC_UNAVAILABLE"
     ])).has(errorCode);
   }
@@ -1390,7 +1436,7 @@
       }
       this.operationProjects.set(operationId, projectId);
     }
-    async pollMedia(mediaId, projectId) {
+    async pollMedia(mediaId, projectId, expectedType) {
       let direct;
       try {
         direct = await this.readMedia(mediaId);
@@ -1401,6 +1447,7 @@
             status: "SUCCESSFUL",
             projectId,
             mediaId,
+            mediaType: "VIDEO",
             url: fallback.video,
             posterUrl: fallback.image
           };
@@ -1412,7 +1459,18 @@
           status: "SUCCESSFUL",
           projectId,
           mediaId,
+          mediaType: "VIDEO",
           url: direct.video,
+          posterUrl: direct.image
+        };
+      }
+      if (direct.image && expectedType === "IMAGE") {
+        return {
+          status: "SUCCESSFUL",
+          projectId,
+          mediaId,
+          mediaType: "IMAGE",
+          url: direct.image,
           posterUrl: direct.image
         };
       }
@@ -1609,14 +1667,132 @@
 
   // src/background/swBatchGenerate.ts
   var FLOW_BATCH_IMAGE_SUBMIT_OFFSETS_MS = [0, 500, 1500, 2500];
-  var FLOW_BATCH_IMAGE_TRANSIENT_RETRY_DELAY_MS = 34e3;
+  var T2I_DIAGNOSTIC_CODES = /* @__PURE__ */ new Set([
+    "PROVIDER_ERROR",
+    "BATCH_PROTOCOL_ERROR",
+    "BATCH_RPC_UNAVAILABLE",
+    "BATCH_HTTP_ERROR",
+    "NO_AT_TOKEN",
+    "NO_INJECTION_RESULT",
+    "BATCH_OUTCOME_UNKNOWN",
+    "CAPTCHA_REQUIRED",
+    "CANCELLED",
+    "AUTH_EXPIRED",
+    "NO_FLOW_TAB",
+    "INVALID_INPUT",
+    // Flow UI collection outcomes.
+    "BATCH_PARTIAL_RESULT",
+    "MEDIA_FAILED",
+    "TIMEOUT",
+    "UI_NOT_READY",
+    "PROJECT_MISMATCH",
+    "FLOW_TAB_LOST"
+  ]);
+  var T2I_UI_STAGES = /* @__PURE__ */ new Set(["preflight", "submit", "attribution", "returned"]);
+  var SLOT_TYPES = /* @__PURE__ */ new Set(["null", "array", "object", "string", "number", "boolean", "undefined"]);
+  var IMAGE_MODEL_WIRE_RE = /^[A-Z][A-Z0-9_]{1,95}$/;
+  var safeInt = (value) => Number.isInteger(value) ? value : null;
+  var safeSlotTypes = (value, max) => (Array.isArray(value) ? value.slice(0, max) : []).map((slot) => SLOT_TYPES.has(String(slot)) ? String(slot) : "unknown");
+  function sanitizeRequestShapes(value) {
+    return (Array.isArray(value) ? value.slice(0, 4) : []).map((raw) => {
+      const shape = raw && typeof raw === "object" ? raw : {};
+      return {
+        itemCount: safeInt(shape.itemCount) ?? 0,
+        innerSlotTypes: safeSlotTypes(shape.innerSlotTypes, 12),
+        items: (Array.isArray(shape.items) ? shape.items.slice(0, 8) : []).map((item) => ({
+          slotTypes: safeSlotTypes(item?.slotTypes, 20),
+          aspect: safeInt(item?.aspect),
+          model: typeof item?.model === "string" && IMAGE_MODEL_WIRE_RE.test(item.model) && item.model.length <= 32 ? item.model : null,
+          surface: safeInt(item?.surface),
+          hasReferences: item?.hasReferences === true,
+          captchaSlotTypes: safeSlotTypes(item?.captchaSlotTypes, 4)
+        }))
+      };
+    });
+  }
+  var T2I_DIAGNOSTIC_REASONS = /* @__PURE__ */ new Set([
+    "BATCH_RPC_ERROR",
+    "BATCH_PROTOCOL_ERROR",
+    "BATCH_RPC_UNAVAILABLE",
+    "BATCH_HTTP_ERROR",
+    "NO_AT_TOKEN",
+    "NO_INJECTION_RESULT",
+    "PUBLIC_ERROR_UNUSUAL_ACTIVITY"
+  ]);
+  var T2I_DIAGNOSTIC_STAGES = /* @__PURE__ */ new Set(["offset", "captcha", "request", "response", "returned"]);
+  var MEDIA_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  var safeMediaId = (value) => typeof value === "string" && MEDIA_UUID_RE.test(value) ? value : null;
+  function sanitizeT2iBatchDiagnostic(record) {
+    const base = {
+      capability: "t2i",
+      batchCount: Number.isInteger(record.batchCount) ? record.batchCount : 0,
+      outcome: record.outcome === "SUCCEEDED" ? "SUCCEEDED" : "FAILED",
+      returnedMediaIds: (record.returnedMediaIds ?? []).map(safeMediaId).filter((id) => id !== null),
+      variants: (record.variants ?? []).map((variant, position) => ({
+        index: Number.isInteger(variant.index) ? variant.index : position,
+        stage: T2I_DIAGNOSTIC_STAGES.has(variant.stage) ? variant.stage : "offset",
+        ok: variant.ok === true,
+        mediaId: safeMediaId(variant.mediaId),
+        code: variant.code === null ? null : T2I_DIAGNOSTIC_CODES.has(String(variant.code)) ? String(variant.code) : "UNKNOWN",
+        reason: typeof variant.reason === "string" && T2I_DIAGNOSTIC_REASONS.has(variant.reason) ? variant.reason : null,
+        rpcPrimaryCode: Number.isInteger(variant.rpcPrimaryCode) ? variant.rpcPrimaryCode : null
+      })),
+      at: typeof record.at === "string" ? record.at : (/* @__PURE__ */ new Date()).toISOString()
+    };
+    if (record.transport !== "FLOW_UI") return { ...base, transport: "BATCH_RPC" };
+    return {
+      ...base,
+      transport: "FLOW_UI",
+      uiStage: record.uiStage && T2I_UI_STAGES.has(record.uiStage) ? record.uiStage : "preflight",
+      rpcCount: safeInt(record.rpcCount) ?? 0,
+      matchedCount: safeInt(record.matchedCount) ?? 0,
+      code: record.code === null || record.code === void 0 ? null : T2I_DIAGNOSTIC_CODES.has(String(record.code)) ? String(record.code) : "UNKNOWN",
+      reason: typeof record.reason === "string" && (T2I_DIAGNOSTIC_REASONS.has(record.reason) || COLLECTION_REASONS.has(record.reason)) ? record.reason : null,
+      rpcErrorCodes: (Array.isArray(record.rpcErrorCodes) ? record.rpcErrorCodes.slice(0, 8) : []).filter((code) => Number.isInteger(code)),
+      requestShapes: sanitizeRequestShapes(record.requestShapes)
+    };
+  }
+  var COLLECTION_REASONS = /* @__PURE__ */ new Set([
+    "TOO_MANY_REQUESTS",
+    "TOO_MANY_MATCHES",
+    "ID_IN_MULTIPLE_RESPONSES",
+    "UNVERIFIED_REQUEST",
+    "MATCH_WITHOUT_RESPONSE"
+  ]);
+  function rpcPrimaryCodeOf(error) {
+    if (!(error instanceof FlowBatchRpcError)) return null;
+    const detail = error.detail;
+    if (Number.isInteger(detail)) return detail;
+    return Array.isArray(detail) && Number.isInteger(detail[0]) ? detail[0] : null;
+  }
   function recordBatchDiagnostic(capability, error) {
     try {
+      const allowedCapabilities = /* @__PURE__ */ new Set(["t2v", "i2v", "interpolation", "reference"]);
+      const allowedCodes = /* @__PURE__ */ new Set([
+        "PROVIDER_ERROR",
+        "BATCH_PROTOCOL_ERROR",
+        "BATCH_RPC_UNAVAILABLE",
+        "BATCH_HTTP_ERROR",
+        "NO_AT_TOKEN",
+        "NO_INJECTION_RESULT",
+        "BATCH_OUTCOME_UNKNOWN"
+      ]);
+      const safeCapability = allowedCapabilities.has(capability) ? capability : "UNKNOWN";
+      const candidateCode = String(error.code ?? "UNKNOWN");
+      const safeCode = allowedCodes.has(candidateCode) ? candidateCode : "UNKNOWN";
+      const reason = "reason" in error && typeof error.reason === "string" && [
+        "BATCH_RPC_ERROR",
+        "BATCH_PROTOCOL_ERROR",
+        "BATCH_RPC_UNAVAILABLE",
+        "BATCH_HTTP_ERROR",
+        "NO_AT_TOKEN",
+        "NO_INJECTION_RESULT"
+      ].includes(error.reason) ? error.reason : void 0;
       void chrome.storage.local.set({
         "flowgraph.debug.lastBatchError": {
-          capability,
-          code: String(error.code ?? "UNKNOWN"),
-          message: error.message,
+          capability: safeCapability,
+          code: safeCode,
+          ...reason ? { reason } : {},
           at: (/* @__PURE__ */ new Date()).toISOString()
         }
       });
@@ -1625,43 +1801,20 @@
   }
   function toFlowBatchBridgeError(error) {
     if (error instanceof FlowBatchPageTransportError) {
-      return bridgeError(error.code, error.message, true);
+      return bridgeError(error.code, error.message, error.code === "NO_AT_TOKEN");
     }
     if (error instanceof FlowBatchProtocolError) {
-      return bridgeError("BATCH_PROTOCOL_ERROR", error.message, true);
+      return bridgeError("BATCH_PROTOCOL_ERROR", error.message, false);
     }
     if (error instanceof FlowBatchRpcError) {
-      const detailStr = JSON.stringify(error.detail);
-      if (detailStr.includes("PUBLIC_ERROR_UNUSUAL_ACTIVITY")) {
-        const err2 = bridgeError(
-          "PROVIDER_ERROR",
-          'Google Flow t\u1EEB ch\u1ED1i y\xEAu c\u1EA7u do ph\xE1t hi\u1EC7n ho\u1EA1t \u0111\u1ED9ng b\u1EA5t th\u01B0\u1EDDng (PUBLIC_ERROR_UNUSUAL_ACTIVITY). H\xE3y chuy\u1EC3n sang t\xF9y ch\u1ECDn "Ch\u1EA1y qua Giao di\u1EC7n Flow (Flow UI)" \u1EDF n\xFAt Ch\u1EA1y.',
-          false
-        );
-        err2.reason = "PUBLIC_ERROR_UNUSUAL_ACTIVITY";
-        return err2;
-      }
-      if (detailStr === "[5]" || /\b[a-zA-Z0-9]{6}\s+failed:\s*\[\d+\]/.test(error.message)) {
-        const err2 = bridgeError("PROVIDER_ERROR", error.message, false);
-        err2.reason = "BATCH_RPC_REJECTED";
-        return err2;
-      }
-      const transient = detailStr === "[8]";
-      const err = bridgeError("PROVIDER_ERROR", error.message, transient);
+      const err = bridgeError("PROVIDER_ERROR", "BATCH_RPC_ERROR: Google Flow returned an RPC error; inspect Flow before retrying.", false);
       err.reason = "BATCH_RPC_ERROR";
       return err;
     }
     if (typeof error === "object" && error !== null && "code" in error) {
       return error;
     }
-    return bridgeError(
-      "BATCH_RPC_UNAVAILABLE",
-      error instanceof Error ? error.message : String(error),
-      true
-    );
-  }
-  function isTransientFlowBatchImageError(error) {
-    return error instanceof FlowBatchRpcError && JSON.stringify(error.detail) === "[8]";
+    return bridgeError("BATCH_OUTCOME_UNKNOWN", error instanceof Error ? error.message : String(error), false);
   }
   async function waitForBatchOffset(ms, requestId) {
     if (ms <= 0) return;
@@ -1712,11 +1865,17 @@
       flowBatchPollers.set(tabId, created);
       return created;
     }
-    async function submitFlowBatchImageVariant(tabId, payload, variantIndex, launchOffsetMs, requestId) {
+    async function submitFlowBatchImageVariant(tabId, payload, variantIndex, launchOffsetMs, requestId, trace) {
+      const mark = (stage) => {
+        if (trace) trace.stage = stage;
+      };
+      mark("offset");
       await waitForBatchOffset(launchOffsetMs, requestId);
       throwIfGenerationAborted(requestId);
+      mark("captcha");
       const captchaToken = await deps.recaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.IMAGE);
       throwIfGenerationAborted(requestId);
+      mark("request");
       const seed = payload.seed !== void 0 ? payload.seed + variantIndex * 9973 : void 0;
       const fReq = buildFlowImageRequest({
         prompt: payload.prompt ?? "",
@@ -1734,12 +1893,29 @@
         }),
         12e4
       );
-      throwIfGenerationAborted(requestId);
+      mark("response");
       const providerPayload = firstFlowBatchPayload(result.text, FLOW_BATCH_RPC.GENERATE_IMAGE);
       const generated = readFlowGeneratedImages(providerPayload);
-      if (!generated.length) {
-        throw new FlowBatchProtocolError("Image generation returned no flow-content.google image URL.");
+      if (generated.length !== 1) {
+        throw new FlowBatchProtocolError(
+          generated.length === 0 ? "Image generation returned no flow-content.google image URL." : `Image generation returned ambiguous multiple media identities for one variant (${generated.length}).`
+        );
       }
+      if (trace) trace.mediaId = generated[0].mediaId;
+      deps.emitGenerateProgress(requestId, generated[0].mediaId);
+      if (requestId && deps.cancelMedia) {
+        try {
+          throwIfGenerationAborted(requestId);
+        } catch (error) {
+          if (claimGenerationMediaCancellation(requestId, generated[0].mediaId)) {
+            await deps.cancelMedia(payload.projectId, generated[0].mediaId).catch(() => void 0);
+          }
+          throw error;
+        }
+      } else {
+        throwIfGenerationAborted(requestId);
+      }
+      mark("returned");
       return generated[0];
     }
     async function waitForFlowBatchOperationMedia(tabId, operationId, projectId, requestId) {
@@ -1782,7 +1958,7 @@
         previewUrl: media.previewUrl
       }, payload.projectId);
     }
-    async function generateT2iViaBatch(payload, requestId) {
+    async function generateT2iBatchVariants(payload, requestId) {
       const prompt = (payload.prompt ?? "").trim();
       if (!prompt) throw bridgeError("INVALID_INPUT", "Text-to-Image requires a non-empty prompt.", false);
       const tab = await deps.findFlowTab(payload.projectId);
@@ -1795,50 +1971,82 @@
           false
         );
       }
-      const count = Math.min(4, Math.max(1, Math.floor(payload.batchCount ?? 1)));
+      const count = payload.batchCount ?? 1;
+      if (!Number.isInteger(count) || count < 1 || count > 4) {
+        throw bridgeError("INVALID_INPUT", "Image batch count must be an integer from 1 to 4.", false);
+      }
       const indices = Array.from({ length: count }, (_unused, index) => index);
+      const traces = indices.map(() => ({ stage: "offset", mediaId: null }));
       const firstWave = await Promise.allSettled(
         indices.map((index) => submitFlowBatchImageVariant(
           tab.id,
           payload,
           index,
           FLOW_BATCH_IMAGE_SUBMIT_OFFSETS_MS[index] ?? 0,
-          requestId
+          requestId,
+          traces[index]
         ))
       );
-      const results = [...firstWave];
-      const retryIndices = results.map((result, index) => ({ result, index })).filter(({ result }) => result.status === "rejected" && isTransientFlowBatchImageError(result.reason)).map(({ index }) => index);
-      if (retryIndices.length) {
-        await waitForBatchOffset(FLOW_BATCH_IMAGE_TRANSIENT_RETRY_DELAY_MS, requestId);
-        const retried = await Promise.allSettled(
-          retryIndices.map((index, position) => submitFlowBatchImageVariant(
-            tab.id,
-            payload,
-            index,
-            FLOW_BATCH_IMAGE_SUBMIT_OFFSETS_MS[position] ?? 0,
-            requestId
-          ))
-        );
-        retryIndices.forEach((index, position) => {
-          results[index] = retried[position];
-        });
-      }
-      const primary = results.find(
-        (result) => result.status === "fulfilled"
+      const failures = firstWave.filter(
+        (result) => result.status === "rejected"
       );
-      if (!primary) {
-        const failure = results.find(
-          (result) => result.status === "rejected"
-        );
-        throw failure?.reason ?? new FlowBatchProtocolError("All image variants failed.");
+      if (deps.recordT2iBatchDiagnostic) {
+        try {
+          const variants = firstWave.map((result, index) => {
+            if (result.status === "fulfilled") {
+              return { index, stage: "returned", ok: true, mediaId: result.value.mediaId, code: null, reason: null, rpcPrimaryCode: null };
+            }
+            const mapped = toFlowBatchBridgeError(result.reason);
+            return {
+              index,
+              stage: traces[index].stage,
+              ok: false,
+              mediaId: traces[index].mediaId,
+              code: String(mapped.code ?? "BATCH_OUTCOME_UNKNOWN"),
+              reason: mapped.reason ?? null,
+              rpcPrimaryCode: rpcPrimaryCodeOf(result.reason)
+            };
+          });
+          deps.recordT2iBatchDiagnostic(sanitizeT2iBatchDiagnostic({
+            capability: "t2i",
+            batchCount: count,
+            outcome: failures.length ? "FAILED" : "SUCCEEDED",
+            returnedMediaIds: variants.map((variant) => variant.mediaId).filter((id) => Boolean(id)),
+            variants,
+            at: (/* @__PURE__ */ new Date()).toISOString()
+          }));
+        } catch {
+        }
       }
-      return deps.completeGenerate(requestId, {
-        mediaId: primary.value.mediaId,
+      if (failures.length) {
+        const unsafe = failures.find((result) => {
+          const mapped = toFlowBatchBridgeError(result.reason);
+          return !mayFallbackFromBatch(String(mapped.code ?? "BATCH_OUTCOME_UNKNOWN"), mapped.reason);
+        });
+        if (unsafe) throw unsafe.reason;
+        if (failures.length !== firstWave.length) {
+          throw bridgeError("BATCH_PARTIAL_RESULT", "Image batch had a partial outcome; inspect Flow before any retry.", false);
+        }
+        throw failures[0].reason;
+      }
+      const images = firstWave.map((result) => result.value);
+      if (images.length !== count || new Set(images.map((image) => image.mediaId)).size !== count) {
+        throw bridgeError("BATCH_PROTOCOL_ERROR", "Image batch returned duplicate or missing media identities.", false);
+      }
+      return images.map((image) => ({
+        mediaId: image.mediaId,
         type: "IMAGE",
         projectId: payload.projectId,
-        previewUrl: primary.value.url,
+        previewUrl: image.url,
         mimeType: "image/jpeg"
-      }, payload.projectId);
+      }));
+    }
+    async function generateT2iViaBatch(payload, requestId) {
+      if (payload.batchCount !== void 0 && payload.batchCount !== 1) {
+        throw bridgeError("INVALID_INPUT", "BATCH_OUTPUT_NOT_SUPPORTED: scalar image result requires x1.", false);
+      }
+      const images = await generateT2iBatchVariants(payload, requestId);
+      return deps.completeGenerate(requestId, images[0], payload.projectId);
     }
     async function generateT2vViaBatch(payload, requestId) {
       const prompt = (payload.prompt ?? "").trim();
@@ -2014,7 +2222,7 @@
         requestId
       );
     }
-    async function pollFlowBatchMediaStatus(payload) {
+    async function pollFlowBatchMediaStatus(payload, expectedType) {
       const tab = await deps.findFlowTab(payload.projectId);
       if (!tab?.id) return void 0;
       const liveProjectId = projectIdFromUrl(tab.url ?? "");
@@ -2022,14 +2230,15 @@
       try {
         const result = await flowBatchPollerForTab(tab.id).pollMedia(
           payload.mediaId,
-          payload.projectId
+          payload.projectId,
+          expectedType ?? payload.mediaType
         );
         if (result.status === "SUCCESSFUL" && result.url) {
           return {
             status: "SUCCESSFUL",
             media: {
               mediaId: payload.mediaId,
-              type: "VIDEO",
+              type: result.mediaType ?? (result.url.includes("/video/") ? "VIDEO" : "IMAGE"),
               projectId: payload.projectId,
               previewUrl: result.url
             }
@@ -2049,6 +2258,7 @@
     }
     return {
       generateT2iViaBatch,
+      generateT2iBatchVariants,
       generateT2vViaBatch,
       generateI2vViaBatch,
       generateInterpolationViaBatch,

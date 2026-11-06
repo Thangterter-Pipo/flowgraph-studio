@@ -1,4 +1,5 @@
 import type { GeneratePayload } from '../../shared/bridge';
+import { modelKeyContradictsLabel } from '../../runtime/executors/modelKeyPolicy';
 
 export type FlowProviderTransport = 'BATCH_RPC' | 'FLOW_UI' | 'LEGACY_REST' | 'UNSUPPORTED';
 
@@ -21,7 +22,7 @@ function model(payload: Pick<GeneratePayload, 'modelKey'>): string {
  * path or fail closed; they are never silently coerced to a different mode.
  */
 export function resolveFlowCapabilityRoute(
-  payload: Pick<GeneratePayload, 'kind' | 'modelKey' | 'transportPreference'>,
+  payload: Pick<GeneratePayload, 'kind' | 'modelKey' | 'transportPreference'> & { modelLabel?: string },
 ): FlowCapabilityRoute {
   if (payload.transportPreference === 'FLOW_UI') {
     return {
@@ -30,6 +31,15 @@ export function resolveFlowCapabilityRoute(
     };
   }
   const key = model(payload);
+  // Live 2026-10-31 01:48 (UTC+7): an Omni batch key on a Veo node was submitted
+  // as Omni. A key that contradicts the node's model label never takes a batch
+  // route; the Flow UI path verifies the exact label before Generate.
+  if (modelKeyContradictsLabel(key, payload.modelLabel)) {
+    return {
+      primary: 'FLOW_UI',
+      reason: `Model key ${key} contradicts node model "${payload.modelLabel}"; batch route refused.`,
+    };
+  }
 
   switch (payload.kind) {
     case 't2i':
@@ -122,18 +132,13 @@ export function resolveFlowCapabilityRoute(
 export function mayFallbackFromBatch(errorCode: string, reason?: string): boolean {
   // An RPC error may arrive after the provider accepted the generation. Never
   // submit the same request again over Flow UI without proving non-acceptance.
-  if (reason === 'BATCH_RPC_ERROR') {
+  if (reason !== undefined && reason !== errorCode) {
     return false;
-  }
-  // Refusals before acceptance — Flow UI is the documented recovery path.
-  if (reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY' || reason === 'BATCH_RPC_REJECTED') {
-    return true;
   }
   return new Set([
     'NO_AT_TOKEN',
-    'NO_INJECTION_RESULT',
-    // A HTTP/protocol error can arrive after the provider accepted the paid
-    // generation. Only an unavailable transport is safe for a new submission.
+    // Only a proven pre-POST unavailability may submit via another transport.
+    // Missing injection results and HTTP errors can follow an accepted POST.
     'BATCH_RPC_UNAVAILABLE',
   ]).has(errorCode);
 }

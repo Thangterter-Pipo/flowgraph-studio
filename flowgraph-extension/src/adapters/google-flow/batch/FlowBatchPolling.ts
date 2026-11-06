@@ -25,6 +25,7 @@ export interface FlowBatchVideoPollResult {
   operationId?: string;
   projectId?: string;
   mediaId?: string;
+  mediaType?: 'IMAGE' | 'VIDEO';
   url?: string;
   posterUrl?: string;
   complaint?: string;
@@ -56,22 +57,18 @@ export class FlowBatchVideoPoller {
     this.operationProjects.set(operationId, projectId);
   }
 
-  async pollMedia(mediaId: string, projectId?: string): Promise<FlowBatchVideoPollResult> {
+  async pollMedia(mediaId: string, projectId?: string, expectedType?: 'IMAGE' | 'VIDEO'): Promise<FlowBatchVideoPollResult> {
     let direct: FlowBatchMediaUrls;
     try {
       direct = await this.readMedia(mediaId);
     } catch (error) {
-      // For video, `as29s(workflowMediaId)` returns [5] NOT_FOUND and surfaces
-      // as a thrown FlowBatchRpcError. Resolve the asset id via the project
-      // listing and retry once. Images never reach here (their first read
-      // succeeds). If the fallback cannot produce a video URL, re-throw the
-      // original error so the caller's error mapping is unchanged (fail-closed).
       const fallback = await this.resolveVideoViaListing(mediaId, projectId);
       if (fallback) {
         return {
           status: 'SUCCESSFUL',
           projectId,
           mediaId,
+          mediaType: 'VIDEO',
           url: fallback.video,
           posterUrl: fallback.image,
         };
@@ -84,14 +81,23 @@ export class FlowBatchVideoPoller {
         status: 'SUCCESSFUL',
         projectId,
         mediaId,
+        mediaType: 'VIDEO',
         url: direct.video,
         posterUrl: direct.image,
       };
     }
 
-    // Poster-only is the normal still-rendering state; keep it cheap (no listing
-    // round-trip) and report pending. The asset-id fallback only fires on the
-    // as29s [5] NOT_FOUND throw above.
+    if (direct.image && expectedType === 'IMAGE') {
+      return {
+        status: 'SUCCESSFUL',
+        projectId,
+        mediaId,
+        mediaType: 'IMAGE',
+        url: direct.image,
+        posterUrl: direct.image,
+      };
+    }
+
     return {
       status: 'PENDING',
       projectId,

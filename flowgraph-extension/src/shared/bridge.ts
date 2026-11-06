@@ -18,6 +18,7 @@ export type RequestType =
   | 'FLOWGRAPH_PROJECT_SELECT'
   | 'FLOWGRAPH_MEDIA_UPLOAD'
   | 'FLOWGRAPH_GENERATE'
+  | 'FLOWGRAPH_GENERATE_BATCH'
   | 'FLOWGRAPH_ABORT_GENERATE'
   | 'FLOWGRAPH_GENERATE_PROGRESS'
   | 'FLOWGRAPH_MEDIA_STATUS'
@@ -257,6 +258,7 @@ export interface GeneratePayload {
 export interface MediaStatusPayload {
   projectId: string;
   mediaId: string;
+  mediaType?: 'IMAGE' | 'VIDEO';
   /** Exact-ID playback recovery. Passive unless playbackRefresh is explicitly true. */
   playbackRecovery?: boolean;
   /** Explicit user-intent refresh for the exact VIDEO source; may drive Flow's own download UI but must not save a duplicate. */

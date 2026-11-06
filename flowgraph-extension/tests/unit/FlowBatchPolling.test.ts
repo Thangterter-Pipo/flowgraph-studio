@@ -107,11 +107,26 @@ describe('FlowBatchVideoPoller', () => {
       envelope(FLOW_BATCH_RPC.MEDIA, [IMAGE_URL]),
     );
 
-    const result = await new FlowBatchVideoPoller(executor).pollOperation(OPERATION, PROJECT);
+    const poller = new FlowBatchVideoPoller(executor);
+    poller.rememberOperation(OPERATION, PROJECT);
+    const result = await poller.pollOperation(OPERATION, PROJECT);
     expect(result.status).toBe('PENDING');
     expect(result.mediaId).toBe(MEDIA);
     expect(result.posterUrl).toBe(IMAGE_URL);
     expect(result.url).toBeUndefined();
+  });
+
+  it('resolves image media records directly with status SUCCESSFUL and media type preserved', async () => {
+    const executor = new FakeExecutor();
+    executor.responses.set(
+      FLOW_BATCH_RPC.MEDIA,
+      envelope(FLOW_BATCH_RPC.MEDIA, [IMAGE_URL]),
+    );
+    const poller = new FlowBatchVideoPoller(executor);
+    const result = await poller.pollMedia(MEDIA, PROJECT, 'IMAGE');
+    expect(result.status).toBe('SUCCESSFUL');
+    expect(result.mediaType).toBe('IMAGE');
+    expect(result.url).toBe(IMAGE_URL);
   });
 
   it('carries a survivable operation complaint instead of failing the job', async () => {

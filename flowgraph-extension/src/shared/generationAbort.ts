@@ -15,10 +15,25 @@ export interface GenerateProgressPayload {
 export interface InFlightGeneration {
   projectId: string;
   mediaId?: string;
+  mediaIds?: string[];
 }
 
 const abortedIds = new Set<string>();
+// Generation stopped because its Flow tab died (not a user Stop). Kept separate
+// from abortedIds so the Stop path never cancels/deletes media that Flow may
+// still be rendering.
+const tabLostErrors = new Map<string, Error>();
+
+export function markGenerationTabLost(requestId: string | undefined, error: Error): void {
+  if (requestId) tabLostErrors.set(requestId, error);
+}
+
+/** Cleared only once the abandoned worker itself has settled. */
+export function clearGenerationTabLost(requestId: string | undefined): void {
+  if (requestId) tabLostErrors.delete(requestId);
+}
 const inFlight = new Map<string, InFlightGeneration>();
+const cancelledMedia = new Map<string, Set<string>>();
 
 export function generationAbortedError(): Error & { code: string; retryable: boolean } {
   const error = new Error('Generation aborted') as Error & { code: string; retryable: boolean };
@@ -28,7 +43,16 @@ export function generationAbortedError(): Error & { code: string; retryable: boo
 }
 
 export function markGenerationAborted(requestId: string): void {
-  if (requestId) abortedIds.add(requestId);
+  if (requestId) { abortedIds.add(requestId); if (!cancelledMedia.has(requestId)) cancelledMedia.set(requestId, new Set()); }
+}
+
+export function claimGenerationMediaCancellation(requestId: string | undefined, mediaId: string): boolean {
+  if (!requestId || !mediaId) return false;
+  const claimed = cancelledMedia.get(requestId) ?? new Set<string>();
+  if (claimed.has(mediaId)) return false;
+  claimed.add(mediaId);
+  cancelledMedia.set(requestId, claimed);
+  return true;
 }
 
 export function isGenerationAborted(requestId: string | undefined): boolean {
@@ -40,6 +64,8 @@ export function clearGenerationAbort(requestId: string | undefined): void {
 }
 
 export function throwIfGenerationAborted(requestId: string | undefined): void {
+  const lost = requestId ? tabLostErrors.get(requestId) : undefined;
+  if (lost) throw lost;
   if (isGenerationAborted(requestId)) throw generationAbortedError();
 }
 
@@ -50,8 +76,16 @@ export function trackGenerationStart(requestId: string | undefined, projectId: s
 export function trackGenerationMedia(requestId: string | undefined, mediaId: string | undefined): void {
   if (!requestId || !mediaId) return;
   const row = inFlight.get(requestId);
-  if (row) row.mediaId = mediaId;
-  else inFlight.set(requestId, { projectId: '', mediaId });
+  if (row) {
+    row.mediaId = mediaId;
+    row.mediaIds ??= [];
+    if (!row.mediaIds.includes(mediaId)) row.mediaIds.push(mediaId);
+  } else inFlight.set(requestId, { projectId: '', mediaId, mediaIds: [mediaId] });
+}
+
+export function getGenerationMediaIds(requestId: string | undefined): string[] {
+  const row = getGenerationFlight(requestId);
+  return row?.mediaIds ? [...row.mediaIds] : row?.mediaId ? [row.mediaId] : [];
 }
 
 export function getGenerationFlight(requestId: string | undefined): InFlightGeneration | undefined {
@@ -59,13 +93,15 @@ export function getGenerationFlight(requestId: string | undefined): InFlightGene
 }
 
 export function endGeneration(requestId: string | undefined): void {
-  if (requestId) inFlight.delete(requestId);
+  if (requestId) { inFlight.delete(requestId); cancelledMedia.delete(requestId); }
   clearGenerationAbort(requestId);
 }
 
 export function resetGenerationAbortState(): void {
   abortedIds.clear();
+  tabLostErrors.clear();
   inFlight.clear();
+  cancelledMedia.clear();
 }
 
 /** Sleep `ms`, but throw CANCELLED as soon as this requestId is aborted. */
@@ -110,6 +146,21 @@ export async function finalizeGenerateAgainstAbort<T extends { mediaId?: string 
   if (!isGenerationAborted(requestId)) return result;
   if (result.mediaId && cancelByMediaId) {
     await cancelByMediaId(result.mediaId).catch(() => undefined);
+  }
+  throw generationAbortedError();
+}
+
+export async function finalizeBatchGenerateAgainstAbort<T extends { mediaId?: string }>(
+  requestId: string | undefined,
+  results: T[],
+  cancelByMediaId?: (mediaId: string) => Promise<unknown>,
+): Promise<T[]> {
+  for (const result of results) trackGenerationMedia(requestId, result.mediaId);
+  if (!isGenerationAborted(requestId)) return results;
+  if (cancelByMediaId) {
+    for (const mediaId of getGenerationMediaIds(requestId)) {
+      if (claimGenerationMediaCancellation(requestId, mediaId)) await cancelByMediaId(mediaId).catch(() => undefined);
+    }
   }
   throw generationAbortedError();
 }
