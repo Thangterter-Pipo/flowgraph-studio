@@ -1,0 +1,112 @@
+/* FlowGraph diagram style: pastel cards, strong borders, dark text.
+   Sized for projection: large typography (18px+), no text clipping,
+   2.6px borders and 2.8px connectors. Header is excluded (managed in Word caption). */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #ffffff; }
+body {
+  font-family: "Segoe UI", "Segoe UI Variable", Arial, sans-serif;
+  color: #0b1220;
+  -webkit-font-smoothing: antialiased;
+}
+#stage { position: relative; background: #ffffff; }
+#measure { position: absolute; left: -10000px; top: 0; }
+
+/* ------------------------------------------------------------- header (hidden) */
+.d-head { display: none !important; }
+
+/* --------------------------------------------------------------- cards */
+.node { position: absolute; }
+.card {
+  background: var(--fill); border: 2.8px solid var(--bd); border-radius: 16px;
+  padding: 12px 16px 14px; box-shadow: 0 3px 6px rgba(15, 23, 42, .06);
+}
+.card .hd { display: flex; align-items: center; gap: 12px; }
+.card .hd.center { justify-content: center; text-align: center; }
+.tile {
+  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; background: var(--tile);
+  color: #ffffff; display: flex; align-items: center; justify-content: center;
+}
+.tile svg { width: 26px; height: 26px; }
+.ttl { font-size: 22px; font-weight: 800; line-height: 1.25; color: #0b1220; word-break: break-word; }
+.sub { font-size: 18.5px; font-weight: 600; line-height: 1.28; color: #1e293b; margin-top: 2px; }
+.items { margin: 10px 0 0; padding: 9px 12px 6px; list-style: none; background: rgba(255, 255, 255, .88);
+  border-radius: 11px; border: 1.8px solid var(--bd-soft); }
+.items li { display: flex; align-items: flex-start; gap: 10px; font-size: 18px; line-height: 1.32;
+  font-weight: 600; color: #0b1220; margin: 0 0 6px; }
+.items li .bi { flex: 0 0 auto; color: var(--ac); margin-top: 2px; }
+.items li .bi svg { width: 21px; height: 21px; }
+.items.grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+
+/* step = action box of activity / process diagrams */
+.step {
+  background: var(--fill); border: 2.8px solid var(--bd); border-radius: 14px;
+  padding: 12px 18px; display: flex; align-items: center; justify-content: center; gap: 12px;
+  text-align: center; box-shadow: 0 2px 4px rgba(15, 23, 42, .05);
+}
+.step .tile { width: 38px; height: 38px; border-radius: 10px; }
+.step .tile svg { width: 23px; height: 23px; }
+.step .txt { font-size: 20px; font-weight: 750; line-height: 1.28; color: #0b1220; word-break: break-word; }
+.step .txt small { display: block; font-size: 18px; font-weight: 600; color: #1e293b; margin-top: 2px; }
+.step.num { justify-content: flex-start; text-align: left; }
+.badge {
+  flex: 0 0 auto; min-width: 34px; height: 34px; border-radius: 17px; background: var(--tile); color: #fff;
+  font-size: 18px; font-weight: 800; display: flex; align-items: center; justify-content: center; padding: 0 7px;
+}
+
+/* decision diamond: the polygon is drawn in SVG behind the text */
+.decision { display: flex; align-items: center; justify-content: center; text-align: center; }
+.decision svg.shape { position: absolute; left: 0; top: 0; overflow: visible; }
+.decision .txt { position: relative; font-size: 19.5px; font-weight: 800; line-height: 1.25; color: #0b1220; }
+
+/* start / end markers */
+.term svg { display: block; overflow: visible; }
+
+/* entity (ERD) */
+.entity { background: #ffffff; border: 2.8px solid var(--bd); border-radius: 14px; overflow: hidden; }
+.entity .eh { background: var(--tile); color: #fff; display: flex; align-items: center; gap: 10px;
+  padding: 9px 14px; font-size: 20px; font-weight: 800; letter-spacing: .2px; }
+.entity .eh svg { width: 23px; height: 23px; }
+.entity table { border-collapse: collapse; width: 100%; }
+.entity td { font-size: 18px; line-height: 1.25; padding: 6px 12px; border-top: 1.5px solid var(--bd-soft);
+  color: #0b1220; white-space: nowrap; }
+.entity td.ty { color: #1f2a44; font-weight: 600; text-align: right; }
+.entity td.k { width: 1%; padding-right: 0; }
+.key { display: inline-block; font-size: 18px; font-weight: 800; border-radius: 6px; padding: 1px 6px; line-height: 1.25; }
+.key.pk { background: #fde68a; color: #713f12; }
+.key.fk { background: #dbeafe; color: #1e3a8a; }
+
+/* cluster / swimlane */
+.cluster { position: absolute; border: 2.8px dashed var(--bd); background: var(--fill-soft); border-radius: 20px; }
+.cluster .ct { position: absolute; left: 16px; top: 10px; display: flex; align-items: center; gap: 10px;
+  font-size: 21px; font-weight: 850; color: var(--ac); }
+.cluster .ct svg { width: 25px; height: 25px; }
+
+/* edge labels */
+.elabel {
+  position: absolute; background: #ffffff; border: 2.2px solid var(--ec); border-radius: 14px;
+  padding: 4px 12px 5px; font-size: 17.5px; font-weight: 700; line-height: 1.25; color: #0b1220;
+  text-align: center; white-space: normal; max-width: 230px; word-break: break-word;
+  box-shadow: 0 2px 5px rgba(15, 23, 42, .09); z-index: 4;
+}
+.elabel.yes { background: #dcfce7; color: #14532d; border-color: #15803d; font-weight: 800; }
+.elabel.no { background: #fee2e2; color: #7f1d1d; border-color: #b91c1c; font-weight: 800; }
+
+/* legend */
+.legend { position: absolute; display: flex; flex-wrap: wrap; gap: 10px 26px; justify-content: center;
+  font-size: 18px; font-weight: 650; color: #0b1220; }
+.legend .li { display: flex; align-items: center; gap: 10px; }
+
+/* sequence diagrams */
+.lane-head { position: absolute; }
+.msg { position: absolute; font-size: 18px; font-weight: 650; line-height: 1.26; color: #0b1220; text-align: center; }
+.msg .n { display: inline-flex; align-items: center; justify-content: center; min-width: 27px; height: 27px;
+  border-radius: 14px; background: var(--ec); color: #fff; font-size: 17.5px; font-weight: 800; margin-right: 7px;
+  padding: 0 6px; vertical-align: 1px; }
+.msg .code, .elabel .code { font-family: Consolas, "Cascadia Mono", monospace; font-weight: 700; font-size: 18px; }
+.frame { position: absolute; border: 2.8px solid #64748b; border-radius: 12px; }
+.frame .tab { position: absolute; left: -2.8px; top: -2.8px; background: #334155; color: #fff; font-size: 18px;
+  font-weight: 800; padding: 4px 14px 5px; border-radius: 12px 0 12px 0; }
+.frame .cond { position: absolute; font-size: 18px; font-weight: 750; color: #0b1220; background: #fff; padding: 1px 8px; border-radius: 6px; }
+.frame .split { position: absolute; left: 0; right: 0; border-top: 2.8px dashed #64748b; }
+.note { position: absolute; background: #fff7d6; border: 2.2px solid #ca8a04; border-radius: 12px;
+  padding: 8px 14px; font-size: 18px; font-weight: 650; line-height: 1.28; color: #0b1220; text-align: center; }

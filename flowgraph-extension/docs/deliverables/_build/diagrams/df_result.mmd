@@ -1,0 +1,8 @@
+flowchart TB
+  G["Google Flow"] -->|"mediaId, status"| S["Service Worker"]
+  S -->|"attribute to request<br/>claimed IDs, project check"| M["NormalizedMediaRef<br/>no signed URL persisted"]
+  M --> A["Adapter / PollManager"]
+  A -->|"ACTIVE: keep polling<br/>SUCCESSFUL: output"| N["Node output port"]
+  A -->|"FAILED / TIMEOUT"| E["RuntimeError<br/>code, retryable, diagnosticId"]
+  N --> F["FLOWGRAPH_EVENT node:result"]
+  E --> F2["FLOWGRAPH_EVENT run:error"]

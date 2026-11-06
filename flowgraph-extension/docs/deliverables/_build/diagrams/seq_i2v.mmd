@@ -1,0 +1,13 @@
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as ImageToVideoExecutor
+  participant SW as Service Worker
+  participant GF as Google Flow UI
+  RT->>EX: execute(image MediaRef)
+  EX->>EX: check projectId equals active project
+  EX->>SW: FLOWGRAPH_GENERATE kind i2v, startImage.mediaId
+  SW->>GF: select exact image as Start frame
+  SW->>GF: insert motion prompt, Generate
+  GF-->>SW: video job started
+  SW-->>EX: pending VIDEO MediaRef
+  EX-->>RT: wait provider, polling

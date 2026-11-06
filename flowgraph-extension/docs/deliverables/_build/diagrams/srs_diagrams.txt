@@ -1,0 +1,276 @@
+=== usecase
+flowchart LR
+  CR(["Content Creator"])
+  GF(["Google Flow"])
+  AI(["AI Gateway"])
+  subgraph SYS["FlowGraph Extension"]
+    direction TB
+    U1(["UC-01 Check account & Flow status"])
+    U2(["UC-02 Select / create Flow project"])
+    U3(["UC-03 Build workflow on canvas"])
+    U4(["UC-04 Load workflow template"])
+    U5(["UC-05 Validate workflow"])
+    U6(["UC-06 Run workflow"])
+    U7(["UC-07 Monitor run & logs"])
+    U8(["UC-08 Retry / cancel run"])
+    U9(["UC-09 Preview & download media"])
+    U10(["UC-10 Concatenate videos"])
+    U11(["UC-11 Enhance prompt with AI"])
+    U12(["UC-12 Ask AI Director to edit graph"])
+    U13(["UC-13 Save / load / export workflow"])
+    U14(["UC-14 Manage media library"])
+    U15(["UC-15 Configure settings"])
+  end
+  CR --- U1 & U2 & U3 & U4 & U5 & U6 & U7 & U8 & U9 & U10 & U11 & U12 & U13 & U14 & U15
+  U1 & U2 & U6 & U9 --- GF
+  U11 & U12 --- AI
+=== act_gate
+flowchart TB
+  S((Start)) --> A[Open Side Panel / Studio]
+  A --> B{Google account<br/>connected?}
+  B -- No --> B1[Show Sign in to Google] --> E((End))
+  B -- Yes --> C{Google Flow tab<br/>READY?}
+  C -- No --> C1[Offer Open Flow page] --> E
+  C -- Yes --> D{Active project<br/>detected?}
+  D -- No --> D1[List projects / create new] --> D
+  D -- Yes --> F[Bind workflow to projectId]
+  F --> G[Unlock canvas and Run]
+  G --> H{Project changes?}
+  H -- Yes --> I[Lock canvas, invalidate<br/>project-bound state] --> D
+  H -- No --> E
+=== act_design
+flowchart TB
+  S((Start)) --> A[Drag node from palette<br/>or load template]
+  A --> B[Configure node in inspector]
+  B --> C[Connect output port to input port]
+  C --> D{Port types<br/>compatible?}
+  D -- No --> D1[Reject edge, show hint] --> C
+  D -- Yes --> E[Create edge]
+  E --> F{More nodes?}
+  F -- Yes --> A
+  F -- No --> G[Validate graph]
+  G --> H{Errors?}
+  H -- Yes --> H1[Highlight issues<br/>MISSING_REQUIRED_INPUT<br/>CYCLE_DETECTED ...] --> B
+  H -- No --> I[Autosave workflow] --> X((End))
+=== act_run
+flowchart TB
+  S((Run)) --> V[Validate graph and Project Gate]
+  V --> V1{Valid?}
+  V1 -- No --> F1[Run FAILED<br/>show issues] --> X((End))
+  V1 -- Yes --> P[Plan topological stages]
+  P --> N[Pick next ready node]
+  N --> C{Cache hit for same<br/>inputs and project?}
+  C -- Yes --> R[Reuse cached output]
+  C -- No --> E[Execute node executor]
+  E --> W{Async provider job?}
+  W -- Yes --> PL[Poll until SUCCESSFUL /<br/>FAILED / time budget]
+  W -- No --> O
+  PL --> O{Success?}
+  O -- No --> NF[Node failed<br/>skip dependants] --> M
+  O -- Yes --> R
+  R --> M{More nodes?}
+  M -- Yes --> N
+  M -- No --> D[Run success / failed<br/>save history] --> X
+=== act_retry
+flowchart TB
+  S((Start)) --> A[User opens failed run]
+  A --> B{Error retryable?}
+  B -- No --> B1[Show error and fix hint<br/>e.g. INVALID_INPUT] --> X((End))
+  B -- Yes --> C{Provider outcome<br/>unknown? e.g. TIMEOUT}
+  C -- Yes --> C1[Block blind resubmit<br/>ask user to check Flow] --> X
+  C -- No --> D[Retry from failed node]
+  D --> E[Reuse outputs of<br/>successful upstream nodes]
+  E --> F[Run failed node and downstream] --> X
+=== act_download
+flowchart TB
+  S((Start)) --> A[Node has IMAGE / VIDEO MediaRef]
+  A --> B{projectId matches<br/>active project?}
+  B -- No --> B1[Fail closed<br/>PROJECT_ISOLATION] --> X((End))
+  B -- Yes --> C[Resolve fresh signed URL<br/>from Flow page]
+  C --> D{URL resolved?}
+  D -- No --> D1[PREVIEW_FAILED / MEDIA_FAILED] --> X
+  D -- Yes --> E[chrome.downloads.download]
+  E --> F[Poll download state]
+  F --> G{Complete?}
+  G -- No --> G1[Report download error] --> X
+  G -- Yes --> H[Show file on node<br/>keep MediaRef without URL] --> X
+=== act_concat
+flowchart TB
+  S((Start)) --> A[Collect ordered VIDEO inputs]
+  A --> B{All clips from<br/>active project?}
+  B -- No --> B1[Fail closed] --> X((End))
+  B -- Yes --> C[Fetch clip bytes]
+  C --> D[Decode with WebCodecs]
+  D --> E[Apply cut / fade transition]
+  E --> F[Encode and mux MP4<br/>mediabunny]
+  F --> G{Coverage check<br/>duration and frames OK?}
+  G -- No --> G1[Reject output] --> X
+  G -- Yes --> H[Publish stitched video artifact] --> X
+=== act_copilot
+flowchart TB
+  S((Start)) --> A[User asks AI Director]
+  A --> B[Send graph summary and request<br/>to AI Gateway]
+  B --> C{Response OK?}
+  C -- No --> C1[Show gateway error] --> X((End))
+  C -- Yes --> D[Parse proposed graph changes]
+  D --> E[Show proposal for approval]
+  E --> F{User approves?}
+  F -- No --> F1[Discard proposal] --> X
+  F -- Yes --> G[Apply to canvas<br/>undo available] --> X
+=== act_settings
+flowchart TB
+  S((Start)) --> A[Open Settings]
+  A --> B[Enter gateway URL, API key, model]
+  B --> C[Test connection]
+  C --> D{Gateway reachable?}
+  D -- No --> D1[Show error, keep old settings] --> B
+  D -- Yes --> E[Save to chrome.storage.local] --> X((End))
+=== seq_gate
+sequenceDiagram
+  actor U as User
+  participant UI as Studio UI
+  participant SW as Service Worker
+  participant CS as Content Script
+  participant GF as Google Flow tab
+  U->>UI: Open Studio
+  UI->>SW: FLOWGRAPH_ACCOUNT_STATUS
+  SW-->>UI: state CONNECTED
+  UI->>SW: FLOWGRAPH_FLOW_STATUS
+  SW->>CS: query page state
+  CS->>GF: read URL and project
+  GF-->>CS: projectId
+  CS-->>SW: READY + projectId
+  SW-->>UI: state READY, projectId
+  UI->>UI: Project Gate unlocks canvas
+=== seq_project
+sequenceDiagram
+  actor U as User
+  participant UI as Side Panel
+  participant SW as Service Worker
+  participant GF as Google Flow
+  U->>UI: Open project list
+  UI->>SW: FLOWGRAPH_PROJECT_LIST
+  SW->>GF: read projects
+  GF-->>SW: projects
+  SW-->>UI: ProjectListData
+  U->>UI: Select project
+  UI->>SW: FLOWGRAPH_PROJECT_SELECT projectId
+  SW->>GF: navigate to project
+  SW-->>UI: FlowStatus READY
+=== seq_t2i
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as TextToImageExecutor
+  participant SW as Service Worker
+  participant GF as Google Flow UI
+  RT->>EX: execute(prompt)
+  EX->>SW: FLOWGRAPH_GENERATE kind t2i
+  SW->>GF: set mode, model, ratio
+  SW->>GF: insert prompt, click Generate
+  GF-->>SW: new image tile mediaId
+  SW-->>EX: NormalizedMediaRef IMAGE
+  EX-->>RT: outputs.image
+  RT->>RT: node success, emit node:result
+=== seq_i2v
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as ImageToVideoExecutor
+  participant SW as Service Worker
+  participant GF as Google Flow UI
+  RT->>EX: execute(image MediaRef)
+  EX->>EX: check projectId equals active project
+  EX->>SW: FLOWGRAPH_GENERATE kind i2v, startImage.mediaId
+  SW->>GF: select exact image as Start frame
+  SW->>GF: insert motion prompt, Generate
+  GF-->>SW: video job started
+  SW-->>EX: pending VIDEO MediaRef
+  EX-->>RT: wait provider, polling
+=== seq_poll
+sequenceDiagram
+  participant RT as Runtime PollManager
+  participant SW as Service Worker
+  participant GF as Google Flow
+  loop until terminal state or time budget
+    RT->>SW: FLOWGRAPH_MEDIA_STATUS mediaId
+    SW->>GF: observe tile status
+    GF-->>SW: ACTIVE progress
+    SW-->>RT: status ACTIVE
+  end
+  SW-->>RT: status SUCCESSFUL + media
+  RT->>RT: node success or FAILED / TIMEOUT
+=== seq_download
+sequenceDiagram
+  actor U as User
+  participant UI as Studio UI
+  participant SW as Service Worker
+  participant GF as Google Flow tab
+  participant DL as chrome.downloads
+  U->>UI: Click Download
+  UI->>SW: FLOWGRAPH_MEDIA_DOWNLOAD mediaId, projectId
+  SW->>GF: resolve fresh signed URL
+  GF-->>SW: transient signed URL
+  SW->>DL: download(url, filename)
+  DL-->>SW: downloadId complete
+  SW-->>UI: ok, filename
+=== seq_gemini
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as GeminiEnhanceExecutor
+  participant AD as GatewayGeminiAdapter
+  participant ST as chrome.storage.local
+  participant GW as AI Gateway
+  RT->>EX: execute(prompt, style)
+  EX->>AD: enhance(prompt, style)
+  AD->>ST: read gateway URL, key, model
+  AD->>GW: POST chat completions
+  GW-->>AD: enhanced prompt
+  AD-->>EX: text
+  EX-->>RT: outputs.enhancedPrompt
+=== seq_retry
+sequenceDiagram
+  actor U as User
+  participant UI as Studio UI
+  participant RT as Workflow Runtime
+  participant C as RuntimeCache
+  U->>UI: Retry failed run
+  UI->>RT: run(resumeFrom failed node)
+  RT->>C: lookup upstream results
+  C-->>RT: cached outputs, same project
+  RT->>RT: re-run failed node and dependants
+  RT-->>UI: node and run events
+=== seq_concat
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as VideoConcatExecutor
+  participant SE as BrowserStitchEngine
+  participant SW as Service Worker
+  RT->>EX: execute(videos list)
+  EX->>SW: resolve clip URLs, exact mediaIds
+  SW-->>EX: clip bytes
+  EX->>SE: stitch(clips, transition)
+  SE->>SE: decode, transition, encode MP4
+  SE-->>EX: MP4 blob + coverage report
+  EX-->>RT: outputs.video stitched artifact
+=== seq_copilot
+sequenceDiagram
+  actor U as User
+  participant DK as AI Director dock
+  participant GW as AI Gateway
+  participant CV as Canvas
+  U->>DK: Describe desired workflow
+  DK->>GW: request with graph summary
+  GW-->>DK: proposed nodes and edges
+  DK->>U: show proposal
+  U->>DK: Approve
+  DK->>CV: apply graph changes
+=== seq_cancel
+sequenceDiagram
+  actor U as User
+  participant UI as Studio UI
+  participant RT as Workflow Runtime
+  participant SW as Service Worker
+  U->>UI: Cancel run
+  UI->>RT: abort()
+  RT->>SW: FLOWGRAPH_ABORT_GENERATE
+  SW-->>RT: aborted local wait
+  RT-->>UI: run cancelled, nodes marked

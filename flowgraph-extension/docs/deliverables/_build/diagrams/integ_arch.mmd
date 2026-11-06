@@ -1,0 +1,21 @@
+flowchart TB
+  subgraph EXT["FlowGraph Extension (Chrome MV3)"]
+    direction TB
+    UI["Studio / Side Panel<br/>React UI"]
+    RT["Workflow Runtime<br/>executors, cache, poll"]
+    AD["Adapters<br/>GoogleFlowAdapter<br/>GatewayGeminiAdapter"]
+    SW["Service Worker<br/>handleRequest router"]
+    UI --> RT --> AD
+    AD -- "BridgeRequest<br/>chrome.runtime.sendMessage" --> SW
+  end
+  subgraph TAB["Google Flow tab"]
+    CS["Content Script<br/>DOM + page RPC"]
+    PG["Flow web app<br/>reCAPTCHA in page"]
+    CS --> PG
+  end
+  SW -- "chrome.tabs.sendMessage" --> CS
+  SW -- "HTTPS + Bearer (memory only)" --> API["aisandbox-pa.googleapis.com<br/>labs.google/fx/api"]
+  PG -- "batchexecute / UI submit" --> API
+  SW -- "PROXY_FETCH allowlist" --> GW["AI Gateway<br/>chat/completions"]
+  SW --> DL["chrome.downloads"]
+  RT <--> ST[("localStorage<br/>chrome.storage.local<br/>IndexedDB")]

@@ -1,0 +1,12 @@
+flowchart TB
+  S((Start)) --> A[Node has IMAGE / VIDEO MediaRef]
+  A --> B{projectId matches<br/>active project?}
+  B -- No --> B1[Fail closed<br/>PROJECT_ISOLATION] --> X((End))
+  B -- Yes --> C[Resolve fresh signed URL<br/>from Flow page]
+  C --> D{URL resolved?}
+  D -- No --> D1[PREVIEW_FAILED / MEDIA_FAILED] --> X
+  D -- Yes --> E[chrome.downloads.download]
+  E --> F[Poll download state]
+  F --> G{Complete?}
+  G -- No --> G1[Report download error] --> X
+  G -- Yes --> H[Show file on node<br/>keep MediaRef without URL] --> X

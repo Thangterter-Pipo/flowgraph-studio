@@ -1,0 +1,12 @@
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as VideoConcatExecutor
+  participant SE as BrowserStitchEngine
+  participant SW as Service Worker
+  RT->>EX: execute(videos list)
+  EX->>SW: resolve clip URLs, exact mediaIds
+  SW-->>EX: clip bytes
+  EX->>SE: stitch(clips, transition)
+  SE->>SE: decode, transition, encode MP4
+  SE-->>EX: MP4 blob + coverage report
+  EX-->>RT: outputs.video stitched artifact

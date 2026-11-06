@@ -1,0 +1,8 @@
+flowchart TB
+  S((Start)) --> A[Open Settings modal]
+  A --> B[Edit AI and Gateway, Flow defaults,<br/>Canvas and Theme, Runtime and Debug]
+  B --> C{AI API key changed?}
+  C -- Yes --> C1[Write key to chrome.storage.local<br/>flowgraph.secrets.v1]
+  C -- No --> D
+  C1 --> D[Write other settings to<br/>localStorage flowgraph.settings.v1]
+  D --> E[Key never exported<br/>with settings] --> X((End))

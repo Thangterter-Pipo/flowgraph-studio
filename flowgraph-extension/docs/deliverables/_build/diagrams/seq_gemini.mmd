@@ -1,0 +1,18 @@
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as GeminiEnhanceExecutor
+  participant AD as GatewayGeminiAdapter
+  participant SS as secretStore
+  participant SW as Service Worker
+  participant GW as AI Gateway
+  RT->>EX: execute(prompt, style)
+  EX->>AD: enhance(prompt, style)
+  AD->>SS: read AI key from chrome.storage.local
+  SS-->>AD: key or empty, fail closed if empty
+  AD->>SW: FLOWGRAPH_PROXY_FETCH chat/completions
+  SW->>SW: check host allowlist
+  SW->>GW: POST with Bearer key
+  GW-->>SW: choices[0].message.content
+  SW-->>AD: status and text
+  AD-->>EX: enhanced prompt
+  EX-->>RT: outputs.enhancedPrompt

@@ -1,0 +1,19 @@
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as TextToImageExecutor
+  participant SW as Service Worker
+  participant CS as Flow page / content script
+  participant GF as Google Flow backend
+  RT->>EX: execute(prompt, config)
+  EX->>SW: FLOWGRAPH_GENERATE kind t2i, projectId
+  alt transport BATCH_RPC
+    SW->>CS: page RPC with page-generated reCAPTCHA token
+    CS->>GF: batchexecute image request
+  else fallback FLOW_UI
+    SW->>CS: set prompt, model, ratio and click Generate
+    CS->>GF: Flow UI submits request
+  end
+  GF-->>CS: new image mediaId
+  CS-->>SW: result attributed to this request
+  SW-->>EX: NormalizedMediaRef IMAGE
+  EX-->>RT: outputs.image, node success

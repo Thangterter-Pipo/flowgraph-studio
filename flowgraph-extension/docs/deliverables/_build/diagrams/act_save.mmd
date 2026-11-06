@@ -1,0 +1,15 @@
+flowchart TB
+  S((Start)) --> A{Action}
+  A -- Save --> B[Strip transient URLs and secrets]
+  B --> C[Write SavedWorkflow schema v4<br/>key scoped by projectId and workflowId]
+  C --> D{Quota exceeded?}
+  D -- Yes --> D1[Drop local data URLs, retry write] --> X((End))
+  D -- No --> X
+  A -- Load --> E[Read SavedWorkflow]
+  E --> F{Schema readable?}
+  F -- No --> F1[Back up to corrupted key<br/>start empty canvas] --> X
+  F -- Yes --> G[Migrate v0-v3 to v4]
+  G --> H{Bound project equals<br/>active project?}
+  H -- No --> H1[Do not restore results<br/>keep graph only] --> X
+  H -- Yes --> I[Restore nodes, edges, results] --> X
+  A -- Export --> J[Download JSON without secrets] --> X

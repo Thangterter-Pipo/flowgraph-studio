@@ -1,0 +1,15 @@
+flowchart TB
+  S((Start)) --> A[User describes goal in AI Director dock]
+  A --> K{AI key configured?}
+  K -- No --> K1[Fail closed, ask user to open Settings] --> X((End))
+  K -- Yes --> B[Agent loop sends graph summary to AI Gateway]
+  B --> C[Model returns tool calls<br/>add_node, connect_nodes, update_node_config]
+  C --> D{Destructive change<br/>or render request?}
+  D -- No --> E[Apply tool call to canvas] --> M
+  D -- Yes --> F[Show approval card<br/>scenes, nodes, estimated credits]
+  F --> G{User approves?}
+  G -- No --> G1[Stop agent run] --> X
+  G -- Yes --> E
+  M{More turns and<br/>under 15 turns?}
+  M -- Yes --> B
+  M -- No --> V[validate_graph and report] --> X

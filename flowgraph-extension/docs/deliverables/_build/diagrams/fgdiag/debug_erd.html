@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+/* FlowGraph diagram style: pastel cards, strong borders, dark text.
+   Sized for projection: large typography (18px+), no text clipping,
+   2.6px borders and 2.8px connectors. Header is excluded (managed in Word caption). */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #ffffff; }
+body {
+  font-family: "Segoe UI", "Segoe UI Variable", Arial, sans-serif;
+  color: #0b1220;
+  -webkit-font-smoothing: antialiased;
+}
+#stage { position: relative; background: #ffffff; }
+#measure { position: absolute; left: -10000px; top: 0; }
+
+/* ------------------------------------------------------------- header (hidden) */
+.d-head { display: none !important; }
+
+/* --------------------------------------------------------------- cards */
+.node { position: absolute; }
+.card {
+  background: var(--fill); border: 2.8px solid var(--bd); border-radius: 16px;
+  padding: 12px 16px 14px; box-shadow: 0 3px 6px rgba(15, 23, 42, .06);
+}
+.card .hd { display: flex; align-items: center; gap: 12px; }
+.card .hd.center { justify-content: center; text-align: center; }
+.tile {
+  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; background: var(--tile);
+  color: #ffffff; display: flex; align-items: center; justify-content: center;
+}
+.tile svg { width: 26px; height: 26px; }
+.ttl { font-size: 22px; font-weight: 800; line-height: 1.25; color: #0b1220; word-break: break-word; }
+.sub { font-size: 18.5px; font-weight: 600; line-height: 1.28; color: #1e293b; margin-top: 2px; }
+.items { margin: 10px 0 0; padding: 9px 12px 6px; list-style: none; background: rgba(255, 255, 255, .88);
+  border-radius: 11px; border: 1.8px solid var(--bd-soft); }
+.items li { display: flex; align-items: flex-start; gap: 10px; font-size: 18px; line-height: 1.32;
+  font-weight: 600; color: #0b1220; margin: 0 0 6px; }
+.items li .bi { flex: 0 0 auto; color: var(--ac); margin-top: 2px; }
+.items li .bi svg { width: 21px; height: 21px; }
+.items.grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+
+/* step = action box of activity / process diagrams */
+.step {
+  background: var(--fill); border: 2.8px solid var(--bd); border-radius: 14px;
+  padding: 12px 18px; display: flex; align-items: center; justify-content: center; gap: 12px;
+  text-align: center; box-shadow: 0 2px 4px rgba(15, 23, 42, .05);
+}
+.step .tile { width: 38px; height: 38px; border-radius: 10px; }
+.step .tile svg { width: 23px; height: 23px; }
+.step .txt { font-size: 20px; font-weight: 750; line-height: 1.28; color: #0b1220; word-break: break-word; }
+.step .txt small { display: block; font-size: 18px; font-weight: 600; color: #1e293b; margin-top: 2px; }
+.step.num { justify-content: flex-start; text-align: left; }
+.badge {
+  flex: 0 0 auto; min-width: 34px; height: 34px; border-radius: 17px; background: var(--tile); color: #fff;
+  font-size: 18px; font-weight: 800; display: flex; align-items: center; justify-content: center; padding: 0 7px;
+}
+
+/* decision diamond: the polygon is drawn in SVG behind the text */
+.decision { display: flex; align-items: center; justify-content: center; text-align: center; }
+.decision svg.shape { position: absolute; left: 0; top: 0; overflow: visible; }
+.decision .txt { position: relative; font-size: 19.5px; font-weight: 800; line-height: 1.25; color: #0b1220; }
+
+/* start / end markers */
+.term svg { display: block; overflow: visible; }
+
+/* entity (ERD) */
+.entity { background: #ffffff; border: 2.8px solid var(--bd); border-radius: 14px; overflow: hidden; }
+.entity .eh { background: var(--tile); color: #fff; display: flex; align-items: center; gap: 10px;
+  padding: 9px 14px; font-size: 20px; font-weight: 800; letter-spacing: .2px; }
+.entity .eh svg { width: 23px; height: 23px; }
+.entity table { border-collapse: collapse; width: 100%; }
+.entity td { font-size: 18px; line-height: 1.25; padding: 6px 12px; border-top: 1.5px solid var(--bd-soft);
+  color: #0b1220; white-space: nowrap; }
+.entity td.ty { color: #1f2a44; font-weight: 600; text-align: right; }
+.entity td.k { width: 1%; padding-right: 0; }
+.key { display: inline-block; font-size: 18px; font-weight: 800; border-radius: 6px; padding: 1px 6px; line-height: 1.25; }
+.key.pk { background: #fde68a; color: #713f12; }
+.key.fk { background: #dbeafe; color: #1e3a8a; }
+
+/* cluster / swimlane */
+.cluster { position: absolute; border: 2.8px dashed var(--bd); background: var(--fill-soft); border-radius: 20px; }
+.cluster .ct { position: absolute; left: 16px; top: 10px; display: flex; align-items: center; gap: 10px;
+  font-size: 21px; font-weight: 850; color: var(--ac); }
+.cluster .ct svg { width: 25px; height: 25px; }
+
+/* edge labels */
+.elabel {
+  position: absolute; background: #ffffff; border: 2.2px solid var(--ec); border-radius: 14px;
+  padding: 4px 13px 5px; font-size: 18px; font-weight: 700; line-height: 1.25; color: #0b1220;
+  text-align: center; white-space: normal; box-shadow: 0 2px 4px rgba(15, 23, 42, .08);
+}
+.elabel.yes { background: #dcfce7; color: #14532d; border-color: #15803d; font-weight: 800; }
+.elabel.no { background: #fee2e2; color: #7f1d1d; border-color: #b91c1c; font-weight: 800; }
+
+/* legend */
+.legend { position: absolute; display: flex; flex-wrap: wrap; gap: 10px 26px; justify-content: center;
+  font-size: 18px; font-weight: 650; color: #0b1220; }
+.legend .li { display: flex; align-items: center; gap: 10px; }
+
+/* sequence diagrams */
+.lane-head { position: absolute; }
+.msg { position: absolute; font-size: 18px; font-weight: 650; line-height: 1.26; color: #0b1220; text-align: center; }
+.msg .n { display: inline-flex; align-items: center; justify-content: center; min-width: 27px; height: 27px;
+  border-radius: 14px; background: var(--ec); color: #fff; font-size: 17.5px; font-weight: 800; margin-right: 7px;
+  padding: 0 6px; vertical-align: 1px; }
+.msg .code, .elabel .code { font-family: Consolas, "Cascadia Mono", monospace; font-weight: 700; font-size: 18px; }
+.frame { position: absolute; border: 2.8px solid #64748b; border-radius: 12px; }
+.frame .tab { position: absolute; left: -2.8px; top: -2.8px; background: #334155; color: #fff; font-size: 18px;
+  font-weight: 800; padding: 4px 14px 5px; border-radius: 12px 0 12px 0; }
+.frame .cond { position: absolute; font-size: 18px; font-weight: 750; color: #0b1220; background: #fff; padding: 1px 8px; border-radius: 6px; }
+.frame .split { position: absolute; left: 0; right: 0; border-top: 2.8px dashed #64748b; }
+.note { position: absolute; background: #fff7d6; border: 2.2px solid #ca8a04; border-radius: 12px;
+  padding: 8px 14px; font-size: 18px; font-weight: 650; line-height: 1.28; color: #0b1220; text-align: center; }
+
+.erd-card { position: absolute; background: #ffffff; border: 2.8px solid var(--bd); border-radius: 14px;
+  overflow: hidden; box-shadow: 0 3px 6px rgba(15, 23, 42, .08); z-index: 3; }
+.erd-head { background: var(--tile); color: #ffffff; padding: 10px 14px; display: flex; align-items: center;
+  justify-content: space-between; }
+.erd-head .ttl { font-size: 21px; font-weight: 850; letter-spacing: .2px; color: #ffffff; }
+.erd-head .sub { font-size: 16px; font-weight: 650; opacity: .92; color: #ffffff; }
+.erd-table { width: 100%; border-collapse: collapse; }
+.erd-table td { padding: 6px 14px; font-size: 18px; line-height: 1.3; border-top: 1.6px solid var(--bd-soft);
+  color: #0b1220; }
+.erd-table tr:first-child td { border-top: none; }
+.erd-table td.tag { width: 1%; white-space: nowrap; font-weight: 850; font-size: 15.5px; }
+.erd-table td.tag .pk { background: #fef08a; color: #713f12; padding: 2px 7px; border-radius: 5px; border: 1.2px solid #eab308; }
+.erd-table td.tag .fk { background: #dbeafe; color: #1e3a8a; padding: 2px 7px; border-radius: 5px; border: 1.2px solid #60a5fa; }
+.erd-table td.name { font-weight: 700; }
+.erd-table td.type { text-align: right; color: #1e293b; font-family: Consolas, "Cascadia Mono", monospace; font-size: 16px; font-weight: 650; }
+.erd-rel { position: absolute; background: #ffffff; border: 2px solid var(--ec); border-radius: 12px;
+  padding: 3px 10px; font-size: 16px; font-weight: 750; color: #0b1220; white-space: nowrap; z-index: 4;
+  box-shadow: 0 2px 4px rgba(15, 23, 42, .1); transform: translate(-50%, -50%); }
+</style>
+</head>
+<body>
+<div id="stage">
+  <svg id="svg-layer" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2;">
+    <defs></defs>
+    <g id="edges-g"></g>
+  </svg>
+  <div id="dom-layer" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%;"></div>
+</div>
+
+<script>
+const DATA = {"name":"erd","title":"ENTITY RELATIONSHIP DIAGRAM — FLOWGRAPH EXTENSION","subtitle":"Chrome Extension storage, workflow schema, run history and media artifacts","width":1840,"height":980,"entities":[{"id":"PROJECT_BINDING","name":"PROJECT_BINDING","sub":"Session scope","color":"amber","x":40,"y":40,"w":370,"fields":[{"name":"projectId","type":"string","pk":true},{"name":"projectName","type":"string"}]},{"id":"SAVED_WORKFLOW","name":"SAVED_WORKFLOW","sub":"Canvas schema","color":"blue","x":480,"y":30,"w":390,"fields":[{"name":"workflowId","type":"string","pk":true},{"name":"schemaVersion","type":"int"},{"name":"name","type":"string"},{"name":"savedAt","type":"datetime"},{"name":"projectId","type":"string","fk":true}]},{"id":"WORKFLOW_NODE","name":"WORKFLOW_NODE","sub":"Node instance","color":"purple","x":940,"y":30,"w":390,"fields":[{"name":"id","type":"string","pk":true},{"name":"kind","type":"string"},{"name":"position","type":"json"},{"name":"config","type":"json"},{"name":"status","type":"string"}]},{"id":"WORKFLOW_EDGE","name":"WORKFLOW_EDGE","sub":"DAG connection","color":"purple","x":1400,"y":30,"w":370,"fields":[{"name":"id","type":"string","pk":true},{"name":"source","type":"string","fk":true},{"name":"sourceHandle","type":"string"},{"name":"target","type":"string","fk":true},{"name":"targetHandle","type":"string"}]},{"id":"RUN_RECORD","name":"RUN_RECORD","sub":"Execution instance","color":"teal","x":480,"y":360,"w":390,"fields":[{"name":"runId","type":"string","pk":true},{"name":"workflowId","type":"string","fk":true},{"name":"status","type":"string"},{"name":"projectId","type":"string","fk":true},{"name":"startedAt","type":"datetime"}]},{"id":"NODE_RUN","name":"NODE_RUN","sub":"Per-node execution log","color":"teal","x":940,"y":360,"w":390,"fields":[{"name":"nodeId","type":"string","pk":true},{"name":"status","type":"string"},{"name":"errorCode","type":"string"},{"name":"diagnosticId","type":"string"},{"name":"creditsUsed","type":"int"}]},{"id":"RUNTIME_RESULT","name":"RUNTIME_RESULT","sub":"Live canvas value","color":"navy","x":1400,"y":360,"w":370,"fields":[{"name":"nodeId","type":"string","pk":true},{"name":"type","type":"string"},{"name":"mediaId","type":"string","fk":true},{"name":"mimeType","type":"string"},{"name":"fileName","type":"string"}]},{"id":"MEDIA_LIBRARY_ITEM","name":"MEDIA_LIBRARY_ITEM","sub":"Side Panel drawer","color":"emerald","x":40,"y":680,"w":410,"fields":[{"name":"mediaId","type":"string","fk":true},{"name":"label","type":"string"}]},{"id":"MEDIA_REF","name":"MEDIA_REF","sub":"Normalized artifact","color":"emerald","x":640,"y":670,"w":410,"fields":[{"name":"mediaId","type":"string","pk":true},{"name":"type","type":"string"},{"name":"projectId","type":"string","fk":true},{"name":"mimeType","type":"string"}]},{"id":"STITCH_ARTIFACT","name":"STITCH_ARTIFACT","sub":"In-browser MP4 blob","color":"rose","x":1240,"y":670,"w":390,"fields":[{"name":"artifactId","type":"string","pk":true},{"name":"data","type":"blob"},{"name":"duration","type":"float"},{"name":"width","type":"int"},{"name":"height","type":"int"}]}],"relationships":[{"from":"PROJECT_BINDING","to":"SAVED_WORKFLOW","label":"1 : N scopes","color":"#b45309"},{"from":"SAVED_WORKFLOW","to":"WORKFLOW_NODE","label":"1 : N contains","color":"#0284c7"},{"from":"WORKFLOW_NODE","to":"WORKFLOW_EDGE","label":"1 : N edges","color":"#7e22ce"},{"from":"SAVED_WORKFLOW","to":"RUN_RECORD","label":"1 : N is run as","color":"#0f766e"},{"from":"RUN_RECORD","to":"NODE_RUN","label":"1 : N records","color":"#0f766e"},{"from":"WORKFLOW_NODE","to":"RUNTIME_RESULT","label":"1 : 1 last result","color":"#3730a3"},{"from":"NODE_RUN","to":"MEDIA_REF","label":"produces","color":"#15803d"},{"from":"RUNTIME_RESULT","to":"MEDIA_REF","label":"references","color":"#15803d"},{"from":"MEDIA_LIBRARY_ITEM","to":"MEDIA_REF","label":"wraps","color":"#15803d"},{"from":"STITCH_ARTIFACT","to":"MEDIA_REF","label":"built from","color":"#be123c"}]};
+
+const PALETTES = {
+  purple:  { fill: '#f3e8ff', bd: '#9333ea', bdSoft: '#d8b4fe', tile: '#7e22ce', ac: '#6b21a8' },
+  blue:    { fill: '#e0f2fe', bd: '#0284c7', bdSoft: '#bae6fd', tile: '#0369a1', ac: '#075985' },
+  navy:    { fill: '#e0e7ff', bd: '#4338ca', bdSoft: '#c7d2fe', tile: '#3730a3', ac: '#312e81' },
+  emerald: { fill: '#dcfce7', bd: '#16a34a', bdSoft: '#bbf7d0', tile: '#15803d', ac: '#14532d' },
+  teal:    { fill: '#ccfbf1', bd: '#0d9488', bdSoft: '#99f6e4', tile: '#0f766e', ac: '#115e59' },
+  amber:   { fill: '#fef3c7', bd: '#d97706', bdSoft: '#fde68a', tile: '#b45309', ac: '#92400e' },
+  rose:    { fill: '#ffe4e6', bd: '#e11d48', bdSoft: '#fecdd3', tile: '#be123c', ac: '#9f1239' },
+  slate:   { fill: '#f1f5f9', bd: '#475569', bdSoft: '#cbd5e1', tile: '#334155', ac: '#1e293b' }
+};
+
+function styleVars(p) {
+  const pal = PALETTES[p] || PALETTES.slate;
+  return '--fill:' + pal.fill + ';--bd:' + pal.bd + ';--bd-soft:' + pal.bdSoft + ';--tile:' + pal.tile + ';--ac:' + pal.ac;
+}
+
+function layoutErd() {
+  const dom = document.getElementById('dom-layer');
+  const svg = document.getElementById('svg-layer');
+  const edgesG = document.getElementById('edges-g');
+  const defs = svg.querySelector('defs');
+
+  // Place entities
+  const rects = {};
+  DATA.entities.forEach(ent => {
+    const palAttr = 'style="' + styleVars(ent.color || 'blue') + ';left:' + ent.x + 'px;top:' + ent.y + 'px;width:' + (ent.w || 260) + 'px;"';
+    const div = document.createElement('div');
+    div.className = 'erd-card';
+    div.setAttribute('style', styleVars(ent.color || 'blue') + ';left:' + ent.x + 'px;top:' + ent.y + 'px;width:' + (ent.w || 260) + 'px;');
+
+    let rows = '';
+    (ent.fields || []).forEach(f => {
+      let tagHtml = '';
+      if (f.pk) tagHtml = '<span class="pk">PK</span>';
+      else if (f.fk) tagHtml = '<span class="fk">FK</span>';
+      rows += '<tr><td class="tag">' + tagHtml + '</td><td class="name">' + f.name + '</td><td class="type">' + f.type + '</td></tr>';
+    });
+
+    div.innerHTML = '<div class="erd-head"><span class="ttl">' + ent.name + '</span>' +
+      (ent.sub ? '<span class="sub">' + ent.sub + '</span>' : '') + '</div>' +
+      '<table class="erd-table">' + rows + '</table>';
+    dom.appendChild(div);
+
+    // measure height
+    const rect = div.getBoundingClientRect();
+    rects[ent.id] = {
+      x: ent.x,
+      y: ent.y,
+      w: ent.w || 260,
+      h: rect.height,
+      cx: ent.x + (ent.w || 260) / 2,
+      cy: ent.y + rect.height / 2
+    };
+  });
+
+  // Calculate canvas bounds
+  let maxX = 0, maxY = 0;
+  Object.values(rects).forEach(r => {
+    if (r.x + r.w > maxX) maxX = r.x + r.w;
+    if (r.y + r.h > maxY) maxY = r.y + r.h;
+  });
+  const totalW = Math.max(maxX + 40, DATA.width || 1200);
+  const totalH = Math.max(maxY + 40, DATA.height || 800);
+
+  const stage = document.getElementById('stage');
+  stage.style.width = totalW + 'px';
+  stage.style.height = totalH + 'px';
+
+  const hdr = document.getElementById('header-box');
+  if (hdr) {
+    hdr.style.top = '14px';
+    hdr.style.width = totalW + 'px';
+  }
+
+  // Draw relationship lines
+  (DATA.relationships || []).forEach(rel => {
+    const r1 = rects[rel.from];
+    const r2 = rects[rel.to];
+    if (!r1 || !r2) return;
+
+    // determine best side connection: left-to-right, top-to-bottom, etc.
+    let p1, p2;
+    if (rel.fromSide && rel.toSide) {
+      p1 = getSidePoint(r1, rel.fromSide);
+      p2 = getSidePoint(r2, rel.toSide);
+    } else {
+      // auto pick sides
+      const dx = r2.cx - r1.cx;
+      const dy = r2.cy - r1.cy;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        p1 = dx > 0 ? getSidePoint(r1, 'right') : getSidePoint(r1, 'left');
+        p2 = dx > 0 ? getSidePoint(r2, 'left') : getSidePoint(r2, 'right');
+      } else {
+        p1 = dy > 0 ? getSidePoint(r1, 'bottom') : getSidePoint(r1, 'top');
+        p2 = dy > 0 ? getSidePoint(r2, 'top') : getSidePoint(r2, 'bottom');
+      }
+    }
+
+    const color = rel.color || '#1e3a8a';
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    // orthogonal routing through midpoint
+    let d;
+    if (rel.route === 'direct') {
+      d = 'M ' + p1.x + ' ' + p1.y + ' L ' + p2.x + ' ' + p2.y;
+    } else {
+      const mx = (p1.x + p2.x) / 2;
+      const my = (p1.y + p2.y) / 2;
+      if (p1.side === 'right' && p2.side === 'left') {
+        d = 'M ' + p1.x + ' ' + p1.y + ' C ' + (p1.x + 40) + ' ' + p1.y + ' ' + (p2.x - 40) + ' ' + p2.y + ' ' + p2.x + ' ' + p2.y;
+      } else if (p1.side === 'bottom' && p2.side === 'top') {
+        d = 'M ' + p1.x + ' ' + p1.y + ' C ' + p1.x + ' ' + (p1.y + 40) + ' ' + p2.x + ' ' + (p2.y - 40) + ' ' + p2.x + ' ' + p2.y;
+      } else {
+        d = 'M ' + p1.x + ' ' + p1.y + ' L ' + mx + ' ' + p1.y + ' L ' + mx + ' ' + p2.y + ' L ' + p2.x + ' ' + p2.y;
+      }
+    }
+
+    path.setAttribute('d', d);
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', color);
+    path.setAttribute('stroke-width', '2.5');
+    if (rel.dashed) path.setAttribute('stroke-dasharray', '5,4');
+    edgesG.appendChild(path);
+
+    // Label at midpoint
+    if (rel.label) {
+      const lbl = document.createElement('div');
+      lbl.className = 'erd-rel';
+      lbl.style.setProperty('--ec', color);
+      lbl.style.left = ((p1.x + p2.x) / 2) + 'px';
+      lbl.style.top = ((p1.y + p2.y) / 2) + 'px';
+      lbl.textContent = rel.label;
+      dom.appendChild(lbl);
+    }
+  });
+
+  window.__DIAGRAM_READY__ = { width: totalW, height: totalH };
+}
+
+function getSidePoint(r, side) {
+  if (side === 'left') return { x: r.x, y: r.cy, side };
+  if (side === 'right') return { x: r.x + r.w, y: r.cy, side };
+  if (side === 'top') return { x: r.cx, y: r.y, side };
+  if (side === 'bottom') return { x: r.cx, y: r.y + r.h, side };
+  return { x: r.cx, y: r.cy, side: 'center' };
+}
+
+window.addEventListener('DOMContentLoaded', layoutErd);
+</script>
+</body>
+</html>

@@ -1,0 +1,131 @@
+=== integ_arch
+flowchart TB
+  subgraph EXT["FlowGraph Extension (Chrome MV3)"]
+    direction TB
+    UI["Studio / Side Panel<br/>React UI"]
+    RT["Workflow Runtime<br/>executors, cache, poll"]
+    AD["Adapters<br/>GoogleFlowAdapter<br/>GatewayGeminiAdapter"]
+    SW["Service Worker<br/>handleRequest router"]
+    UI --> RT --> AD
+    AD -- "BridgeRequest<br/>chrome.runtime.sendMessage" --> SW
+  end
+  subgraph TAB["Google Flow tab"]
+    CS["Content Script<br/>DOM + page RPC"]
+    PG["Flow web app<br/>reCAPTCHA in page"]
+    CS --> PG
+  end
+  SW -- "chrome.tabs.sendMessage" --> CS
+  SW -- "HTTPS + Bearer (memory only)" --> API["aisandbox-pa.googleapis.com<br/>labs.google/fx/api"]
+  PG -- "batchexecute / UI submit" --> API
+  SW -- "PROXY_FETCH allowlist" --> GW["AI Gateway<br/>chat/completions"]
+  SW --> DL["chrome.downloads"]
+  RT <--> ST[("localStorage<br/>chrome.storage.local<br/>IndexedDB")]
+=== df_request
+flowchart TB
+  N["Node executor"] -->|"GeneratePayload<br/>kind, projectId, prompt, modelKey"| A["GoogleFlowAdapter"]
+  A -->|"FLOWGRAPH_GENERATE"| S["Service Worker"]
+  S -->|"check project and route<br/>BATCH_RPC or FLOW_UI"| R{"Capability router"}
+  R -->|"BATCH_RPC"| P["Page RPC + reCAPTCHA token"]
+  R -->|"FLOW_UI"| U["Content script drives Flow UI"]
+  P --> G["Google Flow"]
+  U --> G
+=== df_result
+flowchart TB
+  G["Google Flow"] -->|"mediaId, status"| S["Service Worker"]
+  S -->|"attribute to request<br/>claimed IDs, project check"| M["NormalizedMediaRef<br/>no signed URL persisted"]
+  M --> A["Adapter / PollManager"]
+  A -->|"ACTIVE: keep polling<br/>SUCCESSFUL: output"| N["Node output port"]
+  A -->|"FAILED / TIMEOUT"| E["RuntimeError<br/>code, retryable, diagnosticId"]
+  N --> F["FLOWGRAPH_EVENT node:result"]
+  E --> F2["FLOWGRAPH_EVENT run:error"]
+=== api_context
+flowchart TB
+  UI["Studio / Side Panel"]
+  SW["Service Worker<br/>Bridge API (FLOWGRAPH_*)"]
+  CS["Content Script<br/>Flow tab"]
+  GF["Google Flow<br/>aisandbox + tRPC + batchexecute"]
+  GW["AI Gateway<br/>OpenAI-compatible"]
+  CH["Chrome APIs<br/>downloads, sidePanel, debugger"]
+  UI -- "status, project, generate,<br/>media, download, proxy" --> SW
+  SW -- "FLOWGRAPH_EVENT, sync state" --> UI
+  SW <-- "sync writes, UI generate,<br/>stitch capture" --> CS
+  CS <--> GF
+  SW <-- "HTTPS (token in memory)" --> GF
+  SW -- "allowlisted proxy fetch" --> GW
+  SW --> CH
+=== erd
+erDiagram
+  PROJECT_BINDING ||--o{ SAVED_WORKFLOW : scopes
+  SAVED_WORKFLOW ||--o{ WORKFLOW_NODE : contains
+  SAVED_WORKFLOW ||--o{ WORKFLOW_EDGE : contains
+  WORKFLOW_NODE ||--o| RUNTIME_RESULT : "has last result"
+  SAVED_WORKFLOW ||--o{ RUN_RECORD : "is run as"
+  RUN_RECORD ||--|{ NODE_RUN : records
+  NODE_RUN }o--o| MEDIA_REF : produces
+  RUNTIME_RESULT }o--|| MEDIA_REF : references
+  MEDIA_REF }o--|| PROJECT_BINDING : "belongs to"
+  MEDIA_LIBRARY_ITEM }o--|| MEDIA_REF : wraps
+  STITCH_ARTIFACT }o--|{ MEDIA_REF : "built from"
+  PROJECT_BINDING {
+    string projectId PK
+    string projectName
+  }
+  SAVED_WORKFLOW {
+    string workflowId PK
+    int schemaVersion
+    string name
+    datetime savedAt
+    string projectId FK
+  }
+  WORKFLOW_NODE {
+    string id PK
+    string kind
+    json position
+    json config
+    string status
+  }
+  WORKFLOW_EDGE {
+    string id PK
+    string source FK
+    string sourceHandle
+    string target FK
+    string targetHandle
+  }
+  RUNTIME_RESULT {
+    string nodeId PK
+    string type
+    string mediaId FK
+    string mimeType
+    string fileName
+  }
+  RUN_RECORD {
+    string runId PK
+    string workflowId FK
+    string status
+    string projectId FK
+    datetime startedAt
+  }
+  NODE_RUN {
+    string nodeId
+    string status
+    string errorCode
+    string diagnosticId
+    int creditsUsed
+  }
+  MEDIA_REF {
+    string mediaId PK
+    string type
+    string projectId FK
+    string mimeType
+  }
+  MEDIA_LIBRARY_ITEM {
+    string mediaId FK
+    string label
+  }
+  STITCH_ARTIFACT {
+    string artifactId PK
+    blob data
+    float duration
+    int width
+    int height
+  }

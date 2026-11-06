@@ -1,0 +1,17 @@
+sequenceDiagram
+  actor U as User
+  participant DK as AI Director dock
+  participant AG as FlowGraphAgent
+  participant GW as AI Gateway
+  participant CV as Canvas
+  U->>DK: Describe desired workflow
+  DK->>AG: run(goal)
+  loop up to 15 turns
+    AG->>GW: messages + tool schema + graph summary
+    GW-->>AG: tool call
+    AG->>CV: add_node / connect_nodes / update_node_config
+  end
+  AG->>DK: request_render_approval
+  DK->>U: approval card with estimated credits
+  U->>DK: Approve or decline
+  DK-->>AG: approved true or false

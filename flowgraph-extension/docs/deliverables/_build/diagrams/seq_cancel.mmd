@@ -1,0 +1,13 @@
+sequenceDiagram
+  actor U as User
+  participant UI as Studio UI
+  participant RT as Workflow Runtime
+  participant SW as Service Worker
+  participant GF as Google Flow
+  U->>UI: Cancel run
+  UI->>RT: cancel()
+  RT->>RT: abort controller, stop scheduling
+  RT->>SW: FLOWGRAPH_CANCEL for in-flight mediaIds
+  SW->>GF: cancelGeneration (best effort)
+  GF-->>SW: result or FAILED_PRECONDITION
+  RT-->>UI: run cancelled, pending nodes skipped

@@ -1,0 +1,18 @@
+flowchart TB
+  S((Run)) --> V[Validate graph and Project Gate]
+  V --> V1{Valid?}
+  V1 -- No --> F1[Run FAILED<br/>show issues] --> X((End))
+  V1 -- Yes --> P[Plan topological stages]
+  P --> N[Pick next ready node]
+  N --> C{Cache hit for same<br/>inputs and project?}
+  C -- Yes --> R[Reuse cached output]
+  C -- No --> E[Execute node executor]
+  E --> W{Async provider job?}
+  W -- Yes --> PL[Poll until SUCCESSFUL /<br/>FAILED / time budget]
+  W -- No --> O
+  PL --> O{Success?}
+  O -- No --> NF[Node failed<br/>skip dependants] --> M
+  O -- Yes --> R
+  R --> M{More nodes?}
+  M -- Yes --> N
+  M -- No --> D[Run success / failed<br/>save history] --> X

@@ -1,0 +1,14 @@
+flowchart TB
+  UI["Studio / Side Panel"]
+  SW["Service Worker<br/>Bridge API (FLOWGRAPH_*)"]
+  CS["Content Script<br/>Flow tab"]
+  GF["Google Flow<br/>aisandbox + tRPC + batchexecute"]
+  GW["AI Gateway<br/>OpenAI-compatible"]
+  CH["Chrome APIs<br/>downloads, sidePanel, debugger"]
+  UI -- "status, project, generate,<br/>media, download, proxy" --> SW
+  SW -- "FLOWGRAPH_EVENT, sync state" --> UI
+  SW <-- "sync writes, UI generate,<br/>stitch capture" --> CS
+  CS <--> GF
+  SW <-- "HTTPS (token in memory)" --> GF
+  SW -- "allowlisted proxy fetch" --> GW
+  SW --> CH

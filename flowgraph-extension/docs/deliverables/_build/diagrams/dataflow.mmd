@@ -1,0 +1,11 @@
+flowchart LR
+  P["Prompt node"] -->|PROMPT| E["Gemini Enhance"]
+  E -->|PROMPT| T["Text-to-Image"]
+  T -->|"IMAGE MediaRef"| V["Image-to-Video"]
+  V -->|"VIDEO MediaRef"| X["Extend Video"]
+  X -->|"VIDEO MediaRef"| D["Download / Preview"]
+  T -. "bridge request" .-> S["Service Worker"]
+  V -. "bridge request" .-> S
+  S -. "drive UI + poll" .-> G["Google Flow project"]
+  G -. "mediaId + signed URL" .-> S
+  S -. "safe MediaRef" .-> T

@@ -1,0 +1,12 @@
+flowchart TB
+  subgraph S1["Prepare"]
+    direction LR
+    A["1. Open Google Flow<br/>project"] --> B["2. Project Gate<br/>unlocks canvas"] --> C["3. Design graph<br/>nodes · ports"] --> D["4. Validate<br/>types · cycles"]
+  end
+  subgraph S2["Execute & deliver"]
+    direction LR
+    E["5. Run<br/>plan + execute"] --> F["6. Monitor<br/>status · logs"] --> G["7. Preview ·<br/>download · concat"] --> H["8. Save &<br/>reuse"]
+    R["Retry from<br/>failed node"]
+  end
+  S1 --> S2
+  F -- "failed" --> R

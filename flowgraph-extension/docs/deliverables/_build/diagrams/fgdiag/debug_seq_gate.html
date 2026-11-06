@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+/* FlowGraph diagram style: pastel cards, strong borders, dark text.
+   Sized for projection: large typography (18px+), no text clipping,
+   2.6px borders and 2.8px connectors. Header is excluded (managed in Word caption). */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #ffffff; }
+body {
+  font-family: "Segoe UI", "Segoe UI Variable", Arial, sans-serif;
+  color: #0b1220;
+  -webkit-font-smoothing: antialiased;
+}
+#stage { position: relative; background: #ffffff; }
+#measure { position: absolute; left: -10000px; top: 0; }
+
+/* ------------------------------------------------------------- header (hidden) */
+.d-head { display: none !important; }
+
+/* --------------------------------------------------------------- cards */
+.node { position: absolute; }
+.card {
+  background: var(--fill); border: 2.8px solid var(--bd); border-radius: 16px;
+  padding: 12px 16px 14px; box-shadow: 0 3px 6px rgba(15, 23, 42, .06);
+}
+.card .hd { display: flex; align-items: center; gap: 12px; }
+.card .hd.center { justify-content: center; text-align: center; }
+.tile {
+  flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; background: var(--tile);
+  color: #ffffff; display: flex; align-items: center; justify-content: center;
+}
+.tile svg { width: 26px; height: 26px; }
+.ttl { font-size: 22px; font-weight: 800; line-height: 1.25; color: #0b1220; word-break: break-word; }
+.sub { font-size: 18.5px; font-weight: 600; line-height: 1.28; color: #1e293b; margin-top: 2px; }
+.items { margin: 10px 0 0; padding: 9px 12px 6px; list-style: none; background: rgba(255, 255, 255, .88);
+  border-radius: 11px; border: 1.8px solid var(--bd-soft); }
+.items li { display: flex; align-items: flex-start; gap: 10px; font-size: 18px; line-height: 1.32;
+  font-weight: 600; color: #0b1220; margin: 0 0 6px; }
+.items li .bi { flex: 0 0 auto; color: var(--ac); margin-top: 2px; }
+.items li .bi svg { width: 21px; height: 21px; }
+.items.grid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+
+/* step = action box of activity / process diagrams */
+.step {
+  background: var(--fill); border: 2.8px solid var(--bd); border-radius: 14px;
+  padding: 12px 18px; display: flex; align-items: center; justify-content: center; gap: 12px;
+  text-align: center; box-shadow: 0 2px 4px rgba(15, 23, 42, .05);
+}
+.step .tile { width: 38px; height: 38px; border-radius: 10px; }
+.step .tile svg { width: 23px; height: 23px; }
+.step .txt { font-size: 20px; font-weight: 750; line-height: 1.28; color: #0b1220; word-break: break-word; }
+.step .txt small { display: block; font-size: 18px; font-weight: 600; color: #1e293b; margin-top: 2px; }
+.step.num { justify-content: flex-start; text-align: left; }
+.badge {
+  flex: 0 0 auto; min-width: 34px; height: 34px; border-radius: 17px; background: var(--tile); color: #fff;
+  font-size: 18px; font-weight: 800; display: flex; align-items: center; justify-content: center; padding: 0 7px;
+}
+
+/* decision diamond: the polygon is drawn in SVG behind the text */
+.decision { display: flex; align-items: center; justify-content: center; text-align: center; }
+.decision svg.shape { position: absolute; left: 0; top: 0; overflow: visible; }
+.decision .txt { position: relative; font-size: 19.5px; font-weight: 800; line-height: 1.25; color: #0b1220; }
+
+/* start / end markers */
+.term svg { display: block; overflow: visible; }
+
+/* entity (ERD) */
+.entity { background: #ffffff; border: 2.8px solid var(--bd); border-radius: 14px; overflow: hidden; }
+.entity .eh { background: var(--tile); color: #fff; display: flex; align-items: center; gap: 10px;
+  padding: 9px 14px; font-size: 20px; font-weight: 800; letter-spacing: .2px; }
+.entity .eh svg { width: 23px; height: 23px; }
+.entity table { border-collapse: collapse; width: 100%; }
+.entity td { font-size: 18px; line-height: 1.25; padding: 6px 12px; border-top: 1.5px solid var(--bd-soft);
+  color: #0b1220; white-space: nowrap; }
+.entity td.ty { color: #1f2a44; font-weight: 600; text-align: right; }
+.entity td.k { width: 1%; padding-right: 0; }
+.key { display: inline-block; font-size: 18px; font-weight: 800; border-radius: 6px; padding: 1px 6px; line-height: 1.25; }
+.key.pk { background: #fde68a; color: #713f12; }
+.key.fk { background: #dbeafe; color: #1e3a8a; }
+
+/* cluster / swimlane */
+.cluster { position: absolute; border: 2.8px dashed var(--bd); background: var(--fill-soft); border-radius: 20px; }
+.cluster .ct { position: absolute; left: 16px; top: 10px; display: flex; align-items: center; gap: 10px;
+  font-size: 21px; font-weight: 850; color: var(--ac); }
+.cluster .ct svg { width: 25px; height: 25px; }
+
+/* edge labels */
+.elabel {
+  position: absolute; background: #ffffff; border: 2.2px solid var(--ec); border-radius: 14px;
+  padding: 4px 13px 5px; font-size: 18px; font-weight: 700; line-height: 1.25; color: #0b1220;
+  text-align: center; white-space: normal; box-shadow: 0 2px 4px rgba(15, 23, 42, .08);
+}
+.elabel.yes { background: #dcfce7; color: #14532d; border-color: #15803d; font-weight: 800; }
+.elabel.no { background: #fee2e2; color: #7f1d1d; border-color: #b91c1c; font-weight: 800; }
+
+/* legend */
+.legend { position: absolute; display: flex; flex-wrap: wrap; gap: 10px 26px; justify-content: center;
+  font-size: 18px; font-weight: 650; color: #0b1220; }
+.legend .li { display: flex; align-items: center; gap: 10px; }
+
+/* sequence diagrams */
+.lane-head { position: absolute; }
+.msg { position: absolute; font-size: 18px; font-weight: 650; line-height: 1.26; color: #0b1220; text-align: center; }
+.msg .n { display: inline-flex; align-items: center; justify-content: center; min-width: 27px; height: 27px;
+  border-radius: 14px; background: var(--ec); color: #fff; font-size: 17.5px; font-weight: 800; margin-right: 7px;
+  padding: 0 6px; vertical-align: 1px; }
+.msg .code, .elabel .code { font-family: Consolas, "Cascadia Mono", monospace; font-weight: 700; font-size: 18px; }
+.frame { position: absolute; border: 2.8px solid #64748b; border-radius: 12px; }
+.frame .tab { position: absolute; left: -2.8px; top: -2.8px; background: #334155; color: #fff; font-size: 18px;
+  font-weight: 800; padding: 4px 14px 5px; border-radius: 12px 0 12px 0; }
+.frame .cond { position: absolute; font-size: 18px; font-weight: 750; color: #0b1220; background: #fff; padding: 1px 8px; border-radius: 6px; }
+.frame .split { position: absolute; left: 0; right: 0; border-top: 2.8px dashed #64748b; }
+.note { position: absolute; background: #fff7d6; border: 2.2px solid #ca8a04; border-radius: 12px;
+  padding: 8px 14px; font-size: 18px; font-weight: 650; line-height: 1.28; color: #0b1220; text-align: center; }
+
+.lane-head .card { padding: 12px 14px; text-align: center; border-radius: 14px; }
+.lane-head .ttl { font-size: 21px; font-weight: 800; line-height: 1.25; }
+.lane-head .sub { font-size: 17.5px; font-weight: 600; margin-top: 3px; line-height: 1.25; }
+.seq-note { position: absolute; background: #fffbeb; border: 2.2px solid #d97706; border-radius: 11px;
+  padding: 8px 16px; font-size: 18px; font-weight: 700; color: #78350f; text-align: center; z-index: 4; }
+.seq-label { position: absolute; background: #ffffff; border: 2.2px solid var(--ec); border-radius: 14px;
+  padding: 4px 13px 5px; font-size: 18px; font-weight: 700; color: #0b1220; line-height: 1.25;
+  white-space: nowrap; transform: translate(-50%, -100%); margin-top: -7px; z-index: 4;
+  box-shadow: 0 2px 4px rgba(15, 23, 42, .08); }
+.seq-num { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 26px;
+  border-radius: 13px; background: var(--ec); color: #fff; font-size: 16.5px; font-weight: 850; margin-right: 7px;
+  padding: 0 6px; vertical-align: 1px; }
+.seq-frame { position: absolute; border: 2.8px solid #475569; border-radius: 12px; background: rgba(241, 245, 249, .24); z-index: 1; }
+.seq-tab { position: absolute; left: -2.8px; top: -2.8px; background: #334155; color: #fff; font-size: 17.5px;
+  font-weight: 850; padding: 4px 14px 5px; border-radius: 10px 0 10px 0; }
+.seq-cond { position: absolute; left: 96px; top: 4px; font-size: 17px; font-weight: 800; color: #0f172a; background: #ffffff;
+  padding: 2px 10px; border-radius: 6px; border: 1.6px solid #64748b; }
+.seq-split { position: absolute; left: 0; right: 0; border-top: 2.8px dashed #64748b; }
+.seq-split-cond { position: absolute; left: 16px; top: 8px; font-size: 17px; font-weight: 800; color: #0f172a;
+  background: #ffffff; padding: 2px 10px; border-radius: 6px; border: 1.6px solid #64748b; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <svg id="svg-layer" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2;">
+    <defs></defs>
+    <g id="lifelines"></g>
+    <g id="messages"></g>
+  </svg>
+  <div id="dom-layer" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%;"></div>
+</div>
+
+<script>
+const DATA = {"name":"seq_gate","title":"SEQUENCE DIAGRAM — PROJECT GATE ACTIVATION & VERIFICATION","subtitle":"Verification of Google account, Flow tab readiness and project binding scope","colWidth":240,"rowHeight":52,"participants":[{"id":"U","name":"User / Creator","sub":"Human actor","color":"purple"},{"id":"UI","name":"Studio UI","sub":"React Canvas","color":"blue"},{"id":"SW","name":"Service Worker","sub":"Background Core","color":"navy"},{"id":"CS","name":"Content Script","sub":"Flow Tab Context","color":"amber"},{"id":"GF","name":"Google Flow Page","sub":"labs.google/fx","color":"rose"}],"items":[{"from":"U","to":"UI","num":1,"text":"Open FlowGraph Studio","color":"#1e3a8a"},{"from":"UI","to":"SW","num":2,"text":"FLOWGRAPH_ACCOUNT_STATUS","color":"#1e3a8a"},{"from":"SW","to":"UI","num":3,"text":"account state: CONNECTED","type":"return","color":"#15803d"},{"from":"UI","to":"SW","num":4,"text":"FLOWGRAPH_FLOW_STATUS","color":"#1e3a8a"},{"from":"SW","to":"CS","num":5,"text":"query Flow tab URL & DOM state","color":"#0369a1"},{"from":"CS","to":"GF","num":6,"text":"read active project metadata","color":"#b45309"},{"from":"GF","to":"CS","num":7,"text":"projectId found in DOM/URL","type":"return","color":"#15803d"},{"from":"CS","to":"SW","num":8,"text":"state: READY + active projectId","type":"return","color":"#15803d"},{"from":"SW","to":"UI","num":9,"text":"FlowStatus: READY, projectId","type":"return","color":"#15803d"},{"from":"UI","to":"UI","num":10,"text":"Project Gate unlocks Canvas & Run button","color":"#0f766e"}]};
+
+const PALETTES = {
+  purple:  { fill: '#f3e8ff', bd: '#9333ea', bdSoft: '#d8b4fe', tile: '#7e22ce', ac: '#6b21a8' },
+  blue:    { fill: '#e0f2fe', bd: '#0284c7', bdSoft: '#bae6fd', tile: '#0369a1', ac: '#075985' },
+  navy:    { fill: '#e0e7ff', bd: '#4338ca', bdSoft: '#c7d2fe', tile: '#3730a3', ac: '#312e81' },
+  emerald: { fill: '#dcfce7', bd: '#16a34a', bdSoft: '#bbf7d0', tile: '#15803d', ac: '#14532d' },
+  teal:    { fill: '#ccfbf1', bd: '#0d9488', bdSoft: '#99f6e4', tile: '#0f766e', ac: '#115e59' },
+  amber:   { fill: '#fef3c7', bd: '#d97706', bdSoft: '#fde68a', tile: '#b45309', ac: '#92400e' },
+  rose:    { fill: '#ffe4e6', bd: '#e11d48', bdSoft: '#fecdd3', tile: '#be123c', ac: '#9f1239' },
+  slate:   { fill: '#f1f5f9', bd: '#475569', bdSoft: '#cbd5e1', tile: '#334155', ac: '#1e293b' }
+};
+
+function styleVars(p) {
+  const pal = PALETTES[p] || PALETTES.slate;
+  return '--fill:' + pal.fill + ';--bd:' + pal.bd + ';--bd-soft:' + pal.bdSoft + ';--tile:' + pal.tile + ';--ac:' + pal.ac;
+}
+
+function layoutSequence() {
+  const parts = DATA.participants;
+  const numP = parts.length;
+  const colW = DATA.colWidth || 270;
+  const padX = 40;
+  const headTop = 24;
+  const headH = 88; // taller header to prevent overflow
+  const bodyTop = headTop + headH + 28;
+
+  const totalW = padX * 2 + numP * colW;
+
+  const centers = {};
+  parts.forEach((p, idx) => {
+    centers[p.id] = padX + idx * colW + colW / 2;
+  });
+
+  const dom = document.getElementById('dom-layer');
+  const svg = document.getElementById('svg-layer');
+  const defs = svg.querySelector('defs');
+  const lifelinesG = document.getElementById('lifelines');
+  const messagesG = document.getElementById('messages');
+
+  const createdMarkers = new Set();
+  function getMarker(color) {
+    const id = 'arr-' + color.replace('#', '');
+    if (!createdMarkers.has(id)) {
+      createdMarkers.add(id);
+      const m = document.createElementNS('http://www.w3.org/2000/svg', 'marker');
+      m.setAttribute('id', id);
+      m.setAttribute('viewBox', '0 0 10 10');
+      m.setAttribute('refX', '8');
+      m.setAttribute('refY', '5');
+      m.setAttribute('markerWidth', '6.5');
+      m.setAttribute('markerHeight', '6.5');
+      m.setAttribute('orient', 'auto-start-reverse');
+      m.innerHTML = '<path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="' + color + '"/>';
+      defs.appendChild(m);
+    }
+    return id;
+  }
+
+  // Draw participant top cards
+  parts.forEach(p => {
+    const cx = centers[p.id];
+    const w = colW - 24;
+    const palAttr = 'style="' + styleVars(p.color || 'blue') + '"';
+    const div = document.createElement('div');
+    div.className = 'lane-head';
+    div.style.left = (cx - w / 2) + 'px';
+    div.style.top = headTop + 'px';
+    div.style.width = w + 'px';
+    div.innerHTML = '<div class="card" ' + palAttr + '>' +
+      '<div class="ttl">' + p.name + '</div>' +
+      (p.sub ? '<div class="sub">' + p.sub + '</div>' : '') +
+    '</div>';
+    dom.appendChild(div);
+  });
+
+  const rowH = DATA.rowHeight || 64;
+  let curY = bodyTop + 14;
+
+  const items = DATA.items || [];
+  const activeFrames = [];
+
+  items.forEach((it) => {
+    if (it.kind === 'frame_start') {
+      it.startY = curY - 14;
+      activeFrames.push(it);
+      curY += 34; // more breathing room for the tab + condition tag
+      return;
+    }
+    if (it.kind === 'frame_split') {
+      const fr = activeFrames[activeFrames.length - 1];
+      if (fr) {
+        if (!fr.splits) fr.splits = [];
+        fr.splits.push({ y: curY, cond: it.cond });
+      }
+      curY += 40; // breathing room around the dashed split line and condition tag
+      return;
+    }
+    if (it.kind === 'frame_end') {
+      const fr = activeFrames.pop();
+      if (fr) {
+        fr.endY = curY + 10;
+        const fromX = centers[fr.from || parts[0].id] - colW / 2 + 10;
+        const toX = centers[fr.to || parts[parts.length - 1].id] + colW / 2 - 10;
+        const fDiv = document.createElement('div');
+        fDiv.className = 'seq-frame';
+        fDiv.style.left = fromX + 'px';
+        fDiv.style.top = fr.startY + 'px';
+        fDiv.style.width = (toX - fromX) + 'px';
+        fDiv.style.height = (fr.endY - fr.startY) + 'px';
+        fDiv.innerHTML = '<div class="seq-tab">' + (fr.type || 'alt') + '</div>' +
+          (fr.cond ? '<div class="seq-cond">[' + fr.cond + ']</div>' : '');
+
+        (fr.splits || []).forEach(sp => {
+          const sDiv = document.createElement('div');
+          sDiv.className = 'seq-split';
+          sDiv.style.top = (sp.y - fr.startY) + 'px';
+          if (sp.cond) {
+            sDiv.innerHTML = '<div class="seq-split-cond">[' + sp.cond + ']</div>';
+          }
+          fDiv.appendChild(sDiv);
+        });
+        dom.appendChild(fDiv);
+      }
+      curY += 16;
+      return;
+    }
+    if (it.kind === 'note') {
+      const fromX = centers[it.from || it.over[0]];
+      const toX = centers[it.to || it.over[it.over.length - 1]];
+      const minX = Math.min(fromX, toX) - 40;
+      const maxX = Math.max(fromX, toX) + 40;
+      const nDiv = document.createElement('div');
+      nDiv.className = 'seq-note';
+      nDiv.style.left = minX + 'px';
+      nDiv.style.top = curY + 'px';
+      nDiv.style.width = (maxX - minX) + 'px';
+      nDiv.textContent = it.text;
+      dom.appendChild(nDiv);
+      curY += 46;
+      return;
+    }
+
+    const isSelf = it.from === it.to;
+    const x1 = centers[it.from];
+    const x2 = centers[it.to];
+    const isReturn = it.type === 'return' || it.dashed;
+    const color = it.color || (isReturn ? '#15803d' : '#1e3a8a');
+    const markerId = getMarker(color);
+
+    if (isSelf) {
+      const loopW = 44;
+      const loopH = 26;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M ' + x1 + ' ' + curY + ' L ' + (x1 + loopW) + ' ' + curY +
+                            ' L ' + (x1 + loopW) + ' ' + (curY + loopH) + ' L ' + x1 + ' ' + (curY + loopH));
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', color);
+      path.setAttribute('stroke-width', '2.5');
+      path.setAttribute('marker-end', 'url(#' + markerId + ')');
+      messagesG.appendChild(path);
+
+      const lbl = document.createElement('div');
+      lbl.className = 'seq-label';
+      lbl.style.setProperty('--ec', color);
+      lbl.style.left = (x1 + loopW + 12) + 'px';
+      lbl.style.top = (curY + loopH / 2 + 10) + 'px';
+      lbl.style.transform = 'translate(0, -50%)';
+      lbl.innerHTML = (it.num ? '<span class="seq-num">' + it.num + '</span>' : '') +
+                      '<span>' + it.text + '</span>';
+      dom.appendChild(lbl);
+
+      curY += rowH + 12;
+    } else {
+      const lineY = curY;
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      path.setAttribute('x1', x1);
+      path.setAttribute('y1', lineY);
+      path.setAttribute('x2', x2);
+      path.setAttribute('y2', lineY);
+      path.setAttribute('stroke', color);
+      path.setAttribute('stroke-width', '2.5');
+      if (isReturn) path.setAttribute('stroke-dasharray', '6,4');
+      path.setAttribute('marker-end', 'url(#' + markerId + ')');
+      messagesG.appendChild(path);
+
+      const lbl = document.createElement('div');
+      lbl.className = 'seq-label';
+      lbl.style.setProperty('--ec', color);
+      lbl.style.left = ((x1 + x2) / 2) + 'px';
+      lbl.style.top = lineY + 'px';
+      lbl.innerHTML = (it.num ? '<span class="seq-num">' + it.num + '</span>' : '') +
+                      '<span>' + it.text + '</span>';
+      dom.appendChild(lbl);
+
+      curY += rowH;
+    }
+  });
+
+  const totalH = curY + 40;
+
+  // Lifelines
+  parts.forEach(p => {
+    const cx = centers[p.id];
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', cx);
+    line.setAttribute('y1', headTop + headH);
+    line.setAttribute('x2', cx);
+    line.setAttribute('y2', totalH - 24);
+    line.setAttribute('stroke', '#94a3b8');
+    line.setAttribute('stroke-width', '2');
+    line.setAttribute('stroke-dasharray', '6,5');
+    lifelinesG.appendChild(line);
+
+    const palAttr = 'style="' + styleVars(p.color || 'blue') + '"';
+    const div = document.createElement('div');
+    div.className = 'lane-head';
+    div.style.left = (cx - (colW - 20) / 2) + 'px';
+    div.style.top = (totalH - 36) + 'px';
+    div.style.width = (colW - 20) + 'px';
+    div.innerHTML = '<div class="card" ' + palAttr + ' style="padding:4px 8px;"><div class="ttl" style="font-size:16px;">' + p.name + '</div></div>';
+    dom.appendChild(div);
+  });
+
+  const stage = document.getElementById('stage');
+  stage.style.width = totalW + 'px';
+  stage.style.height = (totalH + 20) + 'px';
+
+  const hdr = document.getElementById('header-box');
+  if (hdr) {
+    hdr.style.top = '14px';
+    hdr.style.width = totalW + 'px';
+  }
+
+  window.__DIAGRAM_READY__ = { width: totalW, height: totalH + 20 };
+}
+
+window.addEventListener('DOMContentLoaded', layoutSequence);
+</script>
+</body>
+</html>

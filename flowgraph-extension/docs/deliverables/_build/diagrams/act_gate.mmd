@@ -1,0 +1,13 @@
+flowchart TB
+  S((Start)) --> A[Open Side Panel / Studio]
+  A --> B{Google account<br/>connected?}
+  B -- No --> B1[Show Sign in to Google] --> E((End))
+  B -- Yes --> C{Google Flow tab<br/>READY?}
+  C -- No --> C1[Offer Open Flow page] --> E
+  C -- Yes --> D{Active project<br/>detected?}
+  D -- No --> D1[List projects / create new] --> D
+  D -- Yes --> F[Bind workflow to projectId]
+  F --> G[Unlock canvas and Run]
+  G --> H{Project changes?}
+  H -- Yes --> I[Lock canvas, invalidate<br/>project-bound state] --> D
+  H -- No --> E

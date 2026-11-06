@@ -1,0 +1,75 @@
+erDiagram
+  PROJECT_BINDING ||--o{ SAVED_WORKFLOW : scopes
+  SAVED_WORKFLOW ||--o{ WORKFLOW_NODE : contains
+  SAVED_WORKFLOW ||--o{ WORKFLOW_EDGE : contains
+  WORKFLOW_NODE ||--o| RUNTIME_RESULT : "has last result"
+  SAVED_WORKFLOW ||--o{ RUN_RECORD : "is run as"
+  RUN_RECORD ||--|{ NODE_RUN : records
+  NODE_RUN }o--o| MEDIA_REF : produces
+  RUNTIME_RESULT }o--|| MEDIA_REF : references
+  MEDIA_REF }o--|| PROJECT_BINDING : "belongs to"
+  MEDIA_LIBRARY_ITEM }o--|| MEDIA_REF : wraps
+  STITCH_ARTIFACT }o--|{ MEDIA_REF : "built from"
+  PROJECT_BINDING {
+    string projectId PK
+    string projectName
+  }
+  SAVED_WORKFLOW {
+    string workflowId PK
+    int schemaVersion
+    string name
+    datetime savedAt
+    string projectId FK
+  }
+  WORKFLOW_NODE {
+    string id PK
+    string kind
+    json position
+    json config
+    string status
+  }
+  WORKFLOW_EDGE {
+    string id PK
+    string source FK
+    string sourceHandle
+    string target FK
+    string targetHandle
+  }
+  RUNTIME_RESULT {
+    string nodeId PK
+    string type
+    string mediaId FK
+    string mimeType
+    string fileName
+  }
+  RUN_RECORD {
+    string runId PK
+    string workflowId FK
+    string status
+    string projectId FK
+    datetime startedAt
+  }
+  NODE_RUN {
+    string nodeId
+    string status
+    string errorCode
+    string diagnosticId
+    int creditsUsed
+  }
+  MEDIA_REF {
+    string mediaId PK
+    string type
+    string projectId FK
+    string mimeType
+  }
+  MEDIA_LIBRARY_ITEM {
+    string mediaId FK
+    string label
+  }
+  STITCH_ARTIFACT {
+    string artifactId PK
+    blob data
+    float duration
+    int width
+    int height
+  }

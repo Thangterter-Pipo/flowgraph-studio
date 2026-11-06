@@ -1,0 +1,11 @@
+sequenceDiagram
+  actor U as User
+  participant UI as Studio UI
+  participant RT as Workflow Runtime
+  participant C as RuntimeCache
+  U->>UI: Retry failed run
+  UI->>RT: run(resumeFrom failed node)
+  RT->>C: lookup upstream results
+  C-->>RT: cached outputs, same project
+  RT->>RT: re-run failed node and dependants
+  RT-->>UI: node and run events

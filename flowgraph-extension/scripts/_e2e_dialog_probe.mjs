@@ -1,0 +1,14 @@
+const tabs = await (await fetch('http://127.0.0.1:9222/json/list')).json();
+const t = tabs.find((x) => x.type === 'page' && x.url.includes('flow.google.com'));
+const ws = new WebSocket(t.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener('open', r, { once: true }));
+const out = [];
+ws.addEventListener('message', (e) => out.push(String(e.data).slice(0, 300)));
+let id = 1; const send = (method, params = {}) => ws.send(JSON.stringify({ id: id++, method, params }));
+send('Page.enable'); send('Page.bringToFront');
+await new Promise((r) => setTimeout(r, 1500));
+send('Page.handleJavaScriptDialog', { accept: true });
+await new Promise((r) => setTimeout(r, 1500));
+send('Runtime.evaluate', { expression: 'document.readyState + " " + location.href', returnByValue: true });
+await new Promise((r) => setTimeout(r, 4000));
+console.log(out.join('\n')); ws.close();

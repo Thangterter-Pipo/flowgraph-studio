@@ -1,0 +1,19 @@
+flowchart TB
+  U(["Content Creator<br/>(Chrome user)"])
+  subgraph FG["FlowGraph Extension (MV3)"]
+    direction LR
+    UI["Studio / Side Panel UI<br/>React + React Flow"]
+    RT["Workflow Runtime<br/>validate · plan · execute"]
+    SW["Service Worker<br/>+ Content Script"]
+    ST[("chrome.storage<br/>IndexedDB")]
+    UI <--> RT
+    RT <--> SW
+    RT <--> ST
+  end
+  GF["Google Flow<br/>authorized project tab"]
+  AI["AI Gateway<br/>OpenAI / Gemini compatible"]
+  CH["Chrome APIs<br/>Downloads · Side Panel · Debugger"]
+  U -- "design & run workflows" --> UI
+  SW <-- "drive UI · poll media" --> GF
+  RT -- "prompt enhance" --> AI
+  SW -- "save PNG / MP4" --> CH

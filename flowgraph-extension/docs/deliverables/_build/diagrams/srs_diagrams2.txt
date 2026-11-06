@@ -1,0 +1,108 @@
+=== act_copilot
+flowchart TB
+  S((Start)) --> A[User describes goal in AI Director dock]
+  A --> K{AI key configured?}
+  K -- No --> K1[Fail closed, ask user to open Settings] --> X((End))
+  K -- Yes --> B[Agent loop sends graph summary to AI Gateway]
+  B --> C[Model returns tool calls<br/>add_node, connect_nodes, update_node_config]
+  C --> D{Destructive change<br/>or render request?}
+  D -- No --> E[Apply tool call to canvas] --> M
+  D -- Yes --> F[Show approval card<br/>scenes, nodes, estimated credits]
+  F --> G{User approves?}
+  G -- No --> G1[Stop agent run] --> X
+  G -- Yes --> E
+  M{More turns and<br/>under 15 turns?}
+  M -- Yes --> B
+  M -- No --> V[validate_graph and report] --> X
+=== act_settings
+flowchart TB
+  S((Start)) --> A[Open Settings modal]
+  A --> B[Edit AI and Gateway, Flow defaults,<br/>Canvas and Theme, Runtime and Debug]
+  B --> C{AI API key changed?}
+  C -- Yes --> C1[Write key to chrome.storage.local<br/>flowgraph.secrets.v1]
+  C -- No --> D
+  C1 --> D[Write other settings to<br/>localStorage flowgraph.settings.v1]
+  D --> E[Key never exported<br/>with settings] --> X((End))
+=== act_concat
+flowchart TB
+  S((Start)) --> A[Collect ordered VIDEO inputs]
+  A --> B{All clips belong to<br/>active project?}
+  B -- No --> B1[Fail closed PROJECT_MISMATCH] --> X((End))
+  B -- Yes --> C[Capture clip bytes from Flow tab<br/>FLOWGRAPH_STITCH_CAPTURE]
+  C --> D[Decode frames with WebCodecs]
+  D --> E[Apply cut or crossfade transition]
+  E --> F[Encode and mux MP4 with mediabunny]
+  F --> G{Output duration and<br/>frames consistent?}
+  G -- No --> G1[Reject output, node failed] --> X
+  G -- Yes --> H[Store artifact in IndexedDB<br/>publish stitched video] --> X
+=== seq_t2i
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as TextToImageExecutor
+  participant SW as Service Worker
+  participant CS as Flow page / content script
+  participant GF as Google Flow backend
+  RT->>EX: execute(prompt, config)
+  EX->>SW: FLOWGRAPH_GENERATE kind t2i, projectId
+  alt transport BATCH_RPC
+    SW->>CS: page RPC with page-generated reCAPTCHA token
+    CS->>GF: batchexecute image request
+  else fallback FLOW_UI
+    SW->>CS: set prompt, model, ratio and click Generate
+    CS->>GF: Flow UI submits request
+  end
+  GF-->>CS: new image mediaId
+  CS-->>SW: result attributed to this request
+  SW-->>EX: NormalizedMediaRef IMAGE
+  EX-->>RT: outputs.image, node success
+=== seq_gemini
+sequenceDiagram
+  participant RT as Workflow Runtime
+  participant EX as GeminiEnhanceExecutor
+  participant AD as GatewayGeminiAdapter
+  participant SS as secretStore
+  participant SW as Service Worker
+  participant GW as AI Gateway
+  RT->>EX: execute(prompt, style)
+  EX->>AD: enhance(prompt, style)
+  AD->>SS: read AI key from chrome.storage.local
+  SS-->>AD: key or empty, fail closed if empty
+  AD->>SW: FLOWGRAPH_PROXY_FETCH chat/completions
+  SW->>SW: check host allowlist
+  SW->>GW: POST with Bearer key
+  GW-->>SW: choices[0].message.content
+  SW-->>AD: status and text
+  AD-->>EX: enhanced prompt
+  EX-->>RT: outputs.enhancedPrompt
+=== seq_copilot
+sequenceDiagram
+  actor U as User
+  participant DK as AI Director dock
+  participant AG as FlowGraphAgent
+  participant GW as AI Gateway
+  participant CV as Canvas
+  U->>DK: Describe desired workflow
+  DK->>AG: run(goal)
+  loop up to 15 turns
+    AG->>GW: messages + tool schema + graph summary
+    GW-->>AG: tool call
+    AG->>CV: add_node / connect_nodes / update_node_config
+  end
+  AG->>DK: request_render_approval
+  DK->>U: approval card with estimated credits
+  U->>DK: Approve or decline
+  DK-->>AG: approved true or false
+=== seq_cancel
+sequenceDiagram
+  actor U as User
+  participant UI as Studio UI
+  participant RT as Workflow Runtime
+  participant SW as Service Worker
+  participant GF as Google Flow
+  U->>UI: Cancel run
+  UI->>RT: cancel()
+  RT->>RT: abort controller, stop scheduling
+  RT->>SW: FLOWGRAPH_CANCEL for in-flight mediaIds
+  SW->>GF: cancelGeneration (best effort)
+  GF-->>SW: result or FAILED_PRECONDITION
+  RT-->>UI: run cancelled, pending nodes skipped

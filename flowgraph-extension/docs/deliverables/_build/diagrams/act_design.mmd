@@ -1,0 +1,13 @@
+flowchart TB
+  S((Start)) --> A[Drag node from palette<br/>or load template]
+  A --> B[Configure node in inspector]
+  B --> C[Connect output port to input port]
+  C --> D{Port types<br/>compatible?}
+  D -- No --> D1[Reject edge, show hint] --> C
+  D -- Yes --> E[Create edge]
+  E --> F{More nodes?}
+  F -- Yes --> A
+  F -- No --> G[Validate graph]
+  G --> H{Errors?}
+  H -- Yes --> H1[Highlight issues<br/>MISSING_REQUIRED_INPUT<br/>CYCLE_DETECTED ...] --> B
+  H -- No --> I[Autosave workflow] --> X((End))

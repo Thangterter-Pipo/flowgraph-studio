@@ -1,0 +1,25 @@
+flowchart LR
+  CR(["Content Creator"])
+  GF(["Google Flow"])
+  AI(["AI Gateway"])
+  subgraph SYS["FlowGraph Extension"]
+    direction TB
+    U1(["UC-01 Check account & Flow status"])
+    U2(["UC-02 Select / create Flow project"])
+    U3(["UC-03 Build workflow on canvas"])
+    U4(["UC-04 Load workflow template"])
+    U5(["UC-05 Validate workflow"])
+    U6(["UC-06 Run workflow"])
+    U7(["UC-07 Monitor run & logs"])
+    U8(["UC-08 Retry / cancel run"])
+    U9(["UC-09 Preview & download media"])
+    U10(["UC-10 Concatenate videos"])
+    U11(["UC-11 Enhance prompt with AI"])
+    U12(["UC-12 Ask AI Director to edit graph"])
+    U13(["UC-13 Save / load / export workflow"])
+    U14(["UC-14 Manage media library"])
+    U15(["UC-15 Configure settings"])
+  end
+  CR --- U1 & U2 & U3 & U4 & U5 & U6 & U7 & U8 & U9 & U10 & U11 & U12 & U13 & U14 & U15
+  U1 & U2 & U6 & U9 --- GF
+  U11 & U12 --- AI

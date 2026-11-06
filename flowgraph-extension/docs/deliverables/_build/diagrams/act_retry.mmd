@@ -1,0 +1,9 @@
+flowchart TB
+  S((Start)) --> A[User opens failed run]
+  A --> B{Error retryable?}
+  B -- No --> B1[Show error and fix hint<br/>e.g. INVALID_INPUT] --> X((End))
+  B -- Yes --> C{Provider outcome<br/>unknown? e.g. TIMEOUT}
+  C -- Yes --> C1[Block blind resubmit<br/>ask user to check Flow] --> X
+  C -- No --> D[Retry from failed node]
+  D --> E[Reuse outputs of<br/>successful upstream nodes]
+  E --> F[Run failed node and downstream] --> X

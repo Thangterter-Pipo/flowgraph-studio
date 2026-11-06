@@ -1,0 +1,16 @@
+sequenceDiagram
+  actor U as User
+  participant UI as Studio UI
+  participant SW as Service Worker
+  participant CS as Content Script
+  participant GF as Google Flow tab
+  U->>UI: Open Studio
+  UI->>SW: FLOWGRAPH_ACCOUNT_STATUS
+  SW-->>UI: state CONNECTED
+  UI->>SW: FLOWGRAPH_FLOW_STATUS
+  SW->>CS: query page state
+  CS->>GF: read URL and project
+  GF-->>CS: projectId
+  CS-->>SW: READY + projectId
+  SW-->>UI: state READY, projectId
+  UI->>UI: Project Gate unlocks canvas

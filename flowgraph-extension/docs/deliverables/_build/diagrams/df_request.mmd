@@ -1,0 +1,8 @@
+flowchart TB
+  N["Node executor"] -->|"GeneratePayload<br/>kind, projectId, prompt, modelKey"| A["GoogleFlowAdapter"]
+  A -->|"FLOWGRAPH_GENERATE"| S["Service Worker"]
+  S -->|"check project and route<br/>BATCH_RPC or FLOW_UI"| R{"Capability router"}
+  R -->|"BATCH_RPC"| P["Page RPC + reCAPTCHA token"]
+  R -->|"FLOW_UI"| U["Content script drives Flow UI"]
+  P --> G["Google Flow"]
+  U --> G

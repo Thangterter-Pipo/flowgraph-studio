@@ -1,0 +1,11 @@
+flowchart TB
+  S((Start)) --> A[Collect ordered VIDEO inputs]
+  A --> B{All clips belong to<br/>active project?}
+  B -- No --> B1[Fail closed PROJECT_MISMATCH] --> X((End))
+  B -- Yes --> C[Capture clip bytes from Flow tab<br/>FLOWGRAPH_STITCH_CAPTURE]
+  C --> D[Decode frames with WebCodecs]
+  D --> E[Apply cut or crossfade transition]
+  E --> F[Encode and mux MP4 with mediabunny]
+  F --> G{Output duration and<br/>frames consistent?}
+  G -- No --> G1[Reject output, node failed] --> X
+  G -- Yes --> H[Store artifact in IndexedDB<br/>publish stitched video] --> X

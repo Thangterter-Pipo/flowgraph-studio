@@ -1,0 +1,12 @@
+sequenceDiagram
+  participant RT as Runtime PollManager
+  participant SW as Service Worker
+  participant GF as Google Flow
+  loop until terminal state or time budget
+    RT->>SW: FLOWGRAPH_MEDIA_STATUS mediaId
+    SW->>GF: observe tile status
+    GF-->>SW: ACTIVE progress
+    SW-->>RT: status ACTIVE
+  end
+  SW-->>RT: status SUCCESSFUL + media
+  RT->>RT: node success or FAILED / TIMEOUT

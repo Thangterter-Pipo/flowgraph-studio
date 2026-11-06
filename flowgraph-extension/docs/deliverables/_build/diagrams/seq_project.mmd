@@ -1,0 +1,14 @@
+sequenceDiagram
+  actor U as User
+  participant UI as Side Panel
+  participant SW as Service Worker
+  participant GF as Google Flow
+  U->>UI: Open project list
+  UI->>SW: FLOWGRAPH_PROJECT_LIST
+  SW->>GF: read projects
+  GF-->>SW: projects
+  SW-->>UI: ProjectListData
+  U->>UI: Select project
+  UI->>SW: FLOWGRAPH_PROJECT_SELECT projectId
+  SW->>GF: navigate to project
+  SW-->>UI: FlowStatus READY
