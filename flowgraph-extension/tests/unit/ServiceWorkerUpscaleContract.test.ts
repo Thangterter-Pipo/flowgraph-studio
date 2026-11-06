@@ -158,7 +158,14 @@ describe('Service Worker Upscale Boundary & Async Contract Verification (Task 4A
     expect(source).toContain("if (payload.kind === 'imageUpscale')");
     expect(source).toContain('return generateImageUpscaleViaFlowUi(tab, payload, requestId);');
     expect(source).toContain("'USER_ACTION_REQUIRED'");
-    expect(source).toContain("document.querySelector('button.sidebar-upload-btn')");
+    const upscaleStart = source.indexOf('async function generateImageUpscaleViaFlowUi(');
+    expect(upscaleStart).toBeGreaterThanOrEqual(0);
+    const upscaleEnd = source.indexOf('const generationUiMutex', upscaleStart);
+    expect(upscaleEnd).toBeGreaterThan(upscaleStart);
+    const upscaleBody = source.slice(upscaleStart, upscaleEnd);
+    expect(upscaleBody).toContain('await uploadImageViaFlowTabDom(');
+    expect(upscaleBody).toContain('imageBytesBase64: raster.base64');
+    expect(upscaleBody).not.toContain('button.sidebar-upload-btn');
     const directPathBlock = source
       .split('const isDirectApiPath =')[1]
       .split('if (isDirectApiPath)')[0];

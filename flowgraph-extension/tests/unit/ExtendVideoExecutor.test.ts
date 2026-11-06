@@ -278,7 +278,7 @@ describe('ExtendVideoExecutor (Task 3)', () => {
       context: ctx,
     });
 
-    expect(waitForMediaFn).toHaveBeenCalledWith({ projectId: 'proj-1', mediaId: 'vid-ext-poll' });
+    expect(waitForMediaFn).toHaveBeenCalledWith({ projectId: 'proj-1', mediaId: 'vid-ext-poll', mediaType: 'VIDEO' });
     expect(output.outputs.video.type).toBe('video');
     expect((output.outputs.video.value as any).type).toBe('VIDEO');
     expect(output.result?.mediaId).toBe('vid-ext-poll');

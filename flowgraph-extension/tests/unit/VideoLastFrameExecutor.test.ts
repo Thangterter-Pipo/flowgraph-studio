@@ -44,6 +44,25 @@ function mocks() {
 }
 
 describe('VideoLastFrameExecutor: real decoded terminal image media', () => {
+  it.each(['/asb/opaque', '/image/opaque', '/poster.jpg', '/poster.png?x=1', '/poster.webp'])('resolves poster %s before decoding', async (path) => {
+    const { adapter, decodeFrame } = mocks();
+    await new VideoLastFrameExecutor({ adapter, decodeFrame }).execute(context({
+      mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl: `https://example.com${path}`,
+    }));
+    expect(adapter.waitForMedia).toHaveBeenCalledWith({ mediaId: 'video-abc', projectId: 'p1', playbackRecovery: true, mediaType: 'VIDEO' });
+    expect(decodeFrame).toHaveBeenCalledWith('https://example.com/resolved-video.mp4', undefined);
+  });
+
+  it.each(['https://example.com/asb/poster', 'https://example.com/image/poster', 'https://example.com/poster.jpg'])('never decodes unresolved poster %s', async (previewUrl) => {
+    const { adapter, decodeFrame } = mocks();
+    adapter.waitForMedia.mockResolvedValueOnce({ status: 'SUCCESSFUL', media: { mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl } });
+    await expect(new VideoLastFrameExecutor({ adapter, decodeFrame }).execute(context({
+      mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl,
+    }))).rejects.toThrow();
+    expect(decodeFrame).not.toHaveBeenCalled();
+    expect(adapter.uploadImage).not.toHaveBeenCalled();
+  });
+
   it('is registered as an actual supported runtime node, with correct VIDEO -> IMAGE ports', () => {
     expect(supportedKinds.has('videoLastFrame')).toBe(true);
     expect(paletteSpecForKind('videoLastFrame')).toBeDefined();
@@ -88,7 +107,7 @@ describe('VideoLastFrameExecutor: real decoded terminal image media', () => {
     const run = new VideoLastFrameExecutor({ adapter, decodeFrame });
     await run.execute(context({ mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl: '' }));
     expect(adapter.waitForMedia).toHaveBeenCalledWith({
-      mediaId: 'video-abc', projectId: 'p1', playbackRecovery: true,
+      mediaId: 'video-abc', projectId: 'p1', playbackRecovery: true, mediaType: 'VIDEO',
     });
     expect(decodeFrame).toHaveBeenCalledWith('https://example.com/resolved-video.mp4', undefined);
   });

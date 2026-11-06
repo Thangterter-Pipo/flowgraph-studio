@@ -104,7 +104,7 @@ describe('fail-closed media binding', () => {
     expect(source).toContain('assertMediaReadyToSubmit');
     expect(source).toContain('canSubmitGenerateWithMediaBindings');
     expect(source).toContain('referenceMediaExactlyBound');
-    expect(source).toMatch(/await assertMediaReadyToSubmit\(\);\s*await assertPromptReadyToSubmit\(\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
+    expect(source).toMatch(/await assertMediaReadyToSubmit\(\);\s*throwIfGenerationAborted\(requestId\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
     const flat = source.replace(/\s+/g, ' ');
     const enterIdx = flat.indexOf("key: 'Enter', code: 'Enter'");
     const clickIdx = flat.indexOf('await clickAtCenter(fresh.x, fresh.y);');

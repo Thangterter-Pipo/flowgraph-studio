@@ -4,7 +4,7 @@ import { HISTORY_KEY } from '../../src/ui/sidepanel/state';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe('Sidepanel lifecycle', () => {
-  it('uses real events plus 15s fallback, refreshes storage and removes listeners/timer', () => {
+  it('uses real events plus 60s fallback (events cover live changes; 15s polling re-probed the dead session), refreshes storage and removes listeners/timer', () => {
     vi.useFakeTimers();
     const events = new EventTarget();
     vi.stubGlobal('window', events);
@@ -17,7 +17,7 @@ describe('Sidepanel lifecycle', () => {
     const history = vi.fn();
     const cleanup = bindSidepanel(controller, history);
     expect(controller.refresh).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(14_999);
+    vi.advanceTimersByTime(59_999);
     expect(controller.refresh).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(1);
     expect(controller.refresh).toHaveBeenCalledTimes(2);

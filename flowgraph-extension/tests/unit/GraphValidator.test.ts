@@ -37,6 +37,34 @@ const supported = new Set(['prompt', 't2i', 'i2v', 't2v', 'download']);
 const project = { projectId: '64d45b46-4389-4e29-8795-1f48739b93e0' };
 
 describe('GraphValidator', () => {
+  it.each([
+    ['1', 'images', 'IMAGE_LIST'],
+    ['2', 'image', 'IMAGE'],
+  ] as const)('blocks T2I x%s wired from unavailable %s output before generation', (batchCount, handle, type) => {
+    const source = { ...t2i('source'), config: { ...t2i('source').config, batchCount },
+      outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }, { id: 'images', label: 'Images', type: 'IMAGE_LIST' as const }] };
+    const target: NodeSpecForValidation = {
+      id: 'target', kind: 'imageSelect', config: { index: '0' },
+      inputs: [{ id: 'in', label: 'Input', type, required: true }],
+      outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' }],
+    };
+    const report = validateGraph([prompt('prompt'), source, target], [
+      { id: 'prompt-source', source: 'prompt', sourceHandle: 'prompt', target: 'source', targetHandle: 'prompt' },
+      { id: 'source-target', source: 'source', sourceHandle: handle, target: 'target', targetHandle: 'in' },
+    ], { activeProject: project, supportedKinds: new Set([...supported, 'imageSelect']) });
+    expect(report.errors.some((issue) => issue.code === 'BATCH_OUTPUT_PORT_MISMATCH')).toBe(true);
+  });
+
+  it('does not connect an image collection directly to a single image input', () => {
+    const source = { ...t2i('source'), outputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const }] };
+    const destination = i2v('destination');
+    const report = validateGraph([prompt('prompt'), source, destination], [
+      { id: 'prompt-edge', source: 'prompt', sourceHandle: 'prompt', target: 'source', targetHandle: 'prompt' },
+      { id: 'images-edge', source: 'source', sourceHandle: 'images', target: 'destination', targetHandle: 'image' },
+    ], { activeProject: project, supportedKinds: supported });
+    expect(report.errors.some((issue) => issue.code === 'TYPE_MISMATCH')).toBe(true);
+  });
+
   it('passes a valid V1 chain', () => {
     const report = validateGraph([prompt('1'), t2i('2'), i2v('3')], [
       { id: 'e1', source: '1', sourceHandle: 'prompt', target: '2', targetHandle: 'prompt' },

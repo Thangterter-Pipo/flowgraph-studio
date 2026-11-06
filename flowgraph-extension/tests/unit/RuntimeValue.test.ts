@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { asMedia, asText, extractCharacterDna, mediaRefFromPayload, mediaValue, mergeCharacterDna, textValue } from '../../src/runtime/RuntimeValue';
+import { asMedia, asMediaList, asText, extractCharacterDna, mediaRefFromPayload, mediaValue, mergeCharacterDna, textValue } from '../../src/runtime/RuntimeValue';
 
 describe('RuntimeValue', () => {
   it('creates typed values', () => {
@@ -24,6 +24,13 @@ describe('RuntimeValue', () => {
     expect(image.type).toBe('image');
     const video = mediaValue({ provider: 'GOOGLE_FLOW', mediaId: 'v', type: 'VIDEO', projectId: 'p' });
     expect(video.type).toBe('video');
+  });
+
+  it('does not silently select the first image from a collection in a scalar reader', () => {
+    const first = mediaValue({ provider: 'GOOGLE_FLOW', mediaId: 'first', type: 'IMAGE', projectId: 'p' });
+    const second = mediaValue({ provider: 'GOOGLE_FLOW', mediaId: 'second', type: 'IMAGE', projectId: 'p' });
+    expect(asMedia([first, second])).toBeUndefined();
+    expect(asMediaList([first, second]).map((media) => media.mediaId)).toEqual(['first', 'second']);
   });
 
   it('extracts and merges character DNA into prompt cleanly', () => {

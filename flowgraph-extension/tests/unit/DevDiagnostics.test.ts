@@ -122,3 +122,12 @@ describe('developer diagnostics', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('developer diagnostics in production builds', () => {
+  it('never sends to the dev listener from a production bundle', async () => {
+    const { diagnosticsTransportAllowed } = await import('../../src/shared/devDiagnostics');
+    expect(diagnosticsTransportAllowed('production')).toBe(false);
+    expect(diagnosticsTransportAllowed('development')).toBe(true);
+    expect(diagnosticsTransportAllowed('test')).toBe(true);
+  });
+});

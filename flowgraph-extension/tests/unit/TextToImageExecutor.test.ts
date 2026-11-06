@@ -37,6 +37,63 @@ function createContext(
 }
 
 describe('TextToImageExecutor', () => {
+  it('returns ordered x2 images without inventing a scalar image result', async () => {
+    const generate = vi.fn();
+    const generateBatch = vi.fn(async () => [
+      { mediaId: 'first', type: 'IMAGE' as const, projectId: 'proj-1' },
+      { mediaId: 'second', type: 'IMAGE' as const, projectId: 'proj-1' },
+    ]);
+    const executor = new TextToImageExecutor({ adapter: { generate, generateBatch } as unknown as GoogleFlowAdapter });
+    const ctx = createContext(undefined, { config: { ...createContext().config, batchCount: '2' } });
+    expect(executor.validate(ctx).valid).toBe(true);
+    const output = await executor.execute(ctx);
+    expect(output.outputs.image).toBeUndefined();
+    expect(Array.isArray(output.outputs.images)).toBe(true);
+    const images = output.outputs.images;
+    if (!Array.isArray(images)) throw new Error('Expected an image collection');
+    expect(images.map((item) => (item.value as { mediaId: string }).mediaId)).toEqual(['first', 'second']);
+    expect(output.result).toBeUndefined();
+    expect(generateBatch).toHaveBeenCalledWith(expect.objectContaining({ kind: 't2i', batchCount: 2, projectId: 'proj-1' }), expect.anything());
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('rejects an incomplete x2 batch without publishing a partial output', async () => {
+    const generateBatch = vi.fn(async () => [{ mediaId: 'first', type: 'IMAGE' as const, projectId: 'proj-1' }]);
+    const executor = new TextToImageExecutor({ adapter: { generate: vi.fn(), generateBatch } as unknown as GoogleFlowAdapter });
+    await expect(executor.execute(createContext(undefined, { config: { ...createContext().config, batchCount: '2' } })))
+      .rejects.toMatchObject({ retryable: false });
+  });
+
+  it('rejects a malformed batch payload with a safe non-retryable runtime error', async () => {
+    const generateBatch = vi.fn(async () => ({ images: 'SYNTHETIC_SIGNED_URL_DO_NOT_EXPOSE' }));
+    const executor = new TextToImageExecutor({ adapter: { generate: vi.fn(), generateBatch } as unknown as GoogleFlowAdapter });
+    const error = await executor.execute(createContext(undefined, {
+      config: { ...createContext().config, batchCount: '2' },
+    })).catch((value: unknown) => value) as RuntimeError;
+    expect(error).toBeInstanceOf(RuntimeError);
+    expect(error.code).toBe('MEDIA_FAILED');
+    expect(error.retryable).toBe(false);
+    expect(error.message).not.toContain('SYNTHETIC_SIGNED_URL_DO_NOT_EXPOSE');
+  });
+
+  it('keeps batch provenance and cancellation fail-closed without exposing an adapter error body', async () => {
+    for (const [cause, expectedCode] of [
+      [Object.assign(new Error('Membership could not be verified.'), { code: 'BATCH_PROVENANCE_UNVERIFIED', retryable: false }), 'PROVIDER_ERROR'],
+      [Object.assign(new Error('Generation aborted'), { code: 'CANCELLED', retryable: false }), 'CANCELLED'],
+      [new Error('SYNTHETIC_SIGNED_URL_DO_NOT_EXPOSE'), 'PROVIDER_ERROR'],
+    ] as const) {
+      const executor = new TextToImageExecutor({ adapter: {
+        generate: vi.fn(), generateBatch: vi.fn(async () => { throw cause; }),
+      } as unknown as GoogleFlowAdapter });
+      const error = await executor.execute(createContext(undefined, {
+        config: { ...createContext().config, batchCount: '2' },
+      })).catch((value: unknown) => value) as RuntimeError;
+      expect(error.code).toBe(expectedCode);
+      expect(error.retryable).toBe(false);
+      expect(error.message).not.toContain('SYNTHETIC_SIGNED_URL_DO_NOT_EXPOSE');
+      expect(error.message).not.toContain('BATCH_PROVENANCE_UNVERIFIED');
+    }
+  });
   it('preserves payload, model, and project isolation on generate', async () => {
     const generate = vi.fn(async () => ({
       mediaId: 'img-ok',
@@ -56,7 +113,21 @@ describe('TextToImageExecutor', () => {
       aspectRatio: '16:9 (Landscape)',
     }), expect.anything());
     expect(output.result?.mediaId).toBe('img-ok');
-    expect((output.outputs.image.value as { mediaId: string }).mediaId).toBe('img-ok');
+    const image = output.outputs.image;
+    if (!image || Array.isArray(image)) throw new Error('Expected a scalar image');
+    expect((image.value as { mediaId: string }).mediaId).toBe('img-ok');
+  });
+
+  it.each(['2', '3', '4', '0', '-1', '1.5', 'invalid'])('rejects unsupported batch %s when batch adapter is unavailable', async (batchCount) => {
+    const generate = vi.fn();
+    const executor = new TextToImageExecutor({ adapter: { generate } as unknown as GoogleFlowAdapter });
+    const ctx = createContext(undefined, { config: {
+      ...createContext().config,
+      batchCount,
+    } });
+    expect(executor.validate(ctx)).toMatchObject({ valid: false });
+    await expect(executor.execute(ctx)).rejects.toMatchObject({ code: 'INVALID_INPUT', retryable: false, message: expect.stringContaining('BATCH_OUTPUT_NOT_SUPPORTED') });
+    expect(generate).not.toHaveBeenCalled();
   });
 
   it('rejects a reference from another project before generate', async () => {

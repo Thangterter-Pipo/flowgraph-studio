@@ -24,7 +24,7 @@ describe('Video Generation Speed Optimization (Unconstrained & Constrained)', ()
       expect(resolveEffectiveConcurrencyForStage(0, 50)).toBe(8);
     });
 
-    it('enforces verified provider safety on Stage 1 & 2 by default, allowing burst when requested with flag', () => {
+    it('enforces verified provider safety on Stage 1 & 2 even when burst is requested', () => {
       expect(executionStage('t2i')).toBe(1);
       expect(executionStage('i2v')).toBe(2);
       expect(executionStage('t2v')).toBe(2);
@@ -33,9 +33,9 @@ describe('Video Generation Speed Optimization (Unconstrained & Constrained)', ()
       expect(resolveEffectiveConcurrencyForStage(1, 4)).toBe(1);
       expect(resolveEffectiveConcurrencyForStage(2, 4)).toBe(1);
 
-      // With allowBurst enabled (batch transport or draft mode): permits bounded burst up to 4
-      expect(resolveEffectiveConcurrencyForStage(2, 4, { allowBurst: true })).toBe(4);
-      expect(resolveEffectiveConcurrencyForStage(2, 10, { allowBurst: true })).toBe(4);
+      // Transport and quality flags cannot override verified single-tab safety.
+      expect(resolveEffectiveConcurrencyForStage(2, 4, { allowBurst: true })).toBe(1);
+      expect(resolveEffectiveConcurrencyForStage(2, 10, { allowBurst: true })).toBe(1);
     });
 
     it('allows Stage 4 (preview/download) to execute concurrently (up to 4)', () => {

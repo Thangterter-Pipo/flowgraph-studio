@@ -6,11 +6,14 @@ import {
   finalizeGenerateAgainstAbort,
   GENERATE_PROGRESS_TYPE,
   getGenerationFlight,
+  getGenerationMediaIds,
   isGenerationAborted,
   markGenerationAborted,
   resetGenerationAbortState,
   throwIfGenerationAborted,
   trackGenerationMedia,
+  finalizeBatchGenerateAgainstAbort,
+  claimGenerationMediaCancellation,
   trackGenerationStart,
   waitWhileNotAborted,
 } from '../../src/shared/generationAbort';
@@ -106,6 +109,36 @@ describe('generation abort correlation', () => {
 });
 
 describe('worker abort correlation path', () => {
+  it('tracks and cancels every known batch media ID without touching a sibling request', async () => {
+    trackGenerationStart('batch-stop', 'p-1');
+    trackGenerationMedia('batch-stop', 'image-one');
+    trackGenerationMedia('batch-stop', 'image-two');
+    trackGenerationStart('sibling', 'p-1');
+    trackGenerationMedia('sibling', 'other-image');
+    expect(getGenerationMediaIds('batch-stop')).toEqual(['image-one', 'image-two']);
+    markGenerationAborted('batch-stop');
+    const cancelled: string[] = [];
+    await expect(finalizeBatchGenerateAgainstAbort('batch-stop', [
+      { mediaId: 'image-one' }, { mediaId: 'image-two' },
+    ], async (id) => { cancelled.push(id); })).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(cancelled).toEqual(['image-one', 'image-two']);
+    expect(getGenerationMediaIds('sibling')).toEqual(['other-image']);
+  });
+
+  it('claims each cancellation once across Stop and late batch finalization', async () => {
+    trackGenerationStart('batch-stop', 'p-1');
+    trackGenerationMedia('batch-stop', 'image-one');
+    markGenerationAborted('batch-stop');
+    expect(claimGenerationMediaCancellation('batch-stop', 'image-one')).toBe(true);
+    expect(claimGenerationMediaCancellation('batch-stop', 'image-one')).toBe(false);
+    markGenerationAborted('batch-stop');
+    expect(claimGenerationMediaCancellation('batch-stop', 'image-one')).toBe(false);
+    const cancelled: string[] = [];
+    await expect(finalizeBatchGenerateAgainstAbort('batch-stop', [
+      { mediaId: 'image-one' }, { mediaId: 'image-two' },
+    ], async (id) => { cancelled.push(id); })).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(cancelled).toEqual(['image-two']);
+  });
   async function workerGenerateLoop(
     requestId: string,
     projectId: string,

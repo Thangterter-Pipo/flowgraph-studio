@@ -47,7 +47,7 @@ describe('fail-closed prompt commit', () => {
 
   it('re-checks exact match immediately before Generate click and Enter fallback', () => {
     const source = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
-    expect(source).toMatch(/await assertPromptReadyToSubmit\(\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
+    expect(source.replace(/\/\/[^\n]*/g, '')).toMatch(/await assertPromptReadyToSubmit\(\);\s*await assertMediaReadyToSubmit\(\);\s*throwIfGenerationAborted\(requestId\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
     const flat = source.replace(/\s+/g, ' ');
     const enterIdx = flat.indexOf("key: 'Enter', code: 'Enter'");
     const clickIdx = flat.indexOf('await clickAtCenter(fresh.x, fresh.y);');

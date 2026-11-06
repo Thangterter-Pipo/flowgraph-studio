@@ -3,11 +3,13 @@
 // calls, no fake "success" in production code — the mock only exists in tests.
 import { describe, expect, it, vi } from 'vitest';
 import { WorkflowRuntime, type RuntimeEvent } from '../../src/runtime/WorkflowRuntime';
+import { RuntimeError } from '../../src/runtime/RuntimeError';
 import { executionStage, selectReadyStage } from '../../src/runtime/executionPolicy';
 import { buildRunModePlan, createRunReceipt } from '../../src/ui/studio/workflowRunMode';
 import { node as canvasNode } from '../../src/ui/studio/model';
 import type { GoogleFlowAdapter } from '../../src/adapters/google-flow/GoogleFlowAdapter';
 import type { NodeSpecForValidation } from '../../src/runtime/GraphValidator';
+import { mediaValue } from '../../src/runtime/RuntimeValue';
 
 const supported = new Set(['prompt', 't2i', 'i2v', 't2v', 'download']);
 
@@ -135,6 +137,102 @@ function queuedBatches(events: RuntimeEvent[]): string[][] {
 }
 
 describe('WorkflowRuntime', () => {
+  it('runs T2I x2 through an explicit image selector without collapsing the collection', async () => {
+    const generate = vi.fn();
+    const generateBatch = vi.fn(async () => [
+      { mediaId: 'image-first', type: 'IMAGE' as const, projectId: PROJECT.projectId },
+      { mediaId: 'image-second', type: 'IMAGE' as const, projectId: PROJECT.projectId },
+    ]);
+    const runtime = new WorkflowRuntime(mockAdapter({ generate, generateBatch }));
+    const nodes = [
+      spec('prompt', 'prompt', { prompt: 'Two images' }),
+      { ...spec('t2i', 'batch', { model: 'Nano Banana 2', usageKey: 'NARWHAL', batchCount: '2' }),
+        outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }, { id: 'images', label: 'Images', type: 'IMAGE_LIST' as const }] },
+      { id: 'select', kind: 'imageSelect', config: { index: '1' },
+        inputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const, required: true }],
+        outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }] },
+    ];
+    const edges = [
+      { id: 'prompt-batch', source: 'prompt', sourceHandle: 'prompt', target: 'batch', targetHandle: 'prompt' },
+      { id: 'batch-select', source: 'batch', sourceHandle: 'images', target: 'select', targetHandle: 'images' },
+    ];
+    const { events, emit } = collect();
+    await runtime.run(nodes, edges, { workflowId: 'batch-select', activeProject: PROJECT, account: ACCOUNT, flow: FLOW }, emit);
+    const batch = events.find((event) => event.type === 'node' && event.nodeId === 'batch' && event.state === 'success');
+    const selected = events.find((event) => event.type === 'node' && event.nodeId === 'select' && event.state === 'success');
+    expect(batch).toMatchObject({ outputs: { images: [
+      { value: { mediaId: 'image-first' } }, { value: { mediaId: 'image-second' } },
+    ] } });
+    expect(batch?.type === 'node' ? batch.result : undefined).toBeUndefined();
+    expect(selected).toMatchObject({ outputs: { image: { value: { mediaId: 'image-second' } } } });
+    expect(generateBatch).toHaveBeenCalledOnce();
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('cache-hits an ordered T2I x2 collection without signed URLs and misses when batch count changes', async () => {
+    const generate = vi.fn();
+    const generateBatch = vi.fn(async (payload: { batchCount?: number }) => Array.from({ length: payload.batchCount ?? 2 }, (_, index) => ({
+      mediaId: `image-${index + 1}`, type: 'IMAGE' as const, projectId: PROJECT.projectId,
+      previewUrl: `https://cdn.example/signed-${index + 1}?Expires=1`,
+    })));
+    const runtime = new WorkflowRuntime(mockAdapter({ generate, generateBatch } as Partial<GoogleFlowAdapter>));
+    const build = (batchCount: string) => [
+      spec('prompt', 'prompt', { prompt: 'Two images' }),
+      { ...spec('t2i', 'batch', { model: 'Nano Banana 2', usageKey: 'NARWHAL', batchCount }),
+        outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }, { id: 'images', label: 'Images', type: 'IMAGE_LIST' as const }] },
+      { id: 'select', kind: 'imageSelect', config: { index: '1' },
+        inputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const, required: true }],
+        outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }] },
+    ];
+    const edges = [
+      { id: 'prompt-batch', source: 'prompt', sourceHandle: 'prompt', target: 'batch', targetHandle: 'prompt' },
+      { id: 'batch-select', source: 'batch', sourceHandle: 'images', target: 'select', targetHandle: 'images' },
+    ];
+    const options = { workflowId: 'batch-cache', activeProject: PROJECT, account: ACCOUNT, flow: FLOW };
+    await runtime.run(build('2'), edges, options, collect().emit);
+    expect(generateBatch).toHaveBeenCalledTimes(1);
+
+    const second = collect();
+    await runtime.run(build('2'), edges, options, second.emit);
+    expect(generateBatch).toHaveBeenCalledTimes(1);
+    const hit = second.events.find((event) => event.type === 'node' && event.nodeId === 'batch' && event.state === 'success');
+    expect(hit).toMatchObject({ cacheHit: true });
+    const images = hit?.type === 'node' ? hit.outputs?.images : undefined;
+    if (!Array.isArray(images)) throw new Error('Expected cached image collection');
+    expect(images.map((item) => (item.value as { mediaId: string }).mediaId)).toEqual(['image-1', 'image-2']);
+    expect(JSON.stringify(images)).not.toContain('signed');
+    expect(second.events.find((event) => event.type === 'node' && event.nodeId === 'select' && event.state === 'success'))
+      .toMatchObject({ outputs: { image: { value: { mediaId: 'image-2' } } } });
+
+    const third = collect();
+    await runtime.run(build('3'), edges, options, third.emit);
+    expect(generateBatch).toHaveBeenCalledTimes(2);
+    expect(third.events.some((event) => event.type === 'node' && event.nodeId === 'batch' && event.cacheHit)).toBe(false);
+    expect(generate).not.toHaveBeenCalled();
+  });
+
+  it('preserves an ordered image collection from a completed output across an edge', async () => {
+    const adapter = mockAdapter();
+    const runtime = new WorkflowRuntime(adapter);
+    const source = { ...spec('t2i', 'source', { model: 'Nano Banana 2', usageKey: 'NARWHAL', batchCount: '2', promptSource: 'Custom', customPrompt: 'Source' }),
+      inputs: [{ id: 'prompt', label: 'Prompt', type: 'PROMPT' as const, required: true, configKey: 'customPrompt' }],
+      outputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const }] };
+    const target = { id: 'target', kind: 'imageSelect', config: { index: '1' },
+      inputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const, required: true }],
+      outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }] };
+    const first = mediaValue({ provider: 'GOOGLE_FLOW', mediaId: 'first', type: 'IMAGE', projectId: PROJECT.projectId });
+    const second = mediaValue({ provider: 'GOOGLE_FLOW', mediaId: 'second', type: 'IMAGE', projectId: PROJECT.projectId });
+    const { events, emit } = collect();
+    await runtime.run([source, target], [{ id: 'refs', source: 'source', sourceHandle: 'images', target: 'target', targetHandle: 'images' }], {
+      workflowId: 'ordered-images', activeProject: PROJECT, account: ACCOUNT, flow: FLOW,
+      initialOutputs: new Map([['source', { images: [first, second] }]]), initialCompleted: new Set(['source']),
+    }, emit);
+    expect(events.find((event) => event.type === 'node' && event.nodeId === 'target' && event.state === 'success'))
+      .toMatchObject({ outputs: { image: { value: { mediaId: 'second' } } } });
+    expect(adapter.generate).not.toHaveBeenCalled();
+    expect(events.some((event) => event.type === 'run' && event.state === 'success')).toBe(true);
+  });
+
   it('continues a partial run across persistence and restarts without reusing generated outputs', async () => {
     let fail = true;
     const adapter = mockAdapter({ downloadMedia: vi.fn(async () => ({ ok: !fail })) });
@@ -315,13 +413,14 @@ describe('WorkflowRuntime', () => {
 
     expect(adapter.generate).not.toHaveBeenCalled();
     expect(adapter.downloadMedia).toHaveBeenCalledTimes(1);
-    expect(adapter.resolvePreviewUrl).toHaveBeenCalled();
+    // Preview is a pass-through sink: it re-runs (no cache) but never waits on preview resolution.
+    expect(adapter.resolvePreviewUrl).not.toHaveBeenCalled();
     const cacheHits = second.events.filter((event): event is Extract<RuntimeEvent, { type: 'node' }> => event.type === 'node' && Boolean(event.cacheHit));
     expect(cacheHits.some((event) => event.nodeId === '2')).toBe(true);
     expect(cacheHits.some((event) => event.nodeId === 'prev' || event.nodeId === 'dl')).toBe(false);
     const previewSuccess = second.events.find((event) => event.type === 'node' && event.nodeId === 'prev' && event.state === 'success');
     expect(previewSuccess && previewSuccess.type === 'node' ? previewSuccess.cacheHit : true).toBeFalsy();
-    expect(previewSuccess && previewSuccess.type === 'node' ? previewSuccess.result?.previewUrl : '').toBe('https://cdn.example/fresh-preview');
+    expect(previewSuccess && previewSuccess.type === 'node' ? previewSuccess.result?.previewUrl : '').not.toBe('https://cdn.example/fresh-preview');
   });
 
   it('does not cache-collide T2I nodes fed by different connected prompts', async () => {
@@ -353,7 +452,9 @@ describe('WorkflowRuntime', () => {
       generate: vi.fn(async (payload) => {
         if (payload.kind === 't2i' && failOnce) {
           failOnce = false;
-          throw new Error('transient');
+          // Explicit pre-submit rejection permitted by T2I's retry policy;
+          // an ambiguous generic provider failure must not be resubmitted.
+          throw new RuntimeError('AUTH_EXPIRED', 'Rejected before submission');
         }
         return { mediaId: payload.kind === 't2i' ? 'img-1' : 'vid-r', type: payload.kind === 't2i' ? 'IMAGE' as const : 'VIDEO' as const, projectId: 'p-1' };
       }),

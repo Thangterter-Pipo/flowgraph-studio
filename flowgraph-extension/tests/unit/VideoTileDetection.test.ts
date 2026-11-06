@@ -16,7 +16,17 @@ describe('video tile arrival detection (FG-1505 I2V)', () => {
     const verdict = decideVideoTileArrival({ tokens: [A, B, C] }, { tokens: ['asb:NEW', A, B, C] });
     expect(verdict.grew).toBe(true);
     expect(verdict.appeared).toBe(true);
-    expect(verdict.candidates).toEqual([0, 1, 2, 3]);
+    // Only the unexplained tile: A, B and C existed before submit (stale clips).
+    expect(verdict.candidates).toEqual([0]);
+  });
+
+  // Live bug 2026-10-30 21:25: after an extension reload the I2V node claimed an
+  // older clip with the same prompt (b391e109) because the grew-branch proposed
+  // every index, including tiles whose posters existed before submit.
+  it('never proposes a tile whose poster existed before submit', () => {
+    const verdict = decideVideoTileArrival({ tokens: [A, B, C] }, { tokens: [A, 'asb:NEW', B, C] });
+    expect(verdict.grew).toBe(true);
+    expect(verdict.candidates).toEqual([1]);
   });
 
   it('still proposes the newest tile when its lazy poster has not loaded yet', () => {

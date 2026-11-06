@@ -250,7 +250,7 @@ describe('InterpolationExecutor', () => {
       context: ctx,
     });
 
-    expect(waitForMediaFn).toHaveBeenCalledWith({ projectId: 'proj-1', mediaId: 'vid-interp-poll' });
+    expect(waitForMediaFn).toHaveBeenCalledWith({ projectId: 'proj-1', mediaId: 'vid-interp-poll', mediaType: 'VIDEO' });
     expect(output.outputs.video.type).toBe('video');
     expect((output.outputs.video.value as any).type).toBe('VIDEO');
     expect(output.result?.mediaId).toBe('vid-interp-poll');

@@ -10,6 +10,21 @@ const node = (id: string, kind: string, status: NodeStatus = 'success'): FlowNod
 const edges = [{ id: 'e', source: 'a', sourceHandle: 'image', target: 'b', targetHandle: 'media' }];
 
 describe('workflow run modes', () => {
+  it('reuses only a complete ordered x2 T2I receipt and strips transient URLs', () => {
+    const n = node('batch', 't2i');
+    n.data.config.batchCount = '2';
+    const signature = runNodeSignatures([n], [], 'p').get('batch')!;
+    const image = (mediaId: string, projectId = 'p') => ({ type: 'image' as const,
+      value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId, projectId, previewUrl: `https://signed.invalid/${mediaId}` } });
+    n.data.runReceipt = createRunReceipt(signature, { images: [image('first'), image('second')] });
+    expect(JSON.stringify(n.data.runReceipt)).not.toContain('signed.invalid');
+    expect(buildRunModePlan('continue', [n], [], 'p').reuse).toEqual(['batch']);
+    for (const images of [[image('first')], [image('first'), image('first')], [image('first'), image('second', 'other')]]) {
+      n.data.runReceipt = createRunReceipt(signature, { images });
+      expect(buildRunModePlan('continue', [n], [], 'p').run).toEqual(['batch']);
+    }
+  });
+
   it('does not reuse an unverified IndexedDB artifact merely from its receipt', () => {
     const n = node('a', 'videoConcat');
     n.data.runReceipt = createRunReceipt(runNodeSignatures([n], [], 'p').get('a')!, {
@@ -83,7 +98,10 @@ describe('workflow run modes', () => {
       name: 'A', image: { mediaId: 'm', projectId: 'p', previewUrl: 'https://signed.invalid?token=secret', uri: 'blob:transient' },
     } } });
     expect(JSON.stringify(receipt)).not.toContain('signed.invalid');
-    expect(receipt.outputs.character.value).toEqual({ name: 'A', image: { mediaId: 'm', projectId: 'p' } });
+    const character = receipt.outputs.character;
+    expect(Array.isArray(character)).toBe(false);
+    if (Array.isArray(character)) throw new Error('Character output must be scalar');
+    expect(character.value).toEqual({ name: 'A', image: { mediaId: 'm', projectId: 'p' } });
   });
   it('continue reuses completed sinks and media even with an expired URL; changes reopen downstream', () => {
     const nodes = [node('a', 't2i'), node('b', 'preview')];

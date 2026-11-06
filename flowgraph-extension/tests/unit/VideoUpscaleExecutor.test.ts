@@ -100,6 +100,7 @@ describe('VideoUpscaleExecutor', () => {
   it('executes successfully and returns upscaled VIDEO MediaRef via polling', async () => {
     (mockAdapter.generate as any).mockResolvedValueOnce({
       mediaId: 'vid-upscaled-888',
+      projectId: 'proj-1', // Synthetic normalized adapter reply.
       type: 'VIDEO',
     });
 
@@ -107,6 +108,7 @@ describe('VideoUpscaleExecutor', () => {
       status: 'SUCCESSFUL',
       media: {
         mediaId: 'vid-upscaled-888',
+        projectId: 'proj-1',
         type: 'VIDEO',
         previewUrl: 'https://example.com/upscaled.mp4',
       },

@@ -100,6 +100,7 @@ describe('ImageUpscaleExecutor', () => {
   it('executes successfully and returns upscaled IMAGE MediaRef', async () => {
     (mockAdapter.generate as any).mockResolvedValueOnce({
       mediaId: 'img-upscaled-999',
+      projectId: 'proj-1', // Synthetic normalized adapter reply.
       type: 'IMAGE',
       previewUrl: 'https://example.com/upscaled.jpg',
     });

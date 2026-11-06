@@ -40,7 +40,9 @@ describe('fail-closed composer mode', () => {
   it('modeWrite preflight failure is tolerated only because CDP fallback must prove the final mode', () => {
     expect(shouldToleratePreflightFailure({ field: 'mode' })).toBe(true);
     const source = workerSource();
-    expect(source).toContain('modeWrite preflight failed; verifying with direct CDP switch');
+    // Mode is now set one way only (redundancy audit 2026-10-30): the physical
+    // CDP binder proves the final mode; the duplicate content-script write is gone.
+    expect(source).not.toContain('applyWrites([modeWrite])');
     expect(source).toContain('await bindRealtimeMode(tab, modeWrite.value);');
     expect(source).toContain('setComposerMode');
   });
@@ -57,7 +59,7 @@ describe('fail-closed composer mode', () => {
 
   it('re-checks exact composer mode immediately before Generate click and Enter fallback', () => {
     const source = workerSource();
-    expect(source).toMatch(/await assertModeReadyToSubmit\(\);\s*await assertModelReadyToSubmit\(\);\s*await assertMediaReadyToSubmit\(\);\s*await assertPromptReadyToSubmit\(\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
+    expect(source.replace(/\/\/[^\n]*/g, '')).toMatch(/await assertModeReadyToSubmit\(\);\s*await assertModelReadyToSubmit\(\);\s*await assertPromptReadyToSubmit\(\);\s*await assertMediaReadyToSubmit\(\);\s*throwIfGenerationAborted\(requestId\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
     const flat = source.replace(/\s+/g, ' ');
     const enterIdx = flat.indexOf("key: 'Enter', code: 'Enter'");
     const clickIdx = flat.indexOf('await clickAtCenter(fresh.x, fresh.y);');

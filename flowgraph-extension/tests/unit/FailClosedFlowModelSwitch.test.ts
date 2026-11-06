@@ -78,6 +78,48 @@ function switchHarness(readChip: (reads: number, clicks: number) => string, miss
 
 afterEach(() => vi.useRealTimers());
 
+describe('actual CDP click cancellation cleanup', () => {
+  it.each(['none', 'move', 'release'])('releases off-target and preserves the abort when cleanup failure is %s', async (failure) => {
+    const aborted = new Error('original abort');
+    const send = vi.fn(async (_target: unknown, _method: string, params: Record<string, unknown>) => {
+      if (params.x === -1 && ((failure === 'move' && params.type === 'mouseMoved')
+        || (failure === 'release' && params.type === 'mouseReleased'))) throw new Error('cleanup failed');
+    });
+    const wait = vi.fn(async () => { throw aborted; });
+    const click = runInNewContext(`${cdpClickAtCode}\ncdpClickAt`, { debuggerSendCommand: send, waitWhileNotAborted: wait, setTimeout });
+    await expect(click({ tabId: 7 }, 20, 30, 80, 'request')).rejects.toBe(aborted);
+    expect(wait).toHaveBeenCalledWith(80, 'request');
+    expect(send.mock.calls.map(([, , p]) => [p.type, p.x, p.y])).toEqual([
+      ['mouseMoved', 20, 30], ['mousePressed', 20, 30],
+      ['mouseMoved', -1, -1], ['mouseReleased', -1, -1],
+    ]);
+    expect(send.mock.calls.some(([, , p]) => p.type === 'mouseReleased' && p.x === 20 && p.y === 30)).toBe(false);
+    expect(send.mock.calls[3][2].buttons).toBe(0);
+  });
+
+  it('does not release when press fails', async () => {
+    const failure = new Error('press failed');
+    const send = vi.fn(async (_target: unknown, _method: string, params: Record<string, unknown>) => {
+      if (params.type === 'mousePressed') throw failure;
+    });
+    const wait = vi.fn();
+    const click = runInNewContext(`${cdpClickAtCode}\ncdpClickAt`, { debuggerSendCommand: send, waitWhileNotAborted: wait, setTimeout });
+    await expect(click({ tabId: 7 }, 20, 30, 80, 'request')).rejects.toBe(failure);
+    expect(send.mock.calls.map(([, , p]) => p.type)).toEqual(['mouseMoved', 'mousePressed']);
+    expect(wait).not.toHaveBeenCalled();
+  });
+
+  it('preserves the normal same-target press, hold, release order', async () => {
+    const sequence: unknown[] = [];
+    const click = runInNewContext(`${cdpClickAtCode}\ncdpClickAt`, {
+      debuggerSendCommand: async (_target: unknown, _method: string, p: Record<string, unknown>) => { sequence.push([p.type, p.x, p.y]); },
+      waitWhileNotAborted: async () => { sequence.push('hold'); }, setTimeout,
+    });
+    await click({ tabId: 7 }, 20, 30, 80, 'request');
+    expect(sequence).toEqual([['mouseMoved', 20, 30], ['mousePressed', 20, 30], 'hold', ['mouseReleased', 20, 30]]);
+  });
+});
+
 function submitHarness(
   bindModel = vi.fn(async () => ({ ok: true as const, model: 'Nano Banana 2' })),
   checkAborted = vi.fn(),
@@ -89,8 +131,13 @@ function submitHarness(
   }).outputText;
   const assertReady = runInNewContext(`${code}\nassertModelReadyToSubmit`, {
     payload: { modelLabel: 'Nano Banana 2' }, requestId: 'test', tab: { id: 1 },
+    // Extend Forward runs prove the Flow "Mở rộng" chip instead (assertModeReadyToSubmit).
+    extendForwardRun: false,
     throwIfGenerationAborted: checkAborted,
     bindRealtimeModel: bindModel,
+    // Pre-submit proof goes through the short-lived proof cache wrapper,
+    // which delegates to the same production binder.
+    bindRealtimeModelCached: bindModel,
   }) as () => Promise<void>;
   return { assertReady, bindModel };
 }
@@ -153,7 +200,7 @@ describe('fail-closed Flow model switch', () => {
     const harness = submitHarness(bindModel);
     await expect(harness.assertReady()).rejects.toMatchObject({ code: 'INVALID_MODEL', retryable: true });
     expect(bindModel).toHaveBeenCalledOnce();
-    expect(bindModel).toHaveBeenCalledWith({ id: 1 }, 'Nano Banana 2');
+    expect(bindModel).toHaveBeenCalledWith({ id: 1 }, 'Nano Banana 2', { kind: undefined });
   });
 
   it('honors cancellation before the final production model proof', async () => {
@@ -192,7 +239,7 @@ describe('fail-closed Flow model switch', () => {
     const harness = submitHarness(bindModel, checkAborted);
     await expect(harness.assertReady()).resolves.toBeUndefined();
     expect(bindModel).toHaveBeenCalledOnce();
-    expect(bindModel).toHaveBeenCalledWith({ id: 1 }, 'Nano Banana 2');
+    expect(bindModel).toHaveBeenCalledWith({ id: 1 }, 'Nano Banana 2', { kind: undefined });
     expect(checkAborted).toHaveBeenCalledTimes(2);
   });
   it('waits for a delayed live chip commit without clicking the model again', async () => {

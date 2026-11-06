@@ -109,6 +109,16 @@ describe('VideoConcatExecutor', () => {
     await expect(executor.execute(ctx)).rejects.toMatchObject({ code: 'MEDIA_FAILED' });
   });
 
+  it('does not save when cancellation arrives just after the renderer resolves', async () => {
+    const controller = new AbortController();
+    const output = { blob: new Blob(['fixture'], { type: 'video/webm' }), duration: 4, width: 320, height: 180 };
+    vi.spyOn(engine, 'stitchInBrowser').mockImplementation(async () => { controller.abort(); return output; });
+    const save = vi.spyOn(store, 'saveStitchArtifact').mockResolvedValue('stitch-idb:unexpected');
+    const ctx = createMockContext({ videos: ['a', 'b'].map(id => mediaValue({ ...createMockVideo(id), previewUrl: `https://example.test/${id}.mp4` })) });
+    await expect(executor.execute(ctx, controller.signal)).rejects.toMatchObject({ code: 'CANCELLED' });
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it('rejects wrong project, non-video and cancellation instead of dropping inputs', async () => {
     const ctx = createMockContext({ videos: [mediaValue(createMockVideo('a')), mediaValue({ ...createMockVideo('b'), type: 'IMAGE' })] });
     await expect(executor.execute(ctx)).rejects.toMatchObject({ code: 'INVALID_INPUT' });

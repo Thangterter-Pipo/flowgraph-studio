@@ -116,7 +116,8 @@ describe('Film media recovery regressions', () => {
     const snippet=flat.slice(start,end+40);
     expect(snippet).not.toContain('await waitWhileNotAborted(500, requestId)');
     expect(snippet).toContain('await new Promise((resolve) => setTimeout(resolve, 500))');
-    expect(source).toContain('matched-video-playback-pending');
+    // 2026-10-31 user decision: completion never waits on a playback URL.
+    expect(source).toContain('matched-video-preview-deferred');
     expect(source).toContain('findFlowTab(payload.projectId)');
   });
 });

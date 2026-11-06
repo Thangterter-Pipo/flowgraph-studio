@@ -80,6 +80,21 @@ describe('CacheStore (FG-0901/0902)', () => {
     expect(media.mediaId).toBe('m1');
   });
 
+  it('strips signed URLs from ordered image collections while preserving order and identity', () => {
+    const store = new CacheStore('p1');
+    const ref = (mediaId: string) => ({ type: 'image', value: { provider: 'GOOGLE_FLOW', mediaId, type: 'IMAGE', projectId: 'p1', previewUrl: `https://cdn.example/${mediaId}?Expires=1` } });
+    store.set('k', { nodeId: 'n', output: { images: [ref('m2'), ref('m1')] }, fingerprint: 'k', completedAt: new Date().toISOString() });
+    const images = (store.get('k')?.output as { images: Array<{ value: Record<string, unknown> }> }).images;
+    expect(images.map((item) => item.value.mediaId)).toEqual(['m2', 'm1']);
+    expect(images.every((item) => item.value.previewUrl === undefined && item.value.projectId === 'p1')).toBe(true);
+  });
+
+  it('fingerprints T2I batch count as part of cache identity', () => {
+    const base = { nodeKind: 't2i', prompt: 'x', upstreamMediaIds: [], projectId: 'p1' };
+    expect(fingerprintNode({ ...base, config: { batchCount: '2' } }))
+      .not.toBe(fingerprintNode({ ...base, config: { batchCount: '3' } }));
+  });
+
   it('expires entries beyond TTL', async () => {
     const store = new CacheStore('p1', 1000);
     store.set('k', { nodeId: 'n', output: {}, fingerprint: 'k', completedAt: '2020-01-01T00:00:00.000Z' });
