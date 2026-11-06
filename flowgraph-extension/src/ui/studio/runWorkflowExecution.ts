@@ -14,6 +14,7 @@ import { portsForKind } from './ports';
 import type { FlowEdge, FlowNode, NodeStatus, RunStatus } from './model';
 import { syncValuesForNode } from './studioHelpers';
 import { recordRun } from './useRunHistory';
+import { isBatchRefusal, markBatchRefused, resolveRunTransport } from './batchTransportFallback';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { WorkflowRuntime, type RuntimeEvent } from '../../runtime/WorkflowRuntime';
 import { RuntimeError } from '../../runtime/RuntimeError';
@@ -348,6 +349,15 @@ export async function executeRunWorkflow(
 
     const specs = buildSpecs(nodes);
     const runEvents: RuntimeEvent[] = [];
+    const { transport, stickyFlowUi } = resolveRunTransport(forceTransport, localStorage);
+    if (stickyFlowUi) setRunFeedback('Google Flow vừa từ chối đường gửi batch, lần chạy này tự dùng giao diện Flow (Flow UI).');
+    let batchRefusalNoted = false;
+    const noteBatchRefusal = (error: { code?: string; reason?: string; message?: string } | undefined) => {
+      if (batchRefusalNoted || transport === 'FLOW_UI' || !isBatchRefusal(error)) return;
+      batchRefusalNoted = true;
+      markBatchRefused(localStorage);
+      setRunFeedback('Lần chạy tiếp theo sẽ tự dùng giao diện Flow (Flow UI). Node lỗi không được gửi lại tự động.');
+    };
     let lastForwardedNodeError: { code?: string; message?: string; retryable?: boolean; reason?: string } | undefined;
     const emit = (event: RuntimeEvent) => {
       if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
@@ -373,6 +383,7 @@ export async function executeRunWorkflow(
         if (event.error) {
           applyError(setNodes, event.nodeId, event.error);
           lastForwardedNodeError = event.error;
+          noteBatchRefusal(event.error);
         }
         if (event.cacheHit) {
           setNodes((current) => current.map((node) => (node.id === event.nodeId ? { ...node, data: { ...node.data, cacheHit: true } } : node)));
@@ -446,7 +457,7 @@ export async function executeRunWorkflow(
           initialCompleted,
           concurrency: qualityMode === 'DRAFT' ? 4 : 1,
           flowUiPipeline: settings.flowUiPipeline === true,
-          transportPreference: forceTransport,
+          transportPreference: transport,
           qualityMode,
         },
         emit,
@@ -456,6 +467,7 @@ export async function executeRunWorkflow(
         const runtimeError = error instanceof RuntimeError
           ? error
           : new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error));
+        noteBatchRefusal(runtimeError);
         const isUnusual = runtimeError.reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY'
           || runtimeError.message.includes('PUBLIC_ERROR_UNUSUAL_ACTIVITY');
         const displayMessage = isUnusual
