@@ -12,9 +12,19 @@ export interface SessionState {
   obtainedAt: number;
 }
 
+// Readiness ping budget: a busy/background Flow tab can take >700ms to answer.
+const BRIDGE_PING_TIMEOUT_MS = 2_000;
+// After a failed session probe (e.g. HTTP 410) don't re-probe for this long.
+const SESSION_NEGATIVE_TTL_MS = 5 * 60 * 1000;
+
 export class FlowSessionBridge {
   session: SessionState | null = null;
   activeProjectId: string | null = null;
+  private readyTabs = new Set<number>();
+  private ensuringTabs = new Map<number, Promise<void>>();
+  private tabListenersBound = false;
+  private sessionDeadUntil = 0;
+  private sessionDeadMessage = '';
 
   sessionFresh(): boolean {
     return this.session !== null && Date.now() - this.session.obtainedAt < TOKEN_TTL_MS;
@@ -22,6 +32,21 @@ export class FlowSessionBridge {
 
   clearSession(): void {
     this.session = null;
+    this.sessionDeadUntil = 0;
+  }
+
+  /** Forget cached bridge readiness for a tab (navigation, reload, removal). */
+  invalidateFlowTab(tabId: number): void {
+    this.readyTabs.delete(tabId);
+  }
+
+  private bindTabListeners(): void {
+    if (this.tabListenersBound || typeof chrome === 'undefined') return;
+    this.tabListenersBound = true;
+    chrome.tabs?.onUpdated?.addListener?.((tabId, info) => {
+      if (info.status === 'loading' || info.url !== undefined || info.discarded) this.invalidateFlowTab(tabId);
+    });
+    chrome.tabs?.onRemoved?.addListener?.((tabId) => this.invalidateFlowTab(tabId));
   }
 
   async fetchSessionDirect(): Promise<{
@@ -56,6 +81,9 @@ export class FlowSessionBridge {
 
   async ensureSession(): Promise<SessionState> {
     if (this.sessionFresh()) return this.session!;
+    if (Date.now() < this.sessionDeadUntil) {
+      throw bridgeError('AUTH_EXPIRED', this.sessionDeadMessage || 'Flow session is unavailable.', true);
+    }
     const tab = await this.findFlowTab();
     // STRICT RULE: Only authorize via an open Google Flow tab session.
     // Never fallback to direct worker-side cookie fetch if no Flow tab exists.
@@ -76,17 +104,19 @@ export class FlowSessionBridge {
       reply = null;
     }
 
-    if (!reply?.ok || !reply.token) {
+    // The legacy labs.google session endpoint is not readable from the
+    // flow.google.com origin (CORS) and answers HTTP 410 to the worker. Probing
+    // it only produced console errors; Flow UI transport is used instead.
+    if ((!reply?.ok || !reply.token) && !isFlowGoogleOrigin(tab.url)) {
       reply = await this.fetchSessionDirect();
     }
 
     if (!reply?.ok || !reply.token) {
-      throw bridgeError(
-        'AUTH_EXPIRED',
-        reply?.message ?? 'Flow session could not be refreshed from the active Google Flow tab.',
-        true,
-      );
+      this.sessionDeadUntil = Date.now() + SESSION_NEGATIVE_TTL_MS;
+      this.sessionDeadMessage = reply?.message ?? 'Flow session could not be refreshed from the active Google Flow tab.';
+      throw bridgeError('AUTH_EXPIRED', this.sessionDeadMessage, true);
     }
+    this.sessionDeadUntil = 0;
     this.session = {
       accessToken: reply.token as string,
       user: reply.user,
@@ -105,11 +135,23 @@ export class FlowSessionBridge {
   }
 
   async ensureFlowContentScript(tabId: number): Promise<void> {
+    this.bindTabListeners();
+    if (this.readyTabs.has(tabId)) return;
+    const pending = this.ensuringTabs.get(tabId);
+    if (pending) return pending;
+    const work = this.injectFlowContentScriptIfNeeded(tabId)
+      .then(() => { this.readyTabs.add(tabId); })
+      .finally(() => { this.ensuringTabs.delete(tabId); });
+    this.ensuringTabs.set(tabId, work);
+    return work;
+  }
+
+  private async injectFlowContentScriptIfNeeded(tabId: number): Promise<void> {
     const bridgeReady = async (): Promise<boolean> => {
       try {
         const ping = await timeoutable(
           chrome.tabs.sendMessage(tabId, { type: 'FLOWGRAPH_PING_FLOW' }),
-          700,
+          BRIDGE_PING_TIMEOUT_MS,
         ) as { ok?: boolean } | undefined;
         return Boolean(ping?.ok);
       } catch {
@@ -169,6 +211,11 @@ export class FlowSessionBridge {
     )[0] ?? null;
 
     if (chosenTab && chosenTab.id !== undefined) {
+      // A discarded Flow tab comes back with a new tab id and blocks
+      // executeScript until focused; the tab FlowGraph drives must stay alive.
+      if (chosenTab.autoDiscardable !== false) {
+        void Promise.resolve(chrome.tabs.update?.(chosenTab.id, { autoDiscardable: false })).catch(() => undefined);
+      }
       void this.ensureFlowContentScript(chosenTab.id).catch(() => undefined);
     }
 
@@ -215,3 +262,12 @@ export class FlowSessionBridge {
 
 /** Singleton used by the service worker facade. */
 export const flowSession = new FlowSessionBridge();
+
+/** True for tabs on the current Flow origin (flow.google.com). */
+export function isFlowGoogleOrigin(url: string | undefined): boolean {
+  try {
+    return new URL(url ?? '').hostname === 'flow.google.com';
+  } catch {
+    return false;
+  }
+}

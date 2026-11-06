@@ -1,4 +1,6 @@
-// swClaimedMedia.ts — In-session media-id claim set (dedupe generate attribution).
+// swClaimedMedia.ts — Persistent media-id claim set (dedupe generate attribution).
+// Stored in chrome.storage.local: session storage is wiped by an extension
+// reload, which let an older same-prompt clip be claimed again (live 2026-10-30).
 // Extracted from service-worker.ts. DO NOT import service-worker.ts from here.
 
 const claimedVideoIds = new Set<string>();
@@ -12,24 +14,39 @@ function storageKeyFor(type: 'IMAGE' | 'VIDEO'): string {
   return type === 'IMAGE' ? 'flowgraph_claimed_image_ids' : 'flowgraph_claimed_video_ids';
 }
 
+/** Most recent claims kept per media type (memory and chrome.storage.local). */
+export const MAX_CLAIMED_MEDIA_IDS = 500;
+const loadedTypes = new Set<'IMAGE' | 'VIDEO'>();
+
+// Merge persisted claims into memory once per worker lifetime, keeping order
+// (oldest first) so trimming always drops the oldest claim.
+async function ensureLoaded(type: 'IMAGE' | 'VIDEO'): Promise<Set<string>> {
+  const set = claimSet(type);
+  if (loadedTypes.has(type)) return set;
+  try {
+    const storageKey = storageKeyFor(type);
+    const data = await chrome.storage.local.get(storageKey);
+    if (Array.isArray(data?.[storageKey])) {
+      const current = Array.from(set);
+      set.clear();
+      for (const id of data[storageKey]) if (typeof id === 'string') set.add(id);
+      for (const id of current) { set.delete(id); set.add(id); }
+    }
+    loadedTypes.add(type);
+  } catch {
+    // storage may be unavailable in some test harnesses
+  }
+  return set;
+}
+
 export async function isMediaIdClaimed(
   projectId: string,
   mediaId: string,
   type: 'IMAGE' | 'VIDEO',
 ): Promise<boolean> {
-  const set = claimSet(type);
   const key = `${projectId}:${mediaId}`;
-  if (set.has(key)) return true;
-  try {
-    const storageKey = storageKeyFor(type);
-    const data = await chrome.storage.session.get(storageKey);
-    if (Array.isArray(data?.[storageKey])) {
-      for (const id of data[storageKey]) set.add(id);
-    }
-  } catch {
-    // session storage may be unavailable in some test harnesses
-  }
-  return set.has(key);
+  if (claimSet(type).has(key)) return true;
+  return (await ensureLoaded(type)).has(key);
 }
 
 export async function markMediaIdClaimed(
@@ -37,15 +54,15 @@ export async function markMediaIdClaimed(
   mediaId: string,
   type: 'IMAGE' | 'VIDEO',
 ): Promise<void> {
-  const set = claimSet(type);
+  // Load first: writing an in-memory-only set right after a worker restart
+  // would overwrite (and lose) every claim persisted before the reload.
+  const set = await ensureLoaded(type);
   const key = `${projectId}:${mediaId}`;
+  set.delete(key);
   set.add(key);
-  if (set.size > 512) set.delete(set.values().next().value!);
+  while (set.size > MAX_CLAIMED_MEDIA_IDS) set.delete(set.values().next().value!);
   try {
-    const storageKey = storageKeyFor(type);
-    await chrome.storage.session.set({
-      [storageKey]: Array.from(set),
-    });
+    await chrome.storage.local.set({ [storageKeyFor(type)]: Array.from(set) });
   } catch {
     // best-effort persistence
   }

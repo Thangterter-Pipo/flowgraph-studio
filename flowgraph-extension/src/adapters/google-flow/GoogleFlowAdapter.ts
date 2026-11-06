@@ -49,8 +49,9 @@ export interface GoogleFlowAdapter {
   selectProject(projectId: string): Promise<{ projectId: string; selectedAt: string }>;
   uploadImage(payload: { projectId: string; imageBytesBase64: string; mimeType: string; fileName: string }): Promise<NormalizedMediaRef>;
   generate(payload: GeneratePayload, abortOrOptions?: GenerateAbort): Promise<NormalizedMediaRef>;
+  generateBatch?(payload: GeneratePayload, abortOrOptions?: GenerateAbort): Promise<NormalizedMediaRef[]>;
   waitForMedia(payload: MediaStatusPayload): Promise<MediaStatusData>;
-  resolvePreviewUrl(mediaId: string, projectId: string): Promise<string | undefined>;
+  resolvePreviewUrl(mediaId: string, projectId: string, mediaType?: 'IMAGE' | 'VIDEO'): Promise<string | undefined>;
   captureStitchVideo?(mediaId: string, projectId: string): Promise<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>;
   downloadMedia(payload: { mediaId: string; projectId: string; fileName?: string; mediaType?: 'IMAGE' | 'VIDEO'; url?: string }): Promise<{ ok: boolean; downloadId?: number; filename?: string; error?: string }>;
   cancel(payload: { projectId: string; mediaId: string }): Promise<Record<string, unknown>>;
@@ -178,6 +179,34 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
     }
   }
 
+  async generateBatch(payload: GeneratePayload, abortOrOptions?: GenerateAbort): Promise<NormalizedMediaRef[]> {
+    const count = payload.batchCount;
+    if (payload.kind !== 't2i' || !Number.isInteger(count) || count! < 2 || count! > 4) {
+      throw makeBridgeError('INVALID_INPUT', 'Batch collection requires T2I x2–x4.', false);
+    }
+    const { abortSignal, onMediaId } = resolveGenerateCall(abortOrOptions);
+    const requestId = crypto.randomUUID();
+    const sendAbort = () => { void this.transport.request(ABORT_GENERATE_TYPE, { requestId }); };
+    if (abortSignal?.aborted) sendAbort();
+    else abortSignal?.addEventListener('abort', sendAbort, { once: true });
+    try {
+      const work = timeout(() => this.transport.request('FLOWGRAPH_GENERATE_BATCH', payload, requestId), this.generateTimeoutMs);
+      const response = (await raceWithSignal(work, abortSignal)) as BridgeResponse<{ images: NormalizedMediaRef[] }>;
+      if (!response) throw makeBridgeError('BRIDGE_UNAVAILABLE', 'No batch response from service worker.', false);
+      if (!response.ok) throw makeBridgeError(response.error?.code ?? 'PROVIDER_ERROR', response.error?.message ?? 'Batch provider error', false, response.error?.reason);
+      const images = response.data?.images;
+      if (!Array.isArray(images) || images.length !== count || new Set(images.map((image) => image?.mediaId)).size !== count
+        || images.some((image) => !image || typeof image.mediaId !== 'string' || !image.mediaId.trim()
+          || image.type !== 'IMAGE' || image.projectId !== payload.projectId)) {
+        throw makeBridgeError('BATCH_PROTOCOL_ERROR', 'Batch response lacks complete unique project image identities.', false);
+      }
+      for (const image of images) onMediaId?.(image.mediaId);
+      return images;
+    } finally {
+      abortSignal?.removeEventListener('abort', sendAbort);
+    }
+  }
+
   waitForMedia(payload: MediaStatusPayload) {
     return this.call<MediaStatusData>('FLOWGRAPH_MEDIA_STATUS', payload);
   }
@@ -190,8 +219,8 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
     );
   }
 
-  async resolvePreviewUrl(mediaId: string, projectId: string): Promise<string | undefined> {
-    const status = await this.call<MediaStatusData>('FLOWGRAPH_MEDIA_STATUS', { mediaId, projectId });
+  async resolvePreviewUrl(mediaId: string, projectId: string, mediaType?: 'IMAGE' | 'VIDEO'): Promise<string | undefined> {
+    const status = await this.call<MediaStatusData>('FLOWGRAPH_MEDIA_STATUS', { mediaId, projectId, mediaType });
     return status.media?.previewUrl;
   }
 

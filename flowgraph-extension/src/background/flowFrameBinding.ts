@@ -1,0 +1,81 @@
+// flowFrameBinding.ts — Single source of truth for exact Start/End frame binding in Google Flow.
+//
+// Semantic slot structure observed in Flow; safety invariants covered by DOM tests:
+// 1. Must scope strictly to the semantic slot inside the composer:
+//    - swap_horiz button separates Start (previous sibling) and End (next sibling).
+// 2. Reject arbitrary images outside the composer (e.g. gallery tiles, prompt text images).
+// 3. Exact mediaId must match either:
+//    - Direct URL containing /image/<mediaId> or attribute data-media-id === mediaId.
+//    - Unambiguous /asb/<token> proxy matching EXACTLY one source grid tile with data-media-id === mediaId.
+// 4. Exactly one image element permitted in the semantic slot; fail-closed on empty or multiple.
+// 5. Project URL must match expected projectId.
+
+export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slot) {
+  slot = slot || 'start';
+  if (!mediaId || typeof mediaId !== 'string') return { ok: false, reason: 'missing-media-id' };
+  
+  var projectMatch = location.pathname.match(/\\/project\\/([^/]+)(?:\\/|$)/);
+  if (!expectedProjectId || !projectMatch || projectMatch[1] !== expectedProjectId) {
+    return { ok: false, reason: 'project-mismatch' };
+  }
+
+  var promptBoxes = Array.prototype.slice.call(document.querySelectorAll('flow-prompt-box'));
+  if (promptBoxes.length !== 1) {
+    return { ok: false, reason: promptBoxes.length === 0 ? 'no-prompt-box' : 'ambiguous-prompt-boxes' };
+  }
+  var promptBox = promptBoxes[0];
+
+  var swapButtons = Array.prototype.slice.call(promptBox.querySelectorAll('button')).filter(function (b) {
+    return Array.prototype.slice.call(b.querySelectorAll('i, mat-icon, span, .google-symbols')).some(function (icon) {
+      return (icon.textContent || '').trim() === 'swap_horiz';
+    });
+  });
+  if (swapButtons.length !== 1) {
+    return { ok: false, reason: 'swap-button-not-found' };
+  }
+  var swap = swapButtons[0];
+  var slotRoot = slot === 'end' ? swap.nextElementSibling : swap.previousElementSibling;
+  if (!slotRoot) {
+    return { ok: false, reason: 'slot-root-not-found' };
+  }
+
+  var slotImgs = Array.prototype.slice.call(slotRoot.querySelectorAll('img'));
+  if (slotImgs.length !== 1) {
+    return { ok: false, reason: slotImgs.length === 0 ? 'slot-empty' : 'slot-multiple-images' };
+  }
+  var img = slotImgs[0];
+  var src = String(img.currentSrc || img.src || img.getAttribute('src') || '');
+
+  var parseSource = function (value) {
+    try {
+      var url = new URL(value, location.href);
+      return url.protocol === 'https:' && (url.hostname === 'flow-content.google' || url.hostname === 'flow.google.com') ? url : null;
+    } catch (_) { return null; }
+  };
+  var parsed = parseSource(src);
+  if (!parsed) return { ok: false, reason: 'unsupported-source' };
+  var directId = img.getAttribute('data-media-id');
+  if (directId && directId !== mediaId) return { ok: false, reason: 'conflicting-media-id' };
+  if (parsed.pathname === '/image/' + mediaId) return { ok: true };
+
+  // Compare the complete proxy path, never a token prefix or query value.
+  if (!/^\\/asb\\/[A-Za-z0-9_-]+$/.test(parsed.pathname)) {
+    return { ok: false, reason: 'no-asb-or-direct-match' };
+  }
+
+  var allTiles = Array.prototype.slice.call(document.querySelectorAll('[data-media-id]'));
+  var matchingSources = allTiles.filter(function (tile) {
+    var tileMedia = /^(IMG|VIDEO)$/.test(tile.tagName) ? [tile] : Array.prototype.slice.call(tile.querySelectorAll('img, video'));
+    if (promptBox.contains(tile)) return false;
+    return tileMedia.some(function (m) {
+      var mSrc = parseSource(String(m.currentSrc || m.src || m.getAttribute('src') || ''));
+      return mSrc && mSrc.origin === parsed.origin && mSrc.pathname === parsed.pathname;
+    });
+  });
+
+  if (matchingSources.length === 1 && matchingSources[0].getAttribute('data-media-id') === mediaId) {
+    return { ok: true };
+  }
+
+  return { ok: false, reason: matchingSources.length === 0 ? 'source-tile-missing' : 'source-identity-ambiguous' };
+}`;

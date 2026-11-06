@@ -81,8 +81,12 @@ export function decideVideoTileArrival(
   // the remaining positions are only a guess. When it did not grow, the only
   // plausible arrival is a tile whose poster the snapshot cannot explain, so the
   // candidate list stays tight instead of opening the whole gallery on a re-sign.
+  // A tile whose poster the pre-submit snapshot already knew is an older clip and
+  // is never a candidate (live 2026-10-30: a same-prompt older clip was claimed).
+  // Lazy tiles ('') cannot be judged and stay eligible, newest-first.
+  const lazyIndexes = now.tokens.map((token, index) => (token ? -1 : index)).filter((index) => index >= 0);
   const candidates = grew
-    ? Array.from(new Set([0, ...unknownIndexes, ...now.tokens.map((_, index) => index)])).slice(0, maxCandidates)
+    ? Array.from(new Set([...unknownIndexes, ...lazyIndexes])).sort((a, b) => a - b).slice(0, maxCandidates)
     : appeared
       ? unknownIndexes.slice(0, maxCandidates)
       : [];
@@ -188,4 +192,15 @@ export function selectAttributedImageMediaId(args: {
     }
   }
   return undefined;
+}
+
+/**
+ * A clip id is only a candidate result when it was not already on the page
+ * before Generate was pressed. Live 2026-10-30: an older same-prompt clip was
+ * accepted as a fresh I2V result.
+ */
+export function isPostSubmitClipId(mediaId: string | undefined, preSubmitIds: readonly string[]): boolean {
+  if (!mediaId) return false;
+  const id = mediaId.toLowerCase();
+  return !preSubmitIds.some((before) => before.toLowerCase() === id);
 }

@@ -56,7 +56,7 @@ ${styleClause}${custom}
 OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any preamble, explanation, notes, or markdown backticks.`;
 
     const payload = {
-      model: this.defaultModel,
+      model: options?.model || this.defaultModel,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: prompt }
