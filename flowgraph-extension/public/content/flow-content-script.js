@@ -12,6 +12,12 @@
 // to the React UI, never stored in chrome.storage or written to any log.
 
 (() => {
+  // Load-once guard: the SW may executeScript this file repeatedly; stacking copies
+  // duplicated every handler and page watcher. An instance orphaned by an extension
+  // reload has no runtime id, so a fresh one may still load.
+  const loadedBridge = window.__flowgraphBridgeLoaded;
+  if (loadedBridge && typeof loadedBridge.alive === 'function' && loadedBridge.alive()) return;
+  window.__flowgraphBridgeLoaded = { alive: () => { try { return Boolean(chrome.runtime?.id); } catch { return false; } } };
   const FLOW_SITEKEY = '6LdsFiUsAAAAAIjVDZcuLhaHiDn5nnHVXVRQGeMV';
 
   const getProjectId = () => {
@@ -20,6 +26,11 @@
   };
 
   async function fetchFlowSession() {
+    // The legacy labs.google session endpoint is cross-origin from flow.google.com
+    // (CORS-blocked, console error on every probe). Only read it on labs.google.
+    if (location.hostname !== 'labs.google') {
+      return { ok: false, message: 'labs.google session is not readable from ' + location.hostname };
+    }
     const response = await fetch('https://labs.google/fx/api/auth/session', { method: 'GET', credentials: 'include' });
     if (!response.ok) return { ok: false, message: `Session fetch failed: HTTP ${response.status}` };
     const data = await response.json();
@@ -915,6 +926,17 @@
     return (value ?? '').toString().replace(/\s+/g, ' ').trim();
   }
 
+  // Composer settings overlay recognizer. In VIDEO/Components mode the settings
+  // pane no longer lists Image/Video tabs (live: "crop_free Khung hình
+  // chrome_extension Thành phần crop_16_9 16:9 ... Veo 3.1 - Fast ..."), while the
+  // stale media/asset picker overlay does contain "image Hình ảnh". Match the
+  // aspect-ratio glyphs too, and never accept the asset picker.
+  function isComposerSettingsMenuText(text) {
+    const value = (text ?? '').toString();
+    if (/drive_folder_upload|Tải nội dung nghe nhìn lên|Upload media/i.test(value)) return false;
+    return /crop_(?:16_9|9_16|free|square|portrait|landscape)|Hình ảnh|Video|image|videocam/i.test(value);
+  }
+
   function findOpenMenus() {
     // Legacy Radix menus expose [role=menu][data-state=open]; the new Angular
     // Flow UI opens its composer settings inside a CDK overlay pane.
@@ -995,7 +1017,7 @@
 
   async function openComposerSettings() {
     const existingMenu = findOpenMenus()
-      .find((menu) => /Hình ảnh|Video|image|videocam/i.test(normalizeSettingText(menu.innerText)));
+      .find((menu) => isComposerSettingsMenuText(normalizeSettingText(menu.innerText)));
     if (existingMenu) {
       return { ok: true, menu: existingMenu };
     }
@@ -1024,13 +1046,13 @@
 
       for (let waited = 0; waited < 1200; waited += 100) {
         const menu = findOpenMenus()
-          .find((candidate) => /Hình ảnh|Video|image|videocam/i.test(normalizeSettingText(candidate.innerText)));
+          .find((candidate) => isComposerSettingsMenuText(normalizeSettingText(candidate.innerText)));
         if (menu) return { ok: true, menu };
         await syncSleep(100);
       }
     }
     const menu = findOpenMenus()
-      .find((candidate) => /Hình ảnh|Video|image|videocam/i.test(normalizeSettingText(candidate.innerText)));
+      .find((candidate) => isComposerSettingsMenuText(normalizeSettingText(candidate.innerText)));
     if (menu) return { ok: true, menu };
     return findSettingsChip()
       ? { ok: false, message: 'Flow settings menu did not open.' }
