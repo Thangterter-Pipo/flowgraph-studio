@@ -96,3 +96,24 @@ docs/context_snapshots/
 **/storage-state*.json
 **/storageState*.json
 **/auth-state*.json
+
+# UAI-POS Lite: explicit project context allowlist only; no second backlog.
+!/AGENTS.md
+!/.ai/
+/.ai/*
+!/.ai/PROJECT_CONTEXT.md
+!/.ai/DECISIONS.md
+!/.ai/QUALITY_GATES.md
+!/.ai/HANDOFF.md
+!/.ai/templates/
+/.ai/templates/*
+!/.ai/templates/TASK.md
+!/.ai/templates/EVIDENCE.md
+!/.ai/templates/HANDOFF.md
+!/.ai/evidence/
+/.ai/evidence/*
+!/.ai/evidence/README.md
+!/.ai/evidence/uai-pos-lite-bootstrap.json
+!/.ai/events/
+/.ai/events/*
+!/.ai/events/README.md

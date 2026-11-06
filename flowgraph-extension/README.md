@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="V1 Ready" src="https://img.shields.io/badge/Real%20Runtime%20V1-READY-2ea44f">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-1231%2F1231%20passing-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-2175%2F2175%20passing-2ea44f">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-0%20errors-3178c6">
   <img alt="Chrome Extension" src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4">
   <img alt="React" src="https://img.shields.io/badge/React-18.3.1-61DAFB">
@@ -132,26 +132,28 @@ The synchronization subsystem includes sequence/conflict handling, loop preventi
 
 ## Runtime Capability Status
 
-The table below describes the **execution runtime**, not merely whether a node is visible in the UI.
+The table below describes the **execution runtime**, aligned with `src/ui/studio/capabilities.ts`.
 
 | Node / Capability | Runtime status | Notes |
 |---|---|---|
-| Prompt | `RUNTIME_VERIFIED` | Local typed prompt output |
-| Text-to-Image | `RUNTIME_VERIFIED` | Real Google Flow UI generation |
-| Text-to-Video | `RUNTIME_VERIFIED` | Real Google Flow video generation |
-| Image-to-Video | `RUNTIME_VERIFIED` | Exact upstream image media binding |
+| Prompt | `LOCAL_UTILITY` | Local typed prompt output |
+| Gemini Enhance | `LOCAL_UTILITY` | Gemini 2.5 Flash prompt rewrite via configured AI Gateway / API key |
+| Upload Image | `RUNTIME_VERIFIED` | Google Flow image upload using imageBytes (§6.1) |
+| Text-to-Image | `RUNTIME_VERIFIED` | Real Google Flow batch image generation (§7.1) |
+| Text-to-Video | `RUNTIME_VERIFIED` | Real Google Flow video generation, Veo 3.1 & Omni 1.1 Flash (§8.1 / §8.7) |
+| Image-to-Video | `RUNTIME_VERIFIED` | Exact upstream image media binding with startImage.mediaId (§8.2) |
+| Start + End Interpolation | `RUNTIME_VERIFIED` | Start + End frame interpolation using mediaId references (§8.3) |
+| Reference Images Video | `RUNTIME_VERIFIED` | Reference-image video generation with referenceImages[].mediaId (§8.4) |
+| Extend / Edit Video | `RUNTIME_VERIFIED` | Video extension & edit with videoInput.mediaId (§8.5) |
+| Video Concat / Stitch | `RUNTIME_VERIFIED` | In-browser client-side WebCodecs / Mediabunny timeline stitching |
 | Download | `RUNTIME_VERIFIED` | Real media resolution + Chrome Downloads |
-| Start Frame / End Frame Interpolation | `RUNTIME_PARTIAL` | Adapter/sync support exists; standalone executor pending |
-| Reference Images Video | `RUNTIME_PARTIAL` | Adapter/sync support exists; standalone executor pending |
-| Extend / Edit Video | `RUNTIME_PARTIAL` | Adapter contract exists; executor pending |
-| Video Upscale | `RUNTIME_PARTIAL` | Provider path not fully runtime verified |
-| Image Transform | `RUNTIME_PARTIAL` | Provider path partially verified |
-| Image Upscale | `RUNTIME_PARTIAL` | Payload/enums known; runtime constrained by provider behavior |
-| Cancel Generation | `RUNTIME_PARTIAL` | Runtime/adapter support is not fully live verified |
-| Upload Image | `UI_ONLY` | Adapter exists; V1 node executor is not enabled |
-| Gemini Enhance | `UI_ONLY` | UI/integration surface; not a V1 verified executor |
-| Character / Likeness nodes | `UI_ONLY` / `RUNTIME_PARTIAL` | Outside the stable V1 execution path |
-| Condition / Delay / Note | `UI_ONLY` | Local/advanced workflow layer |
+| Likeness & Character | `RUNTIME_VERIFIED` | Likeness eligibility, listing, and character slot assignment (§10.1-10.3) |
+| Image Upscale (2K/4K) | `RUNTIME_PARTIAL` | Executor wired with exact IMAGE MediaRef; gated by provider reCAPTCHA |
+| Video Upscale (1080p/4K) | `RUNTIME_PARTIAL` | Executor wired with exact VIDEO MediaRef; gated by provider reCAPTCHA |
+| Image Transform | `RUNTIME_PARTIAL` | Provider path partially verified; end-to-end artifact path not closed |
+| Video Last Frame | `RUNTIME_PARTIAL` | Decodes last displayed video frame; live CORS/provider verification pending |
+| Cancel Generation | `RUNTIME_PARTIAL` | Runtime/adapter support wired; provider returns FAILED_PRECONDITION |
+| Condition / Delay / Note | `UI_ONLY` | Local/advanced workflow graph annotations |
 
 For the source-of-truth matrix, see the project capability documentation and `src/ui/studio/capabilities.ts`.
 
@@ -272,9 +274,9 @@ npm run build
 Current V1 verification baseline:
 
 ```text
-Tests:       104 / 104 PASS
+Tests:       2175 / 2175 PASS (185 test files)
 TypeScript:  0 errors
-Build:       PASS
+Build:       PASS (dist/ multi-entry + bridge bundle)
 ```
 
 ## Security and Trust Boundaries
