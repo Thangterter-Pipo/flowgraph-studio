@@ -50,26 +50,16 @@ export class PreviewExecutor implements NodeExecutor {
       );
     }
 
+    // Preview is a pass-through sink: the user watches results manually after
+    // the run. Never wait on Flow to resolve/load/play a preview, and never fail
+    // or block the chain because a preview source is missing. The Studio card
+    // recovers a playable source lazily (and quietly) on its own.
     let transientPreviewUrl = mediaRef.previewUrl;
-    if (isStitchArtifact(mediaRef.mediaId)) transientPreviewUrl = await stitchArtifactUrl(mediaRef.mediaId, projectId);
-    // Transient resolution: if previewUrl is missing from upstream MediaRef (e.g. from ImageInput/VideoInput),
-    // resolve it dynamically via adapter without persisting it into config.
-    if (!transientPreviewUrl && this.adapter) {
+    if (!transientPreviewUrl && isStitchArtifact(mediaRef.mediaId)) {
       try {
-        transientPreviewUrl = await this.adapter.resolvePreviewUrl(mediaRef.mediaId, projectId);
-      } catch (err) {
-        throw new RuntimeError(
-          'PREVIEW_FAILED',
-          `Failed to resolve preview for media ${mediaRef.mediaId}: ${err instanceof Error ? err.message : String(err)}`,
-          { nodeId: context.nodeId },
-        );
-      }
-      if (!transientPreviewUrl) {
-        throw new RuntimeError(
-          'PREVIEW_FAILED',
-          `Failed to resolve preview URL for media ${mediaRef.mediaId}.`,
-          { nodeId: context.nodeId },
-        );
+        transientPreviewUrl = await stitchArtifactUrl(mediaRef.mediaId, projectId);
+      } catch {
+        transientPreviewUrl = undefined;
       }
     }
 
@@ -86,6 +76,7 @@ export class PreviewExecutor implements NodeExecutor {
       result: {
         type: mediaRef.type === 'IMAGE' ? 'image' : 'video',
         mediaId: mediaRef.mediaId,
+        projectId,
         previewUrl: transientPreviewUrl ?? '',
       },
     };

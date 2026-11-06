@@ -1,15 +1,25 @@
 // TextToImageExecutor (FG-0602) — resolves prompt + model config, calls the real
 // provider adapter, polls to terminal state, returns image MediaRef.
-import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
+import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, RuntimeOutputs, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMediaList, asText, mediaRefFromPayload, mergeCharacterDna } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
+import { raceWithSignal } from '../ExecutionContext';
 
 export interface TextToImageExecutorOptions {
   adapter: GoogleFlowAdapter;
 }
+
+function unsupportedBatch(config: Record<string, unknown>): boolean {
+  const raw = config.batchCount;
+  if (raw === undefined || raw === null || raw === '') return false;
+  const count = Number(String(raw).trim().replace(/^x/i, ''));
+  return !Number.isInteger(count) || count < 1 || count > 4;
+}
+
+const BATCH_OUTPUT_MESSAGE = 'BATCH_OUTPUT_NOT_SUPPORTED: Text-to-Image x2–x4 is blocked until its multi-image output contract is verified.';
 
 export class TextToImageExecutor implements NodeExecutor {
   readonly kind = 't2i';
@@ -20,6 +30,10 @@ export class TextToImageExecutor implements NodeExecutor {
   }
 
   validate(context: NodeExecutionContext): ValidationResult {
+    if (unsupportedBatch(context.config)) return { valid: false, errors: [BATCH_OUTPUT_MESSAGE] };
+    if (Number(String(context.config.batchCount ?? '1').replace(/^x/i, '')) > 1 && !this.adapter.generateBatch) {
+      return { valid: false, errors: [BATCH_OUTPUT_MESSAGE] };
+    }
     const prompt = asText(context.inputs.prompt) ?? String(context.config.promptSource === 'Custom' ? context.config.customPrompt ?? '' : '');
     if (!prompt) return { valid: false, errors: ['Text-to-Image requires a prompt input or custom prompt.'] };
     if (!context.config.model && !context.config.usageKey) return { valid: false, errors: ['Text-to-Image requires a model selection.'] };
@@ -28,8 +42,15 @@ export class TextToImageExecutor implements NodeExecutor {
     return { valid: true, errors: [] };
   }
 
-  async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
+  async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput<RuntimeOutputs>> {
     context.context.throwIfAborted();
+    if (unsupportedBatch(context.config)) {
+      throw new RuntimeError('INVALID_INPUT', BATCH_OUTPUT_MESSAGE, { nodeId: context.nodeId, retryable: false });
+    }
+    const batchCount = Number(String(context.config.batchCount ?? '1').replace(/^x/i, ''));
+    if (batchCount > 1 && !this.adapter.generateBatch) {
+      throw new RuntimeError('INVALID_INPUT', BATCH_OUTPUT_MESSAGE, { nodeId: context.nodeId, retryable: false });
+    }
     const rawPrompt = asText(context.inputs.prompt) ?? String(context.config.promptSource === 'Custom' ? context.config.customPrompt ?? '' : '');
     const projectId = context.context.activeProject.projectId;
     const modelKey = String(context.config.usageKey ?? context.config.model ?? 'NARWHAL');
@@ -53,20 +74,47 @@ export class TextToImageExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', 'Text-to-Image received no prompt input. Connect a Prompt node to the Prompt input.', { nodeId: context.nodeId });
     }
 
+    const payload = {
+      kind: 't2i' as const,
+      projectId,
+      prompt: finalPrompt || undefined,
+      modelKey,
+      modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
+      aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
+      imageRefs: references.map((reference) => ({ mediaId: reference.mediaId, imageUsageType: 'IMAGE_USAGE_TYPE_ASSET' })),
+      targetResolution: undefined,
+      batchCount,
+      seed: context.config.seed !== undefined ? Number(context.config.seed) : undefined,
+    };
+    if (batchCount > 1) {
+      const signal = abortSignal ?? context.context.abortSignal;
+      const work = this.adapter.generateBatch!(payload, { abortSignal: signal });
+      let refs;
+      try {
+        refs = await raceWithSignal(work, signal);
+      } catch (error) {
+        void work.catch(() => undefined);
+        if (error instanceof RuntimeError) throw error;
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'CANCELLED') {
+          throw new RuntimeError('CANCELLED', 'Image batch was cancelled.', { nodeId: context.nodeId, retryable: false });
+        }
+        throw new RuntimeError('PROVIDER_ERROR', 'Image batch could not be verified. Inspect Flow before retrying.', { nodeId: context.nodeId, retryable: false });
+      }
+      context.context.throwIfAborted();
+      if (!Array.isArray(refs)) {
+        throw new RuntimeError('MEDIA_FAILED', 'Image batch did not return complete unique project images.', { nodeId: context.nodeId, retryable: false });
+      }
+      const ids = refs.map((ref) => ref?.mediaId);
+      if (refs.length !== batchCount || new Set(ids).size !== batchCount || refs.some((ref) =>
+        !ref?.mediaId || ref.projectId !== projectId || ref.type !== 'IMAGE')) {
+        throw new RuntimeError('MEDIA_FAILED', 'Image batch did not return complete unique project images.', { nodeId: context.nodeId, retryable: false });
+      }
+      return { outputs: { images: refs.map(mediaRefFromPayload) } };
+    }
+
     let ref;
     try {
-      ref = await generateCancellable(this.adapter, {
-        kind: 't2i',
-        projectId,
-        prompt: finalPrompt || undefined,
-        modelKey,
-        modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
-        aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        imageRefs: references.map((reference) => ({ mediaId: reference.mediaId, imageUsageType: 'IMAGE_USAGE_TYPE_ASSET' })),
-        targetResolution: undefined,
-        batchCount: context.config.batchCount !== undefined ? Number.parseInt(String(context.config.batchCount).replace(/^x/i, ''), 10) : undefined,
-        seed: context.config.seed !== undefined ? Number(context.config.seed) : undefined,
-      }, context.context, abortSignal);
+      ref = await generateCancellable(this.adapter, payload, context.context, abortSignal);
     } catch (error) {
       throw toRuntime(error, context.nodeId);
     }

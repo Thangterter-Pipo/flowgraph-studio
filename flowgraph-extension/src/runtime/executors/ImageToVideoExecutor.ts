@@ -7,6 +7,7 @@ import { RuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
+import { resolveExecutorModelKey, resolveVideoDurationSeconds } from './modelKeyPolicy';
 
 export interface ImageToVideoExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -39,17 +40,15 @@ export class ImageToVideoExecutor implements NodeExecutor {
     const characterInput = context.inputs.characters || context.inputs.character;
     const prompt = mergeCharacterDna(rawPrompt.trim(), characterInput, 'MOTION EXECUTION');
     const isDraft = context.context.qualityMode === 'DRAFT';
-    const duration = isDraft
-      ? Math.min(context.config.duration !== undefined ? Number.parseInt(String(context.config.duration), 10) : 4, 4)
-      : (context.config.duration !== undefined ? Number.parseInt(String(context.config.duration), 10) : undefined);
+    const duration = resolveVideoDurationSeconds({ isDraft, config: context.config });
     const targetResolution = isDraft
       ? '720p'
       : (context.config.targetResolution !== undefined || context.config.resolution !== undefined
         ? String(context.config.targetResolution ?? context.config.resolution)
         : undefined);
-    const modelKey = isDraft
-      ? 'abra_i2v_8s'
-      : String(context.config.usageKey ?? context.config.model ?? 'abra_i2v_8s');
+    // Draft may only swap in the cheap Omni key when the node itself is Omni (or
+    // unset); a Veo node must never be submitted as Omni (live 2026-10-31 01:48).
+    const modelKey = resolveExecutorModelKey({ isDraft, draftKey: 'abra_i2v_8s', config: context.config });
 
     // Fail before touching the Flow UI. An empty prompt used to be replaced by a
     // hard-coded placeholder inside the service worker, so the run "succeeded"
@@ -110,7 +109,7 @@ export class ImageToVideoExecutor implements NodeExecutor {
     try {
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
-        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId });
+        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
         return { status: poll.status, errorMessage: poll.errorMessage, data: poll.media };
       }, { abortSignal });
 

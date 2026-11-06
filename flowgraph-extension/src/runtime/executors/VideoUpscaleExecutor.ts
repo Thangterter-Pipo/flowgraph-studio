@@ -6,6 +6,8 @@ import { mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { generateCancellable } from './generateCancellable';
+import { admitUpscaleMedia, checkUpscaleAbort, upscaleError, upscaleInput, upscaleMediaLease } from './upscaleBoundary';
+import { raceWithSignal } from '../ExecutionContext';
 
 export interface VideoUpscaleExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -30,8 +32,9 @@ export class VideoUpscaleExecutor implements NodeExecutor {
     if (!videoInput) {
       errors.push('Video Upscale requires a video connected to the Video input.');
     } else {
-      const val = Array.isArray(videoInput) ? videoInput[0] : videoInput;
-      if (val.type !== 'video' || !val.value || typeof val.value !== 'object' || !('mediaId' in val.value) || !(val.value as any).mediaId) {
+      try {
+        upscaleInput(context, 'VIDEO');
+      } catch {
         errors.push('Video Upscale input must strictly be a valid VIDEO MediaRef.');
       }
     }
@@ -48,76 +51,58 @@ export class VideoUpscaleExecutor implements NodeExecutor {
   }
 
   async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
-    context.context.throwIfAborted();
-    const videoInput = context.inputs.video;
-    if (!videoInput) {
-      throw new RuntimeError('INVALID_INPUT', 'Video Upscale received no video input.', { nodeId: context.nodeId });
-    }
-
-    const val = Array.isArray(videoInput) ? videoInput[0] : videoInput;
-    if (val.type !== 'video' || !val.value || typeof val.value !== 'object' || !('mediaId' in val.value)) {
-      throw new RuntimeError('INVALID_INPUT', 'Video Upscale input must strictly be a VIDEO MediaRef.', { nodeId: context.nodeId });
-    }
-
-    const refVideo = val.value as { mediaId?: string; projectId?: string; type?: string };
-    if (!refVideo.mediaId || !refVideo.mediaId.trim()) {
-      throw new RuntimeError('INVALID_INPUT', 'Video input has empty mediaId.', { nodeId: context.nodeId });
-    }
-
-    if (refVideo.type !== 'VIDEO') {
-      throw new RuntimeError('INVALID_INPUT', `Video input ${refVideo.mediaId} is of type ${refVideo.type}, expected VIDEO.`, { nodeId: context.nodeId });
-    }
-
+    const signal = abortSignal ?? context.context.abortSignal;
+    checkUpscaleAbort(context, signal);
+    const refVideo = upscaleInput(context, 'VIDEO');
+    const validation = this.validate(context);
+    if (!validation.valid) throw new RuntimeError('INVALID_INPUT', validation.errors.join(' '), { nodeId: context.nodeId });
     const projectId = context.context.activeProject.projectId;
-    if (refVideo.projectId !== projectId) {
-      throw new RuntimeError(
-        'PROJECT_ISOLATION',
-        `Input Video ${refVideo.mediaId} belongs to project ${refVideo.projectId}, not the active project ${projectId}.`,
-        { nodeId: context.nodeId },
-      );
-    }
 
     const targetResolution = String(context.config.targetResolution ?? context.config.resolution ?? '1080p');
     const is4k = targetResolution === '4K' || targetResolution === 'UPSAMPLE4K';
     const modelKey = String(context.config.usageKey ?? (is4k ? 'veo_3_1_upsampler_4k' : 'veo_3_1_upsampler_1080p'));
 
-    let initialResult;
+    const lease = upscaleMediaLease(context.context);
     try {
-      initialResult = await generateCancellable(this.adapter, {
+      const initialResult = await generateCancellable(this.adapter, {
         kind: 'upscale',
         projectId,
         modelKey,
         targetResolution: is4k ? '4K' : '1080p',
         videoInput: { mediaId: refVideo.mediaId },
-      }, context.context, abortSignal);
-    } catch (err) {
-      throw toRuntimeError(err, context.nodeId);
-    }
+      }, context.context, abortSignal, lease.track);
 
-    context.context.throwIfAborted();
-    if (initialResult.completedViaUi || initialResult.previewUrl) {
-      return {
-        outputs: { video: mediaRefFromPayload({ ...initialResult, previewUrl: initialResult.previewUrl, type: 'VIDEO' }) },
-        result: {
-          type: 'video',
-          mediaId: initialResult.mediaId,
-          previewUrl: initialResult.previewUrl ?? '',
-          mimeType: 'video/mp4',
-        },
-      };
-    }
+      checkUpscaleAbort(context, signal);
+      admitUpscaleMedia(initialResult, 'VIDEO', projectId, context.nodeId);
+      if (initialResult.completedViaUi || initialResult.previewUrl) {
+        return {
+          outputs: { video: mediaRefFromPayload(initialResult) },
+          result: {
+            type: 'video',
+            mediaId: initialResult.mediaId,
+            previewUrl: initialResult.previewUrl ?? '',
+            mimeType: initialResult.mimeType,
+            fileName: initialResult.fileName,
+            projectId: initialResult.projectId,
+          },
+        };
+      }
 
-    context.context.trackMediaJob?.(initialResult.mediaId);
-    try {
-      const status = await this.poller.untilTerminal(async () => {
-        context.context.throwIfAborted();
-        const current = await this.adapter.waitForMedia({ projectId, mediaId: initialResult.mediaId });
+      lease.track(initialResult.mediaId);
+      const polling = this.poller.untilTerminal(async () => {
+        checkUpscaleAbort(context, signal);
+        const current = await this.adapter.waitForMedia({ projectId, mediaId: initialResult.mediaId, mediaType: 'VIDEO' });
+        checkUpscaleAbort(context, signal);
         return {
           status: current.status,
           errorMessage: current.errorMessage,
           data: current.media,
         };
-      }, { abortSignal });
+      }, { abortSignal: signal });
+      // Observe even a late rejection when cancellation wins the local race.
+      void polling.catch(() => undefined);
+      const status = await raceWithSignal(polling, signal);
+      checkUpscaleAbort(context, signal);
 
       if (status.status === 'CANCELED') {
         throw new RuntimeError('CANCELLED', 'Generation was cancelled by the provider.', { nodeId: context.nodeId });
@@ -126,30 +111,37 @@ export class VideoUpscaleExecutor implements NodeExecutor {
         throw new RuntimeError('MEDIA_FAILED', status.errorMessage ?? 'Video upscale failed.', { nodeId: context.nodeId });
       }
       if (status.status === 'UNKNOWN') {
-        throw new RuntimeError('TIMEOUT', status.errorMessage ?? 'Polling timed out waiting for upscaled video.', { nodeId: context.nodeId });
+        throw new RuntimeError('TIMEOUT', status.errorMessage ?? 'Polling timed out waiting for upscaled video.', { nodeId: context.nodeId, retryable: false });
+      }
+      if (status.status !== 'SUCCESSFUL') {
+        throw new RuntimeError('MEDIA_FAILED', 'Upscale polling did not return success.', { nodeId: context.nodeId });
       }
 
-      const finalMedia = status.data as { previewUrl?: string } | undefined;
+      const finalMedia = status.data;
+      admitUpscaleMedia(finalMedia, 'VIDEO', projectId, context.nodeId);
+      if (finalMedia.mediaId !== initialResult.mediaId) {
+        throw new RuntimeError('MEDIA_FAILED', 'Upscale terminal media identity changed.', { nodeId: context.nodeId });
+      }
       return {
-        outputs: { video: mediaRefFromPayload({ ...initialResult, previewUrl: finalMedia?.previewUrl, type: 'VIDEO' }) },
+        outputs: { video: mediaRefFromPayload(finalMedia) },
         result: {
           type: 'video',
           mediaId: initialResult.mediaId,
-          previewUrl: finalMedia?.previewUrl ?? '',
-          mimeType: 'video/mp4',
+          previewUrl: finalMedia.previewUrl ?? '',
+          mimeType: finalMedia.mimeType,
+          fileName: finalMedia.fileName,
+          projectId: finalMedia.projectId,
         },
       };
+    } catch (error) {
+      checkUpscaleAbort(context, signal);
+      throw upscaleError(error, context.nodeId);
     } finally {
-      context.context.completeMediaJob?.(initialResult.mediaId);
+      lease.close();
     }
   }
 
   retryable(error: RuntimeError): boolean {
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED' || error.code === 'TIMEOUT';
+    return error.retryable !== false && (error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED');
   }
-}
-
-function toRuntimeError(err: unknown, nodeId: string): RuntimeError {
-  if (err instanceof RuntimeError) return err;
-  return new RuntimeError('PROVIDER_ERROR', err instanceof Error ? err.message : String(err), { nodeId });
 }

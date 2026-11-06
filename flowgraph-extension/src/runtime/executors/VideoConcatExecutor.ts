@@ -30,7 +30,11 @@ export class VideoConcatExecutor implements NodeExecutor {
   }
   async execute(context: NodeExecutionContext, signal?: AbortSignal): Promise<NodeExecutorOutput> {
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
-    const videos = this.inputs(context);
+    // Extend continuations carry their lineage (source, extension, ...): expand
+    // it so the film contains every clip, dropping consecutive duplicates.
+    const videos = this.inputs(context)
+      .flatMap((video) => video.segments?.length ? video.segments : [video])
+      .filter((video, index, all) => index === 0 || all[index - 1].mediaId !== video.mediaId);
     const projectId = context.context.activeProject?.projectId ?? videos[0].projectId;
     if (!projectId || videos.some((video) => video.projectId !== projectId)) {
       throw new RuntimeError('PROJECT_ISOLATION', 'All Stitch inputs must belong to the active project.');
@@ -58,7 +62,7 @@ export class VideoConcatExecutor implements NodeExecutor {
         // preview URL. Passive probe first, then resolve this exact media via
         // Flow's own download action (never regenerate the scene).
         const response = await stitchWait(
-          this.options.adapter.waitForMedia({ mediaId: video.mediaId, projectId, playbackRecovery: true }), signal,
+          this.options.adapter.waitForMedia({ mediaId: video.mediaId, projectId, playbackRecovery: true, mediaType: 'VIDEO' }), signal,
         );
         const media = response.media;
         let sourceUrl = response.status === 'SUCCESSFUL'
@@ -88,6 +92,7 @@ export class VideoConcatExecutor implements NodeExecutor {
         sources.push(sourceUrl);
       }
       const artifact = await stitchInBrowser(sources, context.config, signal);
+      if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
       const mediaId = await saveStitchArtifact(projectId, artifact, signal);
       const previewUrl = await stitchWait(stitchArtifactUrl(mediaId, projectId), signal);
       const media = { provider: 'GOOGLE_FLOW' as const, type: 'VIDEO' as const, mediaId, projectId,

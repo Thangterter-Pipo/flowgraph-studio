@@ -10,6 +10,8 @@ export interface ValidationResult {
 }
 
 export type RuntimeInputValue = RuntimeValue | RuntimeValue[];
+export type RuntimeOutputValue = RuntimeValue | RuntimeValue[];
+export type RuntimeOutputs = Record<string, RuntimeOutputValue>;
 
 export interface NodeExecutionContext {
   runId: string;
@@ -19,8 +21,8 @@ export interface NodeExecutionContext {
   context: ExecutionContext;
 }
 
-export interface NodeExecutorOutput {
-  outputs: Record<string, RuntimeValue>;
+export interface NodeExecutorOutput<TOutputs extends RuntimeOutputs = Record<string, RuntimeValue>> {
+  outputs: TOutputs;
   /** Media result for UI preview, when the node produced media. */
   result?: { type: 'image' | 'video'; mediaId: string; previewUrl: string; mimeType?: string; fileName?: string; projectId?: string };
   creditsUsed?: number;
@@ -29,7 +31,7 @@ export interface NodeExecutorOutput {
 export interface NodeExecutor {
   readonly kind: string;
   validate(context: NodeExecutionContext): ValidationResult;
-  execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput>;
+  execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput<RuntimeOutputs>>;
   /** Whether this node's failure is retryable — default: only transient provider errors. */
   retryable?(error: { code: RuntimeErrorCode }): boolean;
 }

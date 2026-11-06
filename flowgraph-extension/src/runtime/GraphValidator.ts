@@ -100,6 +100,18 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
         nodeIds: [edge.source, edge.target],
       });
     }
+    if (sourceNode.kind === 't2i' && (edge.sourceHandle === 'image' || edge.sourceHandle === 'images')) {
+      const count = Number(String(sourceNode.config.batchCount ?? '1').trim().replace(/^x/i, ''));
+      const availableHandle = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
+      if (edge.sourceHandle !== availableHandle) {
+        errors.push({
+          severity: 'ERROR',
+          code: 'BATCH_OUTPUT_PORT_MISMATCH',
+          message: `T2I batch configuration emits "${availableHandle}", not "${edge.sourceHandle}".`,
+          nodeIds: [edge.source, edge.target],
+        });
+      }
+    }
     const sourcePort = edge.sourceHandle ? sourceNode.outputs.find((port) => port.id === edge.sourceHandle) : undefined;
     const targetPort = edge.targetHandle ? targetNode.inputs.find((port) => port.id === edge.targetHandle) : undefined;
     if (!sourcePort || !targetPort) {

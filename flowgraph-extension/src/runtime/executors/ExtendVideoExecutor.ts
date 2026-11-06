@@ -2,11 +2,12 @@
 // requests Extend Forward or Edit Video generation from Google Flow, polls, returns video MediaRef.
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
-import { asText, mediaRefFromPayload } from '../RuntimeValue';
+import { asText, mediaRefFromPayload, type RuntimeMediaRef, type RuntimeValue } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
+import { resolveExtendRequestModel } from '../../shared/extendModelPolicy';
 
 export interface ExtendVideoExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -65,7 +66,7 @@ export class ExtendVideoExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', 'Extend/Edit Video input must strictly be a VIDEO MediaRef.', { nodeId: context.nodeId });
     }
 
-    const refVideo = val.value as { mediaId?: string; projectId?: string; type?: string };
+    const refVideo = val.value as { mediaId?: string; projectId?: string; type?: string; segments?: RuntimeMediaRef[] };
     if (!refVideo.mediaId || !refVideo.mediaId.trim()) {
       throw new RuntimeError('INVALID_INPUT', 'Video input has empty mediaId.', { nodeId: context.nodeId });
     }
@@ -97,7 +98,10 @@ export class ExtendVideoExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', `Invalid mode "${mode}". Mode must be "Extend Forward" or "Edit Video".`, { nodeId: context.nodeId });
     }
 
-    const modelKey = String(context.config.usageKey ?? context.config.model ?? 'veo_3_1_extend');
+    // Extend Forward always runs on Flow's own extension model (Lite): a node
+    // still showing "Veo 3.1 - Fast" must not send a T2V key (live run sent
+    // YhhmEf + veo_3_1_t2v_lite and Flow made a new clip instead of extending).
+    const { modelKey, modelLabel } = resolveExtendRequestModel(context.config, mode);
 
     let ref;
     try {
@@ -106,7 +110,7 @@ export class ExtendVideoExecutor implements NodeExecutor {
         projectId,
         prompt: prompt.trim(),
         modelKey,
-        modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
+        modelLabel: modelLabel ? normalizeFlowUiModelLabel(modelLabel) : undefined,
         mode,
         aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
         durationSeconds: context.config.duration !== undefined ? Number.parseInt(String(context.config.duration), 10) : undefined,
@@ -124,8 +128,24 @@ export class ExtendVideoExecutor implements NodeExecutor {
     }
     context.context.throwIfAborted();
 
+    // Extend Forward: Flow returns only the continuation clip. Carry the source
+    // lineage so Stitch renders source + extension (not the 8s tail alone).
+    const withLineage = (value: RuntimeValue): RuntimeValue => {
+      if (mode !== 'Extend Forward') return value;
+      const created = value.value as RuntimeMediaRef;
+      const strip = (m: RuntimeMediaRef): RuntimeMediaRef => {
+        const { segments: _ignored, ...rest } = m;
+        return rest;
+      };
+      const source: RuntimeMediaRef = {
+        provider: 'GOOGLE_FLOW', mediaId: String(refVideo.mediaId), type: 'VIDEO', projectId,
+      };
+      const prior = refVideo.segments?.length ? refVideo.segments.map(strip) : [source];
+      return { ...value, value: { ...created, segments: [...prior, strip(created)] } };
+    };
+
     if (ref.completedViaUi || ref.previewUrl) {
-      const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
+      const media = withLineage(mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl }));
       return {
         outputs: { video: media },
         result: {
@@ -141,7 +161,7 @@ export class ExtendVideoExecutor implements NodeExecutor {
     try {
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
-        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId });
+        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
         return { status: poll.status, errorMessage: poll.errorMessage, data: poll.media };
       }, { abortSignal });
 
@@ -150,7 +170,7 @@ export class ExtendVideoExecutor implements NodeExecutor {
       if (status.status === 'UNKNOWN') throw new RuntimeError('TIMEOUT', status.errorMessage ?? 'Polling timed out waiting for video.', { nodeId: context.nodeId });
 
       const pollMedia = status.data as { previewUrl?: string } | undefined;
-      const media = mediaRefFromPayload({ ...ref, previewUrl: pollMedia?.previewUrl });
+      const media = withLineage(mediaRefFromPayload({ ...ref, previewUrl: pollMedia?.previewUrl }));
       return {
         outputs: { video: media },
         result: {

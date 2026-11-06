@@ -10,6 +10,7 @@ export async function generateCancellable(
   payload: GeneratePayload,
   context: ExecutionContext,
   abortSignal?: AbortSignal,
+  trackMediaId?: (mediaId: string) => void,
 ): Promise<NormalizedMediaRef> {
   const signal = abortSignal ?? context.abortSignal;
   const generatePromise = adapter.generate({
@@ -18,7 +19,10 @@ export async function generateCancellable(
   }, {
     abortSignal: signal,
     onMediaId: (mediaId) => {
-      if (mediaId) context.trackMediaJob(mediaId);
+      if (mediaId) {
+        if (trackMediaId) trackMediaId(mediaId);
+        else context.trackMediaJob(mediaId);
+      }
     },
   });
   try {

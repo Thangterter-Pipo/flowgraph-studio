@@ -1,0 +1,294 @@
+import { Input, BlobSource, MP4, WEBM, VideoSampleSink, AudioBufferSink, Output, WebMOutputFormat, StreamTarget, CanvasSource, AudioBufferSource, Quality } from 'mediabunny';
+import type { InputVideoTrack, InputAudioTrack, StreamTargetChunk } from 'mediabunny';
+import { RuntimeError } from '../RuntimeError';
+import type { StitchArtifact } from './StitchArtifactStore';
+import { selectStitchClipDurations, planStitchTimeline, stitchFrames } from './StitchTimeline';
+import { stitchWait, stitchYield } from './StitchAsync';
+import { MAX_AUDIO_BYTES, STITCH_SAMPLE_RATE, mixStitchPcm } from './StitchAudio';
+
+const INPUT_CAP = 128 * 1024 * 1024;
+const OUTPUT_CAP = 256 * 1024 * 1024;
+// Fixed 50 ms codec/frame-tail allowance, including 4.000/4.032; never scales with clip length.
+const SOURCE_TAIL_ALLOWANCE = 0.05;
+// Arithmetic noise only, expressed in samples; never permits a missing whole sample.
+const SAMPLE_EPSILON = 1e-8;
+const fail = (): never => { throw new RuntimeError('MEDIA_FAILED', 'Offline Stitch media validation failed.'); };
+const dimensions = (w: number, h: number) => {
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0 || w > 4096 || h > 4096 || w * h > 3840 * 2160) fail();
+};
+
+/** Output-byte cap, NOT process peak RAM: library staging and Blob snapshots are additional. */
+export function createStitchOutputCollector(cap = OUTPUT_CAP, signal?: AbortSignal) {
+  if (!Number.isSafeInteger(cap) || cap <= 0 || cap > OUTPUT_CAP) fail();
+  const pageSize = Math.min(64 * 1024, cap);
+  const pages: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  let discarded = false;
+  const discard = () => { discarded = true; pages.length = 0; };
+  const range = (start: number, end: number) => {
+    if (discarded || signal?.aborted || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)
+      || start < 0 || end < start || end > cap) { discard(); fail(); }
+  };
+  const writable = new WritableStream<StreamTargetChunk>({
+    write({ position, data }) {
+      range(position, position + data.byteLength);
+      const end = position + data.byteLength;
+      while (pages.length * pageSize < end) pages.push(new Uint8Array(Math.min(pageSize, cap - pages.length * pageSize)));
+      for (let offset = 0; offset < data.length;) {
+        const index = Math.floor((position + offset) / pageSize);
+        const local = (position + offset) % pageSize;
+        const count = Math.min(data.length - offset, pages[index].length - local);
+        pages[index].set(data.subarray(offset, offset + count), local);
+        offset += count;
+      }
+      size = Math.max(size, end);
+    },
+    abort: discard,
+  });
+  return { writable, range, discard, blob() {
+    range(0, size);
+    const blob = new Blob(pages.map((page, i) => page.subarray(0, Math.min(page.length, size - i * pageSize))), { type: 'video/webm' });
+    if (blob.size !== size || blob.size > cap) { discard(); fail(); }
+    return blob;
+  } };
+}
+
+/** Offline sample-clock compositor. No artifact escapes before finalization. */
+export async function renderOfflineStitch(sources: string[], config: Record<string, unknown>, signal?: AbortSignal): Promise<StitchArtifact> {
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  const check = () => { if (controller.signal.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.'); };
+  signal?.addEventListener('abort', cancel, { once: true });
+  if (signal?.aborted) cancel();
+  const inputs: Input[] = [];
+  const iterators: AsyncGenerator<unknown, void, unknown>[] = [];
+  let output: Output | undefined;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let finished = false;
+  let artifact: StitchArtifact | undefined;
+  let failure: RuntimeError | undefined;
+  let collector: ReturnType<typeof createStitchOutputCollector> | undefined;
+  const wait = async <T>(promise: Promise<T>, late?: (value: T) => void): Promise<T> => {
+    const value = await stitchWait(promise, controller.signal, 15_000, late);
+    if (controller.signal.aborted) { try { late?.(value); } catch { /* reclaim resource */ } }
+    check();
+    return value;
+  };
+  try {
+    check();
+    const fps = Number(config.fps ?? 30);
+    if (!sources.length || sources.length > 32 || sources.some(s => typeof s !== 'string' || !s.trim()) || ![24, 25, 30, 60].includes(fps)) {
+      throw new RuntimeError('INVALID_INPUT', 'Invalid Offline Stitch sources or frame rate.');
+    }
+    // Validate transition syntax before fetching; real durations are checked below.
+    planStitchTimeline(sources.map(() => 4), config);
+    if (typeof OffscreenCanvas === 'undefined' || typeof AudioBuffer === 'undefined'
+      || !['VideoEncoder', 'AudioEncoder', 'VideoDecoder', 'AudioDecoder'].every(name => typeof (globalThis as unknown as Record<string, unknown>)[name] === 'function')) fail();
+    let bytes = 0;
+    const tracks: { video: InputVideoTrack; audio: InputAudioTrack; duration: number; audioEnd: number; rate: number; channels: number; width: number; height: number; priming: boolean }[] = [];
+    for (const source of sources) {
+      check();
+      const response = await wait(fetch(source, { signal: controller.signal }), response => { void response.body?.cancel().catch(() => undefined); });
+      if (!response.ok || !response.body) fail();
+      reader = response.body!.getReader();
+      const declared = response.headers.get('content-length');
+      if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > INPUT_CAP - bytes)) fail();
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      let sourceBytes = 0;
+      for (;;) {
+        const next = await wait(reader.read());
+        if (next.done) break;
+        if (next.value.byteLength > INPUT_CAP - bytes) fail();
+        bytes += next.value.byteLength;
+        sourceBytes += next.value.byteLength;
+        chunks.push(new Uint8Array(next.value));
+      }
+      reader.releaseLock(); reader = undefined;
+      if (!sourceBytes) fail();
+      const input = new Input({ formats: [MP4, WEBM], source: new BlobSource(new Blob(chunks)) });
+      inputs.push(input);
+      const video = await wait(input.getPrimaryVideoTrack());
+      const audio = await wait(input.getPrimaryAudioTrack());
+      if (!video || !audio) fail();
+      if (!await wait(video!.canDecode()) || !await wait(audio!.canDecode())) fail();
+      const videoEnd = await wait(video!.computeDuration());
+      const audioEnd = await wait(audio!.computeDuration());
+      if (![videoEnd, audioEnd].every(n => Number.isFinite(n) && n > 0)) fail();
+      if (Math.abs(videoEnd - audioEnd) > SOURCE_TAIL_ALLOWANCE + 1e-6) fail();
+      const rate = await wait(audio!.getSampleRate());
+      const channels = await wait(audio!.getNumberOfChannels());
+      if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 || ![1, 2].includes(channels)) fail();
+      const videoStart = await wait(video!.getFirstTimestamp());
+      const audioStart = await wait(audio!.getFirstTimestamp());
+      if (!Number.isFinite(videoStart) || !Number.isFinite(audioStart) || Math.abs(videoStart) > 1e-6) fail();
+      // Bounded AAC/Opus preroll is only a candidate: decoded first PCM must cover zero below.
+      const codec = await wait(audio!.getCodec());
+      if (audioStart > SAMPLE_EPSILON / rate || audioStart < -SOURCE_TAIL_ALLOWANCE
+        || audioStart < -2 / rate && codec !== 'opus' && codec !== 'aac') fail();
+      const width = await wait(video!.getDisplayWidth());
+      const height = await wait(video!.getDisplayHeight());
+      dimensions(width, height);
+      dimensions(await wait(video!.getCodedWidth()), await wait(video!.getCodedHeight()));
+      tracks.push({ video: video!, audio: audio!, duration: Math.min(videoEnd, audioEnd), audioEnd, rate, channels, width, height, priming: audioStart < 0 && (codec === 'opus' || codec === 'aac') });
+    }
+    const durations = selectStitchClipDurations(tracks.map(t => t.duration), config);
+    if (durations.some((d, i) => d > tracks[i].duration + 1e-6)) throw new RuntimeError('INVALID_INPUT', 'Stitch cannot pad beyond decoded source coverage.');
+    const timeline = planStitchTimeline(durations, config);
+    if (timeline.duration > 180) throw new RuntimeError('INVALID_INPUT', 'Stitch timeline exceeds 180 seconds.');
+    if (config.expectedDurationSeconds !== undefined) {
+      const expected = Number(config.expectedDurationSeconds);
+      if (!Number.isFinite(expected) || expected <= 0 || Math.abs(timeline.duration - expected) > Math.max(0.75, expected * 0.015)) {
+        throw new RuntimeError('INVALID_INPUT', 'Stitch cannot deliver the requested target duration.');
+      }
+    }
+    const samples = Math.ceil(timeline.duration * STITCH_SAMPLE_RATE - SAMPLE_EPSILON);
+    // Application PCM admission only, not library/decoder/process peak memory.
+    const outputBytes = samples * 2 * 4;
+    const sourceBytes = Math.max(...tracks.map((t, i) => (Math.ceil(durations[i] * t.rate) + 2) * t.channels * 4));
+    if (outputBytes + sourceBytes + 8 * 1024 * 1024 > MAX_AUDIO_BYTES) fail();
+    const mixed = new AudioBuffer({ numberOfChannels: 2, length: samples, sampleRate: STITCH_SAMPLE_RATE });
+    const pcm = [mixed.getChannelData(0), mixed.getChannelData(1)];
+    for (let i = 0; i < tracks.length; i++) {
+      const track = tracks[i];
+      const required = Math.ceil(durations[i] * track.rate - SAMPLE_EPSILON);
+      const length = required + 2;
+      const sourcePcm = Array.from({ length: track.channels }, () => new Float32Array(length));
+      const iterator = new AudioBufferSink(track.audio).buffers(0, Math.min(track.audioEnd, durations[i] + 1 / track.rate));
+      iterators.push(iterator);
+      let end = 0;
+      let first = true;
+      for (;;) {
+        const next = await wait(iterator.next());
+        if (next.done) break;
+        const item = next.value;
+        const buffer = item.buffer;
+        // Sample-grid continuity tolerates decoder timestamp quantization, not holes or overwrites.
+        const offset = Math.round(item.timestamp * track.rate);
+        const nextEnd = offset + buffer.length;
+        const continuous = first
+          ? item.timestamp < 0
+            ? track.priming && item.timestamp >= -SOURCE_TAIL_ALLOWANCE && offset <= 0 && nextEnd > 0
+            : item.timestamp <= SAMPLE_EPSILON / track.rate && offset === 0
+          : offset === end;
+        if (!Number.isFinite(item.timestamp) || !Number.isFinite(item.duration) || item.duration <= 0
+          || !continuous || buffer.sampleRate !== track.rate
+          || buffer.numberOfChannels !== track.channels || buffer.length * track.channels * 4 > 8 * 1024 * 1024
+          || Math.abs(buffer.length / track.rate - item.duration) > 2 / track.rate) fail();
+        for (let channel = 0; channel < track.channels; channel++) {
+          const data = buffer.getChannelData(channel);
+          for (let j = Math.max(0, -offset); j < data.length && offset + j < length; j++) {
+            if (j > Math.max(0, -offset) && (j - Math.max(0, -offset)) % 2048 === 0) await stitchYield(controller.signal);
+            if ((j & 2047) === 0) check();
+            if (!Number.isFinite(data[j])) fail();
+            sourcePcm[channel][offset + j] = data[j];
+          }
+        }
+        end = nextEnd;
+        first = false;
+      }
+      if (first || end < required) fail();
+      const available = Math.min(length, end);
+      const lastDestination = Math.min(samples, Math.ceil((timeline.starts[i] + durations[i]) * STITCH_SAMPLE_RATE - SAMPLE_EPSILON)) - 1;
+      const lastPosition = Math.max(0, lastDestination / STITCH_SAMPLE_RATE - timeline.starts[i]) * track.rate;
+      // A trim before the real end needs its real interpolation neighbour. Only the actual
+      // final sample may be held within its own sample interval, never preallocated zero padding.
+      if (Math.ceil(lastPosition - SAMPLE_EPSILON) >= available
+        && available < Math.ceil(track.audioEnd * track.rate - SAMPLE_EPSILON)) fail();
+      await mixStitchPcm(pcm, sourcePcm.map(channel => channel.subarray(0, available)), track.rate, timeline.starts[i], durations[i], timeline.overlap, i > 0, i < tracks.length - 1, controller.signal);
+    }
+    const { width, height } = tracks[0];
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext('2d', { alpha: false });
+    if (!ctx) fail();
+    collector = createStitchOutputCollector(OUTPUT_CAP, controller.signal);
+    const target = new StreamTarget(collector.writable, { chunked: false });
+    // Public event is after library staging, before flush: caps extent, not staging allocation peak.
+    target.on('write', ({ start, end }) => collector!.range(start, end));
+    output = new Output({ format: new WebMOutputFormat(), target });
+    let encodedBytes = 0;
+    let videoPackets = 0;
+    let audioPackets = 0;
+    const budget = (size: number) => {
+      check();
+      // Early packet heuristic only; positioned mux writes (including final metadata) are capped above.
+      if (!Number.isSafeInteger(size) || size < 0 || encodedBytes + size + 128 > OUTPUT_CAP - 16 * 1024 * 1024) fail();
+      encodedBytes += size + 128;
+    };
+    const videoSource = new CanvasSource(canvas, { codec: 'vp9', quality: new Quality({ bitrate: 8_000_000 }), alpha: 'discard', onEncodedPacket: packet => { budget(packet.data.byteLength); videoPackets++; } });
+    const audioSource = new AudioBufferSource({ codec: 'opus', quality: new Quality({ bitrate: 192_000 }), onEncodedPacket: packet => { budget(packet.data.byteLength); audioPackets++; } });
+    output.addVideoTrack(videoSource);
+    output.addAudioTrack(audioSource);
+    await wait(output.start());
+    await wait(audioSource.add(mixed));
+    audioSource.close();
+    const videoIterators = tracks.map((track, index) => {
+      function* requests() {
+        for (const frame of stitchFrames(durations, config)) {
+          for (const layer of frame.layers) if (layer.index === index) yield layer.sourceTime;
+        }
+      }
+      const iterator = new VideoSampleSink(track.video).samplesAtTimestamps(requests());
+      iterators.push(iterator);
+      return iterator;
+    });
+    let frameCount = 0;
+    for (const frame of stitchFrames(durations, config)) {
+      check();
+      ctx!.globalAlpha = 1; ctx!.fillStyle = 'black'; ctx!.fillRect(0, 0, width, height);
+      for (const layer of frame.layers) {
+        const next = await wait(videoIterators[layer.index].next(), result => { if (!result.done) result.value?.close(); });
+        const sample = next.value;
+        if (next.done || !sample) fail();
+        try {
+          if (!Number.isFinite(sample!.timestamp) || !Number.isFinite(sample!.duration) || sample!.duration <= 0
+            || sample!.timestamp > layer.sourceTime + 1e-6 || sample!.timestamp + sample!.duration < layer.sourceTime - 1e-6) fail();
+          dimensions(sample!.displayWidth, sample!.displayHeight);
+          const scale = Math.min(width / sample!.displayWidth, height / sample!.displayHeight);
+          const w = sample!.displayWidth * scale, h = sample!.displayHeight * scale;
+          ctx!.globalAlpha = layer.opacity;
+          sample!.draw(ctx!, (width - w) / 2, (height - h) / 2, w, h);
+        } finally { sample!.close(); }
+      }
+      await wait(videoSource.add(frame.timestamp, frame.duration));
+      frameCount++;
+    }
+    videoSource.close();
+    await wait(output.finalize());
+    check();
+    const blob = collector.blob();
+    if (!blob.size || blob.size > OUTPUT_CAP || !audioPackets || videoPackets !== frameCount) fail();
+    const header = new Uint8Array(await wait(blob.slice(0, 4).arrayBuffer()));
+    if (header.length !== 4 || header[0] !== 0x1a || header[1] !== 0x45 || header[2] !== 0xdf || header[3] !== 0xa3) fail();
+    artifact = { blob, duration: timeline.duration, width, height };
+    check();
+    finished = true;
+  } catch (error) {
+    failure = signal?.aborted || error instanceof RuntimeError && error.code === 'CANCELLED'
+      ? new RuntimeError('CANCELLED', 'Stitch was cancelled.')
+      : error instanceof RuntimeError && error.code === 'INVALID_INPUT'
+        ? new RuntimeError('INVALID_INPUT', 'Invalid Offline Stitch configuration or source coverage.')
+        : new RuntimeError('MEDIA_FAILED', 'Offline Stitch could not finalize validated WebM media.');
+  } finally {
+    controller.abort();
+    // finalize may outlive cancel in 1.65.0. Revoke its writes before bounded cleanup;
+    // this contains publication, but does not prove underlying library tasks have stopped.
+    collector?.discard();
+    const cleanup: Promise<unknown>[] = [];
+    if (reader) {
+      const ownedReader = reader;
+      try { cleanup.push(ownedReader.cancel()); } catch { /* closed */ }
+      // cancel settles pending reads synchronously, even if the source cancel promise hangs.
+      try { ownedReader.releaseLock(); } catch { /* already released */ }
+    }
+    if (output && !finished) { try { cleanup.push(output.cancel()); } catch { /* closed */ } }
+    // Disposing first interrupts pending decoder work; return() must not wait on it indefinitely.
+    for (const input of inputs) { try { input.dispose(); } catch { /* already disposed */ } }
+    for (const iterator of iterators) { try { cleanup.push(iterator.return(undefined)); } catch { /* closed */ } }
+    await stitchWait(Promise.allSettled(cleanup), undefined, 1000).catch(() => undefined);
+    signal?.removeEventListener('abort', cancel);
+  }
+  if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.');
+  if (failure) throw failure;
+  if (!artifact) return fail();
+  return artifact;
+}

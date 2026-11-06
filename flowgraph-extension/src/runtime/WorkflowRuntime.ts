@@ -2,13 +2,13 @@
 // validate → plan → execute ready nodes (bounded concurrency, FG-1001) → emit node
 // events → error/retry/cancel handling. The runtime never simulates: unsupported
 // kinds block before any provider call; every success comes from an executor result.
-import type { NodeExecutor, RuntimeInputValue } from '../engine/execution/NodeExecutor';
+import type { NodeExecutor, RuntimeInputValue, RuntimeOutputs } from '../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../adapters/google-flow/GoogleFlowAdapter';
 import { asText, type RuntimeValue } from './RuntimeValue';
 import { ExecutionContext, raceWithSignal, whenAborted, type ActiveProject, type CachedNodeResult, type RuntimeCache } from './ExecutionContext';
 import { CacheStore, fingerprintNode, isCacheableNodeKind } from './CacheStore';
 import { planGraph, readyNodes, downstreamOf, type CompiledGraph, type PlanEdge, type PlanNode } from './GraphPlanner';
-import { selectReadyStage, executionStage, resolveEffectiveConcurrencyForStage } from './executionPolicy';
+import { selectReadyStage, executionStage, resolveEffectiveConcurrencyForStage, isProviderIndependent, VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT } from './executionPolicy';
 import { validateGraph, type NodeSpecForValidation, type RuntimePlanEdge, type ValidationIssue, type ValidationReport } from './GraphValidator';
 import { registryModelResolver } from './registryModelResolver';
 import { retryGraphChanged, workflowRetrySnapshot } from './workflowSnapshot';
@@ -36,7 +36,7 @@ export interface RuntimeRunOptions {
   /** Opt-in pipelining for independent T2V nodes; composer stays serialized. */
   flowUiPipeline?: boolean;
   /** Initial completed node results from canvas (preserves already generated outputs across runs). */
-  initialOutputs?: Map<string, Record<string, RuntimeValue>>;
+  initialOutputs?: Map<string, RuntimeOutputs>;
   /** Initial completed node IDs from canvas. */
   initialCompleted?: Set<string>;
   /** Explicit transport route override (e.g. 'FLOW_UI' to bypass batch RPC). */
@@ -55,7 +55,7 @@ export interface RuntimeNodeEvent {
   creditsUsed?: number;
   /** True when the node result was replayed from the project cache (no provider call). */
   cacheHit?: boolean;
-  outputs?: Record<string, RuntimeValue>;
+  outputs?: RuntimeOutputs;
 }
 
 export interface RuntimeRunEvent {
@@ -79,7 +79,7 @@ const DEFAULT_CONCURRENCY = 1;
  * generation causes UI/debugger surface contention (`UI_NOT_READY` on the overlapping
  * branch). Therefore, the verified effective production limit is strictly 1.
  */
-export const VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT = 1;
+export { VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT } from './executionPolicy';
 
 export function stageReadyNodes(
   ready: readonly string[],
@@ -90,10 +90,17 @@ export function stageReadyNodes(
 }
 
 export function resolveEffectiveConcurrency(requested?: number): number {
-  if (requested === undefined || requested === null || requested < 1) {
+  if (requested === undefined || requested === null || !Number.isFinite(requested) || requested < 1) {
     return DEFAULT_CONCURRENCY;
   }
   return Math.min(Math.floor(requested), VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT);
+}
+
+function allowsRetry(executor: NodeExecutor, error: RuntimeError): boolean {
+  // No acceptance evidence is available here. Even older executor policies
+  // permitting TIMEOUT must not cause an ambiguous provider resubmission.
+  if (!isProviderIndependent(executor.kind) && error.code === 'TIMEOUT') return false;
+  return error.retryable && (executor.retryable?.(error) ?? true);
 }
 
 function fingerprintRuntimeValue(value: RuntimeValue): unknown {
@@ -125,7 +132,7 @@ interface RunSession {
   context: ExecutionContext;
   completed: Set<string>;
   failed: Set<string>;
-  outputs: Map<string, Record<string, RuntimeValue>>;
+  outputs: Map<string, RuntimeOutputs>;
   planEdges: PlanEdge[];
   plan: CompiledGraph;
   abort: AbortController;
@@ -185,13 +192,15 @@ export class WorkflowRuntime {
     const session = this.activeRun;
     if (!session) throw new RuntimeError('PROVIDER_ERROR', 'No run session to retry.');
     this.assertRetryGraphUnchanged(session, nodes, edges, options);
-    const retryable = [...session.failed].filter((nodeId) => session.context.failureFor(nodeId)?.retryable === true);
+    const retryable = [...session.failed].filter((nodeId) => this.canRetry(session, nodeId, nodes));
     if (!retryable.length) throw new RuntimeError('INVALID_INPUT', 'No retryable failures to retry.');
     for (const nodeId of retryable) {
       session.failed.delete(nodeId);
       // Nodes skipped because of this failure must be reopened as well, otherwise
       // the retried node can succeed while its downstream remains permanently skipped.
-      for (const downstream of downstreamOf(nodeId, session.planEdges)) session.failed.delete(downstream);
+      for (const downstream of downstreamOf(nodeId, session.planEdges)) {
+        if (!session.context.failureFor(downstream)) session.failed.delete(downstream);
+      }
     }
     await this.executeSession(session, nodes, options, emit, false);
   }
@@ -201,10 +210,11 @@ export class WorkflowRuntime {
     const session = this.activeRun;
     if (!session) throw new RuntimeError('PROVIDER_ERROR', 'No run session to retry.');
     this.assertRetryGraphUnchanged(session, nodes, edges, options);
-    const failure = session.context.failureFor(nodeId);
-    if (!failure || !failure.retryable) throw new RuntimeError('INVALID_INPUT', `Node ${nodeId} has no retryable failure.`, { nodeId });
+    if (!this.canRetry(session, nodeId, nodes)) throw new RuntimeError('INVALID_INPUT', `Node ${nodeId} has no retryable failure.`, { nodeId });
     session.failed.delete(nodeId);
-    for (const downstream of downstreamOf(nodeId, session.planEdges)) session.failed.delete(downstream);
+    for (const downstream of downstreamOf(nodeId, session.planEdges)) {
+      if (!session.context.failureFor(downstream)) session.failed.delete(downstream);
+    }
     await this.executeSession(session, nodes, options, emit, false);
   }
 
@@ -224,12 +234,24 @@ export class WorkflowRuntime {
   // Internals
   // ---------------------------------------------------------------------------
 
+  private canRetry(session: RunSession, nodeId: string, nodes: NodeSpecForValidation[]): boolean {
+    if (session.context.aborted || !session.failed.has(nodeId) || session.completed.has(nodeId)) return false;
+    const failure = session.context.failureFor(nodeId);
+    const node = nodes.find((candidate) => candidate.id === nodeId);
+    const executor = node && this.executors.get(node.kind);
+    return !!failure && !!executor && allowsRetry(executor, failure);
+  }
+
   private assertRetryGraphUnchanged(
     session: RunSession,
     nodes: NodeSpecForValidation[],
     edges: RuntimePlanEdge[],
     options: RuntimeRunOptions,
   ): void {
+    session.context.throwIfAborted();
+    if (session.context.activeProject.projectId !== options.activeProject.projectId) {
+      throw new RuntimeError('PROJECT_ISOLATION', 'Cannot retry in a different project.');
+    }
     const report = this.validate(nodes, edges, options.activeProject);
     if (!report.valid) {
       throw new RuntimeError('INVALID_INPUT', 'Workflow validation failed — see the pre-run report.');
@@ -286,7 +308,7 @@ export class WorkflowRuntime {
 
   private async executeSession(session: RunSession, nodes: NodeSpecForValidation[], options: RuntimeRunOptions, emit: RuntimeEmit, emitQueued: boolean): Promise<void> {
     const { runId, context, completed, failed, outputs, planEdges } = session;
-    const concurrency = resolveEffectiveConcurrency(options.concurrency);
+
     const byId = new Map(nodes.map((node) => [node.id, node]));
 
     try {
@@ -309,10 +331,10 @@ export class WorkflowRuntime {
 
         const firstNode = byId.get(staged[0]);
         const stage = firstNode ? executionStage(firstNode.kind) : 99;
-        const pipelineT2v = options.flowUiPipeline === true && staged.some((id) => byId.get(id)?.kind === 't2v');
-        const stageConcurrency = pipelineT2v ? 2 : resolveEffectiveConcurrencyForStage(stage, options.concurrency, {
-          allowBurst: options.transportPreference === 'BATCH_RPC' || options.qualityMode === 'DRAFT',
-        });
+        const independent = staged.every((id) => isProviderIndependent(byId.get(id)!.kind));
+        const stageConcurrency = independent
+          ? resolveEffectiveConcurrencyForStage(stage, options.concurrency)
+          : resolveEffectiveConcurrency(options.concurrency);
 
         await this.executeBatch(session, byId, staged, options, emit, stageConcurrency, this.executors);
 
@@ -388,9 +410,9 @@ export class WorkflowRuntime {
               if (existing === undefined) {
                 inputValues[handle] = sourceOutput;
               } else if (Array.isArray(existing)) {
-                existing.push(sourceOutput);
+                inputValues[handle] = [...existing, ...(Array.isArray(sourceOutput) ? sourceOutput : [sourceOutput])];
               } else {
-                inputValues[handle] = [existing, sourceOutput];
+                inputValues[handle] = [existing, ...(Array.isArray(sourceOutput) ? sourceOutput : [sourceOutput])];
               }
             }
           }
@@ -417,7 +439,7 @@ export class WorkflowRuntime {
             ? undefined
             : context.cache?.get(fingerprint);
           if (cached) {
-            outputs.set(nodeId, cached.output as Record<string, RuntimeValue>);
+            outputs.set(nodeId, cached.output as RuntimeOutputs);
             completed.add(nodeId);
             emit({
               type: 'node',
@@ -430,7 +452,7 @@ export class WorkflowRuntime {
               ),
               creditsUsed: 0,
               cacheHit: true,
-              outputs: cached.output as Record<string, RuntimeValue>,
+              outputs: cached.output as RuntimeOutputs,
             });
             continue;
           }
@@ -463,7 +485,10 @@ export class WorkflowRuntime {
           completed.add(nodeId);
           emit({ type: 'node', runId, nodeId, state: 'success', outputs: output.outputs, result: attachTrustedProjectToNodeResult(output.result, options.activeProject.projectId), creditsUsed: output.creditsUsed });
         } catch (error) {
-          const runtimeError = toRuntimeError(error, nodeId);
+          const normalized = toRuntimeError(error, nodeId);
+          const runtimeError = new RuntimeError(normalized.code, normalized.message, {
+            nodeId, reason: normalized.reason, retryable: allowsRetry(executor, normalized),
+          });
           reportDiagnostic('WORKFLOW_FAILED');
           context.fail(nodeId, runtimeError);
           failed.add(nodeId);

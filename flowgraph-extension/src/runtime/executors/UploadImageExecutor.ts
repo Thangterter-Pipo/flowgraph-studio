@@ -115,7 +115,7 @@ export class UploadImageExecutor implements NodeExecutor {
 
     let previewUrl = '';
     try {
-      previewUrl = (await this.adapter.resolvePreviewUrl(ref.mediaId, projectId)) ?? '';
+      previewUrl = (await this.adapter.resolvePreviewUrl(ref.mediaId, projectId, 'IMAGE')) ?? '';
     } catch {
       // Preview resolution is cosmetic — the uploaded mediaId is what downstream nodes need.
     }

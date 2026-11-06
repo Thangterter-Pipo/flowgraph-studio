@@ -59,30 +59,27 @@ export function selectReadyStage(
   });
 }
 
-/**
- * Stage-aware concurrency resolution.
- * - Stage 0 (prompt, gemini, in-memory prep): non-UI, gateway/pure in-memory tasks can run in parallel (up to 8).
- * - Stage 4 (preview, download): client-side UI/download tasks can run in parallel (up to 4).
- * - Stage 1, 2, 3 (Flow generation calls): defaults strictly to provider limit (1) for single-tab UI safety,
- *   with bounded burst allowance when explicit batch transport or draft mode is enabled.
- */
+export const VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT = 1;
+
+// imageInput can upload; download can open the shared provider editor.
+const PROVIDER_INDEPENDENT = new Set(['prompt', 'gemini', 'mediaInput', 'videoInput', 'sceneGroup', 'preview']);
+
+export function isProviderIndependent(kind: string): boolean {
+  return PROVIDER_INDEPENDENT.has(kind);
+}
+
+/** Stage budgets apply only to provider-independent batches. */
 export function resolveEffectiveConcurrencyForStage(
   stage: number,
   requested?: number,
   options?: { allowBurst?: boolean; maxBurst?: number },
 ): number {
-  if (stage === 0) {
-    return Math.min(Math.max(requested ?? 4, 1), 8);
-  }
-  if (stage === 4) {
-    return Math.min(Math.max(requested ?? 2, 1), 4);
-  }
-  if (options?.allowBurst && requested && requested > 1) {
-    return Math.min(requested, options.maxBurst ?? 4);
-  }
-  // Default to standard verified single-tab provider limit (1)
-  if (requested === undefined || requested === null || requested < 1) {
-    return 1;
-  }
-  return 1;
+  // Retain the public options shape, never a transport/quality bypass.
+  void options;
+  const fallback = stage === 0 ? 4 : stage === 4 ? 2 : 1;
+  const count = requested === undefined ? fallback
+    : Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : 1;
+  if (stage === 0) return Math.min(count, 8);
+  if (stage === 4) return Math.min(count, 4);
+  return VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT;
 }

@@ -9,6 +9,7 @@ import { RuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
+import { resolveExecutorModelKey, resolveVideoDurationSeconds } from './modelKeyPolicy';
 
 export interface TextToVideoExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -40,17 +41,13 @@ export class TextToVideoExecutor implements NodeExecutor {
     if (!prompt) throw new RuntimeError('INVALID_INPUT', 'Text-to-Video received no prompt input.', { nodeId: context.nodeId });
     const projectId = context.context.activeProject.projectId;
     const isDraft = context.context.qualityMode === 'DRAFT';
-    const duration = isDraft
-      ? Math.min(context.config.duration !== undefined ? Number.parseInt(String(context.config.duration), 10) : 4, 4)
-      : (context.config.duration !== undefined ? Number.parseInt(String(context.config.duration), 10) : undefined);
+    const duration = resolveVideoDurationSeconds({ isDraft, config: context.config });
     const targetResolution = isDraft
       ? '720p'
       : (context.config.targetResolution !== undefined || context.config.resolution !== undefined
         ? String(context.config.targetResolution ?? context.config.resolution)
         : undefined);
-    const modelKey = isDraft
-      ? 'veo_3_1_t2v_fast'
-      : String(context.config.usageKey ?? context.config.model ?? 'veo_3_1_t2v_fast');
+    const modelKey = resolveExecutorModelKey({ isDraft, draftKey: 'veo_3_1_t2v_fast', config: context.config });
 
     let ref;
     try {
@@ -98,7 +95,7 @@ export class TextToVideoExecutor implements NodeExecutor {
     try {
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
-        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId });
+        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
         return { status: poll.status, errorMessage: poll.errorMessage, data: poll.media };
       }, { abortSignal });
 

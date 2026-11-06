@@ -80,11 +80,30 @@ export function createDiagnostics(source: Source, version: string, send: typeof 
   };
 }
 
+/**
+ * The private listener only exists on a developer machine. Production bundles
+ * (vite build / build:bridge define process.env.NODE_ENV="production") never
+ * send, so a stale "developer mode" flag cannot fill the SW/Studio consoles with
+ * ERR_CONNECTION_REFUSED for 127.0.0.1:3081 during real runs.
+ */
+export function diagnosticsTransportAllowed(nodeEnv: string | undefined = buildNodeEnv()): boolean {
+  return nodeEnv !== 'production';
+}
+
+function buildNodeEnv(): string | undefined {
+  try {
+    return process.env.NODE_ENV;
+  } catch {
+    return 'production';
+  }
+}
+
 let installed: ReturnType<typeof createDiagnostics> | undefined;
 export function reportDiagnostic(code: Code): void { installed?.report(code); }
 
 export function installDiagnostics(source: Source): void {
   // This gate excludes Vite previews, website content scripts and foreign pages.
+  if (!diagnosticsTransportAllowed()) return;
   if (installed || typeof chrome === 'undefined' || !chrome.runtime?.id
       || globalThis.location?.protocol !== 'chrome-extension:'
       || globalThis.location.hostname !== chrome.runtime.id || !chrome.storage?.local) return;

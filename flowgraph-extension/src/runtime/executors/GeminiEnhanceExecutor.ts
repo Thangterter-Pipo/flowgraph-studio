@@ -36,7 +36,10 @@ export class GeminiEnhanceExecutor implements NodeExecutor {
 
     let enhanced: string;
     try {
-      enhanced = await this.adapter.enhancePrompt(String(prompt), { style, customInstruction: String(customInstruction || '') });
+      // Gateway ids have no spaces; legacy palette labels (e.g. 'Gemini 2.5 Pro') fall back to the settings model.
+      const rawModel = String(context.config.model ?? '').trim();
+      const model = rawModel && !/\s/.test(rawModel) ? rawModel : undefined;
+      enhanced = await this.adapter.enhancePrompt(String(prompt), { style, customInstruction: String(customInstruction || ''), model });
     } catch (error) {
       throw new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error), { nodeId: context.nodeId });
     }

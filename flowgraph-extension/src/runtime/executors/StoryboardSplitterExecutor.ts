@@ -54,7 +54,7 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
     const clean = context.config.cleanBorders !== false && context.config.cleanBorders !== 'false';
     const count = format === '2x2' ? 4 : 9;
 
-    const url = image.previewUrl || (await adapter.resolvePreviewUrl(image.mediaId, projectId));
+    const url = image.previewUrl || (await adapter.resolvePreviewUrl(image.mediaId, projectId, 'IMAGE'));
     if (!url) {
       throw new RuntimeError('MEDIA_FAILED', 'Storyboard source has no playable image URL; reopen or resolve this image in Flow.', { nodeId: context.nodeId });
     }

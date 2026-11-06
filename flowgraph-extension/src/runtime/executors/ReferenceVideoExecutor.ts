@@ -137,7 +137,7 @@ export class ReferenceVideoExecutor implements NodeExecutor {
     try {
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
-        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId });
+        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
         return { status: poll.status, errorMessage: poll.errorMessage, data: poll.media };
       }, { abortSignal });
 

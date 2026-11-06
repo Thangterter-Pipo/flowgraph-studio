@@ -13,6 +13,12 @@ export interface RuntimeMediaRef {
   previewUrl?: string;
   mimeType?: string;
   fileName?: string;
+  /**
+   * Ordered clips that make up this video when it is a Flow Extend continuation
+   * (source, extension, ...). Flow's Extend returns only the new clip, so Stitch
+   * expands this lineage to render the full film.
+   */
+  segments?: RuntimeMediaRef[];
 }
 
 export interface RuntimeValue {
@@ -60,7 +66,8 @@ export function asText(value: RuntimeInputValue | undefined): string | undefined
 
 export function asMedia(value: RuntimeInputValue | undefined): RuntimeMediaRef | undefined {
   if (!value) return undefined;
-  const single = Array.isArray(value) ? value[0] : value;
+  if (Array.isArray(value)) return undefined;
+  const single = value;
   if (!single) return undefined;
   if (single.type === 'image' || single.type === 'video' || single.type === 'media') {
     const media = single.value as RuntimeMediaRef | null;

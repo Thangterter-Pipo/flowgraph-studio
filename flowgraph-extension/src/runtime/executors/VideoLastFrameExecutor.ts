@@ -18,6 +18,11 @@ export interface VideoLastFrameOptions {
   decodeFrame?: DecodeLastFrame;
 }
 
+// Same poster classification as Stitch; HTTPS alone is not video evidence.
+function isPosterUrl(url: string): boolean {
+  return /\/asb\/|\/image\/|\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(url);
+}
+
 /**
  * Explicit, on-demand continuity step: VIDEO media -> actual decoded final
  * frame -> uploaded IMAGE media in the SAME Google Flow project.
@@ -53,9 +58,9 @@ export class VideoLastFrameExecutor implements NodeExecutor {
     let url = source.previewUrl || '';
     if (isStitchArtifact(source.mediaId)) {
       url = await stitchArtifactUrl(source.mediaId, projectId);
-    } else if (!/^https:\/\//i.test(url)) {
+    } else if (!/^https:\/\//i.test(url) || isPosterUrl(url)) {
       const status = await this.options.adapter.waitForMedia({
-        mediaId: source.mediaId, projectId, playbackRecovery: true,
+        mediaId: source.mediaId, projectId, playbackRecovery: true, mediaType: 'VIDEO',
       });
       if (status.status !== 'SUCCESSFUL'
         || status.media?.mediaId !== source.mediaId
@@ -67,10 +72,12 @@ export class VideoLastFrameExecutor implements NodeExecutor {
       url = status.media.previewUrl;
     }
 
-    if (!/^https:\/\//i.test(url) && !/^blob:/i.test(url)) {
+    if (isPosterUrl(url) || (!/^https:\/\//i.test(url) && !/^blob:/i.test(url))) {
       throw new RuntimeError('MEDIA_FAILED', 'Source video has no supported playback URL.', { nodeId: context.nodeId });
     }
 
+    context.context.throwIfAborted();
+    if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
     let frame: DecodedLastFrame;
     try {
       frame = await (this.options.decodeFrame ?? decodeActualLastFrame)(url, signal);
