@@ -83,6 +83,25 @@ export async function playVerified(
  * the worker to refresh the exact provider VIDEO source through Flow's own UI.
  * URL resolution alone is still not playback proof; playVerified() must pass.
  */
+const activeVideoRecoveries = new Map<string, Promise<string>>();
+
+export function recoverExactVideoShared(
+  mediaId: string,
+  projectId: string,
+  request: (payload: MediaStatusPayload) => Promise<MediaStatusData>,
+  refresh = false,
+): Promise<string> {
+  const key = `${projectId}:${mediaId}:${refresh ? 'refresh' : 'passive'}`;
+  const existing = activeVideoRecoveries.get(key);
+  if (existing) return existing;
+  const work = recoverExactVideo(mediaId, projectId, request, refresh);
+  activeVideoRecoveries.set(key, work);
+  void work.finally(() => {
+    if (activeVideoRecoveries.get(key) === work) activeVideoRecoveries.delete(key);
+  }).catch(() => undefined);
+  return work;
+}
+
 export async function recoverExactVideo(
   mediaId: string,
   projectId: string,

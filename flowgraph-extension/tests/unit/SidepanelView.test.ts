@@ -75,6 +75,14 @@ describe('Sidepanel accessible view', () => {
     const dashboard = render();
     for (const text of ['artist@example.com', 'Aurora', 'Đang chọn', 'Sao chép ID', 'Trang Flow', 'Tệp đã tải', 'Mở Studio', 'Tạo mới']) expect(dashboard).toContain(text);
     expect(dashboard).toMatch(/aria-label="Chọn dự án Aurora"/);
+    expect(dashboard).toContain('aria-label="Dự án đang mở: Aurora"');
+    expect(dashboard).toContain('sp-header-project');
+    expect(dashboard).toContain('aria-label="FlowGraph logo"');
+    expect(dashboard).toContain('class="fg-symbol"');
+    expect(dashboard).toContain('class="branch top"');
+    expect(dashboard).toContain('class="point d"');
+    expect(dashboard).toContain('sp-project-logo-mark');
+    expect(welcome).not.toContain('sp-header-project');
     expect(dashboard).not.toContain('disabled=""');
     expect(dashboard).not.toContain('đóng thẻ Studio');
     expect(dashboard).not.toContain('0 node');

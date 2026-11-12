@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   bridgeError,
   focusTelemetryAction,
+  flowProjectUrlForTab,
   isFlowUrl,
   mapMediaStatus,
   projectIdFromUrl,
@@ -27,6 +28,28 @@ describe('projectIdFromUrl', () => {
   it('returns undefined for a non-project URL', () => {
     expect(projectIdFromUrl('https://flow.google.com/')).toBeUndefined();
     expect(projectIdFromUrl('')).toBeUndefined();
+  });
+});
+
+describe('flowProjectUrlForTab', () => {
+  const uuid = '12345678-1234-4123-8123-1234567890ab';
+
+  it('preserves /u/1/ and /u/0/ account slots across project and editor routes', () => {
+    expect(flowProjectUrlForTab('https://flow.google.com/u/1/?pli=1', uuid))
+      .toBe(`https://flow.google.com/u/1/project/${uuid}`);
+    expect(flowProjectUrlForTab('https://flow.google.com/u/0/project/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/edit/xyz', uuid))
+      .toBe(`https://flow.google.com/u/0/project/${uuid}`);
+  });
+
+  it('does not add account slots to an explicitly default-account URL', () => {
+    expect(flowProjectUrlForTab('https://flow.google.com/', uuid))
+      .toBe(`https://flow.google.com/project/${uuid}`);
+  });
+
+  it('blocks 404 pages, untrusted origins and invalid project IDs', () => {
+    expect(() => flowProjectUrlForTab('https://flow.google.com/404?reason=project', uuid)).toThrow();
+    expect(() => flowProjectUrlForTab('https://flow.google.com.evil.test/u/1/', uuid)).toThrow();
+    expect(() => flowProjectUrlForTab('https://flow.google.com/u/1/', 'bad-id')).toThrow();
   });
 });
 

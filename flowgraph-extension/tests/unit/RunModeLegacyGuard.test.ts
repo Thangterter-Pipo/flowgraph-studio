@@ -136,7 +136,9 @@ describe('main run-mode gate guard', () => {
   it('self-heals a stale locked gate when live reconciliation reports a healthy connection', async () => {
     const h = harness({ isCanvasUnlocked: false });
     await h.run(false, true, true, 'continue');
-    expect(h.connection.refreshAccount).toHaveBeenCalledOnce();
+    // One account refresh re-checks the locked gate; a second refresh obtains
+    // the final balance after the successful run. Flow state needs one check.
+    expect(h.connection.refreshAccount).toHaveBeenCalledTimes(2);
     expect(h.connection.refreshFlow).toHaveBeenCalledOnce();
     expect(h.setRunError.mock.calls.filter((call) => call[0])).toEqual([]);
     expect(h.runtime.run).toHaveBeenCalledOnce();

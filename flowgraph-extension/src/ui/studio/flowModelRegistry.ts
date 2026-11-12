@@ -39,9 +39,9 @@ function canonicalFamilyName(value: string): string {
     .replace(/[–—]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
-  if (/^Omni(?: 1\.1)? Flash$/i.test(normalized)) return 'Omni 1.1 Flash';
+  if (/^Omni(?: 1\.[12])? Flash$/i.test(normalized)) return 'Omni 1.2 Flash';
   const veo = normalized.match(/^Veo\s*3\.1\s*-?\s*(Lite|Fast|Quality)$/i);
-  if (veo) return `Veo 3.1 - ${veo[1][0].toUpperCase()}${veo[1].slice(1).toLowerCase()}`;
+  if (veo) return 'Veo 3.1 - Lite';
   return normalized;
 }
 
@@ -75,91 +75,48 @@ const registryVariants: FlowModelVariant[] = Object.values(registry)
   }));
 
 // Runtime-verified on 2026-08-30; the normalized registry snapshot predates this profile.
+const omniDurations = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const;
+
 const runtimeOverlays: FlowModelVariant[] = [
-  {
-    usageKey: 'veo_omni_flash_10s',
-    familyId: 'omni_1_1_flash',
-    familyName: 'Omni 1.1 Flash',
+  ...omniDurations.map((s): FlowModelVariant => ({
+    usageKey: `veo_omni_flash_${s}s`,
+    familyId: 'omni_1_2_flash',
+    familyName: 'Omni 1.2 Flash',
     kind: 'video',
     mode: 't2v',
-    durationSeconds: 10,
+    durationSeconds: s,
     aspectRatios: ['LANDSCAPE', 'PORTRAIT'],
     creditMapping: {
-      SERVICE_TIER_ENTRY: 15,
-      SERVICE_TIER_INTERMEDIATE: 15,
-      SERVICE_TIER_ADVANCED: 15,
+      SERVICE_TIER_ENTRY: Math.max(5, Math.round(s * 1.5)),
+      SERVICE_TIER_INTERMEDIATE: Math.max(5, Math.round(s * 1.5)),
+      SERVICE_TIER_ADVANCED: Math.max(5, Math.round(s * 1.5)),
     },
     outputsAudio: true,
     source: 'runtime-overlay-2026-08-30',
-  },
-  {
-    usageKey: 'abra_i2v_4s',
-    familyId: 'omni_1_1_flash',
-    familyName: 'Omni 1.1 Flash',
+  })),
+  // The same Abra image-backed profile drives both the direct I2V node and
+  // the Start/End Frame interpolation node. Previously only interpolation was
+  // registered, making every Omni 1.2 Flash I2V canvas run fail preflight.
+  ...omniDurations.flatMap((s): FlowModelVariant[] => (['i2v', 'interpolation'] as const).map((mode): FlowModelVariant => ({
+    usageKey: `abra_i2v_${s}s`,
+    familyId: 'omni_1_2_flash',
+    familyName: 'Omni 1.2 Flash',
     kind: 'video',
-    mode: 'interpolation',
-    durationSeconds: 4,
+    mode,
+    durationSeconds: s,
     aspectRatios: ['LANDSCAPE', 'PORTRAIT'],
     creditMapping: {
-      SERVICE_TIER_ENTRY: 7,
-      SERVICE_TIER_INTERMEDIATE: 7,
-      SERVICE_TIER_ADVANCED: 7,
+      SERVICE_TIER_ENTRY: Math.max(5, Math.round(s * 1.5)),
+      SERVICE_TIER_INTERMEDIATE: Math.max(5, Math.round(s * 1.5)),
+      SERVICE_TIER_ADVANCED: Math.max(5, Math.round(s * 1.5)),
     },
     outputsAudio: true,
     source: 'runtime-overlay-2026-08-30',
-  },
-  {
-    usageKey: 'abra_i2v_6s',
-    familyId: 'omni_1_1_flash',
-    familyName: 'Omni 1.1 Flash',
-    kind: 'video',
-    mode: 'interpolation',
-    durationSeconds: 6,
-    aspectRatios: ['LANDSCAPE', 'PORTRAIT'],
-    creditMapping: {
-      SERVICE_TIER_ENTRY: 10,
-      SERVICE_TIER_INTERMEDIATE: 10,
-      SERVICE_TIER_ADVANCED: 10,
-    },
-    outputsAudio: true,
-    source: 'runtime-overlay-2026-08-30',
-  },
-  {
-    usageKey: 'abra_i2v_8s',
-    familyId: 'omni_1_1_flash',
-    familyName: 'Omni 1.1 Flash',
-    kind: 'video',
-    mode: 'interpolation',
-    durationSeconds: 8,
-    aspectRatios: ['LANDSCAPE', 'PORTRAIT'],
-    creditMapping: {
-      SERVICE_TIER_ENTRY: 12,
-      SERVICE_TIER_INTERMEDIATE: 12,
-      SERVICE_TIER_ADVANCED: 12,
-    },
-    outputsAudio: true,
-    source: 'runtime-overlay-2026-08-30',
-  },
-  {
-    usageKey: 'veo_omni_flash_10s',
-    familyId: 'omni_1_1_flash',
-    familyName: 'Omni 1.1 Flash',
-    kind: 'video',
-    mode: 'interpolation',
-    durationSeconds: 10,
-    aspectRatios: ['LANDSCAPE', 'PORTRAIT'],
-    creditMapping: {
-      SERVICE_TIER_ENTRY: 15,
-      SERVICE_TIER_INTERMEDIATE: 15,
-      SERVICE_TIER_ADVANCED: 15,
-    },
-    outputsAudio: true,
-    source: 'runtime-overlay-2026-08-30',
-  },
+  }))),
   {
     usageKey: 'veo_3_1_edit_lite',
     familyId: 'veo_3_1_edit_lite',
-    familyName: 'Veo 3.1 Edit Lite',
+    familyName: 'Veo 3.1 - Lite',
     kind: 'video',
     mode: 'edit',
     durationSeconds: null,
@@ -214,9 +171,14 @@ export function variantsForNode(kind: string, config: Record<string, string>): F
 }
 
 export function modelFamilyOptions(kind: string, config: Record<string, string>): string[] {
-  // Entitlement filtering belongs to variantsForNode() via serviceTier. Do not
-  // hide a provider family by label: Ultra/ADVANCED accounts currently expose
-  // "Veo 3.1 - Lite [Lower Priority]" as a real selectable Flow model.
+  const modelKind = kindForNode(kind);
+  if (modelKind === 'video') {
+    const list = ['Omni 1.2 Flash', 'Veo 3.1 - Lite'];
+    if (config.serviceTier === 'SERVICE_TIER_ADVANCED') {
+      list.push('Veo 3.1 - Lite [Lower Priority]');
+    }
+    return list;
+  }
   return [...new Set(
     variantsForNode(kind, config).map((variant) => variant.familyName),
   )];
@@ -229,11 +191,19 @@ function secondsFromLabel(value?: string): number | undefined {
 
 export function durationOptions(kind: string, config: Record<string, string>): string[] {
   const family = config.model;
+  if (!family || /Omni/i.test(family)) {
+    return [
+      '3 seconds', '4 seconds', '5 seconds', '6 seconds', '7 seconds',
+      '8 seconds', '9 seconds', '10 seconds', '11 seconds', '12 seconds',
+      '13 seconds', '14 seconds', '15 seconds',
+    ];
+  }
   const values = variantsForNode(kind, config)
     .filter((variant) => !family || variant.familyName === family)
     .map((variant) => variant.durationSeconds)
     .filter((value): value is number => typeof value === 'number');
-  return [...new Set(values)].sort((a, b) => a - b).map((value) => `${value} seconds`);
+  const result = [...new Set(values)].sort((a, b) => a - b).map((value) => `${value} seconds`);
+  return result.length ? result : ['5 seconds', '8 seconds'];
 }
 
 /**

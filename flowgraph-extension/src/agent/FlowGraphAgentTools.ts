@@ -41,7 +41,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         properties: {
           kind: {
             type: 'string',
-            description: 'Loại node (ví dụ: prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, videoConcat, storyboardSplit, download, preview, characterCreate).',
+            description: 'Loại node trong toàn bộ 32 loại được hỗ trợ: Tạo sinh (prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, creationAgent), Nhân vật (characterCreate, characterAssign, likenessCheck, likenessList), Xử lý ảnh (storyboardSplit, imageTransform, imageUpscale, imageSelect, uploadImage, imageInput), Video & Ghép (videoConcat, videoLastFrame, videoUpscale, videoInput, mediaInput), Tiện ích (note, sceneGroup, preview, download, condition, delay, cancelGeneration).',
           },
           title: {
             type: 'string',
@@ -371,7 +371,7 @@ export class FlowGraphAgentToolRunner {
     return {
       availableNodes: list,
       totalKinds: list.length,
-      note: 'Dùng t2v (Text to Video) hoặc i2v (Image to Video) để sinh cảnh, dùng videoConcat để ghép nối chuỗi video.',
+      note: 'AI Director có toàn quyền sáng tạo và sử dụng tự do toàn bộ 32 loại node: tạo DNA nhân vật (characterCreate, characterAssign), chia storyboard 9 ô (storyboardSplit), mở rộng video (extend), nối khung cuối liền mạch (videoLastFrame), nội suy chuyển cảnh (interpolation), nâng cấp 2K/4K (imageUpscale, videoUpscale), ghi chú đạo diễn (note, sceneGroup), ghép timeline (videoConcat) và xuất phim (download, preview).',
     };
   }
 

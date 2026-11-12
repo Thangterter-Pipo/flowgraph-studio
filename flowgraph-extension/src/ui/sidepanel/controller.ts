@@ -53,6 +53,9 @@ export function createSidepanelController(
   let healthWork: Promise<void> | undefined;
   let projectsWork: Promise<void> | undefined;
   let projectsQueued = false;
+  let accountIdentity: string | undefined;
+  const accountKey = (account: AccountStatus) => account.state === 'CONNECTED'
+    ? account.email?.trim().toLowerCase() || undefined : undefined;
   let selectionWork: Promise<void> | undefined;
   const runs = new Set<string>();
   const listeners = new Set<() => void>();
@@ -83,23 +86,56 @@ export function createSidepanelController(
           publish({ studioOpen });
           if (healthResult.status === 'rejected') throw healthResult.reason;
           const health = healthResult.value;
+          const identity = accountKey(health.account);
+          const previousAccountState = state.account.state;
+          // The first health check is not an account switch. Later identity
+          // changes (including logout) invalidate in-flight project lists.
+          const changed = identity !== accountIdentity || health.account.state !== previousAccountState;
+          const accountSwitched = changed && previousAccountState !== 'CHECKING';
+          const reloadForSwitch = accountSwitched && health.account.state === 'CONNECTED';
+          if (accountSwitched) {
+            revision++;
+            publish({ projects: [], projectsLoaded: false, projectsError: undefined,
+              pendingCreated: undefined });
+            if (projectsWork) projectsQueued = true;
+          }
+          accountIdentity = identity;
           publish({ ...health, credits: health.credits });
+          if (reloadForSwitch) {
+            // Load only a fresh provider list, never an unscoped local cache.
+            void loadProjects();
+          }
         } catch (error) {
-          if (version === revision) publish({ account: { state: 'ERROR', error: errorText(error) },
-            flow: { state: 'ERROR', error: errorText(error) }, credits: { error: errorText(error) } });
+          if (version === revision) {
+            revision++;
+            accountIdentity = undefined;
+            publish({ account: { state: 'ERROR', error: errorText(error) },
+              flow: { state: 'ERROR', error: errorText(error) }, credits: { error: errorText(error) },
+              projects: [], projectsLoaded: false, projectsError: undefined, pendingCreated: undefined });
+          }
         }
       } while (queued && !disposed);
     })().finally(() => { healthWork = undefined; publish({ refreshing: false }); });
     return healthWork;
   }
-  function flowChanged(flow: FlowStatus) {
+  function flowChanged(flow: FlowStatus): boolean {
+    // Opening/closing the disposable library tab can broadcast a gate event.
+    // Ignore equivalent Flow states so loading cannot loop forever.
+    if (state.flow.state === flow.state
+      && (state.flow.projectId || '') === (flow.projectId || '')) return false;
     revision++;
     publish({ flow, credits: undefined, projects: [], projectsLoaded: false, projectsError: undefined, pendingCreated: undefined });
     if (healthWork) queued = true;
     else void refresh();
+    return true;
   }
   function loadProjects(): Promise<void> {
     if (disposed) return Promise.resolve();
+    if (state.account.state === 'DISCONNECTED' || state.account.state === 'SESSION_EXPIRED' || state.account.state === 'ERROR') {
+      publish({ projects: [], projectsLoaded: false, projectsLoading: false,
+        projectsError: undefined, pendingCreated: undefined });
+      return Promise.resolve();
+    }
     if (projectsWork) {
       projectsQueued = true;
       return projectsWork;
@@ -112,14 +148,9 @@ export function createSidepanelController(
         if (disposed || version !== revision) return;
         if (!data || !Array.isArray(data.projects)) throw new Error('Danh sách dự án không đúng định dạng.');
         const projects = data.projects.filter((p) => p && typeof p.projectId === 'string' && typeof p.projectTitle === 'string');
+        // The provider list comes from the active Flow tab; do not union it
+        // with projects cached under a different Google login.
         if (state.pendingCreated && !projects.some(p => p.projectId === state.pendingCreated?.projectId)) projects.unshift(state.pendingCreated);
-        
-        if (projects.length > 0) {
-          try {
-            localStorage.setItem('flowgraph.cachedProjects.v1', JSON.stringify(projects));
-          } catch {}
-        }
-
         publish({
           projectsLoaded: true,
           projects,
@@ -131,20 +162,9 @@ export function createSidepanelController(
         });
       } catch (error) {
         if (version === revision) {
-          let cached: typeof state.projects = [];
-          try {
-            const raw = localStorage.getItem('flowgraph.cachedProjects.v1');
-            if (raw) cached = JSON.parse(raw);
-          } catch {}
-          if (cached && cached.length > 0) {
-            publish({
-              projects: cached,
-              projectsLoaded: true,
-              projectsError: undefined,
-            });
-          } else {
-            publish({ projects: state.pendingCreated ? [state.pendingCreated] : [], projectsLoaded: false, projectsError: errorText(error) });
-          }
+          // Fail closed: stale or global cache must NEVER stand in for
+          // ownership-verified projects after a provider failure.
+          publish({ projects: [], projectsLoaded: false, projectsError: errorText(error) });
         }
       }
     })().finally(() => {
@@ -182,10 +202,24 @@ export function createSidepanelController(
         if (selected.projectId !== projectId) throw new Error('Phản hồi chọn dự án không khớp.');
         revision++;
         publish({ flow: { state: 'CHECKING' }, credits: undefined });
-        if (healthWork) { queued = true; await healthWork; } else await refresh();
-        if (state.running || runVersion !== runtimeRevision) throw new Error('Lượt chạy đã thay đổi trong khi xác nhận dự án. Kiểm tra Flow rồi thử lại.');
-        if (state.flow.projectId !== projectId || state.flow.state !== 'READY') {
-          throw new Error('Google Flow chưa xác nhận dự án đã chọn. Kiểm tra thẻ Flow rồi thử lại.');
+        // Google Flow navigation and content bridge hydration are asynchronous.
+        // A single health check immediately after tabs.update() can return the
+        // previous project; confirm with bounded fresh reads before rejecting.
+        let confirmed = false;
+        for (let attempt = 0; attempt < 8; attempt++) {
+          if (disposed || state.running || runVersion !== runtimeRevision) {
+            throw new Error('Lượt chạy hoặc phiên kết nối đã thay đổi khi xác nhận dự án.');
+          }
+          if (healthWork) { queued = true; await healthWork; }
+          else await refresh();
+          if (state.flow.projectId === projectId && state.flow.state === 'READY') {
+            confirmed = true;
+            break;
+          }
+          if (attempt < 7) await new Promise(resolve => setTimeout(resolve, 250));
+        }
+        if (!confirmed) {
+          throw new Error('Google Flow chưa xác nhận dự án đã chọn. Kiểm tra tab Flow đã mở đúng dự án rồi thử lại.');
         }
         if (state.pendingCreated?.projectId === projectId) publish({ pendingCreated: undefined });
         const selectedProject = state.projects.find((project) => project.projectId === projectId);
@@ -206,11 +240,15 @@ export function createSidepanelController(
     publish({ selecting: true, projectsError: undefined });
     try {
       const runVersion = runtimeRevision;
+      const accountRevision = revision;
       if (typeof adapter.createProject !== 'function') {
         throw new Error('Chức năng tạo dự án không khả dụng trên adapter hiện tại.');
       }
       const created = await adapter.createProject(cleanTitle);
       if (disposed) return;
+      if (accountRevision !== revision || state.account.state === 'DISCONNECTED' || state.account.state === 'SESSION_EXPIRED') {
+        throw new Error('Tài khoản hoặc dự án đã thay đổi khi đang tạo. Hãy tải lại danh sách hiện tại.');
+      }
       if (!created?.projectId) throw new Error('Không nhận được ID dự án từ máy chủ.');
       const newProj = { projectId: created.projectId, projectTitle: created.projectTitle || cleanTitle };
       publish({

@@ -12,6 +12,26 @@ function setup() {
   return { adapter, studioOpen, controller };
 }
 describe('Sidepanel controller', () => {
+  it('waits for Google Flow to confirm the chosen project instead of failing on the first stale health read', async () => {
+    const { adapter, controller } = setup();
+    await controller.loadProjects();
+    adapter.healthCheck
+      .mockResolvedValueOnce({ ...healthy, flow: { state: 'READY', projectId: 'a' } })
+      .mockResolvedValueOnce({ ...healthy, flow: { state: 'READY', projectId: 'b' } });
+    await controller.selectProject('b');
+    expect(adapter.selectProject).toHaveBeenCalledWith('b');
+    expect(adapter.healthCheck).toHaveBeenCalledTimes(2);
+    expect(controller.getSnapshot().flow).toMatchObject({ state: 'READY', projectId: 'b' });
+    expect(controller.getSnapshot().projectsError).toBeUndefined();
+  });
+  it('does not claim a selected project when navigation is rejected', async () => {
+    const { adapter, controller } = setup();
+    await controller.loadProjects();
+    adapter.selectProject.mockRejectedValueOnce(new Error('Không thể mở đúng dự án trên tab Google Flow.'));
+    await controller.selectProject('b');
+    expect(controller.getSnapshot().projectsError).toContain('Không thể mở đúng');
+    expect(controller.getSnapshot().flow.projectId).not.toBe('b');
+  });
   it('shows partial source and discards a list arriving after Flow changes', async () => {
     const { adapter, controller } = setup();
     adapter.listProjects.mockResolvedValueOnce({ projects: [{ projectId: 'a', projectTitle: 'A' }], source: 'flow-dom', partial: true });
@@ -26,6 +46,70 @@ describe('Sidepanel controller', () => {
     expect(controller.getSnapshot().projects).toEqual([]);
     expect(controller.getSnapshot().projectsLoaded).toBe(false);
     expect(controller.getSnapshot().projectsLoading).toBe(false);
+  });
+  it('ignores duplicate Flow gate events without clearing projects or restarting requests', async () => {
+    const { adapter, controller } = setup();
+    await controller.refresh();
+    await controller.loadProjects();
+    const before = controller.getSnapshot().projects;
+    const currentFlow = controller.getSnapshot().flow;
+    expect(controller.flowChanged({ ...currentFlow })).toBe(false);
+    expect(controller.getSnapshot().projects).toEqual(before);
+    expect(controller.getSnapshot().projectsLoaded).toBe(true);
+    expect(adapter.listProjects).toHaveBeenCalledTimes(1);
+  });
+  it('isolates account A projects from account B and reloads the current list', async () => {
+    const { adapter, controller } = setup();
+    adapter.healthCheck.mockResolvedValueOnce({ account: { state: 'CONNECTED', email: 'a@example.com' },
+      flow: { state: 'READY', projectId: 'a' } });
+    await controller.refresh();
+    adapter.listProjects.mockResolvedValueOnce({ projects: [{ projectId: 'a', projectTitle: 'Account A' }], source: 'flow-dom' });
+    await controller.loadProjects();
+    expect(controller.getSnapshot().projects.map(p => p.projectId)).toEqual(['a']);
+
+    const fresh = deferred<{ projects: Array<{ projectId: string; projectTitle: string }>; source: 'flow-dom' }>();
+    adapter.listProjects.mockReturnValueOnce(fresh.promise);
+    adapter.healthCheck.mockResolvedValueOnce({ account: { state: 'CONNECTED', email: 'b@example.com' },
+      flow: { state: 'READY', projectId: 'b' } });
+    await controller.refresh();
+    expect(controller.getSnapshot().projects).toEqual([]);
+    expect(controller.getSnapshot().projectsLoading).toBe(true);
+    fresh.resolve({ projects: [{ projectId: 'b', projectTitle: 'Account B' }], source: 'flow-dom' });
+    await vi.waitFor(() => expect(controller.getSnapshot().projects.map(p => p.projectId)).toEqual(['b']));
+  });
+  it('never reuses global project cache on provider failure', async () => {
+    const { adapter, controller } = setup();
+    // Existing legacy storage can contain another account's project ids.
+    const previous = globalThis.localStorage;
+    const fake = { getItem: vi.fn().mockReturnValue(JSON.stringify([{ projectId: 'foreign', projectTitle: 'Foreign' }])),
+      setItem: vi.fn(), removeItem: vi.fn() };
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: fake });
+    try {
+      adapter.listProjects.mockRejectedValueOnce(new Error('Current account cannot be verified'));
+      await controller.loadProjects();
+      expect(controller.getSnapshot().projects).toEqual([]);
+      expect(controller.getSnapshot().projectsError).toContain('cannot be verified');
+      expect(fake.getItem).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: previous });
+    }
+  });
+  it('discards an old account result arriving after an account switch', async () => {
+    const { adapter, controller } = setup();
+    adapter.healthCheck.mockResolvedValueOnce({ account: { state: 'CONNECTED', email: 'a@example.com' },
+      flow: { state: 'READY', projectId: 'a' } });
+    await controller.refresh();
+    const stale = deferred<{ projects: Array<{ projectId: string; projectTitle: string }>; source: 'flow-dom' }>();
+    adapter.listProjects.mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({ projects: [{ projectId: 'b', projectTitle: 'Account B' }], source: 'flow-dom' });
+    const oldRequest = controller.loadProjects();
+    adapter.healthCheck.mockResolvedValueOnce({ account: { state: 'CONNECTED', email: 'b@example.com' },
+      flow: { state: 'READY', projectId: 'b' } });
+    await controller.refresh();
+    stale.resolve({ projects: [{ projectId: 'a', projectTitle: 'Account A' }], source: 'flow-dom' });
+    await oldRequest;
+    await vi.waitFor(() => expect(controller.getSnapshot().projectsLoading).toBe(false));
+    expect(controller.getSnapshot().projects.every(p => p.projectId !== 'a')).toBe(true);
   });
   it('retains a created project after select failure and retries select without another create, even after list refresh', async () => {
     const { adapter, controller } = setup();

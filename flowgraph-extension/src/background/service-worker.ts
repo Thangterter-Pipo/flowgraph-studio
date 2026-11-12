@@ -116,6 +116,7 @@ import {
 import {
   bridgeError,
   projectIdFromUrl,
+  flowProjectUrlForTab,
   isFlowUrl,
   focusTelemetryAction,
   mapMediaStatus,
@@ -146,7 +147,8 @@ import { assertT2iCollectionRequest } from './t2iCollectionAdmission';
 import { createT2iBatchDispatch } from './t2iBatchDispatch';
 import { verifyT2iProviderMembership } from './t2iProviderMembership';
 import { runFlowBatchPageRpc } from './FlowBatchPageTransport';
-import { flowSession } from './swSession';
+import { flowSession, flowLibraryTabIds, isFlowGoogleOrigin } from './swSession';
+import { parseFlowCreditsBatchexecuteResponse } from './flowCreditsRpc';
 import {
   batchRouteAllowed,
   noteBatchRouteUnavailable,
@@ -501,7 +503,7 @@ async function ensureFlowProjectComposerReady(
 ): Promise<chrome.tabs.Tab> {
   if (tab.id === undefined) throw bridgeError('NO_FLOW_TAB', 'No Google Flow tab is open.', false);
   const tabId = tab.id;
-  const projectUrl = `https://flow.google.com/project/${projectId}`;
+  const projectUrl = flowProjectUrlForTab(tab.url ?? '', projectId);
   let current = tab;
 
   // Media preview/download recovery temporarily visits /edit/<mediaId>. That
@@ -609,7 +611,7 @@ async function resolveVideoUrlViaDebugger(
     }
     // Construct /edit only from the verified project root. Never append it to
     // a stale /404 or an existing editor route.
-    projectUrl = `https://flow.google.com/project/${exactProjectId}`;
+    projectUrl = flowProjectUrlForTab(galleryUrl ?? '', exactProjectId);
     const editUrl = `${projectUrl}/edit/${mediaId}`;
     // The download button only exists once Angular has rendered the clip tile in
     // this editor, so wait for the real element instead of a fixed sleep.
@@ -964,6 +966,11 @@ async function handleAccountStatus(): Promise<AccountStatus> {
       }
     } catch {}
 
+    // A Flow tab's Google identity must be read from that exact tab. The worker
+    // OAuth cache may belong to a different /u/N account and is not evidence.
+    if (isFlowGoogleOrigin(tab.url)) {
+      return { state: 'CHECKING', error: 'Chưa xác minh được tài khoản Google trên tab Flow đang chọn.' };
+    }
     const auth = await ensureSession();
     return {
       state: 'CONNECTED',
@@ -1029,19 +1036,64 @@ async function detectFlowServiceTierFromUi(): Promise<string | undefined> {
 async function handleCredits(): Promise<CreditsData> {
   try {
     const tab = await findFlowTab();
-    // Prioritize scraping real remaining credits from live Flow Tab DOM
-    if (tab && tab.id !== undefined) {
+    if (tab?.id !== undefined && isFlowGoogleOrigin(tab.url)) {
+      // 1. Live Google Flow batchexecute RPC (`nzlxg`) on flow.google.com (~50ms, no UI flicker).
+      try {
+        const rpcRes = await timeoutable(
+          chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            world: 'MAIN',
+            func: async () => {
+              const wiz = (window as { WIZ_global_data?: Record<string, string> }).WIZ_global_data;
+              const at = wiz?.SNlM0e || '';
+              if (!at) return { ok: false, text: '' };
+              const bl = wiz?.cfb2h || 'boq_labs-ai-sandbox-frontend_20261110.00_p0';
+              const fsid = wiz?.FdrFJe || '';
+              const hl = wiz?.eptZe || 'vi';
+              const reqid = String(100000 + Math.floor(Math.random() * 899999));
+              const url = `/_/AiSandboxAngularFrontend/data/batchexecute?rpcids=nzlxg&source-path=${encodeURIComponent(location.pathname)}&bl=${encodeURIComponent(bl)}&f.sid=${encodeURIComponent(fsid)}&hl=${encodeURIComponent(hl)}&_reqid=${reqid}&rt=c`;
+              const body = new URLSearchParams({
+                'f.req': JSON.stringify([[['nzlxg', '[]', null, 'generic']]]),
+                at,
+              });
+              const response = await fetch(url, {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                  'x-same-domain': '1',
+                  'content-type': 'application/x-www-form-urlencoded;charset=UTF-8',
+                },
+                body: body.toString(),
+              });
+              return { ok: response.ok, text: await response.text() };
+            },
+          }),
+          REQUEST_TIMEOUT_MS,
+        );
+        const raw = (rpcRes?.[0]?.result as { ok?: boolean; text?: string } | undefined)?.text ?? '';
+        const parsed = parseFlowCreditsBatchexecuteResponse(raw);
+        if (parsed) {
+          const serviceTier = await detectFlowServiceTierFromUi();
+          return { credits: parsed.credits, resetAt: parsed.resetAt, serviceTier };
+        }
+      } catch {
+        // Fall through to dedicated credit DOM container check.
+      }
+
+      // 2. Fallback only from the dedicated Google One credit popover containers, never full-body regex
+      //    (Settings renders "Quá trình tạo sẽ tốn 12 tín dụng" which is per-run cost, not balance).
       try {
         const injected = await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           func: () => {
-            const bodyText = document.body.innerText || '';
-            // Match phrases like "100 credits", "Credits: 100", "100 / 100 credits", "remaining credits: 100"
-            const match = bodyText.match(/(?:credits?|điểm)\s*:?\s*(\d+)/i) ||
-                          bodyText.match(/(\d+)\s*(?:credits?|điểm)/i);
-            if (match) {
-              const val = parseInt(match[1], 10);
-              if (!isNaN(val)) return val;
+            const containers = [...document.querySelectorAll('.credits-row, .credits-info-wrapper')];
+            for (const el of containers) {
+              const text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+              const match = text.match(/\b(\d+)\s*(?:tín dụng Google Flow|Google Flow credits?)\b/i);
+              if (match) {
+                const val = parseInt(match[1], 10);
+                if (!isNaN(val)) return val;
+              }
             }
             return null;
           },
@@ -1051,7 +1103,12 @@ async function handleCredits(): Promise<CreditsData> {
           const serviceTier = await detectFlowServiceTierFromUi();
           return { credits: domCredit, serviceTier };
         }
-      } catch {}
+      } catch {
+        // Ignore DOM fallback read error and report unavailable.
+      }
+
+      const serviceTier = await detectFlowServiceTierFromUi();
+      return { error: 'Không đọc được số dư tín dụng từ Google Flow.', serviceTier };
     }
 
     let data: Record<string, unknown> | null = null;
@@ -1104,19 +1161,32 @@ function readFlowProjectCards(expectedUrl: string): ProjectListData {
     error: 'Chưa đọc được dự án. Hãy mở trang danh sách dự án Google Flow, đợi tải xong rồi thử lại.' });
   const page = new URL(location.href);
   if (location.href !== expectedUrl || page.origin !== 'https://flow.google.com' || page.username || page.password ||
-    !/^\/$/.test(page.pathname) || page.search || page.hash) return unavailable();
+    page.hash || [...page.searchParams.keys()].some(key => key !== 'pli')) return unavailable();
+  // A Flow project tab is itself evidence that this project belongs to the
+  // active browser session. List it without requiring the homepage, but never
+  // pretend we loaded the other projects from this account.
+  const active = page.pathname.match(/^\/(?:u\/\d+\/)?project\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i);
+  if (active) {
+    const projectId = active[1].toLowerCase();
+    const title = document.title.replace(/^Google Flow\s*[–—-]\s*/i, '').trim();
+    const projectTitle = title && !/^Google Flow$/i.test(title) ? title.slice(0, 300) : 'Dự án đang mở';
+    return { projects: [{ projectId, projectTitle }], source: 'flow-dom', partial: true };
+  }
+  if (!/^\/(?:u\/\d+\/)?$/.test(page.pathname)) return unavailable();
   const projects: ProjectListData['projects'] = [];
   const seen = new Set<string>();
-  for (const link of document.querySelectorAll<HTMLAnchorElement>('a.project-thumbnail-container[href]')) {
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a.project-thumbnail-container[href], a[href*="/project/"]')) {
     let url: URL;
     try { url = new URL(link.getAttribute('href') ?? '', page.origin); } catch { continue; }
-    if (url.origin !== page.origin || url.username || url.password || url.search || url.hash) continue;
-    const match = url.pathname.match(/^\/project\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i);
+    if (url.origin !== page.origin || url.username || url.password || url.hash ||
+      [...url.searchParams.keys()].some(key => key !== 'pli')) continue;
+    const match = url.pathname.match(/^\/(?:u\/\d+\/)?project\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i);
     if (!match) continue;
     const projectId = match[1].toLowerCase();
     if (seen.has(projectId)) continue;
     const card = link.closest<HTMLElement>('.project-card, flow-project-card');
-    const title = card?.innerText.split('\n').map(line => line.trim()).find(Boolean);
+    const title = (card?.innerText || card?.textContent || link.getAttribute('aria-label') || link.getAttribute('title') || '')
+      .split('\n').map(line => line.trim()).find(Boolean);
     if (!title || /^(edit|delete)$/i.test(title)) continue;
     const img = typeof (card || link).querySelector === 'function' ? (card || link).querySelector<HTMLImageElement>('img') : null;
     const thumbnailUrl = img?.getAttribute('src') || img?.currentSrc || undefined;
@@ -1135,27 +1205,111 @@ async function handleProjectList(): Promise<ProjectListData> {
     const tabs = (await chrome.tabs.query({})).filter(tab => {
       try {
         const url = new URL(tab.url ?? '');
-        return tab.id !== undefined && url.protocol === 'https:' && !url.username && !url.password && !url.port &&
-          ((url.hostname === 'flow.google.com' && /^\/(?:project\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/?)?$/i.test(url.pathname)) ||
+        return tab.id !== undefined && (typeof flowLibraryTabIds === 'undefined' || !flowLibraryTabIds.has(tab.id)) && url.protocol === 'https:' && !url.username && !url.password && !url.port &&
+          ((url.hostname === 'flow.google.com' && /^\/(?:u\/\d+\/)?(?:project\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/?)?$/i.test(url.pathname)) ||
             (url.hostname === 'labs.google' && /^\/fx\/(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?tools\/flow(?:\/project\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\/?$/i.test(url.pathname)));
       } catch { return false; }
     });
-    if (tabs.length !== 1) throw bridgeError('PROJECT_LIST_UNAVAILABLE',
-      'Hãy giữ một thẻ Google Flow và mở trang danh sách dự án để tải lại; không gộp dữ liệu giữa các thẻ.', false);
-    const tab = tabs[0];
+    // Other windows may hold Flow tabs for different Google accounts.
+    // Prefer the one active Flow tab, never merge their project lists.
+    const foreground = tabs.filter(tab => tab.active === true);
+    const chosen = tabs.length === 1 ? tabs[0] : foreground.length === 1 ? foreground[0] : undefined;
+    if (!chosen) throw bridgeError('PROJECT_LIST_UNAVAILABLE',
+      tabs.length === 0
+        ? 'Không tìm thấy tab Google Flow đang mở.'
+        : 'Có nhiều tab Google Flow và chưa xác định được tab đang sử dụng. Hãy chuyển sang tab Flow cần xem rồi tải lại.', false);
+    const tab = chosen;
     if (new URL(tab.url!).hostname === 'flow.google.com') {
       try {
-        const results = await timeoutable(chrome.scripting.executeScript({
-          target: { tabId: tab.id! }, world: 'ISOLATED', func: readFlowProjectCards, args: [tab.url!],
-        }), REQUEST_TIMEOUT_MS);
-        const data = results[0]?.result;
-        if ((await chrome.tabs.get(tab.id!)).url !== tab.url || !data || data.error || !data.projects.length) {
-          throw new Error('unavailable');
+        // Flow's homepage can finish navigation before project cards are hydrated.
+        // Retry this same tab briefly; never interpret loading as zero projects.
+        let data: ProjectListData | undefined;
+        for (let attempt = 0; attempt < 12; attempt++) {
+          const current = await chrome.tabs.get(tab.id!);
+          if (current.url !== tab.url) throw new Error('Flow tab navigated');
+          const results = await timeoutable(chrome.scripting.executeScript({
+            target: { tabId: tab.id! }, world: 'ISOLATED', func: readFlowProjectCards, args: [tab.url!],
+          }), REQUEST_TIMEOUT_MS);
+          data = results[0]?.result as ProjectListData | undefined;
+          if (data?.projects?.length && !data.error) break;
+          await new Promise(resolve => setTimeout(resolve, 500));
+        }
+        if (!data?.projects?.length || data.error) throw new Error('unavailable');
+        // Project editor pages expose only their own ID. Read the account
+        // library in a temporary, inactive tab in the SAME Chrome window,
+        // then close it. Never navigate away from the editor the user is using.
+        if (/^\/(?:u\/\d+\/)?project\//i.test(new URL(tab.url!).pathname)) {
+          const activeProjectId = data.projects[0].projectId;
+          const accountPrefix = new URL(tab.url!).pathname.match(/^\/(u\/\d+\/)/i)?.[1] ?? '';
+          const libraryUrl = `https://flow.google.com/${accountPrefix}`;
+          let libraryTabId: number | undefined;
+          try {
+            const library = await chrome.tabs.create({
+              url: libraryUrl, active: false, windowId: tab.windowId,
+            });
+            libraryTabId = library.id;
+            if (libraryTabId !== undefined && typeof flowLibraryTabIds !== 'undefined') flowLibraryTabIds.add(libraryTabId);
+            if (libraryTabId === undefined) throw new Error('temporary tab unavailable');
+            let lastCount = 0;
+            let stableReads = 0;
+            let libraryProjects: ProjectListData['projects'] = [];
+            for (let attempt = 0; attempt < 18; attempt++) {
+              const current = await chrome.tabs.get(libraryTabId);
+              if (current.url && !current.url.startsWith(libraryUrl)) {
+                if (current.status === 'complete') break;
+              } else if (current.status === 'complete') {
+                const results = await chrome.scripting.executeScript({
+                  target: { tabId: libraryTabId }, world: 'ISOLATED',
+                  func: readFlowProjectCards, args: [current.url ?? libraryUrl],
+                });
+                const found = results[0]?.result as ProjectListData | undefined;
+                if (found?.projects?.length) {
+                  const collected = new Map(libraryProjects.map(project => [project.projectId, project]));
+                  for (const project of found.projects) collected.set(project.projectId, project);
+                  libraryProjects = Array.from(collected.values());
+                  stableReads = libraryProjects.length === lastCount ? stableReads + 1 : 0;
+                  lastCount = libraryProjects.length;
+                  // Allow lazy-loaded cards to appear while scrolling the
+                  // inactive library. Only modify this disposable tab.
+                  await chrome.scripting.executeScript({
+                    target: { tabId: libraryTabId }, world: 'ISOLATED',
+                    func: () => {
+                      const card = document.querySelector('a.project-thumbnail-container');
+                      let parent = card?.parentElement;
+                      while (parent && parent !== document.body && parent.scrollHeight <= parent.clientHeight + 4) parent = parent.parentElement;
+                      const scroller = parent && parent.scrollHeight > parent.clientHeight + 4
+                        ? parent : document.scrollingElement;
+                      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+                    },
+                  });
+                  if (stableReads >= 3) break;
+                }
+              }
+              await new Promise(resolve => setTimeout(resolve, 550));
+            }
+            // Ownership check: the account library must include the project
+            // from the original tab. Do not merge an unrelated account.
+            const sameTab = await chrome.tabs.get(tab.id!);
+            if (sameTab.url === tab.url && libraryProjects.some(project => project.projectId === activeProjectId)) {
+              const byId = new Map(libraryProjects.map(project => [project.projectId, project]));
+              byId.set(activeProjectId, { ...byId.get(activeProjectId)!, ...data.projects[0] });
+              return { projects: Array.from(byId.values()), source: 'flow-dom', partial: true };
+            }
+          } catch {
+            // The account-safe fallback is only the project verified on the
+            // original tab; never use an unscoped cache or guessed identity.
+          } finally {
+            if (libraryTabId !== undefined) {
+              await chrome.tabs.remove(libraryTabId).catch(() => {});
+              if (typeof flowLibraryTabIds !== 'undefined') flowLibraryTabIds.delete(libraryTabId);
+            }
+          }
         }
         return data;
-      } catch {
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
         throw bridgeError('PROJECT_LIST_UNAVAILABLE',
-          'Chưa đọc được dự án. Hãy mở trang danh sách dự án Google Flow, đợi tải xong rồi thử lại.', true);
+          `Không đọc được danh sách dự án trong tab Google Flow: ${reason.slice(0, 160)}`, true);
       }
     }
     // Legacy cookie API cannot prove which tab account it belongs to.
@@ -1202,9 +1356,16 @@ async function handleProjectCreate(projectTitle: string): Promise<ProjectCreateD
   const tabId = tab.id;
   const currentUrl = tab.url || '';
 
-  // Nếu đang ở trong một project cũ, điều hướng về trang chủ để hiện nút tạo dự án
-  if (!/^https:\/\/flow\.google\.com\/?(\?.*)?$/.test(currentUrl)) {
-    await chrome.tabs.update(tabId, { url: 'https://flow.google.com/' });
+  // Keep the account slot while returning from a project to the library.
+  // Navigating /u/1/project/... to / silently switches to the default account.
+  const flowPage = new URL(currentUrl);
+  if (flowPage.hostname !== 'flow.google.com' || flowPage.protocol !== 'https:' || /^\/404(?:\/|$)/.test(flowPage.pathname)) {
+    throw bridgeError('FLOW_ACCOUNT_UNVERIFIED', 'Open Google Flow with the intended account before creating a project.', false);
+  }
+  const accountSlot = flowPage.pathname.match(/^\/u\/(\d+)(?:\/|$)/)?.[1];
+  const libraryUrl = `https://flow.google.com/${accountSlot === undefined ? '' : `u/${accountSlot}/`}`;
+  if (flowPage.pathname !== new URL(libraryUrl).pathname) {
+    await chrome.tabs.update(tabId, { url: libraryUrl });
     await new Promise((resolve) => setTimeout(resolve, 1800));
   }
 
@@ -1353,21 +1514,32 @@ async function syncAndVerifyBeforeGenerate(
         });
         continue;
       }
-      const reply = await timeoutable(
-        chrome.tabs.sendMessage(tab.id as number, {
-          type: write.type,
-          requestId: `sw:${syncId}`,
-          payload: {
-            syncId,
-            source: 'FLOWGRAPH',
-            projectId: payload.projectId,
-            value: write.value,
-            sequence: startedAt,
-            originEventId: syncId,
-          },
-        }),
-        SYNC_WRITE_TIMEOUT_MS,
-      ).catch(() => undefined) as { ok?: boolean; code?: string; message?: string } | undefined;
+      let reply: { ok?: boolean; code?: string; message?: string } | undefined;
+      if (write.type === 'FLOWGRAPH_SYNC_SET_DURATION') {
+        try {
+          await bindRealtimeDuration(tab, write.value);
+          reply = { ok: true };
+        } catch (err) {
+          const norm = normalizeError(err);
+          reply = { ok: false, code: norm.code, message: norm.message };
+        }
+      } else {
+        reply = await timeoutable(
+          chrome.tabs.sendMessage(tab.id as number, {
+            type: write.type,
+            requestId: `sw:${syncId}`,
+            payload: {
+              syncId,
+              source: 'FLOWGRAPH',
+              projectId: payload.projectId,
+              value: write.value,
+              sequence: startedAt,
+              originEventId: syncId,
+            },
+          }),
+          SYNC_WRITE_TIMEOUT_MS,
+        ).catch(() => undefined) as { ok?: boolean; code?: string; message?: string } | undefined;
+      }
       if (reply?.ok) {
         if (isCostScalarField(write.field)) scalarVerified[write.field] = true;
         console.info(`[FlowGraph Sync] ${write.field} PREFLIGHT SUCCESS ${Date.now() - startedAt}ms`, {
@@ -1490,7 +1662,7 @@ async function generateImageUpscaleViaFlowUi(
     throw bridgeError('INVALID_INPUT', 'An exact supported image upscale resolution is required.', false);
   }
   const targetResolution = configured === 'UPSAMPLE_IMAGE_RESOLUTION_4K' || configured === '4K' ? '4K' : '2K';
-  const projectUrl = `https://flow.google.com/project/${payload.projectId}`;
+  const projectUrl = flowProjectUrlForTab(tab.url ?? '', payload.projectId);
   const editorUrl = `${projectUrl}/edit/${mediaId}`;
   // Fail before any provider action while download provenance is unverified.
   selectUpscaleDownload([], [], Date.now(), editorUrl, targetResolution);
@@ -2638,12 +2810,13 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       }
       await waitWhileNotAborted(1_200, requestId);
 
-      let generateButton: { ok?: boolean; reason?: string; x?: number; y?: number } | null | undefined = null;
+      let generateButton: { ok?: boolean; reason?: string; detail?: string; x?: number; y?: number } | null | undefined = null;
       for (let attempt = 0; attempt < 12; attempt++) {
         throwIfGenerationAborted(requestId);
         generateButton = await evalOnPage<{
           ok?: boolean;
           reason?: string;
+          detail?: string;
           x?: number;
           y?: number;
         }>(`(() => {
@@ -2658,7 +2831,23 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
               .find((candidate) => (candidate.textContent || '').trim() === 'arrow_forward');
             return Boolean(icon);
           });
-          if (!gen) return { ok: false, reason: 'generate-button-not-found' };
+          if (!gen) {
+            const warning = buttons.find((button) => {
+              const r = button.getBoundingClientRect();
+              if (!r.width || !r.height) return false;
+              const aria = (button.getAttribute('aria-label') || '').trim();
+              return button.classList.contains('prompt-warning-button')
+                || /không đủ tín dụng|insufficient credits?|not enough credits?/i.test(aria);
+            });
+            if (warning) {
+              return {
+                ok: false,
+                reason: 'insufficient-credits',
+                detail: (warning.getAttribute('aria-label') || warning.textContent || 'Insufficient credits').trim(),
+              };
+            }
+            return { ok: false, reason: 'generate-button-not-found' };
+          }
 
           // If disabled, click editor or dispatch input event to ensure Angular notices prompt commit
           if (gen.disabled || gen.getAttribute('aria-disabled') === 'true') {
@@ -2681,10 +2870,17 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
             y: rect.top + rect.height / 2,
           };
         })()`);
-        if (generateButton?.ok) break;
+        if (generateButton?.ok || generateButton?.reason === 'insufficient-credits') break;
         await waitWhileNotAborted(600, requestId);
       }
 
+      if (generateButton?.reason === 'insufficient-credits') {
+        throw bridgeError(
+          'INSUFFICIENT_CREDITS',
+          `Google Flow reported insufficient credits (${generateButton.detail || 'not enough credits'}).`,
+          false,
+        );
+      }
       if (!generateButton?.ok || generateButton.x === undefined || generateButton.y === undefined) {
         throw bridgeError(
           'INVALID_INPUT',
@@ -3273,13 +3469,14 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           }
           continue;
         }
-        // A finished Extend lands on /scene/ with the prompt in the history card.
-        // The clip id is the /video/<uuid> Flow already fetched for that scene.
+        // A finished Extend lands on /scene/ or stays on /edit/ with the prompt in the history/timeline.
+        // The clip id is the /video/<uuid> Flow already fetched for that scene/editor.
         // Accept it instead of waiting for a gallery tile or opening the player.
         // A T2V render has yielded its debugger lease. Even a read through
         // evalOnPage would auto-attach and strand the later attribution acquire.
         const sceneClipId = payload.kind === 'extend' ? await evalOnPage<string | null>(`(() => {
-          if (!location.pathname.includes('/scene/')) return null;
+          const isSceneOrEdit = location.pathname.includes('/scene/') || location.pathname.includes('/edit/');
+          if (!isSceneOrEdit) return null;
           const expected = ${JSON.stringify(normalizedPrompt.slice(0, 48).toLowerCase())};
           if (!expected || !(document.body.innerText || '').toLowerCase().includes(expected)) return null;
           const ids = [];
@@ -3391,8 +3588,14 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           : [];
         const responseId = freshUnclaimed.length === 1 ? freshUnclaimed[0] : undefined;
         if (responseId) {
-          matched = { mediaId: responseId, editorPrompt: '' };
-          submitTrace.push(capturedMediaIds.length > 0 ? 'resp-id' : 'resp-hint');
+          if (capturedMediaIds.length > 0) {
+            matched = { mediaId: responseId, editorPrompt: '' };
+            submitTrace.push('resp-id');
+          } else {
+            // Unkeyed batchexecute UUIDs can be workflowIds before mediaIds;
+            // verify the real tile via openVideoTileAndGetId instead of guessing.
+            submitTrace.push(`resp-hint-verify:${responseId.slice(0, 8)}`);
+          }
         } else if (!onEditor && freshIds.length !== 1) {
           submitTrace.push(`no-open:${freshIds.length}`);
         }
@@ -3680,7 +3883,25 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
       check();
     };
     await assertProject();
-    const fileName = `flowgraph-${crypto.randomUUID()}-${(payload.fileName || 'upload.png').replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    if (!ownedTarget) {
+      const currentUrl = await evaluate<string>('location.href');
+      if (currentUrl && currentUrl.includes('/edit/')) {
+        await debuggerSendCommand(target, 'Page.navigate', { url: flowProjectUrlForTab(currentUrl, payload.projectId) });
+        const navDeadline = Date.now() + 20_000;
+        while (Date.now() < navDeadline) {
+          check();
+          const u = await evaluate<string>('location.href').catch(() => '');
+          const hasMenu = await evaluate<boolean>(`Boolean(document.querySelector('button.add-menu-trigger, button[aria-label*="add media" i], button[aria-label*="trình đơn thêm nội dung nghe nhìn" i]'))`).catch(() => false);
+          if (u && !u.includes('/edit/') && hasMenu) break;
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
+      }
+      await evaluate<boolean>(`(()=>{if(document.querySelector('.cdk-overlay-container [role="menu"], .mat-mdc-menu-panel')){document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}return true})()`).catch(() => false);
+    }
+    const baseFileName = (payload.fileName || 'upload.png').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const ext = payload.mimeType === 'image/jpeg' ? '.jpg' : payload.mimeType === 'image/webp' ? '.webp' : payload.mimeType === 'image/gif' ? '.gif' : '.png';
+    const safeFileName = /\.(png|jpe?g|webp|gif)$/i.test(baseFileName) ? baseFileName : `${baseFileName}${ext}`;
+    const fileName = `flowgraph-${crypto.randomUUID()}-${safeFileName}`;
 
     const waitForUpload = async <T>(
       read: () => Promise<T | undefined>,
@@ -3699,7 +3920,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     };
 
     const beforeIds = await evaluate<string[]>(`[...document.querySelectorAll('img[src*="/image/"]')].map((img)=>((img.currentSrc||img.src||'').match(/\\/image\\/([0-9a-f-]{36})/i)||[])[1]).filter(Boolean)`);
-    const opened = await waitForUpload(() => evaluate<boolean>(`(()=>{const buttons=[...document.querySelectorAll('button')].filter((x)=>(x.matches('.add-menu-trigger')||/add media|trình đơn thêm nội dung nghe nhìn/i.test(x.getAttribute('aria-label')||''))&&x.getBoundingClientRect().width>0&&!x.disabled&&x.getAttribute('aria-disabled')!=='true');if(buttons.length!==1)return false;buttons[0].click();return true})()`), Boolean, 20_000);
+    const opened = await waitForUpload(() => evaluate<boolean>(`(()=>{const ready=(x)=>x.getBoundingClientRect().width>0&&!x.disabled&&x.getAttribute('aria-disabled')!=='true';const all=[...document.querySelectorAll('button')];const mediaMenus=all.filter((x)=>/add media|trình đơn thêm nội dung nghe nhìn/i.test(x.getAttribute('aria-label')||'')&&ready(x));const buttons=mediaMenus.length>0?mediaMenus:all.filter((x)=>x.matches('.add-menu-trigger')&&ready(x));if(buttons.length!==1)return false;buttons[0].click();return true})()`), Boolean, 20_000);
     if (!opened) throw bridgeError('UI_NOT_READY', 'Could not open Flow add-media menu.', true);
 
     const uploadPointExpression = `(()=>{
@@ -3775,7 +3996,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     armed = true;
     try {
       await cdpClickAt(target, finalUploadPoint.x, finalUploadPoint.y);
-      await waitForUpload(async () => invalidChooser || choosers.length > 0, Boolean, 2_000);
+      await waitForUpload(async () => invalidChooser || choosers.length > 0, Boolean, 3_500);
     } finally {
       armed = false;
     }
@@ -3789,7 +4010,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     check();
     const injected = await debuggerSendCommand(target, 'Runtime.callFunctionOn', {
       objectId,
-      functionDeclaration: `function(b64,mime,name,project){if(!location.pathname.startsWith('/project/'+project+'/')&&location.pathname!=='/project/'+project)return false;const input=this;if(!(input instanceof HTMLInputElement)||input.type!=='file'||input.disabled)return false;const raw=atob(b64),bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);const dt=new DataTransfer();dt.items.add(new File([bytes],name,{type:mime}));input.files=dt.files;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));return input.files.length===1;}`,
+      functionDeclaration: `function(b64,mime,name,project){const seg=location.pathname.split('/').filter(Boolean);const direct=seg[0]==='project'&&seg[1]===project;const accountScoped=seg[0]==='u'&&seg[1]!==''&&Number.isInteger(Number(seg[1]))&&Number(seg[1])>=0&&seg[2]==='project'&&seg[3]===project;if(!direct&&!accountScoped)return false;const input=this;if(!(input instanceof HTMLInputElement)||input.type!=='file'||input.disabled)return false;const raw=atob(b64),bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);const dt=new DataTransfer();dt.items.add(new File([bytes],name,{type:mime}));input.files=dt.files;input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));return input.files.length===1;}`,
       arguments: [
         { value: payload.imageBytesBase64 },
         { value: payload.mimeType || 'image/png' },
@@ -3880,6 +4101,17 @@ async function handleCancel(payload: { projectId: string; mediaId: string }): Pr
   return aisandboxFetch('flowMedia:cancelGeneration', buildCancelRequest(payload.mediaId)) as Promise<Record<string, unknown>>;
 }
 
+// Share one in-flight library scan across Side Panel/Studio refresh requests.
+let projectListFlight: Promise<ProjectListData> | undefined;
+function loadProjectListOnce(): Promise<ProjectListData> {
+  if (!projectListFlight) {
+    const work = handleProjectList();
+    projectListFlight = work;
+    void work.finally(() => { if (projectListFlight === work) projectListFlight = undefined; }).catch(() => {});
+  }
+  return projectListFlight;
+}
+
 async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unknown>> {
   try {
     switch (request.type) {
@@ -3890,7 +4122,7 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
       case 'FLOWGRAPH_CREDITS':
         return makeResponse(request.requestId, await handleCredits());
       case 'FLOWGRAPH_PROJECT_LIST': {
-        const data = await handleProjectList();
+        const data = await loadProjectListOnce();
         return makeResponse(request.requestId, data);
       }
       case 'FLOWGRAPH_PROJECT_CREATE': {
@@ -3901,22 +4133,62 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
       case 'FLOWGRAPH_PROJECT_SELECT': {
         const payload = request.payload as { projectId?: string };
         if (!payload?.projectId) throw bridgeError('INVALID_INPUT', 'projectId is required', false);
-        flowSession.activeProjectId = payload.projectId;
-
-        // Tự động điều hướng tab Google Flow thật sang URL của dự án vừa chọn (NGẦM, KHÔNG giật active: true)
-        try {
-          const tab = await findFlowTab();
-          const targetUrl = `https://flow.google.com/project/${payload.projectId}`;
-          if (tab && tab.id !== undefined) {
-            await chrome.tabs.update(tab.id, { url: targetUrl });
-          } else {
-            // Không active tab mới tạo
-            await chrome.tabs.create({ url: targetUrl, active: false });
-          }
-        } catch (e) {
-          console.warn('Could not navigate Flow tab to project:', e);
+        // Select the real Flow tab before modifying remembered session state.
+        // A tabs.update() ACK alone does not prove navigation committed.
+        const existing = await findFlowTab();
+        if (!existing?.id || !existing.url || !isFlowGoogleOrigin(existing.url)) {
+          throw bridgeError('FLOW_ACCOUNT_UNVERIFIED', 'Hãy mở Google Flow bằng đúng tài khoản rồi chọn dự án. Không thể đoán tài khoản từ cache.', false);
         }
-
+        const currentFlowUrl = new URL(existing.url);
+        if (/^\/404(?:\/|$)/.test(currentFlowUrl.pathname)) {
+          throw bridgeError('FLOW_ACCOUNT_UNVERIFIED', 'Tab Flow đang ở trang 404; mở lại đúng tài khoản Google trước khi chọn dự án.', false);
+        }
+        const accountSlot = currentFlowUrl.pathname.match(/^\/u\/(\d+)(?:\/|$)/)?.[1];
+        // Preserve Google's explicit account slot; /project/<id> silently uses the
+        // default Google account and can open another user's project as a 404.
+        const targetUrl = `https://flow.google.com/${accountSlot === undefined ? '' : `u/${accountSlot}/`}project/${payload.projectId}`;
+        let targetTabId: number | undefined;
+        try {
+          if (existing?.id !== undefined) {
+            targetTabId = existing.id;
+            if (projectIdFromUrl(existing.url ?? '') !== payload.projectId) {
+              await chrome.tabs.update(targetTabId, { url: targetUrl });
+            }
+          } else {
+            const created = await chrome.tabs.create({ url: targetUrl, active: false });
+            targetTabId = created.id;
+          }
+          if (targetTabId === undefined) throw new Error('Flow tab was not created');
+          let confirmed = false;
+          for (let attempt = 0; attempt < 30; attempt++) {
+            const current = await chrome.tabs.get(targetTabId);
+            if (current.status === 'complete' && current.url === targetUrl &&
+                !current.title?.includes('Không tìm thấy trang')) {
+              const probe = await chrome.scripting.executeScript({
+                target: { tabId: targetTabId },
+                world: 'ISOLATED',
+                func: (expected: string) => ({
+                  url: location.href,
+                  notFound: /404|not found|không tìm thấy trang/i.test(document.title),
+                  hasProjectSurface: Boolean(document.querySelector('textarea, [contenteditable="true"], [data-testid*="project"], [class*="project"]')),
+                  expected,
+                }),
+                args: [targetUrl],
+              }).catch(() => []);
+              const observed = probe[0]?.result;
+              if (observed?.url === targetUrl && !observed.notFound && observed.hasProjectSurface) {
+                confirmed = true;
+                break;
+              }
+            }
+            await new Promise(resolve => setTimeout(resolve, 350));
+          }
+          if (!confirmed) throw new Error('Flow project editor was not verified after navigation');
+          flowSession.activeProjectId = payload.projectId;
+        } catch {
+          throw bridgeError('PROJECT_SELECT_UNCONFIRMED',
+            'Không thể mở đúng dự án trên tab Google Flow. Kiểm tra tab Flow và thử lại.', true);
+        }
         return makeResponse(request.requestId, { projectId: payload.projectId, selectedAt: new Date().toISOString() });
       }
       case 'FLOWGRAPH_MEDIA_UPLOAD':
@@ -4040,8 +4312,16 @@ async function clearRealtimeFrameBindings(
   const target: chrome.debugger.Debuggee = { tabId: tab.id };
   let attached = false;
   try {
-    await chrome.debugger.attach(target, '1.3');
-    attached = true;
+    try {
+      await chrome.debugger.attach(target, '1.3');
+      attached = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/already attached/i.test(message)) {
+        throw bridgeError('UI_NOT_READY', `Cannot attach debugger to clear frame bindings: ${message}`, true);
+      }
+      attached = true;
+    }
     await ensureInputReachable(target);
     const inspectField = async (field: 'startImage' | 'endImage') => {
       const response = await debuggerSendCommand(target, 'Runtime.evaluate', {
@@ -4059,10 +4339,12 @@ async function clearRealtimeFrameBindings(
               .some((button) => /Video ·/.test(button.innerText || '')
                 && (button.getAttribute('aria-haspopup') === 'menu' || button.classList.contains('settings-trigger-button')));
             const generate = [...document.querySelectorAll('button')].some((button) =>
-              [...button.querySelectorAll('i.google-symbols, .google-symbols')]
+              (button.classList.contains('prompt-warning-button') && button.getBoundingClientRect().width > 0)
+              || /không đủ tín dụng|insufficient credits?|not enough credits?/i.test(button.getAttribute('aria-label') || '')
+              || [...button.querySelectorAll('i.google-symbols, .google-symbols')]
                 .some((icon) => (icon.textContent || '').trim() === 'arrow_forward'));
             // Plain Video composer: frame slots are introduced only after the
-            // user chooses Animate. A stable editor/chip/Generate trio proves
+            // user chooses Animate. A stable editor/chip/Generate (or credit-warning) trio proves
             // that absent slot controls mean there is no stale frame to clear.
             return { onProject: true, uiReady: Boolean(editor && videoChip && generate), hasMedia: false };
           }
@@ -4163,7 +4445,9 @@ async function clearRealtimeFrameBindings(
             .some((button) => /Video ·/.test(button.innerText || '')
               && (button.getAttribute('aria-haspopup') === 'menu' || button.classList.contains('settings-trigger-button')));
           const generate = [...document.querySelectorAll('button')].some((button) =>
-            [...button.querySelectorAll('i.google-symbols, .google-symbols')]
+            (button.classList.contains('prompt-warning-button') && button.getBoundingClientRect().width > 0)
+            || /không đủ tín dụng|insufficient credits?|not enough credits?/i.test(button.getAttribute('aria-label') || '')
+            || [...button.querySelectorAll('i.google-symbols, .google-symbols')]
               .some((icon) => (icon.textContent || '').trim() === 'arrow_forward'));
           return {
             onProject: true,
@@ -4236,14 +4520,25 @@ async function bindRealtimeStartImage(
   const boundExpression = `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'start'))?.ok)`;
 
   try {
-    await chrome.debugger.attach(target, '1.3');
-    attached = true;
+    try {
+      await chrome.debugger.attach(target, '1.3');
+      attached = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/already attached/i.test(message)) {
+        throw bridgeError('UI_NOT_READY', `Cannot attach debugger to bind start frame: ${message}`, true);
+      }
+      attached = true;
+    }
     await ensureInputReachable(target);
     if (await evaluate<boolean>(boundExpression)) return { ok: true, mediaId };
-    // Close a stray tile menu left open by an earlier attempt.
-    if (await evaluate<boolean>(`Boolean(document.querySelector('.cdk-overlay-pane [role="menu"], .mat-mdc-menu-panel'))`)) {
+    // Close any stray overlay pane/menu/backdrop left open by an earlier attempt.
+    for (let esc = 0; esc < 4; esc += 1) {
+      const hasPane = await evaluate<boolean>(`Boolean([...document.querySelectorAll('.cdk-overlay-pane, .cdk-overlay-backdrop, [role="menu"][data-state="open"], .mat-mdc-menu-panel')].some((el) => el.getBoundingClientRect().width > 0))`).catch(() => false);
+      if (!hasPane) break;
       await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
       await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 160));
     }
 
     // A just-generated output needs a moment before its grid tile is rendered
@@ -4284,24 +4579,30 @@ async function bindRealtimeStartImage(
 
     const more = await evaluate<{ ok: boolean; x?: number; y?: number; openedDirectly?: boolean; reason?: string }>(`((mediaId) => {
       const shortPrefix = mediaId.slice(0, 16);
-      const media = [...document.querySelectorAll('img, video, a, [data-media-id]')].find((element) => [
-        element.getAttribute?.('data-media-id'), element.getAttribute?.('src'), element.getAttribute?.('href'),
-        element.currentSrc, element.src, element.href,
-      ].filter(Boolean).some((value) => String(value).includes(mediaId) || String(value).includes(shortPrefix)));
+      const mediaCandidates = [...document.querySelectorAll('img, video, a, [data-media-id]')]
+        .filter((element) => [
+          element.getAttribute?.('data-media-id'), element.getAttribute?.('src'), element.getAttribute?.('href'),
+          element.currentSrc, element.src, element.href,
+        ].filter(Boolean).some((value) => String(value).includes(mediaId) || String(value).includes(shortPrefix)))
+        .map((element) => ({ element, rect: element.getBoundingClientRect() }))
+        .filter(({ rect }) => rect.width > 0 && rect.height > 0)
+        .sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
+      const media = mediaCandidates[0]?.element;
       const card = media?.closest?.('flow-tile-container') || media?.closest?.('flow-image-tile') || media?.closest?.('[role="button"]') || media?.parentElement;
-      const scopes = [card, card?.parentElement, card?.parentElement?.parentElement].filter(Boolean);
-      let button = scopes.flatMap((scope) => [...scope.querySelectorAll('button')]).find((candidate) =>
+      const scopes = [...new Set([
+        card,
+        media?.closest?.('flow-image-tile'),
+        media?.closest?.('flow-tile-container'),
+        card?.parentElement,
+        card?.parentElement?.parentElement,
+      ].filter(Boolean))];
+      const button = scopes.flatMap((scope) => [...scope.querySelectorAll('button')]).find((candidate) =>
         [...candidate.querySelectorAll('i.google-symbols, .google-symbols, mat-icon, i.material-icons')]
           .some((icon) => (icon.textContent || '').trim() === 'more_vert')
           || candidate.getAttribute('aria-label')?.includes('Tuỳ chọn khác')
           || candidate.getAttribute('aria-label')?.includes('More options')
           || candidate.classList.contains('mat-mdc-menu-trigger')
       );
-      if (!button && card) {
-        button = Array.from(document.querySelectorAll('button')).find(b =>
-          (b.classList.contains('mat-mdc-menu-trigger') || b.getAttribute('aria-label')?.includes('Tuỳ chọn khác')) && b.getBoundingClientRect().width > 0
-        );
-      }
       if (!button) return { ok: false, reason: 'more-vert-not-found' };
       const rect = button.getBoundingClientRect();
       if (rect.width && rect.height) {
@@ -4319,9 +4620,8 @@ async function bindRealtimeStartImage(
         return { ok: true, openedDirectly: true };
       }
     })(${JSON.stringify(mediaId)})`);
-    if (!more.ok) {
-      // Fallback: nếu không mở được menu của tile, thử trực tiếp qua Start Frame slot trên composer
-      const startSlot = await evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
+    const bindViaStartSlotDialog = async (): Promise<boolean> => {
+      const findStartSlot = () => evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
         const swap = [...document.querySelectorAll('button')].find((button) =>
           [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
             .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
@@ -4332,11 +4632,93 @@ async function bindRealtimeStartImage(
           ? { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
           : { ok: false };
       })()`);
-      if (startSlot.ok && startSlot.x !== undefined && startSlot.y !== undefined) {
-        await clickAt(startSlot.x, startSlot.y);
-        if (await pollUntil(() => evaluate<boolean>(boundExpression), { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
-          return { ok: true, mediaId };
+      let startSlot = await findStartSlot();
+      if (!startSlot.ok) {
+        // If composer is in plain Video or Components mode, switch Settings to "Khung hình" (Frames) first.
+        const settingsPos = await evaluate<{ x: number; y: number } | null>(`(() => {
+          const b = document.querySelector('button.settings-trigger-button');
+          if (!b) return null;
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+        })()`);
+        if (settingsPos) {
+          await clickAt(settingsPos.x, settingsPos.y);
+          await new Promise((resolve) => setTimeout(resolve, 350));
+          const framesBtn = await evaluate<{ x: number; y: number } | null>(`(() => {
+            const panes = [...document.querySelectorAll('.cdk-overlay-pane')].filter((p) => p.getBoundingClientRect().width > 0);
+            const b = panes.flatMap((p) => [...p.querySelectorAll('button')]).find((x) => /Khung hình|Frames/i.test(x.innerText || ''));
+            if (!b) return null;
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+          })()`);
+          if (framesBtn) {
+            await clickAt(framesBtn.x, framesBtn.y);
+            await new Promise((resolve) => setTimeout(resolve, 350));
+          }
+          for (let esc = 0; esc < 4; esc += 1) {
+            const hasPane = await evaluate<boolean>(`Boolean([...document.querySelectorAll('.cdk-overlay-pane')].some((p) => p.getBoundingClientRect().width > 0))`).catch(() => false);
+            if (!hasPane) break;
+            await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+            await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+            await new Promise((resolve) => setTimeout(resolve, 160));
+          }
+          startSlot = await findStartSlot();
         }
+      }
+      if (!startSlot.ok || startSlot.x === undefined || startSlot.y === undefined) return false;
+      await clickAt(startSlot.x, startSlot.y);
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      if (await evaluate<boolean>(boundExpression)) return true;
+
+      const pickDialogMedia = async () => evaluate<{ ok: boolean; x?: number; y?: number }>(`((mediaId) => {
+        const dialog = [...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
+          .find((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
+        if (!dialog) return { ok: false };
+        const mainTile = [...document.querySelectorAll('flow-image-tile img[data-media-id], [data-media-id]')]
+          .find((el) => el.getAttribute('data-media-id') === mediaId && !dialog.contains(el));
+        const mainSrc = mainTile ? String(mainTile.currentSrc || mainTile.src || mainTile.getAttribute('src') || '') : '';
+        const token = mainSrc.includes('/asb/') ? mainSrc.split('/asb/')[1]?.slice(0, 20) : '';
+        const matches = [...dialog.querySelectorAll('img, video, [data-media-id]')]
+          .filter((element) => {
+            const src = String(element.currentSrc || element.src || element.getAttribute?.('src') || '');
+            const directId = String(element.getAttribute?.('data-media-id') || '');
+            return directId === mediaId || src.includes(mediaId) || (token && src.includes(token)) || (mediaId.length > 8 && src.includes(mediaId.slice(0, 16)));
+          })
+          .map((element) => ({ element, rect: element.getBoundingClientRect() }))
+          .filter(({ rect }) => rect.width > 0 && rect.height > 0)
+          .sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
+        const targetEl = matches[0]?.element;
+        if (!targetEl) return { ok: false };
+        const card = targetEl.closest('[role="button"], button') || targetEl;
+        const r = card.getBoundingClientRect();
+        return r.width && r.height ? { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 } : { ok: false };
+      })(${JSON.stringify(mediaId)})`);
+      let picked = await pickDialogMedia();
+      for (let i = 0; i < 15 && !picked.ok; i += 1) {
+        await new Promise((r) => setTimeout(r, 120));
+        picked = await pickDialogMedia();
+      }
+      if (picked.ok && picked.x !== undefined && picked.y !== undefined) {
+        await clickAt(picked.x, picked.y);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const addBtn = await evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
+          const dialog = [...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
+            .find((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
+          const button = [...(dialog?.querySelectorAll('button') || [])]
+            .find((candidate) => /Thêm vào câu lệnh|Add to prompt|Xác nhận|Confirm|Chọn|Select/i.test(candidate.innerText || '') && !candidate.disabled);
+          if (!button) return { ok: false };
+          const r = button.getBoundingClientRect();
+          return r.width && r.height ? { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 } : { ok: false };
+        })()`);
+        if (addBtn.ok && addBtn.x !== undefined && addBtn.y !== undefined) {
+          await clickAt(addBtn.x, addBtn.y);
+        }
+      }
+      return true;
+    };
+    if (!more.ok) {
+      if (await bindViaStartSlotDialog() && await pollUntil(() => evaluate<boolean>(boundExpression), { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
+        return { ok: true, mediaId };
       }
       throw bridgeError('MEDIA_FAILED', `Exact source media ${mediaId} menu was not available (${more.reason ?? 'unknown'}).`, true);
     }
@@ -4373,23 +4755,8 @@ async function bindRealtimeStartImage(
       })()`);
     }
     if (!animate.ok) {
-      // Fallback in new Flow UI: click the start-frame slot directly in the composer
-      const startSlot = await evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
-        const swap = [...document.querySelectorAll('button')].find((button) =>
-          [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
-            .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
-        const startRoot = swap?.previousElementSibling;
-        const btn = startRoot?.querySelector('button') || startRoot;
-        const rect = btn?.getBoundingClientRect();
-        return rect && rect.width > 0 && rect.height > 0
-          ? { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-          : { ok: false };
-      })()`);
-      if (startSlot.ok && startSlot.x !== undefined && startSlot.y !== undefined) {
-        await clickAt(startSlot.x, startSlot.y);
-        if (await pollUntil(() => evaluate<boolean>(boundExpression), { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
-          return { ok: true, mediaId };
-        }
+      if (await bindViaStartSlotDialog() && await pollUntil(() => evaluate<boolean>(boundExpression), { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
+        return { ok: true, mediaId };
       }
       throw bridgeError('MEDIA_FAILED', `Flow Animate action was not found for ${mediaId}.`, true);
     }
@@ -4440,8 +4807,16 @@ async function bindRealtimeEndImage(
   const endBoundExpression = `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'end'))?.ok)`;
 
   try {
-    await chrome.debugger.attach(target, '1.3');
-    attached = true;
+    try {
+      await chrome.debugger.attach(target, '1.3');
+      attached = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/already attached/i.test(message)) {
+        throw bridgeError('UI_NOT_READY', `Cannot attach debugger to bind end frame: ${message}`, true);
+      }
+      attached = true;
+    }
     await ensureInputReachable(target);
     if (await evaluate<boolean>(endBoundExpression)) return { ok: true, mediaId };
 
@@ -4577,8 +4952,16 @@ async function bindRealtimeVideoInput(
   const clickAt = (x: number, y: number) => cdpClickAt(target, x, y, 70);
 
   try {
-    await chrome.debugger.attach(target, '1.3');
-    attached = true;
+    try {
+      await chrome.debugger.attach(target, '1.3');
+      attached = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/already attached/i.test(message)) {
+        throw bridgeError('UI_NOT_READY', `Cannot attach debugger to bind video input: ${message}`, true);
+      }
+      attached = true;
+    }
     await ensureInputReachable(target);
 
     // Navigate directly to the video's editor URL: /edit/<mediaId>
@@ -4618,7 +5001,7 @@ async function bindRealtimeVideoInput(
       // clicks into the animating menu could land on the sibling "Thêm đoạn
       // video" item, which creates a NEW T2V clip (YhhmEf + veo_3_1_t2v_lite).
       // Self-heals with bounded retries; never submits unless the chip is proven.
-      let engage: { ok: boolean; stage: string; chip: string } = { ok: false, stage: 'not-run', chip: '' };
+      let engage: { ok: boolean; stage: string; chip: string; itemRect?: { x: number; y: number } | null } = { ok: false, stage: 'not-run', chip: '' };
       for (let attempt = 0; attempt < EXTEND_ENGAGE_ATTEMPTS && !engage.ok; attempt += 1) {
         if (attempt > 0) {
           await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
@@ -4633,8 +5016,20 @@ async function bindRealtimeVideoInput(
           }
           await new Promise((resolve) => setTimeout(resolve, 600));
         }
-        engage = await evaluate<{ ok: boolean; stage: string; chip: string }>(EXTEND_ENGAGE_EXPRESSION)
-          .catch((error) => ({ ok: false, stage: `eval:${error instanceof Error ? error.message : String(error)}`, chip: '' }));
+        engage = await evaluate<{ ok: boolean; stage: string; chip: string; itemRect?: { x: number; y: number } | null }>(EXTEND_ENGAGE_EXPRESSION)
+          .catch((error) => ({ ok: false, stage: `eval:${error instanceof Error ? error.message : String(error)}`, chip: '', itemRect: null }));
+        if (!engage.ok && engage.stage === 'chip-not-visible' && engage.itemRect) {
+          // Angular Material submenu triggers on "Kéo dài" may ignore synthetic DOM .click() and require a real pointer click.
+          await clickAt(engage.itemRect.x, engage.itemRect.y).catch(() => undefined);
+          for (let wait = 0; wait < 12; wait += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 160));
+            const chip = String((await evaluate<string>(EXTEND_CHIP_TEXT_EXPRESSION).catch(() => '')) ?? '');
+            if (chip) {
+              engage = { ok: true, stage: 'cdp-click-engaged', chip };
+              break;
+            }
+          }
+        }
         console.info('[FlowGraph] extend engage', JSON.stringify({ attempt, ok: engage.ok, stage: engage.stage, chip: engage.chip }));
       }
       if (!engage.ok) {
@@ -4734,53 +5129,104 @@ async function bindRealtimeReferenceMedia(
   })()`;
 
   try {
-    await chrome.debugger.attach(target, '1.3');
-    attached = true;
+    try {
+      await chrome.debugger.attach(target, '1.3');
+      attached = true;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!/already attached/i.test(message)) {
+        throw bridgeError('UI_NOT_READY', `Cannot attach debugger to sync reference media: ${message}`, true);
+      }
+      attached = true;
+    }
     await ensureInputReachable(target);
     // Idempotency: an exact bound set is already valid. Do not destroy it.
     if (JSON.stringify(await evaluate<string[]>(referenceIdsExpression)) === JSON.stringify(mediaIds)) {
       return { ok: true, mediaIds };
     }
 
-    // Remove existing component chips one at a time. Re-query after each React
-    // update so stale nodes cannot remove an adjacent frame slot.
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      const removed = await evaluate<{ onProject: boolean; removed: boolean }>(`((projectId) => {
-        if (!location.pathname.includes('/project/' + projectId)) {
-          return { onProject: false, removed: false };
+    const clearComponentChips = async () => {
+      // Remove existing component chips one at a time. Re-query after each React
+      // update so stale nodes cannot remove an adjacent frame slot.
+      for (let attempt = 0; attempt < 12; attempt += 1) {
+        const removed = await evaluate<{ onProject: boolean; removed: boolean }>(`((projectId) => {
+          if (!location.pathname.includes('/project/' + projectId)) {
+            return { onProject: false, removed: false };
+          }
+          const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
+            || document.querySelector('.ProseMirror[contenteditable="true"]')
+            || document.querySelector('[role="textbox"][contenteditable="true"]');
+          if (!editor) return { onProject: true, removed: false };
+          const editorRect = editor.getBoundingClientRect();
+          const swap = [...document.querySelectorAll('button')].find((button) =>
+            [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
+              .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
+          const frameRoots = [swap?.previousElementSibling, swap?.nextElementSibling].filter(Boolean);
+          const button = [...document.querySelectorAll('button')]
+            .find((candidate) => {
+              if (frameRoots.some((root) => root.contains(candidate))) return false;
+              const hasCancel = [...candidate.querySelectorAll('i.google-symbols, .google-symbols')]
+                .some((icon) => (icon.textContent || '').trim() === 'cancel');
+              const hasMedia = Boolean(candidate.querySelector('img, video, [data-media-id]'));
+              const rect = candidate.getBoundingClientRect();
+              return hasCancel && hasMedia && rect.width > 0 && rect.height > 0
+                && rect.width <= 90 && rect.height <= 90
+                && rect.bottom >= editorRect.top - 220 && rect.top <= editorRect.bottom + 80;
+            });
+          if (!button) return { onProject: true, removed: false };
+          button.click();
+          return { onProject: true, removed: true };
+        })(${JSON.stringify(expectedProjectId)})`);
+        if (!removed.onProject) {
+          throw bridgeError('PROJECT_MISMATCH', 'Flow navigated away while clearing Reference Media.', false);
         }
-        const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
-          || document.querySelector('.ProseMirror[contenteditable="true"]')
-          || document.querySelector('[role="textbox"][contenteditable="true"]');
-        if (!editor) return { onProject: true, removed: false };
-        const editorRect = editor.getBoundingClientRect();
-        const swap = [...document.querySelectorAll('button')].find((button) =>
-          [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
-            .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
-        const frameRoots = [swap?.previousElementSibling, swap?.nextElementSibling].filter(Boolean);
-        const button = [...document.querySelectorAll('button')]
-          .find((candidate) => {
-            if (frameRoots.some((root) => root.contains(candidate))) return false;
-            const hasCancel = [...candidate.querySelectorAll('i.google-symbols, .google-symbols')]
-              .some((icon) => (icon.textContent || '').trim() === 'cancel');
-            const hasMedia = Boolean(candidate.querySelector('img, video, [data-media-id]'));
-            const rect = candidate.getBoundingClientRect();
-            return hasCancel && hasMedia && rect.width > 0 && rect.height > 0
-              && rect.width <= 90 && rect.height <= 90
-              && rect.bottom >= editorRect.top - 220 && rect.top <= editorRect.bottom + 80;
-          });
-        if (!button) return { onProject: true, removed: false };
-        button.click();
-        return { onProject: true, removed: true };
-      })(${JSON.stringify(expectedProjectId)})`);
-      if (!removed.onProject) {
-        throw bridgeError('PROJECT_MISMATCH', 'Flow navigated away while clearing Reference Media.', false);
+        if (!removed.removed) break;
+        await new Promise((resolve) => setTimeout(resolve, 300));
       }
-      if (!removed.removed) break;
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      if ((await evaluate<string[]>(referenceIdsExpression)).length > 0) {
+        throw bridgeError('PREFLIGHT_FAILED', 'Could not clear existing Flow Reference Media.', true);
+      }
+    };
+    await clearComponentChips();
+
+    // Freshly generated/uploaded images in the current session expose
+    // flow-content.google/image/<uuid> in the gallery instead of /asb/<token>.
+    // Reloading the project route once makes Flow hydrate /asb/ thumbnails on
+    // every gallery tile so picker items match fail-closed via asbFingerprint.
+    const readGalleryTile = (id: string) => evaluate<{ found: boolean; title: string; thumbnail: string } | null>(`((id) => {
+      const img = [...document.querySelectorAll('flow-image-tile img[data-media-id]')]
+        .find(x => x.getAttribute('data-media-id') === id);
+      if (!img) return null;
+      const tile = img.closest('flow-image-tile');
+      const title = tile?.querySelector('button.footer-left[aria-label]')?.getAttribute('aria-label')
+        || tile?.querySelector('button.footer-left')?.textContent?.trim()
+        || (tile?.innerText || '').split('\\n').filter(Boolean).slice(1).join(' ').trim();
+      const thumbnail = img.getAttribute('src') || img.currentSrc || img.src || '';
+      return { found: true, title: String(title || '').trim(), thumbnail };
+    })(${JSON.stringify(id)})`);
+
+    let needsGalleryReload = false;
+    for (const id of mediaIds) {
+      const tile = await readGalleryTile(id);
+      if (tile?.found && (!tile.title || !asbFingerprint(tile.thumbnail))) {
+        needsGalleryReload = true;
+        break;
+      }
     }
-    if ((await evaluate<string[]>(referenceIdsExpression)).length > 0) {
-      throw bridgeError('PREFLIGHT_FAILED', 'Could not clear existing Flow Reference Media.', true);
+    if (needsGalleryReload) {
+      await debuggerSendCommand(target, 'Page.navigate', { url: flowProjectUrlForTab(tab.url ?? '', expectedProjectId) });
+      const reloadDeadline = Date.now() + 15_000;
+      while (Date.now() < reloadDeadline) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        const readyNow = await evaluate<boolean>(`((ids) => {
+          return ids.every((id) => {
+            const img = [...document.querySelectorAll('flow-image-tile img[data-media-id]')].find(x => x.getAttribute('data-media-id') === id);
+            const src = img?.getAttribute('src') || '';
+            return Boolean(img && /\\/asb\\/[A-Za-z0-9_-]{20,}/.test(src));
+          });
+        })(${JSON.stringify(mediaIds)})`).catch(() => false);
+        if (readyNow) break;
+      }
     }
 
     // Current Flow exposes Reference/Ingredients directly from the composer add-menu.
@@ -4823,21 +5269,33 @@ async function bindRealtimeReferenceMedia(
       if (!components) throw bridgeError('UI_NOT_READY', 'Flow Components mode option was not visible.', true);
       await clickAt(components);
       await new Promise(resolve => setTimeout(resolve, 350));
+      // Close Settings popover so it never blocks clicks on button.add-menu-trigger.
+      for (let esc = 0; esc < 4; esc += 1) {
+        const hasPane = await evaluate<boolean>(`Boolean([...document.querySelectorAll('.cdk-overlay-pane')].some(p => p.getBoundingClientRect().width > 0))`).catch(() => false);
+        if (!hasPane) break;
+        await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+        await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+        await new Promise(resolve => setTimeout(resolve, 180));
+      }
       const activated = await evaluate<boolean>('Boolean(document.querySelector(\'button.add-menu-trigger\'))');
       if (!activated) throw bridgeError('UI_NOT_READY', 'Flow did not activate Components picker.', true);
+      // Switching from Frames ("Khung hình") to Components ("Thành phần") can
+      // cause Flow to auto-promote the active Start Frame into an ingredient chip.
+      const promotedRefs = await evaluate<string[]>(referenceIdsExpression);
+      if (JSON.stringify(promotedRefs) === JSON.stringify(mediaIds)) {
+        return { ok: true, mediaIds };
+      }
+      if (promotedRefs.length > 0) {
+        await clearComponentChips();
+      }
     }
 
     for (const [index, mediaId] of mediaIds.entries()) {
       // Find exact identity in the project gallery before searching the virtualized picker.
-      const gallery = await evaluate<{ title: string; thumbnail: string } | null>(`((id) => {
-        const img = [...document.querySelectorAll('flow-image-tile img[data-media-id]')]
-          .find(x => x.getAttribute('data-media-id') === id);
-        if (!img) return null;
-        const tile = img.closest('flow-image-tile');
-        const title = tile?.querySelector('button.footer-left[aria-label]')?.getAttribute('aria-label')
-          || (tile?.innerText || '').split('\\n').filter(Boolean).slice(1).join(' ').trim();
-        return title && img.getAttribute('src') ? { title: String(title).trim(), thumbnail: img.getAttribute('src') } : null;
-      })(${JSON.stringify(mediaId)})`);
+      const galleryTile = await readGalleryTile(mediaId);
+      const gallery = galleryTile && galleryTile.title && galleryTile.thumbnail
+        ? { title: galleryTile.title, thumbnail: galleryTile.thumbnail }
+        : null;
       if (!gallery?.title || !asbFingerprint(gallery.thumbnail))
         throw bridgeError('MEDIA_FAILED', 'Exact Reference Media was not found in the project gallery.', false);
 
@@ -4895,19 +5353,26 @@ async function bindRealtimeReferenceMedia(
       }
       if(!matched)throw bridgeError('MEDIA_FAILED','Exact Reference Media thumbnail missing from picker.',true);
       await clickAt(matched);
-      await new Promise(resolve=>setTimeout(resolve,350));
-      const confirm=await evaluate<{x:number;y:number}|null>(`(() => {
-        const panes=[...document.querySelectorAll('.cdk-overlay-pane')].filter(x=>x.getBoundingClientRect().width>0);
-        const b=panes.flatMap(p=>[...p.querySelectorAll('button')])
-          .find(b=>/Thêm vào câu lệnh|Add to prompt/i.test(b.innerText||'')&&!b.disabled);
-        if(!b)return null;const r=b.getBoundingClientRect();
-        return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null;
-      })()`);
-      // Some Flow picker variants commit immediately on thumbnail selection
-      // and close the dialog; others require an explicit "Add to prompt".
-      // Never report an error when the exact composer chip is already present.
+      // Flow may direct-commit the chip while its <img src> hydrates asynchronously (aria-busy="true").
+      // Poll briefly for either the hydrated exact chip or an explicit "Add to prompt" button.
       const expected = JSON.stringify(mediaIds.slice(0, index + 1));
-      const directCommit = JSON.stringify(await evaluate<string[]>(referenceIdsExpression)) === expected;
+      let directCommit = false;
+      let confirm: { x: number; y: number } | null = null;
+      for (let settle = 0; settle < 20; settle += 1) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        if (JSON.stringify(await evaluate<string[]>(referenceIdsExpression)) === expected) {
+          directCommit = true;
+          break;
+        }
+        confirm = await evaluate<{ x: number; y: number } | null>(`(() => {
+          const panes = [...document.querySelectorAll('.cdk-overlay-pane')].filter(x => x.getBoundingClientRect().width > 0);
+          const b = panes.flatMap(p => [...p.querySelectorAll('button')])
+            .find(b => /Thêm vào câu lệnh|Add to prompt/i.test(b.innerText || '') && !b.disabled);
+          if (!b) return null; const r = b.getBoundingClientRect();
+          return r.width && r.height ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+        })()`);
+        if (confirm) break;
+      }
       if (!directCommit) {
         if (!confirm) throw bridgeError('UI_NOT_READY', 'Flow Add to prompt unavailable and no exact media chip was committed.', true);
         await clickAt(confirm);
@@ -5031,21 +5496,14 @@ async function bindRealtimeMode(
       await clickAt(trigger.x, trigger.y);
       await new Promise((resolve) => setTimeout(resolve, 350));
 
+      // Target only the actual Angular Material Mode radio group.
       const targetMode = await evaluate<{ ok: boolean; x?: number; y?: number; options?: string[] }>(`(() => {
-        const clean = (value) => (value || '').replace(/\\s+/g, ' ').trim();
-        const panes = [...document.querySelectorAll('.cdk-overlay-pane')];
-        const pane = panes.find((root) => {
-          const text = clean(root.innerText);
-          return /Hình ảnh|Image/i.test(text) && /Video/i.test(text);
-        });
-        const controls = pane ? [...pane.querySelectorAll('button, [role="tab"], [role="radio"], .mat-button-toggle-button')] : [];
-        const wanted = controls.find((control) => {
-          const text = clean(control.innerText).toLowerCase();
-          return ${requested === 'VIDEO'}
-            ? (text === 'video' || text.endsWith(' video') || text.includes('videocam video'))
-            : (text === 'image' || text === 'hình ảnh' || text.endsWith(' hình ảnh') || text.includes('image hình ảnh'));
-        });
-        if (!wanted) return { ok: false, options: controls.map((control) => clean(control.innerText)).filter(Boolean) };
+        const group = document.querySelector('flow-toggles[aria-label="Mode"]');
+        const controls = group ? [...group.querySelectorAll('button[role="radio"]')] : [];
+        const label = (control) => (control.querySelector('.toggle-text')?.textContent || '').trim().toLowerCase();
+        const wanted = controls.find((control) => label(control) === (${requested === 'VIDEO'} ? 'video' : 'image') ||
+          label(control) === (${requested === 'VIDEO'} ? 'video' : 'hình ảnh'));
+        if (!wanted) return { ok: false, options: controls.map(label) };
         wanted.scrollIntoView({ block: 'center', inline: 'center' });
         const r = wanted.getBoundingClientRect();
         return r.width > 8 && r.height > 8
@@ -5058,7 +5516,19 @@ async function bindRealtimeMode(
         continue;
       }
       await clickAt(targetMode.x, targetMode.y);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      // Wait for Angular to commit the selected radio before dismissing settings.
+      for (let verify = 0; verify < 12; verify += 1) {
+        const checked = await evaluate<boolean>(`(() => {
+          const group = document.querySelector('flow-toggles[aria-label="Mode"]');
+          const selected = group?.querySelector('button[role="radio"][aria-checked="true"] .toggle-text');
+          const value = (selected?.textContent || '').trim().toLowerCase();
+          return value === (${requested === 'VIDEO'} ? 'video' : 'image') ||
+            value === (${requested === 'VIDEO'} ? 'video' : 'hình ảnh');
+        })()`).catch(() => false);
+        chip = await readChip();
+        if (checked && modeMatches(chip)) break;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
       await closeOverlays();
 
       // A transient chip change is not enough. Require the requested modality
@@ -5132,7 +5602,7 @@ async function bindRealtimeDuration(
   const readDuration = () => evaluate<number | null>(`(() => {
     const button = document.querySelector('button.settings-trigger-button');
     const text = (button?.innerText || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-    const match = text.match(/(?:^|\\s)(\\d+)\\s*(?:s|sec|seconds?|giây|giay)(?:\\s|$)/i);
+    const match = text.match(/(?:^|\\s|·)(\\d+)\\s*(?:s|sec|seconds?|giây|giay)(?:\\s|$|·)/i);
     return match ? Number(match[1]) : null;
   })()`);
 
@@ -5168,7 +5638,59 @@ async function bindRealtimeDuration(
       await clickAt(trigger.x, trigger.y);
       await new Promise((resolve) => setTimeout(resolve, 350));
 
-      const targetDuration = await evaluate<{ ok: boolean; x?: number; y?: number; available: number[] }>(`(() => {
+      const sliderApplied = await evaluate<{ handled: boolean; outOfRange?: boolean; minSec?: number; maxSec?: number }>(`(() => {
+        const panes = [...document.querySelectorAll('.cdk-overlay-pane')].filter((pane) => {
+          const r = pane.getBoundingClientRect();
+          return r.width > 0 && r.height > 0;
+        });
+        const pane = panes.find((p) => p.querySelector('mat-slider input[type="range"], input[type="range"]'));
+        const inp = pane?.querySelector('mat-slider input[type="range"], input[type="range"]');
+        if (!pane || !inp) return { handled: false };
+        const text = (pane.innerText || '').replace(/\\s+/g, ' ');
+        const secMatch = text.match(/Độ dài\\s*(\\d+)\\s*(?:s|sec|seconds?|giây|giay)|Duration\\s*(\\d+)\\s*(?:s|sec|seconds?)/i);
+        const currentSec = secMatch ? Number(secMatch[1] || secMatch[2]) : NaN;
+        const min = Number(inp.min || 0);
+        const max = Number(inp.max || 0);
+        const currentVal = Number(inp.value);
+        if (!Number.isFinite(currentSec) || !Number.isFinite(min) || !Number.isFinite(max) || !Number.isFinite(currentVal)) {
+          return { handled: false };
+        }
+        const minSec = currentSec - (currentVal - min);
+        const maxSec = currentSec + (max - currentVal);
+        const targetVal = currentVal + (${requested} - currentSec);
+        if (targetVal < min || targetVal > max) {
+          return { handled: true, outOfRange: true, minSec, maxSec };
+        }
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(inp, String(targetVal));
+        else inp.value = String(targetVal);
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+        return { handled: true, minSec, maxSec };
+      })()`);
+
+      if (sliderApplied.handled) {
+        if (sliderApplied.outOfRange) {
+          await closeOverlays();
+          throw bridgeError(
+            'INVALID_VALUE',
+            `Flow duration slider supports ${sliderApplied.minSec ?? '?'}s–${sliderApplied.maxSec ?? '?'}s, cannot set ${requested}s.`,
+            false,
+          );
+        }
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        await closeOverlays();
+        let stableReads = 0;
+        for (let tick = 0; tick < 6; tick += 1) {
+          const applied = await readDuration();
+          stableReads = applied === requested ? stableReads + 1 : 0;
+          if (stableReads >= 2) return { ok: true, value: requested };
+          await new Promise((resolve) => setTimeout(resolve, 180));
+        }
+        continue;
+      }
+
+      const targetDuration = await evaluate<{ ok: boolean; hasPane: boolean; x?: number; y?: number; available: number[] }>(`(() => {
         const parse = (value) => {
           const text = (value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
           const match = text.match(/^(\\d+)\\s*(?:s|sec|seconds?|giây|giay)$/i);
@@ -5183,17 +5705,20 @@ async function bindRealtimeDuration(
           .filter((entry) => entry.seconds !== null);
         const available = [...new Set(durationControls.map((entry) => entry.seconds))];
         const wanted = durationControls.find((entry) => entry.seconds === ${requested});
-        if (!wanted) return { ok: false, available };
+        if (!wanted) return { ok: false, hasPane: panes.length > 0, available };
         const r = wanted.control.getBoundingClientRect();
         return r.width > 8 && r.height > 8
-          ? { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2, available }
-          : { ok: false, available };
+          ? { ok: true, hasPane: true, x: r.left + r.width / 2, y: r.top + r.height / 2, available }
+          : { ok: false, hasPane: panes.length > 0, available };
       })()`);
       lastAvailable = targetDuration.available || [];
       if (!targetDuration.ok || targetDuration.x === undefined || targetDuration.y === undefined) {
         await closeOverlays();
         if (lastAvailable.length > 0 && !lastAvailable.includes(requested)) {
           throw bridgeError('INVALID_VALUE', `Flow does not expose ${requested}s for the selected model/mode.`, false);
+        }
+        if (targetDuration.hasPane && lastAvailable.length === 0) {
+          throw bridgeError('NO_UI_COUNTERPART', 'Flow duration control is not available for the selected model/mode.', false);
         }
         await new Promise((resolve) => setTimeout(resolve, 220));
         continue;

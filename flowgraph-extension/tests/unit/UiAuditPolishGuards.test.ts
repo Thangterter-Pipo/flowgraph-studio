@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+const read = (file: string) => readFileSync(resolve(__dirname, '../../src/ui', file), 'utf8');
+
+describe('UI audit P0 guard and P1/P2 polish contracts', () => {
+  it('guards any nonempty canvas on reset and template replacement via in-app ConfirmDialog', () => {
+    const src = read('studio/main.tsx');
+    const reset = src.split('const resetWorkflow = useCallback(')[1]?.split('const validate =')[0] ?? '';
+    const apply = src.split('const applyTemplate = useCallback(')[1]?.split('// Hook listener')[0] ?? '';
+    expect(reset).toMatch(/nodes\.length \|\| edges\.length[\s\S]*setConfirmSpec/);
+    expect(reset.indexOf('setConfirmSpec')).toBeLessThan(reset.indexOf('performResetWorkflow'));
+    expect(apply).toMatch(/nodes\.length \|\| edges\.length[\s\S]*setConfirmSpec/);
+    expect(apply.indexOf('setConfirmSpec')).toBeLessThan(apply.lastIndexOf('performApplyTemplate(template);'));
+    expect(apply).toContain('return false');
+    expect(apply).toContain('return true');
+    expect(src).toContain('<ConfirmDialog spec={confirmSpec}');
+    expect(src).not.toMatch(/if \(confirmed\) resetWorkflow\(\)/);
+    expect(src).not.toMatch(/window\.(confirm|alert|prompt)\s*\(/);
+  });
+  it('does not close template modal if user cancels replacement', () => {
+    const modal = read('studio/TemplatesModal.tsx');
+    expect(modal).toContain('onApplyTemplate: (template: WorkflowTemplate) => boolean');
+    expect(modal).toContain('if (onApplyTemplate(tpl)) onClose()');
+    expect(modal).toContain('if (onApplyTemplate(selectedTpl)) onClose()');
+  });
+  it('keeps responsive account/credits and scrollbar space', () => {
+    const css = read('sidepanel/workspace-polish.css');
+    expect(css).toContain('.sp-account .sp-credits-pill { flex:0 0 auto;');
+    expect(css).toContain('text-overflow:ellipsis; white-space:nowrap');
+    expect(css).toContain('scrollbar-gutter:stable');
+  });
+  it('uses light-aware surface tokens for the Copilot dock', () => {
+    const css = read('theme.css');
+    expect(css).toContain('html[data-theme="modern-minimal-light"] .studio-app .copilot-dock-panel');
+    expect(css).toContain('background:#f8fafc !important');
+    expect(css).toContain('.studio-app .copilot-empty-hint');
+    expect(css).toContain('.studio-app .copilot-textarea-wrapper:focus-within');
+  });
+  it('offers a nonpersistent API key visibility toggle and auto-save explanation', () => {
+    const modal = read('studio/SettingsModal.tsx');
+    expect(modal).toContain("const [showApiKey, setShowApiKey] = useState(false)");
+    expect(modal).toContain("type={showApiKey ? 'text' : 'password'}");
+    expect(modal).toContain('aria-pressed={showApiKey}');
+    expect(modal).toContain('Thay đổi được lưu tự động.');
+    expect(modal).not.toContain('localStorage.setItem(\'flowgraph.aiApiKey');
+  });
+  it('guards irreversible local media deletion via in-app ConfirmDialog and keeps palette filters usable', () => {
+    const media = read('studio/MediaLibrary.tsx');
+    const deleteHandler = media.split('const handleDeleteLocal = (id: string) => {')[1]?.split('return (')[0] ?? '';
+    expect(deleteHandler).toContain('setConfirmSpec');
+    expect(deleteHandler.indexOf('setConfirmSpec')).toBeLessThan(deleteHandler.indexOf('removeFileFromLocalLibrary(id)'));
+    expect(media).not.toMatch(/window\.(confirm|alert|prompt)\s*\(/);
+    const tpl = read('studio/TemplatesModal.tsx');
+    expect(tpl).not.toMatch(/window\.(confirm|alert|prompt)\s*\(/);
+    const css = read('theme.css');
+    expect(css).toContain('.studio-app .node-library:not(.media-library-sidebar) .sidebar-filter-pills');
+    expect(css).toContain('.studio-app .media-first-node .node-collapse-btn');
+  });
+  it('keeps node search clear accessible and Media copy Vietnamese', () => {
+    const palette = read('studio/NodeLibrary.tsx');
+    expect(palette).toContain('aria-label="Xóa tìm kiếm node"');
+    const media = read('studio/MediaLibrary.tsx');
+    expect(media).toContain("['all', 'Tất cả']");
+    expect(media).toContain("['IMAGE', 'Ảnh']");
+    expect(media).toContain('Tìm media dự án Flow...');
+  });
+  it('protects popover and toolbar from clipping and undersized actions', () => {
+    const css = read('theme.css');
+    expect(css).toContain('.studio-app .copilot-canvas-actions details { overflow:visible; }');
+    expect(css).toContain('min-width:160px !important');
+    expect(css).toContain('.studio-app .composer-round-submit { width:36px;height:36px; }');
+  });
+});

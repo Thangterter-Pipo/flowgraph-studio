@@ -13,6 +13,7 @@ export interface RuntimeMediaRef {
   previewUrl?: string;
   mimeType?: string;
   fileName?: string;
+  watermarkStatus?: 'cleaned' | 'unchanged';
   /**
    * Ordered clips that make up this video when it is a Flow Extend continuation
    * (source, extension, ...). Flow's Extend returns only the new clip, so Stitch
@@ -54,6 +55,7 @@ export function mediaRefFromPayload(media: Omit<RuntimeMediaRef, 'provider'> & {
     previewUrl: media.previewUrl,
     mimeType: media.mimeType,
     fileName: media.fileName,
+    watermarkStatus: media.watermarkStatus,
   });
 }
 

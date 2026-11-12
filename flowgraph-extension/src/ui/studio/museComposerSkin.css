@@ -1,0 +1,164 @@
+/* FlowGraph-native Single Surface Composer.
+ * Layout inspired by Muse4AI; colors sourced from FlowGraph design tokens.
+ * Keep scoped to AI Director so other Studio components remain unchanged.
+ */
+.copilot-director-compact {
+  --director-ink: var(--text, #EDF2FF);
+  --director-muted: var(--muted, #A8B5CF);
+  --director-accent: var(--accent, #508BFF);
+  --director-panel: var(--panel, #151D30);
+  --director-elevated: var(--panel-2, #1D2940);
+  --director-line: var(--line, #2B3953);
+  --director-input: var(--surface-input, #111828);
+  color: var(--director-ink);
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact:focus-within {
+  border-color: var(--director-accent) !important;
+  box-shadow: 0 0 0 2px var(--accent-soft, rgba(80,139,255,.15)), 0 14px 36px -14px rgba(0,0,0,.44) !important;
+}
+.copilot-director-compact .copilot-panel-composer {
+  border-radius: 26px !important;
+  padding: 8px 14px 11px !important;
+  color: var(--director-ink);
+}
+.copilot-director-compact .copilot-compact-toolbar {
+  color: var(--director-muted);
+}
+.copilot-director-compact .copilot-compact-label {
+  color: var(--director-ink);
+  font-weight: 600;
+}
+.copilot-director-compact .copilot-compact-collapse,
+.copilot-director-compact .composer-ghost-btn {
+  color: var(--director-muted);
+  border-radius: 999px;
+}
+.copilot-director-compact .copilot-compact-collapse:hover,
+.copilot-director-compact .composer-ghost-btn:hover {
+  color: var(--director-ink);
+  background: var(--bg-hover, #24324D);
+}
+.copilot-director-compact :is(.copilot-compact-collapse, .composer-ghost-btn, .composer-round-submit, .composer-model-trigger):focus-visible {
+  outline: 2px solid var(--director-accent);
+  outline-offset: 2px;
+}
+.copilot-director-compact .copilot-textarea-wrapper {
+  min-width: 0;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+.studio-app .copilot-director-compact .copilot-textarea-wrapper:focus-within {
+  outline: none !important;
+  box-shadow: none !important;
+}
+.studio-app .copilot-director-compact .copilot-pure-textarea {
+  max-height: 88px !important;
+  overflow-y: auto;
+}
+.copilot-director-compact .copilot-composer-controls {
+  flex-shrink: 0;
+  margin-top: 4px;
+}
+.copilot-director-compact .copilot-pure-textarea,
+.studio-app .copilot-director-compact .copilot-pure-textarea {
+  padding: 4px 6px !important;
+  color: var(--director-ink) !important;
+  caret-color: var(--director-accent);
+  font-size: 14px !important;
+  font-weight: 400;
+  line-height: 1.55;
+  background: transparent !important;
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+}
+.copilot-director-compact .copilot-pure-textarea::placeholder {
+  color: var(--director-muted) !important;
+  font-size: 14px;
+  opacity: 1;
+}
+.studio-app .copilot-director-compact .composer-ghost-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--director-elevated);
+  border: 1px solid var(--director-line);
+}
+.studio-app .copilot-director-compact .composer-ghost-btn:hover {
+  background: var(--bg-hover, #24324D);
+}
+.studio-app .copilot-director-compact .composer-round-submit {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: var(--director-accent) !important;
+  color: #fff !important;
+  border: 1px solid transparent;
+  box-shadow: 0 4px 14px rgba(80,139,255,.20);
+}
+.studio-app .copilot-director-compact .composer-round-submit.ready:hover:not(:disabled) {
+  background: var(--color-primary-hover, #75A5FF) !important;
+  transform: translateY(-1px);
+}
+.studio-app .copilot-director-compact .composer-round-submit:disabled {
+  opacity: .46;
+  cursor: not-allowed;
+  box-shadow: none;
+  background: var(--director-elevated) !important;
+  border-color: var(--director-line);
+  color: var(--director-muted) !important;
+}
+.studio-app .copilot-director-compact .composer-round-submit.running {
+  background: var(--red, #F16D83) !important;
+  color: var(--bg, #0B1020) !important;
+}
+.studio-app .copilot-director-compact .composer-genre-select,
+.studio-app .copilot-director-compact .composer-model-trigger {
+  color: var(--director-ink) !important;
+  background: var(--director-input) !important;
+  border: 1px solid var(--director-line) !important;
+  border-radius: 10px;
+}
+.copilot-director-compact .composer-model-popup {
+  color: var(--director-ink);
+  background: var(--director-elevated);
+  border: 1px solid var(--director-line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-floating, 0 16px 40px rgba(0,0,0,.28));
+}
+.copilot-director-compact .model-popup-item { color: var(--director-ink); }
+.copilot-director-compact .model-popup-item:hover { background: var(--bg-hover, #24324D); }
+.copilot-director-compact .copilot-tray-chip.supported {
+  color: var(--director-ink);
+  background: var(--director-elevated);
+  border-color: var(--director-line);
+}
+.copilot-director-compact .chip-type-icon,
+.copilot-director-compact .chip-remove-btn { color: var(--director-muted); }
+.copilot-director-compact.has-approval .copilot-panel-content {
+  color: var(--director-ink);
+}
+/* The application supports light themes too; inherit their semantic tokens. */
+html[data-theme="studio-light"] .studio-app .copilot-dock-panel.copilot-director-compact,
+html[data-theme="modern-minimal-light"] .studio-app .copilot-dock-panel.copilot-director-compact {
+  color-scheme: light;
+  background: var(--panel, #fff) !important;
+  border-color: var(--line, #cbd5e1) !important;
+  color: var(--text, #19263c) !important;
+  box-shadow: 0 12px 36px -14px rgba(25,38,60,.2) !important;
+}
+html[data-theme="studio-light"] .studio-app .copilot-director-compact,
+html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
+  --director-ink: var(--text, #19263c);
+  --director-muted: var(--muted, #5f708b);
+  --director-elevated: var(--panel-2, #f1f5f9);
+  --director-input: var(--surface-input, #f8fafc);
+  --director-line: var(--line, #cbd5e1);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .copilot-workspace .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed) {
+    backdrop-filter: none;
+    background: var(--panel, #151D30) !important;
+  }
+}

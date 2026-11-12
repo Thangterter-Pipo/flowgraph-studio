@@ -41,7 +41,13 @@ export class GeminiEnhanceExecutor implements NodeExecutor {
       const model = rawModel && !/\s/.test(rawModel) ? rawModel : undefined;
       enhanced = await this.adapter.enhancePrompt(String(prompt), { style, customInstruction: String(customInstruction || ''), model });
     } catch (error) {
-      throw new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error), { nodeId: context.nodeId });
+      const message = error instanceof Error ? error.message : 'AI Gateway request failed.';
+      const timedOut = /HTTP 524|timeout|timed out|quá hạn/i.test(message);
+      // Upstream work may have continued even after Cloudflare returned 524.
+      // Never automatically replay a possibly charged or in-flight model call.
+      throw new RuntimeError(timedOut ? 'TIMEOUT' : 'PROVIDER_ERROR', message, {
+        nodeId: context.nodeId, retryable: false,
+      });
     }
 
     context.context.throwIfAborted();

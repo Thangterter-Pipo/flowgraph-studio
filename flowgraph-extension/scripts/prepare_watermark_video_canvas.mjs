@@ -1,0 +1,12 @@
+import {build} from 'esbuild';
+const tabs=await(await fetch('http://127.0.0.1:9222/json/list')).json();
+const studio=tabs.find(t=>t.type==='page'&&t.url?.includes('/studio.html'));
+const flow=tabs.find(t=>t.type==='page'&&t.url?.startsWith('https://flow.google.com/'));
+if(!studio||!flow||!flow.url.includes('/u/1/project/9952965e-0f72-465c-be42-1bdf0a383bb7'))throw Error('Studio or Flow project not ready');
+const ws=new WebSocket(studio.webSocketDebuggerUrl);
+await new Promise(r=>ws.addEventListener('open',r,{once:true}));
+let id=0;const evalx=expr=>new Promise((resolve,reject)=>{const my=++id;const timer=setTimeout(()=>reject(Error('CDP Timeout')),12000);ws.addEventListener('message',function on(e){const m=JSON.parse(e.data);if(m.id!==my)return;clearTimeout(timer);ws.removeEventListener('message',on);if(m.result?.exceptionDetails)reject(Error(m.result.exceptionDetails.text));else resolve(m.result?.result?.value)});ws.send(JSON.stringify({id:my,method:'Runtime.evaluate',params:{expression:expr,returnByValue:true}}));});
+const before=await evalx("(()=>{const key='flowgraph.workflow.v1.9952965e-0f72-465c-be42-1bdf0a383bb7.main';const original=localStorage.getItem(key);const backup='flowgraph.watermark.backup.'+Date.now();if(original)localStorage.setItem(backup,original);return{backup,bytes:original?.length,nodes:[...document.querySelectorAll('.react-flow__node')].map(n=>n.innerText.slice(0,65)),gate:!!document.querySelector('.canvas-gate-overlay')}})()");
+const b=await build({entryPoints:['tests/browser/watermark_video_canvas_workflow.ts'],bundle:true,format:'iife',platform:'browser',write:false,logLevel:'silent'});
+const apply=await evalx("(()=>{"+b.outputFiles[0].text+";return {dispatched:true,at:new Date().toISOString()}})()");
+ws.close();console.log(JSON.stringify({before,apply},null,2));

@@ -70,6 +70,10 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
     inputs: [p('image', 'Image', 'IMAGE', 'Ảnh gốc', { required: true })],
     outputs: [p('image', 'Image', 'IMAGE', 'Ảnh biến đổi')],
   },
+  imageWatermarkRemove: {
+    inputs: [p('image', 'Ảnh gốc', 'IMAGE', 'Ảnh Gemini cần làm sạch', { required: true })],
+    outputs: [p('image', 'Ảnh sạch', 'IMAGE', 'Ảnh sạch đã xóa watermark')],
+  },
   imageUpscale: {
     inputs: [
       p('image', 'Image', 'IMAGE', 'Ảnh gốc', { required: true }),
@@ -116,6 +120,10 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('characters', 'Char', 'CHARACTER', 'DNA nhân vật', { multiple: true, role: 'CHAR' }),
     ],
     outputs: [p('video', 'Video', 'VIDEO', 'Video ra')],
+  },
+  videoWatermarkRemove: {
+    inputs: [p('video', 'Video', 'VIDEO', 'Video nguồn cần hậu xử lý', { required: true })],
+    outputs: [p('video', 'MP4 sạch', 'VIDEO', 'Local MP4 mới, giữ nguồn gốc')],
   },
   videoUpscale: {
     inputs: [

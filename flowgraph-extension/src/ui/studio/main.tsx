@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { formatProjectDisplayName } from '../projectNameFormat';
 import { installDiagnostics } from '../../shared/devDiagnostics';
 import { hydrateSecrets } from '../../shared/secretStore';
 installDiagnostics('studio');
@@ -58,9 +59,7 @@ const edgeTypes = {
   default: AvoidObstacleEdge,
   avoid: AvoidObstacleEdge,
 };
-import { TemplatesModal } from './TemplatesModal';
 import {
-  SettingsModal,
   loadSettings,
   saveSettings,
   type FlowGraphSettings,
@@ -68,10 +67,16 @@ import {
 import {
   applyTheme,
   getPairedTheme,
-  getThemeDefinition,
   isLightTheme,
 } from '../themeSystem';
-import { DebugLogDrawer } from './DebugLogDrawer';
+import { ConfirmDialog, type ConfirmDialogSpec } from './ConfirmDialog';
+
+const TemplatesModal = React.lazy(() => import('./TemplatesModal').then((m) => ({ default: m.TemplatesModal })));
+const SettingsModal = React.lazy(() => import('./SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const DebugLogDrawer = React.lazy(() => import('./DebugLogDrawer').then((m) => ({ default: m.DebugLogDrawer })));
+import { CanvasDirectorActivity } from './CanvasDirectorActivity';
+
+const FloatingCopilotDock = React.lazy(() => import('./FloatingCopilotDock').then((m) => ({ default: m.FloatingCopilotDock })));
 import {
   BUILTIN_TEMPLATES,
   deleteCustomTemplate,
@@ -80,7 +85,13 @@ import {
   type WorkflowTemplate,
 } from './workflowTemplates';
 import '../theme.css';
+import './professional-workspace.css';
+import './studio-motion.css';
+import './flowgraph-light.css';
 import WorkflowNode, { NodeIcon } from './WorkflowNode';
+import { getPresentationSpec } from './nodePresentationSpec';
+import { portsForKind } from './ports';
+import { resolveSpawnConnection } from './spawnAndConnect';
 import {
   WORKFLOW_SCHEMA_VERSION,
   buildSavedWorkflow,
@@ -126,10 +137,10 @@ import {
   type ProjectUploadState,
   type RecentProjectUpload,
 } from './projectMediaUploadUi';
+import { isLocalMediaKey } from '../../runtime/mediaProvenance';
 import { MediaLibrary } from './MediaLibrary';
 import { RunModeControl } from './RunModeControl';
 import { friendlyError } from './errorCopy';
-import { FloatingCopilotDock } from './FloatingCopilotDock';
 import { NodeLibrary } from './NodeLibrary';
 import { type WorkflowRunMode } from './workflowRunMode';
 import {
@@ -165,7 +176,7 @@ import {
 } from './flowModelRegistry';
 import { inputPort, outputPort, portTypesCompatible } from './ports';
 import { useStudioConnection } from './useStudioConnection';
-import { ConnectionPill, ProjectGateOverlay, accountPillLabel } from './ProjectGate';
+import { ConnectionPill, CreditsPill, ProjectGateOverlay, accountPillLabel } from './ProjectGate';
 import {
   filterEdgeChangesDuringRun,
   filterNodeChangesDuringRun,
@@ -216,6 +227,8 @@ function Studio() {
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(restoreSavedNodes());
   const [edges, setEdges, onEdgesChangeRaw] = useEdgesState<FlowEdge>(restoreSavedEdges());
   const [selectedNodeId, setSelectedNodeId] = useState<string>(initialSelectedNodeId);
+  const [hoveredNodeId, setHoveredNodeId] = useState<string>('');
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string>('');
   const [search, setSearch] = useState('');
   const [activeWorkflowId, setActiveWorkflowId] = useState('main');
   const [workflowName, setWorkflowName] = useState('FlowGraph V1 Pipeline');
@@ -250,7 +263,7 @@ function Studio() {
   const [creditsBefore, setCreditsBefore] = useState<number | undefined>();
   const [creditsAfter, setCreditsAfter] = useState<number | undefined>();
   const [confirmRerun, setConfirmRerun] = useState<string[]>([]); // node ids with cached results
-  // const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [confirmSpec, setConfirmSpec] = useState<ConfirmDialogSpec | null>(null);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
   const [saveTemplateDraft, setSaveTemplateDraft] = useState<{ title: string; description: string } | null>(null);
   const saveTemplateTitleRef = useRef<HTMLInputElement>(null);
@@ -258,7 +271,7 @@ function Studio() {
   const [activeDockTab, setActiveDockTab] = useState<'nodes' | 'media'>('nodes');
   const [debugLogOpen, setDebugLogOpen] = useState<boolean>(false);
   const [liveEvents, setLiveEvents] = useState<any[]>([]);
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => typeof window !== 'undefined' ? window.innerWidth > 768 : true);
   const [settings, setSettings] = useState<FlowGraphSettings>(loadSettings);
   const [syncStatus, setSyncStatus] = useState<{ state: 'idle' | 'syncing' | 'synced' | 'desynced'; message?: string }>({ state: 'idle' });
 
@@ -506,21 +519,35 @@ function Studio() {
 
   const handleAddRecentUploadToCanvas = useCallback((item: RecentProjectUpload) => {
     if (isSemanticMutationLocked(runStatus)) return;
-    const kind = recentUploadInputKind(item);
+    const isLocal = isLocalMediaKey(item.mediaId);
+    const kind = isLocal
+      ? (item.mediaType === 'VIDEO' ? 'videoInput' : 'imageInput')
+      : recentUploadInputKind(item);
     const spec = palette.find((entry) => entry.kind === kind);
     if (!spec) return;
-    const bound = bindProviderMediaInput({
-      kind,
-      mediaId: item.mediaId,
-      mediaType: item.mediaType,
-      projectId: item.projectId,
-      activeProjectId: connection.activeProject?.projectId ?? '',
-    });
-    if (!bound.ok) {
-      setProjectUploadState('error');
-      setProjectUploadMessage(bound.message);
-      return;
+
+    let boundMediaId = item.mediaId;
+    let boundMediaType = item.mediaType;
+    let boundProjectId = item.projectId;
+
+    if (!isLocal) {
+      const bound = bindProviderMediaInput({
+        kind,
+        mediaId: item.mediaId,
+        mediaType: item.mediaType,
+        projectId: item.projectId,
+        activeProjectId: connection.activeProject?.projectId ?? '',
+      });
+      if (!bound.ok) {
+        setProjectUploadState('error');
+        setProjectUploadMessage(bound.message);
+        return;
+      }
+      boundMediaId = bound.mediaId;
+      boundMediaType = bound.mediaType;
+      boundProjectId = bound.projectId;
     }
+
     pushHistory(nodes, edges);
     const id = `${Date.now()}`;
     let spawnPos = { x: 320, y: 200 };
@@ -535,12 +562,12 @@ function Studio() {
       type: 'flowNode',
       position: spawnPos,
       data: hydrateNodeData(spec, {
-        config: { mediaId: bound.mediaId, mediaType: bound.mediaType, projectId: bound.projectId },
+        config: { mediaId: boundMediaId, mediaType: boundMediaType, projectId: isLocal ? 'local' : boundProjectId, fileName: item.fileName },
         result: {
-          type: bound.mediaType === 'VIDEO' ? 'video' : 'image',
+          type: boundMediaType === 'VIDEO' ? 'video' : 'image',
           previewUrl: item.previewUrl || '',
-          mediaId: bound.mediaId,
-          projectId: bound.projectId,
+          mediaId: boundMediaId,
+          projectId: isLocal ? 'local' : boundProjectId,
           fileName: item.fileName,
         },
         status: 'idle',
@@ -1140,8 +1167,7 @@ function Studio() {
     runStatus, creditsBefore,
   ]);
 
-  const resetWorkflow = useCallback(() => {
-    if (isSemanticMutationLocked(runStatus)) return;
+  const performResetWorkflow = useCallback(() => {
     // Lưu trạng thái hiện tại vào lịch sử Undo để lỡ tay vẫn bấm Ctrl+Z cứu lại được 100%!
     pushHistory(nodes, edges);
     cancelRef.current = true;
@@ -1154,7 +1180,25 @@ function Studio() {
     setRunError(undefined);
     setSelectedNodeId('');
     window.setTimeout(() => reactFlow?.fitView({ padding: .18, duration: 350 }), 0);
-  }, [nodes, edges, pushHistory, reactFlow, setEdges, setNodes, runStatus]);
+  }, [nodes, edges, pushHistory, reactFlow, setEdges, setNodes]);
+
+  const resetWorkflow = useCallback(() => {
+    if (isSemanticMutationLocked(runStatus)) return;
+    if (nodes.length || edges.length) {
+      setConfirmSpec({
+        title: 'Làm trống canvas hiện tại?',
+        description: 'Toàn bộ node và dây nối đang có trên vùng làm việc sẽ bị xóa khỏi canvas.',
+        metaChips: [`${nodes.length} node`, `${edges.length} dây nối`],
+        hint: 'Thay đổi chưa lưu có thể mất nếu đóng Studio. Bạn có thể hoàn tác ngay bằng Ctrl+Z.',
+        confirmLabel: 'Làm trống canvas',
+        cancelLabel: 'Hủy',
+        tone: 'danger',
+        onConfirm: () => performResetWorkflow(),
+      });
+      return;
+    }
+    performResetWorkflow();
+  }, [nodes.length, edges.length, performResetWorkflow, runStatus]);
 
   const validate = useCallback((nodesToValidate: FlowNode[] = nodes) => {
     return validateWorkflowGraph(nodesToValidate, edges, connection.activeProject?.projectId);
@@ -1421,17 +1465,25 @@ function Studio() {
         previewUrl?: string;
       }>).detail;
       if (!detail?.nodeId) return;
-      const bound = bindProviderMediaInput({
-        kind: detail.kind,
-        mediaId: detail.mediaId,
-        mediaType: detail.mediaType,
-        projectId: detail.projectId,
-        activeProjectId: connection.activeProject?.projectId ?? '',
-      });
+      const target = nodes.find((node) => node.id === detail.nodeId);
+      const bound = target && target.data.kind === detail.kind
+        ? bindProviderMediaInput({
+            kind: target.data.kind,
+            mediaId: detail.mediaId,
+            mediaType: detail.mediaType,
+            projectId: detail.projectId,
+            activeProjectId: connection.activeProject?.projectId ?? '',
+          })
+        : { ok: false as const, code: 'INVALID_INPUT', message: 'Không tìm thấy node đích hợp lệ để liên kết media.' };
       if (!bound.ok) {
-        console.warn('[FlowGraph] Provider media bind rejected:', bound.message);
+        window.dispatchEvent(new CustomEvent('flowgraph:provider-media-bind-result', {
+          detail: { nodeId: detail.nodeId, ok: false, message: bound.message },
+        }));
         return;
       }
+      window.dispatchEvent(new CustomEvent('flowgraph:provider-media-bind-result', {
+        detail: { nodeId: detail.nodeId, ok: true },
+      }));
       pushHistory(nodes, edges);
       setNodes((current) => current.map((n) => {
         if (n.id !== detail.nodeId) return n;
@@ -1457,8 +1509,74 @@ function Studio() {
       }));
     };
 
+    const handleConnectNodes = (e: Event) => {
+      const detail = (e as CustomEvent<{ source: string; sourceHandle?: string; target: string; targetHandle?: string }>).detail;
+      if (!detail?.source || !detail?.target) return;
+      onConnect({
+        source: detail.source,
+        sourceHandle: detail.sourceHandle ?? null,
+        target: detail.target,
+        targetHandle: detail.targetHandle ?? null,
+      });
+    };
+
+    const handleSpawnAndConnect = (e: Event) => {
+      if (!connection.isCanvasUnlocked) {
+        setRunFeedback(connection.runBlockReason?.message || 'Hãy mở một dự án Google Flow ở tab Flow để thêm và nối node.');
+        return;
+      }
+      if (isSemanticMutationLocked(runStatus)) {
+        setRunFeedback('Workflow đang chạy, chưa thể thêm node mới.');
+        return;
+      }
+      const detail = (e as CustomEvent<{ kind: string; source?: string; sourceHandle?: string; target?: string; targetHandle?: string }>).detail;
+      if (!detail?.kind || Boolean(detail.source) === Boolean(detail.target)) return;
+      const spec = paletteSpecForKind(detail.kind);
+      if (!spec || spec.paletteDisabled) return;
+      const sourceNode = detail.source ? nodes.find((n) => n.id === detail.source) : undefined;
+      const targetNode = detail.target ? nodes.find((n) => n.id === detail.target) : undefined;
+      // Do not silently create a disconnected node if the source was removed or
+      // if the chosen port types cannot form a valid edge.
+      if (!sourceNode && !targetNode) return;
+      const newId = `${detail.kind}-${crypto.randomUUID()}`;
+      const link = resolveSpawnConnection({
+        kind: detail.kind, newId, sourceNode, targetNode,
+        sourceHandle: detail.sourceHandle, targetHandle: detail.targetHandle, edges,
+      });
+      if (!link) {
+        console.warn('[FlowGraph] Tạo mới và nối: không có cặp cổng tương thích còn trống.', detail.kind);
+        return;
+      }
+      const spawnX = sourceNode ? sourceNode.position.x + 300 : targetNode!.position.x - 300;
+      const spawnY = sourceNode ? sourceNode.position.y : targetNode!.position.y;
+      const newNode: FlowNode = {
+        id: newId,
+        type: 'flowNode',
+        position: { x: spawnX, y: spawnY },
+        data: {
+          ...hydrateNodeData(spec),
+          title: spec.title,
+          subtitle: spec.subtitle,
+          tone: spec.tone,
+          status: 'idle',
+        },
+      };
+      // The ordinary onConnect callback checks the *previous* React nodes
+      // closure. Persist both mutations from one validated plan instead.
+      pushHistory(nodes, edges);
+      if (targetNode) invalidateFromTargets([targetNode.id], edges);
+      setNodes(current => [...current, newNode]);
+      const originTone = sourceNode?.data.tone ?? newNode.data.tone;
+      setEdges(current => addEdge({
+        ...link, type: 'default', style: { stroke: colorForTone(originTone) },
+      }, current));
+      setSelectedNodeId(newId);
+    };
+
     window.addEventListener('flowgraph:request-verified-media', handleRequestVerifiedMedia);
     window.addEventListener('flowgraph:bind-provider-media', handleBindProviderMedia);
+    window.addEventListener('flowgraph:connect-nodes', handleConnectNodes);
+    window.addEventListener('flowgraph:spawn-and-connect', handleSpawnAndConnect);
 
     return () => {
       window.removeEventListener('dragover', preventChromeNavigation);
@@ -1467,8 +1585,11 @@ function Studio() {
       window.removeEventListener('flowgraph:add-node-click', handleAddNodeClick);
       window.removeEventListener('flowgraph:request-verified-media', handleRequestVerifiedMedia);
       window.removeEventListener('flowgraph:bind-provider-media', handleBindProviderMedia);
+      window.removeEventListener('flowgraph:connect-nodes', handleConnectNodes);
+      window.removeEventListener('flowgraph:spawn-and-connect', handleSpawnAndConnect);
     };
-  }, [nodes, edges, connection.activeProject, pushHistory, setNodes, runStatus]);
+  }, [nodes, edges, connection.activeProject, connection.isCanvasUnlocked, connection.runBlockReason,
+      pushHistory, invalidateFromTargets, setNodes, setEdges, runStatus]);
 
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -1880,9 +2001,38 @@ function Studio() {
       let className = '';
       let animated = false;
 
-      // Chỉ kích hoạt animation cho dây ĐẦU VÀO (incoming wire) đang truyền dữ liệu vào node RUNNING
-      // Tuyệt đối không bật sáng dây đầu ra khi node phía sau chưa hề chạy!
-      if (isRunning && isTargetRunning) {
+      // Đường light hiện lên bằng hover chuột thay vì click:
+      const isDirectlyHovered = Boolean(hoveredEdgeId && edge.id === hoveredEdgeId);
+      const isConnectedToHoveredNode = Boolean(hoveredNodeId && (edge.source === hoveredNodeId || edge.target === hoveredNodeId));
+
+      let style = edge.style;
+
+      if (isDirectlyHovered) {
+        className = 'edge-light-hovered';
+        animated = true;
+        style = {
+          ...(edge.style || {}),
+          stroke: '#38D5F5',
+          strokeWidth: 3.5,
+          strokeDasharray: '6 3',
+          filter: 'drop-shadow(0 0 8px rgba(56, 213, 245, 0.9)) drop-shadow(0 0 3px #ffffff)',
+          cursor: 'pointer',
+        };
+      } else if (isConnectedToHoveredNode) {
+        const isIncoming = edge.target === hoveredNodeId;
+        className = isIncoming ? 'edge-light-incoming' : 'edge-light-outgoing';
+        animated = true;
+        style = {
+          ...(edge.style || {}),
+          stroke: isIncoming ? '#38D5F5' : '#508BFF',
+          strokeWidth: 3.2,
+          strokeDasharray: '6 3',
+          filter: isIncoming
+            ? 'drop-shadow(0 0 8px rgba(56, 213, 245, 0.85)) drop-shadow(0 0 2px #ffffff)'
+            : 'drop-shadow(0 0 8px rgba(80, 139, 255, 0.85)) drop-shadow(0 0 2px #ffffff)',
+          cursor: 'pointer',
+        };
+      } else if (isRunning && isTargetRunning) {
         className = 'running-active';
         animated = true;
       } else if (isSourceSuccess && isTargetRunning) {
@@ -1897,12 +2047,12 @@ function Studio() {
         type: edgeType,
         animated,
         className,
+        style,
       };
     });
-  }, [edges, nodes, runStatus, settings.edgeType]);
+  }, [edges, nodes, runStatus, settings.edgeType, hoveredNodeId, hoveredEdgeId]);
 
-  const applyTemplate = useCallback((template: WorkflowTemplate) => {
-    if (isSemanticMutationLocked(runStatus)) return;
+  const performApplyTemplate = useCallback((template: WorkflowTemplate) => {
     pushHistory(nodes, edges);
     const serviceTier = storedEntitlementServiceTier() ?? 'SERVICE_TIER_INTERMEDIATE';
     const freshNodes = cloneFlowNodes(template.nodes).map((node) => ({
@@ -1933,7 +2083,32 @@ function Studio() {
       updateNodeInternals(freshNodes.map((node) => node.id));
       window.requestAnimationFrame(() => fitWorkflowView(300));
     });
-  }, [nodes, edges, pushHistory, fitWorkflowView, setEdges, setNodes, runStatus, updateNodeInternals]);
+  }, [nodes, edges, pushHistory, fitWorkflowView, setEdges, setNodes, updateNodeInternals]);
+
+  const applyTemplate = useCallback((template: WorkflowTemplate): boolean => {
+    if (isSemanticMutationLocked(runStatus)) return false;
+    // All callers (modal, AI Director and external events) share this guard.
+    // We conservatively treat any nonempty canvas as potentially unsaved;
+    // persistent dirty-state cannot be inferred from nodes alone.
+    if (nodes.length || edges.length) {
+      setConfirmSpec({
+        title: `Thay thế canvas bằng mẫu “${template.title}”?`,
+        description: 'Toàn bộ bố cục trên Studio sẽ được thay thế bằng mẫu đã chọn.',
+        metaChips: [`${nodes.length} node hiện có`, `${edges.length} dây nối`],
+        hint: 'Thay đổi chưa lưu có thể mất nếu đóng Studio. Bạn có thể hoàn tác ngay bằng Ctrl+Z.',
+        confirmLabel: 'Thay thế canvas',
+        cancelLabel: 'Hủy',
+        tone: 'warning',
+        onConfirm: () => {
+          performApplyTemplate(template);
+          setTemplatesModalOpen(false);
+        },
+      });
+      return false;
+    }
+    performApplyTemplate(template);
+    return true;
+  }, [nodes.length, edges.length, performApplyTemplate, runStatus]);
 
   // Hook listener cho phép AI Agent / script MCP nạp workflow trực tiếp lên Canvas theo prompt
   useEffect(() => {
@@ -2005,21 +2180,39 @@ function Studio() {
     <div className="fg-shell studio-app">
       <header className="studio-topbar">
         <div className="fg-brand">
-          <div className="fg-logo"><Workflow size={19} /></div>
-          <div className="fg-brand-title">FlowGraph <span>Studio</span></div>
+          <div className="fg-logo" aria-label="FlowGraph Studio Logo">
+            <div className="fg-symbol" aria-hidden="true">
+              <i className="stem" />
+              <i className="branch top" />
+              <i className="branch mid" />
+              <i className="point a" />
+              <i className="point b" />
+              <i className="point c" />
+              <i className="point d" />
+            </div>
+          </div>
+          <div className="fg-brand-title">
+            Flow<span className="brand-graph">Graph</span>
+            <span className="brand-studio">Studio</span>
+          </div>
           {connection.activeProject?.projectName ? (
             <div className="fg-brand-project" title={connection.activeProject.projectName}>
-              {connection.activeProject.projectName}
+              {formatProjectDisplayName(connection.activeProject.projectName)}
             </div>
           ) : null}
         </div>
         <div className="topbar-actions">
           <ConnectionPill
             state={accountState === 'CONNECTED' ? 'online' : accountState === 'CHECKING' ? 'checking' : accountState === 'SESSION_EXPIRED' ? 'warn' : accountState === 'DISCONNECTED' ? 'offline' : 'error'}
-            label={accountPillLabel(accountState, connection.account.email, connection.credits?.credits)}
+            label={accountPillLabel(accountState, connection.account.email)}
             onRefresh={() => void connection.refreshAccount()}
             icon={<CircleUserRound size={14} />}
             className="account-pill"
+          />
+          <CreditsPill
+            accountState={accountState}
+            credits={connection.credits}
+            onRefresh={() => void connection.refreshAccount()}
           />
           <button className="fg-btn" onClick={saveCurrent} title="Lưu"><Save size={14} /> <span className="fg-btn-label">Lưu</span></button>
           <button className="fg-btn" onClick={exportCurrent} title="Xuất"><FileDown size={14} /> <span className="fg-btn-label">Xuất</span></button>
@@ -2032,7 +2225,7 @@ function Studio() {
               setSettings(updated);
               saveSettings(updated);
             }}
-            title={`Chuyển ${getThemeDefinition(settings.theme).familyLabel} sang ${isLightTheme(settings.theme) ? 'Dark' : 'Light'}`}
+            title={`Chuyển sang FlowGraph ${isLightTheme(settings.theme) ? 'Dark' : 'Light'}`}
           >
             {isLightTheme(settings.theme) ? <Moon size={14} /> : <Sun size={14} />}
           </button>
@@ -2101,10 +2294,11 @@ function Studio() {
                   setSidebarOpen(true);
                 }
               }}
-              title="Thư viện Nodes"
+              title="Thư viện Node"
+              aria-label="Thư viện Node"
             >
               <Layers size={18} />
-              <span>Nodes</span>
+              <span>Node</span>
             </button>
 
             <button
@@ -2117,7 +2311,8 @@ function Studio() {
                   setSidebarOpen(true);
                 }
               }}
-              title="Thư viện Media"
+              title="Kho Media"
+              aria-label="Kho Media"
             >
               <Images size={18} />
               <span>Media</span>
@@ -2126,19 +2321,21 @@ function Studio() {
             <button
               className={`dock-tab-btn open-templates-btn ${templatesModalOpen ? 'active' : ''}`}
               onClick={() => setTemplatesModalOpen(true)}
-              title="Mẫu quy trình (Templates)"
+              title="Mẫu quy trình"
+              aria-label="Mẫu quy trình"
             >
               <LayoutTemplate size={18} />
-              <span>Templates</span>
+              <span>Mẫu</span>
             </button>
 
             <button
               className={`dock-tab-btn ${debugLogOpen ? 'active' : ''}`}
               onClick={() => setDebugLogOpen(!debugLogOpen)}
-              title="Nhật ký Debug Workflow (Logs)"
+              title="Nhật ký hệ thống"
+              aria-label="Nhật ký hệ thống"
             >
               <Terminal size={18} />
-              <span>Logs</span>
+              <span>Nhật ký</span>
             </button>
           </div>
 
@@ -2147,9 +2344,10 @@ function Studio() {
               className="dock-tab-btn"
               onClick={() => setSettingsModalOpen(true)}
               title="Cài đặt hệ thống"
+              aria-label="Cài đặt hệ thống"
             >
               <SettingsIcon size={18} />
-              <span>Settings</span>
+              <span>Cài đặt</span>
             </button>
           </div>
         </nav>
@@ -2158,22 +2356,18 @@ function Studio() {
           <ProjectGateOverlay connection={connection}>
             <div className="canvas-wrap copilot-workspace" data-copilot-dock="bottom">
               <div className="copilot-canvas-stage" onDrop={onDrop} onDragOver={onDragOver}>
+                <CanvasDirectorActivity />
                 <div className="copilot-canvas-actions" aria-label="Công cụ canvas">
-                  <button className="fg-btn" onClick={handleUndo} disabled={history.length === 0 || runStatus === 'running'} title="Hoàn tác"><Undo2 size={15} /></button>
-                  <button className="fg-btn" onClick={handleRedo} disabled={redoStack.length === 0 || runStatus === 'running'} title="Làm lại"><Redo2 size={15} /></button>
-                  <button className="fg-btn" onClick={handleAutoLayout} disabled={!connection.isCanvasUnlocked || isSemanticMutationLocked(runStatus)} title="Sắp xếp"><LayoutGrid size={15} /></button>
-                  <button className="fg-btn" onClick={() => fitWorkflowView(300)} title="Vừa khung"><Maximize2 size={15} /></button>
+                  <button className="fg-btn" onClick={handleUndo} disabled={history.length === 0 || runStatus === 'running'} title="Hoàn tác" aria-label="Hoàn tác"><Undo2 size={15} /></button>
+                  <button className="fg-btn" onClick={handleRedo} disabled={redoStack.length === 0 || runStatus === 'running'} title="Làm lại" aria-label="Làm lại"><Redo2 size={15} /></button>
+                  <button className="fg-btn" onClick={handleAutoLayout} disabled={!connection.isCanvasUnlocked || isSemanticMutationLocked(runStatus)} title="Sắp xếp" aria-label="Sắp xếp node"><LayoutGrid size={15} /></button>
+                  <button className="fg-btn" onClick={() => fitWorkflowView(300)} title="Vừa khung" aria-label="Vừa khung canvas"><Maximize2 size={15} /></button>
                   <details>
                     <summary aria-label="Thêm công cụ">⋯</summary>
                     <button
                       className="fg-btn fg-btn-danger"
                       disabled={isSemanticMutationLocked(runStatus) || (nodes.length === 0 && edges.length === 0)}
-                      onClick={() => {
-                        const confirmed = window.confirm(
-                          `Làm trống canvas?\n\nThao tác này sẽ xóa ${nodes.length} node và ${edges.length} đường nối. Bạn có thể hoàn tác bằng Ctrl+Z.`,
-                        );
-                        if (confirmed) resetWorkflow();
-                      }}
+                      onClick={() => resetWorkflow()}
                     >
                       Làm trống canvas
                     </button>
@@ -2225,10 +2419,14 @@ function Studio() {
                     isValidConnection={isValidConnection}
                     onInit={setReactFlow}
                     onNodeClick={(_, node) => { if (connection.isCanvasUnlocked) setSelectedNodeId(node.id); }}
+                    onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
+                    onNodeMouseLeave={() => setHoveredNodeId('')}
+                    onEdgeMouseEnter={(_, edge) => setHoveredEdgeId(edge.id)}
+                    onEdgeMouseLeave={() => setHoveredEdgeId('')}
                     onPaneClick={() => setSelectedNodeId('')}
                     fitView
-                    fitViewOptions={{ padding: .18, maxZoom: 1.0 }}
-                    minZoom={.2}
+                    fitViewOptions={{ padding: .15, maxZoom: 1.0, minZoom: .4 }}
+                    minZoom={.4}
                     maxZoom={1.8}
                     snapToGrid={settings.gridSnap}
                     snapGrid={[settings.gridSize, settings.gridSize]}
@@ -2259,34 +2457,36 @@ function Studio() {
                     </div>
                   )}
               </div>
-                  <FloatingCopilotDock
-                    nodes={nodes}
-                    edges={edges}
-                    setNodes={setNodes}
-                    setEdges={setEdges}
-                    activeProject={connection.activeProject}
-                    onApplyTemplate={applyTemplate}
-                    onFitView={() => fitWorkflowView(350)}
-                    isCanvasLocked={!connection.isCanvasUnlocked || isSemanticMutationLocked(runStatus)}
-                    onRunWorkflow={async (mode) => {
-                      await runWorkflow(false, true, true, mode || 'continue');
-                    }}
-                    onCancelRun={stopWorkflow}
-                    runStatus={runStatus}
-                    runFeedback={runFeedback}
-                    runError={runError}
-                    onUndo={handleUndo}
-                    canUndo={history.length > 0 && runStatus !== 'running'}
-                    onRedo={handleRedo}
-                    canRedo={redoStack.length > 0 && runStatus !== 'running'}
-                    onAutoLayout={handleAutoLayout}
-                    onReset={resetWorkflow}
-                    onBeforeGraphMutation={() => {
-                      if (nodes.length > 0 || edges.length > 0) {
-                        pushHistory(nodes, edges);
-                      }
-                    }}
-                  />
+                  <React.Suspense fallback={null}>
+                    <FloatingCopilotDock
+                      nodes={nodes}
+                      edges={edges}
+                      setNodes={setNodes}
+                      setEdges={setEdges}
+                      activeProject={connection.activeProject}
+                      onApplyTemplate={applyTemplate}
+                      onFitView={() => fitWorkflowView(350)}
+                      isCanvasLocked={!connection.isCanvasUnlocked || isSemanticMutationLocked(runStatus)}
+                      onRunWorkflow={async (mode) => {
+                        await runWorkflow(false, true, true, mode || 'continue');
+                      }}
+                      onCancelRun={stopWorkflow}
+                      runStatus={runStatus}
+                      runFeedback={runFeedback}
+                      runError={runError}
+                      onUndo={handleUndo}
+                      canUndo={history.length > 0 && runStatus !== 'running'}
+                      onRedo={handleRedo}
+                      canRedo={redoStack.length > 0 && runStatus !== 'running'}
+                      onAutoLayout={handleAutoLayout}
+                      onReset={resetWorkflow}
+                      onBeforeGraphMutation={() => {
+                        if (nodes.length > 0 || edges.length > 0) {
+                          pushHistory(nodes, edges);
+                        }
+                      }}
+                    />
+                  </React.Suspense>
                   <div className="copilot-dock-drop-preview" aria-hidden="true" />
                 </div>
               </ProjectGateOverlay>
@@ -2341,13 +2541,19 @@ function Studio() {
       )}
 
       {/* Pop-up Khung Lớn Toàn Màn Hình: My Library Templates */}
-      <TemplatesModal
-        isOpen={templatesModalOpen}
-        onClose={() => setTemplatesModalOpen(false)}
-        onApplyTemplate={applyTemplate}
-        onSaveAsTemplate={saveCurrentAsTemplate}
-        locked={!connection.isCanvasUnlocked || isSemanticMutationLocked(runStatus)}
-      />
+      <React.Suspense fallback={null}>
+        {templatesModalOpen && (
+          <TemplatesModal
+            isOpen={templatesModalOpen}
+            onClose={() => setTemplatesModalOpen(false)}
+            onApplyTemplate={applyTemplate}
+            onSaveAsTemplate={saveCurrentAsTemplate}
+            currentNodes={nodes}
+            currentEdges={edges}
+            locked={!connection.isCanvasUnlocked || isSemanticMutationLocked(runStatus)}
+          />
+        )}
+      </React.Suspense>
 
       {saveTemplateDraft && (
         <div
@@ -2388,33 +2594,43 @@ function Studio() {
       )}
 
       {/* Pop-up Modal Cài đặt FlowGraph Settings */}
-      <SettingsModal
-        open={settingsModalOpen}
-        onClose={() => setSettingsModalOpen(false)}
-        settings={settings}
-        onSave={(newSettings) => {
-          setSettings(newSettings);
-          // Cập nhật nóng vào adapter đang chạy mà không cần reload trang
-          try {
-            if ((window as any).__geminiAdapter?.updateConfig) {
-              (window as any).__geminiAdapter.updateConfig({
-                baseUrl: newSettings.aiGatewayUrl,
-                apiKey: newSettings.aiApiKey,
-                defaultModel: newSettings.aiModel,
-              });
-            }
-          } catch {}
-        }}
-      />
+      <React.Suspense fallback={null}>
+        {settingsModalOpen && (
+          <SettingsModal
+            open={settingsModalOpen}
+            onClose={() => setSettingsModalOpen(false)}
+            settings={settings}
+            onSave={(newSettings) => {
+              setSettings(newSettings);
+              // Cập nhật nóng vào adapter đang chạy mà không cần reload trang
+              try {
+                if ((window as any).__geminiAdapter?.updateConfig) {
+                  (window as any).__geminiAdapter.updateConfig({
+                    baseUrl: newSettings.aiGatewayUrl,
+                    apiKey: newSettings.aiApiKey,
+                    defaultModel: newSettings.aiModel,
+                  });
+                }
+              } catch {}
+            }}
+          />
+        )}
+      </React.Suspense>
 
       {/* Drawer Nhật ký Debug Workflow (Logs) */}
-      <DebugLogDrawer
-        open={debugLogOpen}
-        onClose={() => setDebugLogOpen(false)}
-        nodeTitles={Object.fromEntries(nodes.map((n) => [n.id, n.data.title || n.id]))}
-        activeLiveEvents={liveEvents}
-        liveStatus={runStatus}
-      />
+      <React.Suspense fallback={null}>
+        {debugLogOpen && (
+          <DebugLogDrawer
+            open={debugLogOpen}
+            onClose={() => setDebugLogOpen(false)}
+            nodeTitles={Object.fromEntries(nodes.map((n) => [n.id, n.data.title || n.id]))}
+            activeLiveEvents={liveEvents}
+            liveStatus={runStatus}
+          />
+        )}
+      </React.Suspense>
+
+      <ConfirmDialog spec={confirmSpec} onCancel={() => setConfirmSpec(null)} />
     </div>
   );
 }

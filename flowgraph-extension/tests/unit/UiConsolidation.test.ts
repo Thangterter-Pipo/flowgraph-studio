@@ -12,7 +12,7 @@ const themeSrc = readFileSync(resolve(studio, '../theme.css'), 'utf8');
 describe('UI consolidation P0', () => {
   it('dock has a live Media tab and no dead Favorites / Recent tabs', () => {
     expect(mainSrc).toMatch(/setActiveDockTab\('media'\)/);
-    expect(mainSrc).toMatch(/title="Thư viện Media"/);
+    expect(mainSrc).toMatch(/title="Kho Media"/);
     expect(mainSrc).not.toMatch(/setActiveDockTab\('favorites'\)/);
     expect(mainSrc).not.toMatch(/setActiveDockTab\('recent'\)/);
     expect(mainSrc).not.toMatch(/title="Yêu thích \(Favorites\)"/);
@@ -31,11 +31,12 @@ describe('UI consolidation P0', () => {
 
   it('topbar theme toggle preserves the selected family and flips Light / Dark', () => {
     expect(getPairedTheme('modern-minimal-light')).toBe('modern-minimal-dark');
-    expect(getPairedTheme('futuristic-ai-dark')).toBe('futuristic-ai-light');
-    expect(getPairedTheme('developer-pro-light')).toBe('developer-pro-dark');
-    expect(getPairedTheme('premium-warm-dark')).toBe('premium-warm-light');
+    // Legacy family names now normalize into a single monochrome pair.
+    expect(getPairedTheme('futuristic-ai-dark')).toBe('modern-minimal-light');
+    expect(getPairedTheme('developer-pro-light')).toBe('modern-minimal-dark');
+    expect(getPairedTheme('premium-warm-dark')).toBe('modern-minimal-light');
     expect(normalizeTheme('standard-light')).toBe('modern-minimal-light');
-    expect(THEME_DEFINITIONS).toHaveLength(8);
+    expect(THEME_DEFINITIONS).toHaveLength(2);
     expect(mainSrc).toMatch(/getPairedTheme/);
   });
 

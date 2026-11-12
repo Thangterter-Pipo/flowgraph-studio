@@ -15,6 +15,8 @@ export interface NodeMediaResult {
   mimeType?: string;
   fileName?: string;
   projectId?: string;
+  watermarkStatus?: 'cleaned' | 'unchanged';
+  watermarkReason?: string;
 }
 
 export interface FlowNodeData extends Record<string, unknown> {
@@ -117,6 +119,15 @@ const allPaletteSpecs: PaletteSpec[] = [
     config: { transform: 'Crop', aspectRatio: '16:9 (Landscape)', mediaSource: 'Input MediaRef' },
   },
   {
+    kind: 'imageWatermarkRemove',
+    title: 'Xóa watermark ảnh',
+    subtitle: 'Hậu xử lý Gemini · reverse alpha blending',
+    tone: 'blue',
+    group: 'Image',
+    preview: 'image',
+    config: { processing: 'Local', preserveOriginal: 'true' },
+  },
+  {
     kind: 'imageUpscale',
     title: 'Image Upscale',
     subtitle: 'Upsample image to 2K / 4K',
@@ -211,6 +222,15 @@ const allPaletteSpecs: PaletteSpec[] = [
     config: { model: 'Omni 1.1 Flash', serviceTier: 'SERVICE_TIER_INTERMEDIATE', duration: '8 seconds', aspectRatio: '16:9 (Landscape)', usageType: 'ASSET', references: '1+ Image MediaRefs' },
   },
   {
+    kind: 'videoWatermarkRemove',
+    title: 'Xóa watermark video',
+    subtitle: 'AI FDnCNN · xuất MP4 cục bộ',
+    tone: 'green',
+    group: 'Video',
+    preview: 'video',
+    config: { processing: 'Local', preserveOriginal: 'true' },
+  },
+  {
     kind: 'videoUpscale',
     title: 'Video Upscale',
     subtitle: 'Upsample video to 1080p / 4K',
@@ -227,7 +247,6 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'blue',
     group: 'Video',
     preview: 'image',
-    experimental: true,
     config: {},
   },
   {
@@ -276,11 +295,10 @@ const allPaletteSpecs: PaletteSpec[] = [
   {
     kind: 'characterCreate',
     title: 'Character Creation',
-    subtitle: 'Experimental character surface',
+    subtitle: 'Tạo Character DNA cục bộ từ ảnh tham chiếu',
     tone: 'orange',
     group: 'Character',
     preview: 'image',
-    experimental: true,
     config: { displayName: 'Character name', primaryMedia: 'Input MediaRef', model: '🍌 Nano Banana 2', serviceTier: 'SERVICE_TIER_INTERMEDIATE', aspectRatio: '1:1 (Square)' },
   },
   {

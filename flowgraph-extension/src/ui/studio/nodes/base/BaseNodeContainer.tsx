@@ -1,6 +1,6 @@
 import React from 'react';
 import { Handle, Position } from '@xyflow/react';
-import { CheckCircle2, Clock3, X } from 'lucide-react';
+import { CheckCircle2, ChevronDown, Clock3, X } from 'lucide-react';
 import { getPresentationSpec } from '../../nodePresentationSpec';
 import { portsForKind, portTypeClass } from '../../ports';
 import { shouldShowProviderSuccessBadge } from '../../mediaInputUi';
@@ -117,7 +117,7 @@ export function BaseNodeContainer({
               }}
               title={isCollapsed ? 'Mở rộng cấu hình' : 'Thu gọn node'}
             >
-              <span className={`collapse-arrow ${isCollapsed ? 'is-collapsed' : ''}`}>▼</span>
+              <ChevronDown size={11} className={`collapse-arrow ${isCollapsed ? 'is-collapsed' : ''}`} />
             </button>
           )}
         </div>

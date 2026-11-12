@@ -7,6 +7,7 @@ import {
   UPLOAD_DROP_COPY,
   UPLOAD_READY_COPY,
   bindProviderMediaInput,
+  validateManualProviderMediaFields,
   classifyLocalFile,
   collectVerifiedGraphMedia,
   isPngOrJpeg,
@@ -43,6 +44,34 @@ describe('media input UI contracts', () => {
     expect(shouldShowProviderSuccessBadge({ status: 'idle', mediaId: 'dropped-1' })).toBe(false);
     expect(shouldShowProviderSuccessBadge({ status: 'success', mediaId: 'local-abc' })).toBe(false);
     expect(shouldShowProviderSuccessBadge({ status: 'success', mediaId: UUID })).toBe(true);
+  });
+
+  it('does not dispatch manual binding without a mediaId and projectId', () => {
+    expect(validateManualProviderMediaFields('', PROJECT)).toEqual({
+      ok: false, message: 'Nhập mediaId của ảnh hoặc video Google Flow trước khi liên kết.',
+    });
+    expect(validateManualProviderMediaFields('   ', '  ')).toMatchObject({ ok: false });
+    expect(validateManualProviderMediaFields(UUID, ' ')).toEqual({
+      ok: false, message: 'Nhập projectId gốc của media trước khi liên kết.',
+    });
+    expect(validateManualProviderMediaFields(`  ${UUID}  `, ` ${PROJECT} `)).toEqual({
+      ok: true, mediaId: UUID, projectId: PROJECT,
+    });
+  });
+
+  it('manual Bind shares preflight across both node layouts and returns inline errors', () => {
+    const nodeSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/WorkflowNode.tsx'), 'utf8');
+    const studioSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/main.tsx'), 'utf8');
+    expect(nodeSrc.match(/submitManualProviderMedia\(\)/g)).toHaveLength(2);
+    expect(nodeSrc.match(/className="provider-media-bind-error" role="alert"/g)).toHaveLength(2);
+    expect(nodeSrc).toContain('validateManualProviderMediaFields(manualMediaId, manualProjectId)');
+    expect(nodeSrc).toContain("window.addEventListener('flowgraph:provider-media-bind-result'");
+    expect(studioSrc).toContain("window.dispatchEvent(new CustomEvent('flowgraph:provider-media-bind-result'");
+    expect(studioSrc).not.toContain("console.warn('[FlowGraph] Provider media bind rejected:'");
+    const guard = studioSrc.indexOf('const target = nodes.find((node) => node.id === detail.nodeId);');
+    const history = studioSrc.indexOf('pushHistory(nodes, edges);', guard);
+    expect(guard).toBeGreaterThan(-1);
+    expect(history).toBeGreaterThan(guard);
   });
 
   it('binds provider media fail-closed on type, local key, current, and missing project', () => {

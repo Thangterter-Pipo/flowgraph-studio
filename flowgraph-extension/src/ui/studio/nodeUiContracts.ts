@@ -1,6 +1,10 @@
 import { resolveVariant, type ServiceTier } from './flowModelRegistry';
 
-export const VIDEO_DURATION_OPTIONS = ['4 seconds', '6 seconds', '8 seconds', '10 seconds'] as const;
+export const VIDEO_DURATION_OPTIONS = [
+  '3 seconds', '4 seconds', '5 seconds', '6 seconds', '7 seconds',
+  '8 seconds', '9 seconds', '10 seconds', '11 seconds', '12 seconds',
+  '13 seconds', '14 seconds', '15 seconds',
+] as const;
 
 export const VIDEO_UPSCALE_RESOLUTIONS = ['1080p', '4K'] as const;
 

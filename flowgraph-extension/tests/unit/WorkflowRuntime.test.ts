@@ -73,8 +73,8 @@ const V1_EDGES = [
 const T2V_NODES = [
   spec('prompt', '1', { prompt: 'A paper boat sailing across a stormy lake' }),
   spec('t2v', '2', {
-    model: 'Veo 3.1 - Fast',
-    usageKey: 'veo_3_1_t2v_fast',
+    model: 'Veo 3.1 - Lite',
+    usageKey: 'veo_3_1_t2v_lite',
     aspectRatio: '16:9 (Landscape)',
     duration: '8 seconds',
     resolution: '720p',
@@ -312,7 +312,7 @@ describe('WorkflowRuntime', () => {
     expect(adapter.generate).toHaveBeenCalledWith(expect.objectContaining({ kind: 't2v', projectId: 'p-1' }), expect.anything());
     expect(adapter.generate).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'A paper boat sailing across a stormy lake' }), expect.anything());
     expect(adapter.generate).toHaveBeenCalledWith(expect.objectContaining({
-      modelLabel: 'Veo 3.1 - Fast',
+      modelLabel: 'Veo 3.1 - Lite',
       aspectRatio: '16:9 (Landscape)',
       durationSeconds: 8,
       targetResolution: '720p',
@@ -599,7 +599,7 @@ describe('WorkflowRuntime', () => {
       spec('prompt', 'p3', { prompt: 'Video motion' }),
       spec('t2i', 'img1', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
       spec('t2i', 'img2', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
-      spec('t2v', 'vid', { model: 'Veo 3.1 - Fast', usageKey: 'veo_3_1_t2v_fast' }),
+      spec('t2v', 'vid', { model: 'Veo 3.1 - Lite', usageKey: 'veo_3_1_t2v_lite' }),
       spec('preview', 'prev'),
       spec('download', 'dl', { fileName: 'out', autoDownload: 'true' }),
       spec('download', 'dl-img', { fileName: 'frame', autoDownload: 'true' }),
@@ -823,7 +823,7 @@ describe('WorkflowRuntime', () => {
       spec('t2i', 'img-out', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
       spec('download', 'dl', { fileName: 'keep', autoDownload: 'true' }),
       spec('prompt', 'p-stray', { prompt: 'Stray video' }),
-      spec('t2v', 'vid-stray', { model: 'Veo 3.1 - Fast', usageKey: 'veo_3_1_t2v_fast' }),
+      spec('t2v', 'vid-stray', { model: 'Veo 3.1 - Lite', usageKey: 'veo_3_1_t2v_lite' }),
     ];
     const edges = [
       { id: 'a', source: 'p-out', sourceHandle: 'prompt', target: 'img-out', targetHandle: 'prompt' },

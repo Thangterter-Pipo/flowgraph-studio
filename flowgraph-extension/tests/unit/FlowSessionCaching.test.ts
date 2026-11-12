@@ -43,6 +43,42 @@ async function newBridge() {
 describe('Flow tab readiness cache', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
+  it('prefers the active project tab over a previously remembered project', async () => {
+    installChrome();
+    const current = 'https://flow.google.com/project/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    (chrome.tabs.query as any).mockResolvedValue([
+      { id: 7, url: FLOW_URL, active: false, autoDiscardable: false },
+      { id: 8, url: current, active: true, autoDiscardable: false },
+    ]);
+    const bridge = await newBridge();
+    bridge.activeProjectId = '11111111-2222-3333-4444-555555555555';
+    expect((await bridge.findFlowTab())?.id).toBe(8);
+    expect((await bridge.pingFlowTab()).projectId).toBe('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+  });
+
+  it('trusts the live tab URL, not a stale content-script project ID', async () => {
+    const c = installChrome();
+    const current = 'https://flow.google.com/project/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    (chrome.tabs.query as any).mockResolvedValue([
+      { id: 7, url: current, active: true, autoDiscardable: false },
+    ]);
+    c.sendMessage.mockImplementation(async () => ({
+      url: FLOW_URL,
+      projectId: '11111111-2222-3333-4444-555555555555',
+      title: 'Previous project',
+    }));
+    const bridge = await newBridge();
+    expect(await bridge.pingFlowTab()).toMatchObject({
+      state: 'READY', url: current,
+      projectId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    });
+    (chrome.tabs.query as any).mockResolvedValue([
+      { id: 7, url: 'https://flow.google.com/', active: true, autoDiscardable: false },
+    ]);
+    expect(await bridge.pingFlowTab()).toMatchObject({
+      state: 'PROJECT_REQUIRED', projectId: undefined,
+    });
+  });
   it('does not re-ping or re-inject on every findFlowTab call once the bridge is ready', async () => {
     const c = installChrome();
     const bridge = await newBridge();

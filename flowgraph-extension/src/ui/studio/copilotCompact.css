@@ -1,0 +1,202 @@
+/* AI Director: one compact chat composer; progress is rendered on the canvas. */
+.copilot-workspace[data-copilot-dock="bottom"] .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed),
+.copilot-workspace[data-copilot-dock="left"] .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed),
+.copilot-workspace[data-copilot-dock="right"] .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed) {
+  width: min(560px, calc(100% - 32px)) !important;
+  height: auto !important;
+  min-width: 0 !important;
+  min-height: 164px !important;
+  max-height: calc(100% - 28px) !important;
+  overflow: visible !important;
+  border-radius: 26px !important;
+  background: color-mix(in srgb, var(--panel, #151D30) 96%, transparent) !important;
+  border: 1px solid var(--line, #2B3953) !important;
+  box-shadow: 0 14px 36px -14px rgba(0, 0, 0, .48) !important;
+  backdrop-filter: blur(18px) saturate(115%);
+  color: var(--text, #EDF2FF) !important;
+  color-scheme: dark;
+}
+.copilot-workspace[data-copilot-dock="left"] .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed) {
+  top: auto !important;
+  bottom: 16px !important;
+}
+.copilot-workspace[data-copilot-dock="right"] .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed) {
+  top: auto !important;
+  bottom: 16px !important;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.show-options:not(.copilot-dock-collapsed) {
+  height: auto !important;
+  min-height: 188px !important;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.has-approval:not(.copilot-dock-collapsed) {
+  height: auto !important;
+  min-height: 225px !important;
+  max-height: min(540px, calc(100% - 28px)) !important;
+}
+.copilot-director-compact .copilot-panel-header {
+  display: none !important;
+}
+.copilot-director-compact .copilot-panel-content {
+  display: none !important;
+}
+.copilot-director-compact.has-approval .copilot-panel-content {
+  display: flex !important;
+  flex: 1 1 auto;
+  padding: 4px 10px 0;
+  overflow-y: auto;
+}
+.copilot-director-compact.has-approval .copilot-panel-content > :not(.copilot-approval-card) {
+  display: none !important;
+}
+.copilot-director-compact .copilot-panel-composer {
+  flex: 0 0 auto;
+  min-height: 0;
+  margin: 0 !important;
+  padding: 7px 12px 9px !important;
+  border: 0 !important;
+  border-radius: 17px;
+  background: transparent !important;
+  gap: 5px;
+}
+.copilot-director-compact .copilot-compact-toolbar {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted, #A8B5CF);
+  font-size: 11px;
+  user-select: none;
+  cursor: grab;
+}
+.copilot-director-compact .copilot-compact-toolbar:active { cursor: grabbing; }
+.copilot-director-compact .copilot-compact-label {
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .01em;
+}
+.copilot-director-compact .copilot-compact-drag {
+  display: flex;
+  opacity: .6;
+}
+.copilot-director-compact .copilot-compact-collapse {
+  margin-left: auto;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted, #A8B5CF);
+  padding: 0;
+  display: inline-flex;
+  cursor: pointer;
+}
+.copilot-director-compact .copilot-compact-collapse:hover {
+  color: #fff;
+  background: rgba(148, 163, 184, .13);
+}
+.copilot-director-compact .copilot-textarea-wrapper { flex: 1 1 auto; }
+.copilot-director-compact .copilot-pure-textarea {
+  min-height: 44px;
+  max-height: 100px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.copilot-director-compact .copilot-panel-composer .copilot-composer-controls {
+  min-height: 32px;
+}
+.copilot-director-compact .composer-genre-select[hidden],
+.copilot-director-compact .composer-model-selector[hidden] {
+  display: none !important;
+}
+.copilot-director-compact .copilot-attachment-tray {
+  flex: 0 1 auto;
+  max-height: 54px;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact:has(.copilot-attachment-tray):not(.copilot-dock-collapsed) {
+  height: auto !important;
+  min-height: 174px !important;
+}
+.canvas-director-activity {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: max-content;
+  max-width: min(520px, calc(100% - 180px));
+  padding: 9px 13px;
+  border-radius: 10px;
+  color: #e3edfa;
+  background: rgba(14, 23, 38, .93);
+  border: 1px solid rgba(104, 132, 174, .36);
+  box-shadow: 0 8px 25px rgba(0,0,0,.2);
+  font-size: 11px;
+}
+.canvas-director-activity-dot {
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #64748b;
+}
+.canvas-director-activity.is-running .canvas-director-activity-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, .12);
+}
+.canvas-director-activity.is-error .canvas-director-activity-dot { background: #f87171; }
+.canvas-director-activity-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.canvas-director-activity-copy strong {
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.canvas-director-activity-copy span {
+  color: #9eafc6;
+  max-width: 480px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+@media (max-width: 640px) {
+  /* Override the desktop left/right dock offsets (left:84px) on narrow
+     screens. Keep the composer within the viewport without hiding controls. */
+  .copilot-workspace[data-copilot-dock="left"] .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed),
+  .copilot-workspace[data-copilot-dock="right"] .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed) {
+    left: 8px !important;
+    right: 8px !important;
+    width: calc(100% - 16px) !important;
+    top: auto !important;
+    bottom: 12px !important;
+    transform: none !important;
+  }
+  .copilot-workspace[data-copilot-dock="bottom"] .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed) {
+    position: fixed !important;
+    left: 8px !important;
+    right: 8px !important;
+    transform: none !important;
+    width: calc(100vw - 16px) !important;
+    bottom: 12px !important;
+  }
+  .copilot-director-compact .copilot-compact-collapse {
+    width: 40px;
+    height: 36px;
+    flex-basis: 40px;
+  }
+  .canvas-director-activity {
+    top: 8px;
+    max-width: calc(100% - 24px);
+  }
+}

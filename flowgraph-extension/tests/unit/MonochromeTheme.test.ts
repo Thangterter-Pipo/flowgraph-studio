@@ -2,10 +2,14 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parse, type Root } from 'postcss';
 import { describe, expect, it } from 'vitest';
+import { THEME_DEFINITIONS } from '../../src/ui/themeSystem';
 
-const theme = parse(readFileSync(resolve(__dirname, '../../src/ui/theme.css'), 'utf8'));
+const themeText = readFileSync(resolve(__dirname, '../../src/ui/theme.css'), 'utf8');
+const theme = parse(themeText);
 const sidepanel = parse(readFileSync(resolve(__dirname, '../../src/ui/sidepanel/sidepanel.css'), 'utf8'));
-const scope = 'html[data-theme^="modern-minimal-"]';
+const workspace = parse(readFileSync(resolve(__dirname, '../../src/ui/studio/professional-workspace.css'), 'utf8'));
+const light = parse(readFileSync(resolve(__dirname, '../../src/ui/studio/flowgraph-light.css'), 'utf8'));
+
 function declarations(root: Root, selector: string) {
   const values: Record<string, string> = {};
   root.walkRules(selector, (rule) => {
@@ -13,42 +17,71 @@ function declarations(root: Root, selector: string) {
   });
   return values;
 }
+
 function neutral(value: string) {
   expect(value).toMatch(/^#[\da-f]{6}$/i);
   expect(value.slice(1, 3)).toBe(value.slice(3, 5));
   expect(value.slice(3, 5)).toBe(value.slice(5, 7));
 }
 
-describe('Modern Minimal monochrome CSS contract', () => {
-  it.each(['light', 'dark'])('uses neutral chrome tokens in %s', (mode) => {
-    const tokens = declarations(theme, `html[data-theme="modern-minimal-${mode}"]`);
-    for (const key of ['bg', 'panel', 'panel-2', 'panel-3', 'line', 'muted', 'text', 'accent', 'accent-strong', 'accent-soft', 'accent-soft-strong', 'canvas-dot', 'surface-raised', 'surface-hover', 'surface-input']) {
-      neutral(tokens[`--${key}`]);
+describe('FlowGraph two-mode color contract', () => {
+  it('keeps primary actions readable and consistent across Studio and Side Panel', () => {
+    const panel = parse(readFileSync(resolve(__dirname, '../../src/ui/sidepanel/workspace-polish.css'), 'utf8'));
+    const panelAction = declarations(panel, '.sp-app .sp-primary,.sp-app .sp-studio');
+    const studioActionColors: string[] = [];
+    workspace.walkRules(rule => {
+      if (rule.selector.includes('body .studio-app .fg-btn-primary') && !rule.selector.includes(':hover')) {
+        rule.walkDecls('background', decl => { studioActionColors.push(decl.value); });
+      }
+    });
+    expect(panelAction.background).toBe('#315fc3');
+    expect(studioActionColors).toContain('#315fc3');
+
+    function luminance(hex: string) {
+      const rgb = hex.slice(1).match(/../g)!.map(v => parseInt(v, 16) / 255)
+        .map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
     }
-    expect(new Set(tokens['--accent-rgb'].split(',').map((part) => part.trim())).size).toBe(1);
-    expect(tokens['--shadow']).toBe('none');
+    const whiteOnPrimary = (1.05) / (luminance(panelAction.background) + 0.05);
+    expect(whiteOnPrimary).toBeGreaterThanOrEqual(4.5);
+    const count = declarations(panel, 'html[data-theme="modern-minimal-dark"] .sp-count');
+    expect((luminance(count.color) + 0.05) / (luminance('#293548') + 0.05)).toBeGreaterThanOrEqual(4.5);
   });
-  it('removes decorative glow without a grayscale media filter', () => {
-    expect(declarations(theme, `${scope} body *`)['box-shadow']).toBe('none');
-    expect(declarations(theme, `${scope} body *`)['text-shadow']).toBe('none');
-    for (const root of [theme, sidepanel]) {
-      root.walkDecls('filter', (decl) => { expect(decl.value).not.toContain('grayscale'); });
-    }
+
+  it('offers only the Dark and Light workspace with chromatic accents', () => {
+    expect(THEME_DEFINITIONS).toHaveLength(2);
+    const darkTokens = declarations(workspace, 'html:not([data-theme*="light"]) .studio-app');
+    const lightTokens = declarations(light, 'html[data-theme="modern-minimal-light"] .studio-app');
+    expect(darkTokens['--accent']).toBe('#598dff');
+    expect(lightTokens['--accent']).toBe('#356be6');
   });
-  it('neutralizes palette icons, card headers, edges and active navigation', () => {
-    for (const selector of ['.palette-icon', '.card-icon-wrap', '.flow-card-header', '.dock-tab-btn.active']) {
-      expect(declarations(theme, `${scope} body ${selector}`).color).toBe('var(--text)');
-    }
-    expect(declarations(theme, `${scope} body .react-flow__edge-path`).stroke).toBe('var(--accent-strong)');
-    expect(declarations(theme, `${scope} body :focus-visible`).outline).toBe('2px solid var(--accent-strong)');
+
+  it('does not force the entire theme into monochrome or remove every shadow', () => {
+    expect(themeText).not.toContain('html[data-theme^="modern-minimal-"] body * {');
+    expect(themeText).not.toContain('html[data-theme^="modern-minimal-"] body .palette-icon');
+    expect(themeText).not.toContain('--accent: #d4d4d4;');
   });
-  it('keeps sidepanel chrome neutral and flat while retaining status colors', () => {
-    const tokens = declarations(sidepanel, ':root');
-    for (const value of Object.values(tokens)) neutral(value);
-    expect(declarations(sidepanel, '.sp-app *')['box-shadow']).toBe('none');
-    expect(declarations(sidepanel, '.sp-thumbnail:not(.has-image)').background).toBe('var(--sp-border)');
-    expect(declarations(sidepanel, '.sp-logo').background).toBe('var(--sp-primary)');
+
+  it('preserves the Studio logo glow and semantic states in Side Panel', () => {
+    const styles = readFileSync(resolve(__dirname, '../../src/ui/sidepanel/workspace-polish.css'), 'utf8');
+    expect(sidepanel.toString()).not.toContain('.sp-app * { box-shadow: none !important');
+    expect(styles).toContain('.sp-logo .fg-symbol');
+    expect(styles).toContain('.sp-header .sp-logo .fg-symbol .point');
+    expect(styles).toContain('.sp-project-card.is-selected');
     expect(declarations(sidepanel, '.sp-dot').background).toBe('#22c55e');
-    expect(declarations(sidepanel, '.sp-app :is(button, input, summary, [tabindex]):focus-visible').outline).toBe('2px solid var(--sp-primary)');
+  });
+
+  it('uses the exact Studio Dark/Light workspace colors for the Side Panel', () => {
+    const sideCss = parse(readFileSync(resolve(__dirname, '../../src/ui/sidepanel/workspace-polish.css'), 'utf8'));
+    const dark = declarations(sideCss, 'html[data-theme="modern-minimal-dark"]');
+    const lightSide = declarations(sideCss, 'html[data-theme="modern-minimal-light"]');
+    const darkStudio = declarations(workspace, 'html:not([data-theme*="light"]) .studio-app');
+    const lightStudio = declarations(light, 'html[data-theme="modern-minimal-light"] .studio-app');
+    for (const [side, studio] of [[dark, darkStudio], [lightSide, lightStudio]]) {
+      expect(side['--sp-bg']).toBe(studio['--bg']);
+      expect(side['--sp-text']).toBe(studio['--text']);
+      expect(side['--sp-primary']).toBe(studio['--accent']);
+      expect(side['--sp-border']).toBe(studio['--line']);
+    }
   });
 });

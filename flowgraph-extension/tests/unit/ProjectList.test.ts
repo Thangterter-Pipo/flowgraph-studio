@@ -50,8 +50,8 @@ describe('live Flow project listing', () => {
   function reader(hrefs: string[], page = url) {
     return workerFunction('readFlowProjectCards', {
       location: { href: page },
-      document: { querySelectorAll: vi.fn((selector: string) => {
-        expect(selector).toBe('a.project-thumbnail-container[href]');
+      document: { title: 'Google Flow – Tháng 11 06 - 18:22', querySelectorAll: vi.fn((selector: string) => {
+        expect(selector).toBe('a.project-thumbnail-container[href], a[href*="/project/"]');
         return hrefs.map((href, i) => ({ getAttribute: () => href,
           closest: () => ({ innerText: `Tháng 9 ${i}\nedit\ndelete` }) }));
       }) },
@@ -71,7 +71,7 @@ describe('live Flow project listing', () => {
   it('does not call an empty/loading or project page an empty account', () => {
     expect(reader([])(url).error).toContain('danh sách');
     const projectUrl = `${url}project/${ids[0]}`;
-    expect(reader([], projectUrl)(projectUrl).error).toContain('danh sách');
+    expect(reader([], projectUrl)(projectUrl)).toMatchObject({ source: 'flow-dom', partial: true, projects: [{ projectId: ids[0], projectTitle: 'Tháng 11 06 - 18:22' }] });
     expect(reader([], 'https://evil.test/')(url).error).toBeDefined();
   });
   it('uses one isolated read without API/session calls', async () => {
@@ -85,6 +85,92 @@ describe('live Flow project listing', () => {
     expect((await list()).projects).toHaveLength(1);
     expect(executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 9 }, world: 'ISOLATED', args: [url] }));
     expect(fxApiGet).not.toHaveBeenCalled();
+  });
+  it.each(['matching', 'different'])('reads the full library from an inactive tab on the project page: %s', async kind => {
+    const currentUrl = `${url}project/${ids[0]}`;
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const create = vi.fn().mockResolvedValue({ id: 88 });
+    const update = vi.fn();
+    const executeScript = vi.fn(async ({ target }: { target: { tabId: number } }) => {
+      if (target.tabId === 9) return [{ result: { source: 'flow-dom', partial: true, projects: [
+        { projectId: ids[0], projectTitle: 'Active project' },
+      ] } }];
+      return [{ result: { source: 'flow-dom', partial: true, projects: [
+        { projectId: kind === 'matching' ? ids[0] : ids[3], projectTitle: 'Library entry' },
+        { projectId: ids[1], projectTitle: 'Other project' },
+        { projectId: ids[2], projectTitle: 'Third project' },
+      ] } }];
+    });
+    const list = workerFunction('handleProjectList', {
+      chrome: { tabs: {
+        query: async () => [{ id: 9, windowId: 5, url: currentUrl }],
+        get: async (id: number) => id === 9 ? { url: currentUrl } : { url, status: 'complete' },
+        create, remove, update,
+      }, scripting: { executeScript } },
+      readFlowProjectCards: reader([]), bridgeError,
+      timeoutable: (p: unknown) => p, REQUEST_TIMEOUT_MS: 100,
+      setTimeout: (callback: () => void) => { callback(); return 0; },
+    });
+    const result = await list();
+    expect(create).toHaveBeenCalledWith({ url, active: false, windowId: 5 });
+    expect(remove).toHaveBeenCalledWith(88);
+    expect(update).not.toHaveBeenCalled();
+    expect(result.projects.map((p: { projectId: string }) => p.projectId)).toEqual(
+      kind === 'matching' ? [ids[0], ids[1], ids[2]] : [ids[0]],
+    );
+    expect(result.partial).toBe(true);
+  });
+  it('ignores its disposable library tab while loading the real Flow homepage', async () => {
+    const scanned = vi.fn().mockResolvedValue([{ result: { projects: [{ projectId: ids[0], projectTitle: 'Current account' }], source: 'flow-dom', partial: true } }]);
+    const list = workerFunction('handleProjectList', {
+      chrome: { tabs: {
+        query: async () => [{ id: 9, url }, { id: 88, url }],
+        get: async () => ({ url }),
+      }, scripting: { executeScript: scanned } },
+      flowLibraryTabIds: new Set([88]), readFlowProjectCards: reader([]),
+      bridgeError, timeoutable: (p: unknown) => p, REQUEST_TIMEOUT_MS: 100,
+    });
+    const result = await list();
+    expect(result.projects).toHaveLength(1);
+    expect(scanned).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 9 } }));
+  });
+  it('retries project cards that are not hydrated yet on the homepage', async () => {
+    let scans = 0;
+    const list = workerFunction('handleProjectList', {
+      chrome: { tabs: {
+        query: async () => [{ id: 9, url }],
+        get: async () => ({ url }),
+      }, scripting: { executeScript: async () => {
+        scans++;
+        return [{ result: scans === 1
+          ? { source: 'flow-dom', partial: true, projects: [], error: 'loading' }
+          : { source: 'flow-dom', partial: true, projects: [{ projectId: ids[0], projectTitle: 'Ready' }] } }];
+      } } },
+      flowLibraryTabIds: new Set(), readFlowProjectCards: reader([]),
+      bridgeError, timeoutable: (p: unknown) => p, REQUEST_TIMEOUT_MS: 100,
+      setTimeout: (callback: () => void) => { callback(); return 0; },
+    });
+    expect((await list()).projects[0].projectTitle).toBe('Ready');
+    expect(scans).toBe(2);
+  });
+  it('uses the foreground Flow tab when other Google accounts also have Flow tabs', async () => {
+    const executeScript = vi.fn().mockResolvedValue([{ result: {
+      projects: [{ projectId: ids[0], projectTitle: 'Foreground account' }],
+      source: 'flow-dom', partial: true,
+    } }]);
+    const list = workerFunction('handleProjectList', {
+      chrome: { tabs: {
+        query: async () => [
+          { id: 9, url, active: true },
+          { id: 11, url, active: false },
+        ],
+        get: async (id: number) => ({ url: id === 9 ? url : 'https://flow.google.com/project/another' }),
+      }, scripting: { executeScript } },
+      flowLibraryTabIds: new Set(), readFlowProjectCards: reader([]),
+      bridgeError, timeoutable: (p: unknown) => p, REQUEST_TIMEOUT_MS: 100,
+    });
+    expect((await list()).projects).toHaveLength(1);
+    expect(executeScript).toHaveBeenCalledWith(expect.objectContaining({ target: { tabId: 9 } }));
   });
   it('refuses to combine or guess between tabs', async () => {
     const executeScript = vi.fn();

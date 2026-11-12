@@ -3,7 +3,7 @@
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMedia, asText, mediaRefFromPayload, mergeCharacterDna } from '../RuntimeValue';
-import { RuntimeError } from '../RuntimeError';
+import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
@@ -27,6 +27,7 @@ export class ImageToVideoExecutor implements NodeExecutor {
   validate(context: NodeExecutionContext): ValidationResult {
     const image = asMedia(context.inputs.image);
     if (!image) return { valid: false, errors: ['Image-to-Video requires an image from a connected node.'] };
+    if (image.type !== 'IMAGE') return { valid: false, errors: [`Image-to-Video requires an IMAGE input, received ${image.type}.`] };
     if (!context.context.activeProject.projectId) return { valid: false, errors: ['Image-to-Video requires an active project.'] };
     return { valid: true, errors: [] };
   }
@@ -35,6 +36,7 @@ export class ImageToVideoExecutor implements NodeExecutor {
     context.context.throwIfAborted();
     const image = asMedia(context.inputs.image);
     if (!image) throw new RuntimeError('INVALID_INPUT', 'Image-to-Video received no image input.', { nodeId: context.nodeId });
+    if (image.type !== 'IMAGE') throw new RuntimeError('INVALID_INPUT', `Image-to-Video requires an IMAGE input, received ${image.type}.`, { nodeId: context.nodeId });
     const projectId = context.context.activeProject.projectId;
     const rawPrompt = asText(context.inputs.prompt) ?? String(context.config.prompt ?? '');
     const characterInput = context.inputs.characters || context.inputs.character;
@@ -143,6 +145,5 @@ export class ImageToVideoExecutor implements NodeExecutor {
 }
 
 function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  if (error instanceof RuntimeError) return error;
-  return new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error), { nodeId });
+  return toRuntimeError(error, nodeId);
 }

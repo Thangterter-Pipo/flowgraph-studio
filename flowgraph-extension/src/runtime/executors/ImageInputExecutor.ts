@@ -5,6 +5,8 @@ import { mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { trustedProjectIdForProviderMedia, isLocalMediaKey } from '../mediaProvenance';
 import { UploadImageExecutor } from './UploadImageExecutor';
+import { isImageArtifact, imageArtifactUrl, saveImageArtifact } from '../image/ImageArtifactStore';
+import { getMediaBlob } from '../../ui/studio/mediaStorage';
 
 export class ImageInputExecutor implements NodeExecutor {
   readonly kind = 'imageInput';
@@ -17,6 +19,9 @@ export class ImageInputExecutor implements NodeExecutor {
   validate(context: NodeExecutionContext): ValidationResult {
     const mediaId = String(context.config.mediaId ?? '').trim();
     if (mediaId && isLocalMediaKey(mediaId)) {
+      if (context.config.localOnly === 'true') {
+        return { valid: Boolean(context.context.activeProject.projectId), errors: context.context.activeProject.projectId ? [] : ['Local IMAGE needs an active project.'] };
+      }
       if (!this.upload) {
         return { valid: false, errors: ['Local image upload requires the Flow adapter.'] };
       }
@@ -66,6 +71,22 @@ export class ImageInputExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', 'Image Input has no configured mediaId.', { nodeId: context.nodeId });
     }
     if (isLocalMediaKey(mediaId)) {
+      if (context.config.localOnly === 'true') {
+        const projectId = context.context.activeProject.projectId;
+        if (!projectId) throw new RuntimeError('INVALID_INPUT', 'Local IMAGE needs an active project.', { nodeId: context.nodeId });
+        const dataUrl = await getMediaBlob(mediaId);
+        if (!dataUrl || !/^data:image\/(png|jpeg|webp);base64,/i.test(dataUrl)) {
+          throw new RuntimeError('INVALID_INPUT', 'Local IMAGE bytes missing or invalid; select the original file again.', { nodeId: context.nodeId });
+        }
+        const response = await fetch(dataUrl);
+        const blob = await response.blob();
+        if (!blob.size || blob.size > 45_000_000) throw new RuntimeError('INVALID_INPUT', 'Local IMAGE exceeds size budget.', { nodeId: context.nodeId });
+        context.context.throwIfAborted();
+        const localId = await saveImageArtifact(projectId, blob);
+        const previewUrl = await imageArtifactUrl(localId, projectId);
+        return { outputs: { image: mediaRefFromPayload({ mediaId: localId, projectId, type: 'IMAGE', previewUrl, mimeType: blob.type }) },
+          result: { type: 'image', mediaId: localId, projectId, previewUrl, mimeType: blob.type } };
+      }
       if (!this.upload) {
         throw new RuntimeError('INVALID_INPUT', 'Local image upload requires the Flow adapter.', { nodeId: context.nodeId });
       }
@@ -90,11 +111,14 @@ export class ImageInputExecutor implements NodeExecutor {
       throw new RuntimeError(provenance.code, provenance.message, { nodeId: context.nodeId });
     }
 
+    const previewUrl = isImageArtifact(mediaId)
+      ? await imageArtifactUrl(mediaId, provenance.projectId)
+      : undefined;
     const ref = {
       mediaId,
+      previewUrl,
       projectId: provenance.projectId,
       type: 'IMAGE' as const,
-      previewUrl: undefined,
     };
 
     const runtimeVal = mediaRefFromPayload(ref);
@@ -105,7 +129,7 @@ export class ImageInputExecutor implements NodeExecutor {
       result: {
         type: 'image',
         mediaId,
-        previewUrl: '',
+        previewUrl: previewUrl || '',
         projectId: provenance.projectId,
       },
     };

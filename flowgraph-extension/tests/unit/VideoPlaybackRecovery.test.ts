@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { playVerified, recoverExactVideo, shouldRecoverVideoSource } from '../../src/ui/studio/videoPlaybackRecovery';
+import { playVerified, recoverExactVideo, recoverExactVideoShared, shouldRecoverVideoSource } from '../../src/ui/studio/videoPlaybackRecovery';
 
 function makePlaybackProbe(options?: {
   readyState?: number;
@@ -38,6 +38,17 @@ afterEach(() => {
 });
 
 describe('video playback recovery', () => {
+  it('deduplicates simultaneous exact media URL refreshes across canvas nodes', async () => {
+    let complete!: (value: any) => void;
+    const request = vi.fn(() => new Promise<any>(resolve => { complete = resolve; }));
+    const first = recoverExactVideoShared('same-clip', 'same-project', request, true);
+    const second = recoverExactVideoShared('same-clip', 'same-project', request, true);
+    expect(first).toBe(second);
+    expect(request).toHaveBeenCalledTimes(1);
+    complete({status:'SUCCESSFUL',media:{mediaId:'same-clip',projectId:'same-project',type:'VIDEO',previewUrl:'https://example.test/clip.mp4'}});
+    await expect(first).resolves.toBe('https://example.test/clip.mp4');
+    await expect(second).resolves.toBe('https://example.test/clip.mp4');
+  });
   it('recovers known image/poster sources but leaves verified video-shaped sources alone', () => {
     expect(shouldRecoverVideoSource('')).toBe(true);
     expect(shouldRecoverVideoSource('https://flow-content.google/image/clip-id')).toBe(true);

@@ -1,0 +1,1 @@
+const tabs=await(await fetch('http://127.0.0.1:9222/json/list')).json(); console.log(JSON.stringify(tabs.map(t=>({type:t.type,title:t.title,url:t.url,id:t.id})),null,2));

@@ -62,7 +62,7 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
         { role: 'user', content: prompt }
       ],
       temperature: 0.7,
-      max_tokens: 300
+      max_tokens: 1000
     };
 
     const url = `${this.baseUrl}/chat/completions`;
@@ -77,6 +77,21 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
 
     let resData: any = null;
 
+    // Cloudflare 524 means the origin did not respond before the proxy timeout.
+    // The upstream request might still complete after the client receives 524:
+    // never automatically resubmit it or expose the HTML error document in UI.
+    const providerFailure = (status: number | undefined, body: unknown): Error => {
+      if (status === 524) {
+        return new Error('AI Gateway HTTP 524: máy chủ gốc phản hồi quá hạn (Cloudflare). '
+          + 'Không tự gửi lại vì chưa xác định yêu cầu trước có được xử lý hay không. '
+          + 'Kiểm tra gateway/model và nhật ký máy chủ trước khi chạy lại.');
+      }
+      const text = typeof body === 'string' ? body : '';
+      const isHtml = /<!doctype html|<html[\s>]/i.test(text);
+      const hint = isHtml ? 'Máy chủ trả về trang lỗi HTML.' : (text.slice(0, 180).replace(/[\r\n\t]+/g, ' '));
+      return new Error(`AI Gateway HTTP ${status ?? 'unknown'}: ${hint || 'Request failed.'}`);
+    };
+
     // Use chrome.runtime.sendMessage to execute fetch in the background service worker (bypassing page CORS/Mixed-Content)
     if (typeof chrome !== 'undefined' && chrome?.runtime?.sendMessage) {
       const bridgeRes: any = await new Promise((resolve) => {
@@ -85,18 +100,24 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
             type: 'FLOWGRAPH_PROXY_FETCH',
             payload: { url, method: 'POST', headers, body: bodyStr },
           },
-          (reply) => resolve(reply)
+          (reply) => {
+            const err = chrome.runtime?.lastError?.message;
+            resolve(err ? { ok: false, error: { message: err } } : reply);
+          }
         );
       });
 
+      if (bridgeRes?.error && !bridgeRes?.data) {
+        throw new Error(`AI Gateway bridge error: ${bridgeRes.error.message || JSON.stringify(bridgeRes.error)}`);
+      }
       const response = bridgeRes?.data || bridgeRes?.payload;
       if (!response?.ok) {
-        throw new Error(`AI Gateway error HTTP ${response?.status}: ${response?.text || response?.statusText || 'Fetch failed'}`);
+        throw providerFailure(response?.status, response?.text || response?.statusText);
       }
       try {
         resData = JSON.parse(response.text);
       } catch {
-        throw new Error(`AI Gateway response is not JSON: ${response.text}`);
+        throw new Error('AI Gateway trả về dữ liệu không phải JSON. Kiểm tra cấu hình model và nhật ký gateway.');
       }
     } else {
       const controller = new AbortController();
@@ -109,7 +130,7 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
       }
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        throw new Error(`AI Gateway error HTTP ${res.status}: ${errText || res.statusText}`);
+        throw providerFailure(res.status, errText || res.statusText);
       }
       resData = await res.json();
     }

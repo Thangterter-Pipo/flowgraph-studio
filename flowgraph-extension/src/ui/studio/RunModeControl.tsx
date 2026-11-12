@@ -23,9 +23,12 @@ export function RunModeControl(props: Props) {
       onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) props.onMenuChange(false); }}
       onKeyDown={(event) => { if (event.key === 'Escape') props.onMenuChange(false); }}>
       <button className="fg-btn fg-btn-primary" style={{ borderRadius: '8px 0 0 8px' }} disabled={locked}
-        onClick={props.onContinue}>
+        onClick={props.onContinue}
+        aria-label={isDraft ? 'Chạy nhanh (Draft)' : 'Chạy'}
+        title={isDraft ? 'Chạy nhanh (Draft)' : 'Chạy'}
+      >
         {isDraft ? <Zap size={14} fill="#eab308" color="#eab308" /> : <Play size={14} />}
-        {isDraft ? ' Chạy nhanh (Draft)' : ' Chạy'}
+        <span className="run-btn-text">{isDraft ? ' Chạy nhanh (Draft)' : ' Chạy'}</span>
       </button>
       <button className="fg-btn fg-btn-primary" style={{ borderRadius: '0 8px 8px 0', borderLeft: '1px solid rgba(255,255,255,.3)', padding: '0 8px' }}
         disabled={locked} aria-label="Tùy chọn chạy" aria-haspopup="menu" aria-expanded={props.menuOpen && !locked}

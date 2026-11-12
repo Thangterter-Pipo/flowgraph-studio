@@ -195,6 +195,12 @@ window.__liveCreditMatrix = {
     const results: CaseResult[] = [];
     const outputs: Record<string, { mediaId: string; type: string; previewUrl?: string }> = {};
 
+    (window as any).__liveCreditMatrixState = {
+      running: true,
+      done: false,
+      payload: { ok: true, value: { results, outputs } },
+    };
+
     const save = (r: CaseResult) => {
       results.push(r);
       if (r.ok && r.mediaId) {
@@ -204,6 +210,11 @@ window.__liveCreditMatrix = {
           previewUrl: r.previewUrl,
         };
       }
+      (window as any).__liveCreditMatrixState = {
+        running: true,
+        done: false,
+        payload: { ok: true, value: { results, outputs } },
+      };
     };
 
     const run = (
@@ -376,6 +387,28 @@ window.__liveCreditMatrix = {
     } else {
       save({ kind: 'videoUpscale', ok: false, error: 'Skipped — no video media', ms: 0 });
     }
+
+    // 9) Stitch / Timeline (videoConcat)
+    if (video) {
+      save(
+        await run(
+          'videoConcat',
+          {
+            fps: '24',
+            transition: 'cut',
+          },
+          { video },
+        ),
+      );
+    } else {
+      save({ kind: 'videoConcat', ok: false, error: 'Skipped — no video media', ms: 0 });
+    }
+
+    (window as any).__liveCreditMatrixState = {
+      running: false,
+      done: true,
+      payload: { ok: true, value: { results, outputs } },
+    };
 
     return { projectId, results, outputs };
   },

@@ -69,7 +69,7 @@ export function normalizeFlowUiModelLabel(value: string): string {
     .replace(/[–—]/g, '-')
     .replace(/\s+/g, ' ')
     .trim();
-  if (/^Omni(?: 1\.1)? Flash$/i.test(label)) return 'Omni 1.1 Flash';
+  if (/^Omni(?: 1\.[12])? Flash$/i.test(label)) return 'Omni 1.2 Flash';
   const veo = label.match(/^Veo(?:\s*3\.1)?\s*-?\s*(Lite|Fast|Quality)(\s*\[Lower Priority\])?$/i);
   if (veo) {
     const variant = `${veo[1][0].toUpperCase()}${veo[1].slice(1).toLowerCase()}`;

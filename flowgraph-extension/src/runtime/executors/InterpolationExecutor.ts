@@ -3,7 +3,7 @@
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMedia, asText, mediaRefFromPayload } from '../RuntimeValue';
-import { RuntimeError } from '../RuntimeError';
+import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
@@ -30,7 +30,9 @@ export class InterpolationExecutor implements NodeExecutor {
     const errors: string[] = [];
 
     if (!start) errors.push('Interpolation requires a Start Image from a connected node.');
+    else if (start.type !== 'IMAGE') errors.push(`Interpolation Start Image must be an IMAGE, received ${start.type}.`);
     if (!end) errors.push('Interpolation requires an End Image from a connected node.');
+    else if (end.type !== 'IMAGE') errors.push(`Interpolation End Image must be an IMAGE, received ${end.type}.`);
     if (!prompt.trim()) {
       errors.push('Interpolation requires a prompt from a connected node or node configuration.');
     }
@@ -46,8 +48,14 @@ export class InterpolationExecutor implements NodeExecutor {
     if (!start) {
       throw new RuntimeError('INVALID_INPUT', 'Interpolation received no Start Image input.', { nodeId: context.nodeId });
     }
+    if (start.type !== 'IMAGE') {
+      throw new RuntimeError('INVALID_INPUT', `Interpolation Start Image must be an IMAGE, received ${start.type}.`, { nodeId: context.nodeId });
+    }
     if (!end) {
       throw new RuntimeError('INVALID_INPUT', 'Interpolation received no End Image input.', { nodeId: context.nodeId });
+    }
+    if (end.type !== 'IMAGE') {
+      throw new RuntimeError('INVALID_INPUT', `Interpolation End Image must be an IMAGE, received ${end.type}.`, { nodeId: context.nodeId });
     }
 
     const projectId = context.context.activeProject.projectId;
@@ -139,6 +147,5 @@ export class InterpolationExecutor implements NodeExecutor {
 }
 
 function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  if (error instanceof RuntimeError) return error;
-  return new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error), { nodeId });
+  return toRuntimeError(error, nodeId);
 }

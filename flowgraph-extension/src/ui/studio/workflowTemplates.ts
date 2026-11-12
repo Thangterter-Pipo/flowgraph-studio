@@ -321,9 +321,17 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
   },
 ];
 
-export function loadAllTemplates(): WorkflowTemplate[] {
+function getStorage(storage?: Pick<Storage, 'getItem' | 'setItem'>): Pick<Storage, 'getItem' | 'setItem'> | null {
+  if (storage) return storage;
+  if (typeof localStorage !== 'undefined') return localStorage;
+  return null;
+}
+
+export function loadAllTemplates(storage?: Pick<Storage, 'getItem'>): WorkflowTemplate[] {
   try {
-    const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY);
+    const s = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    if (!s) return BUILTIN_TEMPLATES;
+    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
     const custom: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
     return [...BUILTIN_TEMPLATES, ...custom];
   } catch {
@@ -331,27 +339,88 @@ export function loadAllTemplates(): WorkflowTemplate[] {
   }
 }
 
-export function saveCustomTemplate(template: Omit<WorkflowTemplate, 'id'>): WorkflowTemplate {
-  const allTemplates = loadAllTemplates();
-  const id = `custom-tpl-${Date.now()}`;
+export function saveCustomTemplate(
+  template: Omit<WorkflowTemplate, 'id'>,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): WorkflowTemplate {
+  const s = getStorage(storage);
+  const id = `custom-tpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const newTpl: WorkflowTemplate = {
     ...template,
     id,
     category: 'custom',
   };
-  const customOnly = allTemplates.filter((t) => t.category === 'custom');
-  customOnly.unshift(newTpl);
-  localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(customOnly));
+  if (!s) return newTpl;
+  try {
+    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
+    const custom: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
+    custom.unshift(newTpl);
+    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
+  } catch (err) {
+    console.warn('Failed to save custom template:', err);
+  }
   return newTpl;
 }
 
-export function deleteCustomTemplate(id: string): boolean {
+export function updateCustomTemplate(
+  id: string,
+  updates: Partial<Omit<WorkflowTemplate, 'id'>>,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): WorkflowTemplate | null {
+  const s = getStorage(storage);
+  if (!s) return null;
   try {
-    const raw = localStorage.getItem(TEMPLATE_STORAGE_KEY);
+    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
+    if (!raw) return null;
+    const custom: WorkflowTemplate[] = JSON.parse(raw);
+    const index = custom.findIndex((t) => t.id === id);
+    if (index === -1) return null;
+
+    const updated: WorkflowTemplate = {
+      ...custom[index],
+      ...updates,
+      id, // id bất biến
+    };
+    custom[index] = updated;
+    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
+    return updated;
+  } catch (err) {
+    console.warn('Failed to update custom template:', err);
+    return null;
+  }
+}
+
+export function cloneAsCustomTemplate(
+  source: WorkflowTemplate,
+  newTitle?: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): WorkflowTemplate {
+  const title = newTitle || `${source.title} (Bản sao)`;
+  return saveCustomTemplate(
+    {
+      title,
+      description: source.description,
+      category: 'custom',
+      tags: Array.from(new Set([...source.tags, 'Custom'])),
+      nodes: JSON.parse(JSON.stringify(source.nodes)),
+      edges: JSON.parse(JSON.stringify(source.edges)),
+    },
+    storage,
+  );
+}
+
+export function deleteCustomTemplate(
+  id: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): boolean {
+  const s = getStorage(storage);
+  if (!s) return false;
+  try {
+    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
     if (!raw) return false;
     const custom: WorkflowTemplate[] = JSON.parse(raw);
     const filtered = custom.filter((t) => t.id !== id);
-    localStorage.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(filtered));
+    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(filtered));
     return true;
   } catch {
     return false;

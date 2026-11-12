@@ -13,7 +13,40 @@ import type {
 
 /* ───────────── Đồ thị ───────────── */
 
-export type NodeKind = 'prompt' | 't2i' | 'i2v' | 't2v' | 'videoConcat' | 'preview' | 'download';
+export type NodeKind =
+  | 'prompt'
+  | 'gemini'
+  | 't2i'
+  | 'imageSelect'
+  | 'uploadImage'
+  | 'imageTransform'
+  | 'imageUpscale'
+  | 'storyboardSplit'
+  | 't2v'
+  | 'i2v'
+  | 'extend'
+  | 'interpolation'
+  | 'reference'
+  | 'videoUpscale'
+  | 'videoLastFrame'
+  | 'videoConcat'
+  | 'cancelGeneration'
+  | 'likenessCheck'
+  | 'likenessList'
+  | 'characterAssign'
+  | 'characterCreate'
+  | 'creationAgent'
+  | 'download'
+  | 'mediaInput'
+  | 'imageInput'
+  | 'videoInput'
+  | 'audioInput'
+  | 'preview'
+  | 'condition'
+  | 'delay'
+  | 'note'
+  | 'sceneGroup';
+
 export type EdgeKind = 'PROMPT' | 'IMAGE' | 'VIDEO';
 
 export interface NodeParams {

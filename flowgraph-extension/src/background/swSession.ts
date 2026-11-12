@@ -5,6 +5,9 @@ import { timeoutable, type FlowStatus } from '../shared/bridge';
 import { FX_API_BASE, REQUEST_TIMEOUT_MS, TOKEN_TTL_MS } from './swConstants';
 import { bridgeError, isFlowUrl, projectIdFromUrl } from './swHelpers';
 
+// Library inspection tabs must never become the active provider/identity tab.
+export const flowLibraryTabIds = new Set<number>();
+
 export interface SessionState {
   accessToken: string;
   user?: { name?: string; email?: string; image?: string };
@@ -193,7 +196,7 @@ export class FlowSessionBridge {
   async findFlowTab(expectedProjectId?: string): Promise<chrome.tabs.Tab | null> {
     const tabs = await chrome.tabs.query({});
     const candidates = tabs.filter(
-      (tab) => tab.id !== undefined && isFlowUrl(tab.url ?? ''),
+      (tab) => tab.id !== undefined && !flowLibraryTabIds.has(tab.id) && isFlowUrl(tab.url ?? ''),
     );
     if (candidates.length === 0) return null;
 
@@ -201,8 +204,10 @@ export class FlowSessionBridge {
     const score = (tab: chrome.tabs.Tab): number => {
       const projectId = projectIdFromUrl(tab.url ?? '');
       if (expectedProjectId && projectId === expectedProjectId) return 2_000;
+      // User's active Flow tab outranks the last selected project remembered
+      // by the worker (which may belong to an older tab/account).
+      if (tab.active) return 1_500;
       if (activeProjectId && projectId === activeProjectId) return 1_000;
-      if (tab.active) return 500;
       if (projectId) return 250;
       return 0;
     };
@@ -229,11 +234,14 @@ export class FlowSessionBridge {
     }
     try {
       const reply = await timeoutable(chrome.tabs.sendMessage(tab.id, { type: 'FLOWGRAPH_PING_FLOW' }), 8_000);
+      const tabProjectId = projectIdFromUrl(tab.url ?? '');
+      // The browser's current tab URL is authoritative. A content-script ping
+      // can arrive from a pre-navigation document (old project/home state).
       const status: FlowStatus = {
         state: 'CONNECTED',
-        url: reply?.url ?? tab.url,
-        title: reply?.title ?? tab.title,
-        projectId: reply?.projectId ?? undefined,
+        url: tab.url,
+        title: tab.title ?? reply?.title,
+        projectId: tabProjectId,
       };
       return status.projectId ? { ...status, state: 'READY' } : { ...status, state: 'PROJECT_REQUIRED' };
     } catch {

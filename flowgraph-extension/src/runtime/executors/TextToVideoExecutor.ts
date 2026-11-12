@@ -5,7 +5,7 @@
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asText, mediaRefFromPayload } from '../RuntimeValue';
-import { RuntimeError } from '../RuntimeError';
+import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
@@ -129,6 +129,5 @@ export class TextToVideoExecutor implements NodeExecutor {
 }
 
 function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  if (error instanceof RuntimeError) return error;
-  return new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error), { nodeId });
+  return toRuntimeError(error, nodeId);
 }

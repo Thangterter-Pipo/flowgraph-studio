@@ -9,7 +9,7 @@ import { resolve } from 'node:path';
 // into the EDIT composer ("Mô tả cách chỉnh sửa video này…"). Flow answered
 // that edit with "Không thành công". A manual Extend through the menu ("Tiếp
 // theo là gì?" composer + "Mở rộng" chip) was accepted and rendered.
-const sw = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
+const sw = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8').replace(/\r\n/g, '\n');
 const start = sw.indexOf('// In /edit/<mediaId> editor, the video is ALREADY the active canvas media!');
 const body = sw.slice(start, sw.indexOf('// STRICT VERIFICATION', start));
 

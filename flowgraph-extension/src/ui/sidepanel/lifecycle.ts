@@ -15,8 +15,7 @@ export function bindSidepanel(controller: Controller, history: () => void) {
     if (message.payload?.flow) {
       // URL/tab-state event resets stale projects, then immediately repopulates
       // the history from the newly detected Flow page without manual refresh.
-      controller.flowChanged(message.payload.flow);
-      controller.loadProjects();
+      if (controller.flowChanged(message.payload.flow)) void controller.loadProjects();
       return;
     }
     controller.runtimeEvent(message);

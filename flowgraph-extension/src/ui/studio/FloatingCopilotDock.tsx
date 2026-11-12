@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
+import './copilotCompact.css';
+import './museComposerSkin.css';
 import type { FlowEdge, FlowNode } from './model';
 import type { WorkflowTemplate } from './workflowTemplates';
 import type { RunStatus } from './model';
@@ -244,6 +246,7 @@ export function FloatingCopilotDock({
     }
   });
   const [showModelDropdown, setShowModelDropdown] = useState(false);
+  const [showChatOptions, setShowChatOptions] = useState(false);
 
   // Quản lý tệp đính kèm
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
@@ -299,7 +302,7 @@ export function FloatingCopilotDock({
   useEffect(() => {
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 120)}px`;
+      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 88)}px`;
     }
   }, [prompt]);
 
@@ -562,6 +565,24 @@ export function FloatingCopilotDock({
 
   const activeModelLabel = DEFAULT_MODELS.find((m) => m.id === currentModel)?.label || currentModel;
 
+  // The canvas owns activity/status presentation. The chat remains a compact
+  // prompt composer; approvals remain explicitly actionable in the dock.
+  const latestStep = steps.at(-1);
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('flowgraph:director-activity', {
+      detail: {
+        status: agentStatus,
+        title: latestStep ? publicStepTitle(latestStep)
+          : runStatus === 'running' ? 'Workflow đang chạy'
+          : statusLabel(agentStatus),
+        detail: feedback || (latestStep ? publicStepDetails(latestStep) : ''),
+        runStatus,
+        error: runError?.message || runError?.code || '',
+        awaitingApproval: Boolean(approvalRequest),
+      },
+    }));
+  }, [agentStatus, latestStep, feedback, runStatus, runError, approvalRequest]);
+
   if (isCollapsed) {
     return (
       <aside
@@ -576,8 +597,15 @@ export function FloatingCopilotDock({
           onClick={() => setIsCollapsed(false)}
           aria-label="Mở AI Director"
         >
-          <Bot size={15} />
-          <span className={`copilot-status-dot status-${agentStatus}`} />
+          <span className="fg-symbol copilot-ai-logo" aria-hidden="true">
+            <i className="stem" />
+            <i className="branch top" />
+            <i className="branch mid" />
+            <i className="point a" />
+            <i className="point b" />
+            <i className="point c" />
+            <i className="point d" />
+          </span>
         </button>
       </aside>
     );
@@ -585,7 +613,7 @@ export function FloatingCopilotDock({
 
   return (
     <aside
-      className={`copilot-dock-panel dock-${side} nodrag nopan`}
+      className={`copilot-dock-panel copilot-director-compact ${approvalRequest ? 'has-approval' : ''} ${showChatOptions ? 'show-options' : ''} dock-${side} nodrag nopan`}
       ref={panelRef}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -677,6 +705,11 @@ export function FloatingCopilotDock({
 
       {/* Vùng nội dung cuộn độc lập */}
       <div className="copilot-panel-content">
+        {!feedback && steps.length === 0 && (
+          <div className="copilot-empty-hint" role="note">
+            Mô tả ý tưởng hoặc yêu cầu AI Director tạo workflow.
+          </div>
+        )}
         {/* Phản hồi trạng thái / Toast */}
         {feedback && (
           <div className="copilot-inline-status" role="status">
@@ -830,6 +863,13 @@ export function FloatingCopilotDock({
 
       {/* Composer cố định ở đáy panel */}
       <footer className="copilot-panel-composer">
+        <div className="copilot-compact-toolbar" onPointerDown={(e) => begin(e, false)}>
+          <span className="copilot-compact-drag" title="Kéo AI Director"><GripVertical size={12} /></span>
+          <span className="copilot-compact-label">AI Director</span>
+          <button type="button" className="copilot-compact-collapse" title="Thu gọn AI Director"
+            aria-label="Thu gọn AI Director" onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setIsCollapsed(true)}><Minus size={13} /></button>
+        </div>
         {/* Khay tệp đính kèm */}
         {attachedFiles.length > 0 && (
           <div className="copilot-attachment-tray">
@@ -869,6 +909,7 @@ export function FloatingCopilotDock({
           <textarea
             ref={textareaRef}
             className="copilot-pure-textarea"
+            aria-label="Nhập yêu cầu cho AI Director"
             rows={1}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
@@ -881,17 +922,22 @@ export function FloatingCopilotDock({
         {/* Thanh công cụ dưới cùng của composer */}
         <div className="copilot-composer-controls">
           <div className="composer-left-tools">
+            <button type="button" className="composer-ghost-btn" title="Tùy chọn thể loại và mô hình AI"
+              aria-label="Tùy chọn AI" aria-expanded={showChatOptions}
+              onClick={() => setShowChatOptions((value) => !value)}><Wrench size={14} /></button>
             <button
               type="button"
               className="composer-ghost-btn"
               onClick={() => fileInputRef.current?.click()}
               title="Đính kèm tệp (+)"
+              aria-label="Đính kèm tệp"
             >
               <Plus size={14} strokeWidth={1.75} />
             </button>
 
             {/* Chọn thể loại — AI Director sẽ dựng cảnh theo phong cách thể loại này. */}
             <select
+              hidden={!showChatOptions}
               className="composer-genre-select"
               value={genreId}
               onChange={(e) => setGenreId(e.target.value)}
@@ -905,12 +951,13 @@ export function FloatingCopilotDock({
             </select>
 
             {/* Model Selector kết nối trực tiếp Settings Store */}
-            <div className="composer-model-selector" ref={modelDropdownRef}>
+            <div className="composer-model-selector" ref={modelDropdownRef} hidden={!showChatOptions}>
               <button
                 type="button"
                 className="composer-model-trigger"
                 onClick={() => setShowModelDropdown(!showModelDropdown)}
                 title="Chọn mô hình AI"
+                aria-label="Chọn mô hình AI"
               >
                 <span className="model-trigger-text">{activeModelLabel}</span>
                 <ChevronDown size={11} className={`model-trigger-chevron ${showModelDropdown ? 'open' : ''}`} />

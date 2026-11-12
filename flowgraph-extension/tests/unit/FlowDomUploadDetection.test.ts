@@ -102,6 +102,29 @@ describe('Flow DOM image upload detection', () => {
     expect(body).toMatch(/tải lên\|upload/i);
   });
 
+  it('prefers the header add-media menu when both header and composer .add-menu-trigger buttons exist', () => {
+    const body = uploaderSource();
+    const match = body.match(/const opened = await waitForUpload\(\(\) => evaluate<boolean>\(`([\s\S]*?)`\), Boolean/);
+    expect(match).not.toBeNull();
+    const expr = match![1];
+    const headerClick = vi.fn();
+    const composerClick = vi.fn();
+    const makeBtn = (aria: string, cls: string, click: ReturnType<typeof vi.fn>) => ({
+      getAttribute: (name: string) => (name === 'aria-label' ? aria : null),
+      matches: (sel: string) => sel === '.add-menu-trigger' && cls.includes('add-menu-trigger'),
+      getBoundingClientRect: () => ({ width: 40, height: 40 }),
+      disabled: false,
+      click,
+    });
+    const headerBtn = makeBtn('Trình đơn thêm nội dung nghe nhìn', 'mat-mdc-menu-trigger', headerClick);
+    const composerBtn = makeBtn('Thêm thành phần vào ô nhập câu lệnh', 'add-menu-trigger', composerClick);
+    const doc = { querySelectorAll: () => [headerBtn, composerBtn] };
+    const opened = new Function('document', `return ${expr}`)(doc);
+    expect(opened).toBe(true);
+    expect(headerClick).toHaveBeenCalledOnce();
+    expect(composerClick).not.toHaveBeenCalled();
+  });
+
   it('selects a safe interior hit point instead of assuming the button center is clickable', () => {
     const body = uploaderSource();
     expect(body).toContain('elementFromPoint');

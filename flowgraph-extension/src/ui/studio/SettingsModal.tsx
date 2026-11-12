@@ -12,6 +12,8 @@ import {
   ExternalLink,
   ShieldCheck,
   Sparkles,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   applyTheme,
@@ -123,6 +125,7 @@ type TabType = 'ai' | 'canvas' | 'runtime';
 export function SettingsModal({ open, onClose, settings, onSave }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<TabType>('ai');
   const [form, setForm] = useState<FlowGraphSettings>(settings);
+  const [showApiKey, setShowApiKey] = useState(false);
   const [testStatus, setTestStatus] = useState<{ testing: boolean; message: string; ok?: boolean } | null>(null);
   const [cacheSize, setCacheSize] = useState<string>('Đang tính...');
   const [clearCacheConfirm, setClearCacheConfirm] = useState(false);
@@ -196,6 +199,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
   useEffect(() => {
     if (open) {
       setForm(settings);
+      setShowApiKey(false);
       setTestStatus(null);
       setClearCacheConfirm(false);
       setCacheMessage('');
@@ -382,13 +386,20 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
 
                 <div className="form-group">
                   <label className="form-label">API Key / Access Token</label>
-                  <input
-                    type="password"
-                    className="form-input"
-                    value={form.aiApiKey}
-                    onChange={(e) => update('aiApiKey', e.target.value)}
-                    placeholder="sk-... (Để trống nếu Gateway không yêu cầu)"
-                  />
+                  <div className="settings-secret-field">
+                    <input
+                      type={showApiKey ? 'text' : 'password'}
+                      className="form-input"
+                      value={form.aiApiKey}
+                      onChange={(e) => update('aiApiKey', e.target.value)}
+                      placeholder="Access Token (để trống nếu không cần)"
+                      aria-label="API Key / Access Token"
+                      autoComplete="off"
+                    />
+                    <button type="button" className="settings-secret-toggle" aria-label={showApiKey ? 'Ẩn API key' : 'Hiện API key'} aria-pressed={showApiKey} onClick={() => setShowApiKey(v => !v)}>
+                      {showApiKey ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="form-group">
@@ -447,11 +458,11 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
             {activeTab === 'canvas' && (
               <div className="settings-section">
                 <h3 className="section-heading">Tùy chỉnh Giao diện Canvas & Chủ đề (Theme)</h3>
-                <p className="section-tip">Thay đổi màu sắc, độ tương phản và cảm giác thao tác trên không gian đồ họa.</p>
+                <p className="section-tip">Chọn FlowGraph Dark hoặc FlowGraph Light. Bố cục và thao tác giữ nguyên ở cả hai chế độ.</p>
 
                 <div className="form-group">
                   <label className="form-label">Chủ đề giao diện (Theme)</label>
-                  <div className="theme-selector-grid theme-selector-grid-8">
+                  <div className="theme-selector-grid theme-selector-grid-2">
                     {THEME_DEFINITIONS.map((th) => (
                       <button
                         type="button"
@@ -583,6 +594,9 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
               </div>
             )}
           </div>
+        </div>
+        <div className="settings-save-footer" role="status">
+          <Check size={14} aria-hidden="true" /> Thay đổi được lưu tự động.
         </div>
       </div>
     </div>

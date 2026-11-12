@@ -177,7 +177,8 @@ describe('Node conflict remediation — palette & templates', () => {
 
 describe('Node conflict remediation — UI contracts', () => {
   it('duration options use registry seconds labels, not compact 4s tokens', () => {
-    expect(VIDEO_DURATION_OPTIONS).toEqual(['4 seconds', '6 seconds', '8 seconds', '10 seconds']);
+    expect(VIDEO_DURATION_OPTIONS).toContain('3 seconds');
+    expect(VIDEO_DURATION_OPTIONS).toContain('15 seconds');
   });
 
   it('video upscale UI only offers 1080p and 4K', () => {

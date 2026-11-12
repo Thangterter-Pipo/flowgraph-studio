@@ -10,20 +10,48 @@ export const MAX_PROMPT_CHARS = 2000;
 /** Cổng vào/ra của từng loại node. Chỉnh theo đúng pipeline thực tế của bạn. */
 export const NODE_PORTS: Record<NodeKind, { accepts: readonly EdgeKind[]; emits: EdgeKind | null }> = {
   prompt: { accepts: [], emits: 'PROMPT' },
-  t2i: { accepts: ['PROMPT'], emits: 'IMAGE' },
-  i2v: { accepts: ['IMAGE', 'PROMPT'], emits: 'VIDEO' },
+  gemini: { accepts: ['PROMPT'], emits: 'PROMPT' },
+  t2i: { accepts: ['PROMPT', 'IMAGE'], emits: 'IMAGE' },
+  imageSelect: { accepts: ['IMAGE'], emits: 'IMAGE' },
+  uploadImage: { accepts: [], emits: 'IMAGE' },
+  imageTransform: { accepts: ['IMAGE'], emits: 'IMAGE' },
+  imageUpscale: { accepts: ['IMAGE'], emits: 'IMAGE' },
+  storyboardSplit: { accepts: ['IMAGE'], emits: 'IMAGE' },
   t2v: { accepts: ['PROMPT'], emits: 'VIDEO' },
-  videoConcat: { accepts: ['VIDEO'], emits: 'VIDEO' },
-  preview: { accepts: ['VIDEO'], emits: null },
-  download: { accepts: ['VIDEO'], emits: null },
+  i2v: { accepts: ['IMAGE', 'PROMPT'], emits: 'VIDEO' },
+  extend: { accepts: ['VIDEO', 'PROMPT'], emits: 'VIDEO' },
+  interpolation: { accepts: ['IMAGE', 'PROMPT'], emits: 'VIDEO' },
+  reference: { accepts: ['IMAGE', 'PROMPT'], emits: 'VIDEO' },
+  videoUpscale: { accepts: ['VIDEO'], emits: 'VIDEO' },
+  videoLastFrame: { accepts: ['VIDEO'], emits: 'IMAGE' },
+  videoConcat: { accepts: ['VIDEO', 'PROMPT'], emits: 'VIDEO' },
+  cancelGeneration: { accepts: ['VIDEO', 'IMAGE'], emits: null },
+  likenessCheck: { accepts: [], emits: null },
+  likenessList: { accepts: [], emits: null },
+  characterAssign: { accepts: ['IMAGE'], emits: null },
+  characterCreate: { accepts: ['IMAGE', 'PROMPT'], emits: 'IMAGE' },
+  creationAgent: { accepts: ['PROMPT'], emits: null },
+  download: { accepts: ['VIDEO', 'IMAGE'], emits: null },
+  mediaInput: { accepts: [], emits: 'VIDEO' },
+  imageInput: { accepts: [], emits: 'IMAGE' },
+  videoInput: { accepts: [], emits: 'VIDEO' },
+  audioInput: { accepts: [], emits: null },
+  preview: { accepts: ['VIDEO', 'IMAGE'], emits: null },
+  condition: { accepts: [], emits: null },
+  delay: { accepts: [], emits: null },
+  note: { accepts: [], emits: null },
+  sceneGroup: { accepts: [], emits: null },
 };
 
 export function canConnect(source: NodeKind, edge: EdgeKind, target: NodeKind): boolean {
-  return NODE_PORTS[source].emits === edge && NODE_PORTS[target].accepts.includes(edge);
+  const s = NODE_PORTS[source];
+  const t = NODE_PORTS[target];
+  if (!s || !t) return false;
+  return s.emits === edge && t.accepts.includes(edge);
 }
 
 const violation = (message: string): ApiError => ({ code: 'INVARIANT_VIOLATION', message });
-const isVideoKind = (k: string) => k === 'i2v' || k === 't2v';
+const isVideoKind = (k: string) => k === 'i2v' || k === 't2v' || k === 'extend' || k === 'interpolation' || k === 'reference';
 const looksLikeUrl = (s: string) => /^https?:/i.test(s);
 
 /** Kiểm tra tham số node khi tạo/sửa. */

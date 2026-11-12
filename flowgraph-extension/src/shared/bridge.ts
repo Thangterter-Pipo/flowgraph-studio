@@ -196,6 +196,7 @@ export interface ProjectCreateData {
 
 export interface CreditsData {
   credits?: number;
+  resetAt?: string;
   userPaygateTier?: string;
   serviceTier?: string;
   error?: string;

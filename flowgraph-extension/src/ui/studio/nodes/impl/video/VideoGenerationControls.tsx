@@ -40,7 +40,7 @@ export function VideoGenerationControls({
           wrapClass="model-wrap"
           title="Chọn Mô hình AI"
           label="Model"
-          value={config.model || 'Omni 1.1 Flash'}
+          value={config.model || 'Omni 1.2 Flash'}
           options={availableModels.map((m) => ({ value: m, label: compactModel(m) ?? m }))}
           onChange={(val: string) => dispatchUpdate('model', val)}
         />

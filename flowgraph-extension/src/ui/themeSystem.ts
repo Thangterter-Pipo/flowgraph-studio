@@ -1,6 +1,8 @@
 export type ThemeMode = 'light' | 'dark';
-export type ThemeFamilyId = 'modern-minimal' | 'futuristic-ai' | 'developer-pro' | 'premium-warm';
-export type FlowGraphTheme = `${ThemeFamilyId}-${ThemeMode}`;
+/* The two stable internal IDs preserve the existing CSS selectors.
+   Legacy family choices are migrated by mode and no longer offered to users. */
+export type ThemeFamilyId = 'modern-minimal';
+export type FlowGraphTheme = 'modern-minimal-light' | 'modern-minimal-dark';
 
 export interface ThemeDefinition {
   id: FlowGraphTheme;
@@ -17,103 +19,42 @@ export const DEFAULT_THEME: FlowGraphTheme = 'modern-minimal-dark';
 
 export const THEME_DEFINITIONS: readonly ThemeDefinition[] = [
   {
-    id: 'modern-minimal-light',
-    family: 'modern-minimal',
-    familyLabel: 'Modern Minimal',
-    label: 'Modern Minimal — Light',
-    mode: 'light',
-    description: 'Clean, simple, modern, professional',
-    swatch: '#404040',
-  },
-  {
     id: 'modern-minimal-dark',
     family: 'modern-minimal',
-    familyLabel: 'Modern Minimal',
-    label: 'Modern Minimal — Dark',
+    familyLabel: 'FlowGraph',
+    label: 'FlowGraph Dark',
     mode: 'dark',
-    description: 'Clean, simple, modern, professional',
-    swatch: '#d4d4d4',
+    description: 'Không gian làm việc chuyên nghiệp, tương phản dịu mắt',
+    swatch: '#222b38',
   },
   {
-    id: 'futuristic-ai-light',
-    family: 'futuristic-ai',
-    familyLabel: 'Futuristic AI',
-    label: 'Futuristic AI — Light',
+    id: 'modern-minimal-light',
+    family: 'modern-minimal',
+    familyLabel: 'FlowGraph',
+    label: 'FlowGraph Light',
     mode: 'light',
-    description: 'Modern, creative, AI-powered, futuristic',
-    swatch: '#7c3aed',
-  },
-  {
-    id: 'futuristic-ai-dark',
-    family: 'futuristic-ai',
-    familyLabel: 'Futuristic AI',
-    label: 'Futuristic AI — Dark',
-    mode: 'dark',
-    description: 'Modern, creative, AI-powered, futuristic',
-    swatch: '#8b5cf6',
-  },
-  {
-    id: 'developer-pro-light',
-    family: 'developer-pro',
-    familyLabel: 'Developer Pro',
-    label: 'Developer Pro — Light',
-    mode: 'light',
-    description: 'Focused, efficient, developer-friendly',
-    swatch: '#059669',
-  },
-  {
-    id: 'developer-pro-dark',
-    family: 'developer-pro',
-    familyLabel: 'Developer Pro',
-    label: 'Developer Pro — Dark',
-    mode: 'dark',
-    description: 'Focused, efficient, developer-friendly',
-    swatch: '#10b981',
-  },
-  {
-    id: 'premium-warm-light',
-    family: 'premium-warm',
-    familyLabel: 'Premium Warm',
-    label: 'Premium Warm — Light',
-    mode: 'light',
-    description: 'Warm, friendly, premium, comfortable',
-    swatch: '#ea580c',
-  },
-  {
-    id: 'premium-warm-dark',
-    family: 'premium-warm',
-    familyLabel: 'Premium Warm',
-    label: 'Premium Warm — Dark',
-    mode: 'dark',
-    description: 'Warm, friendly, premium, comfortable',
-    swatch: '#f97316',
+    description: 'Giao diện sáng rõ ràng, đồng bộ với Dark',
+    swatch: '#f5f7fb',
   },
 ] as const;
 
-const THEME_IDS = new Set<FlowGraphTheme>(THEME_DEFINITIONS.map((theme) => theme.id));
-
 export function normalizeTheme(value: unknown): FlowGraphTheme {
-  if (typeof value === 'string' && THEME_IDS.has(value as FlowGraphTheme)) {
-    return value as FlowGraphTheme;
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'modern-minimal-light' || normalized === 'modern-minimal-dark') return normalized;
+    // Migrate every former family without surprising changes in brightness.
+    if (normalized.endsWith('-light') || normalized === 'studio-light' || normalized === 'standard-light' || normalized === 'light') {
+      return 'modern-minimal-light';
+    }
+    if (normalized.endsWith('-dark') || ['cyber-dark', 'midnight-blue', 'oled-black', 'titanium-gray', 'dark'].includes(normalized)) {
+      return 'modern-minimal-dark';
+    }
   }
-
-  // One-way migration only. Legacy theme ids are not part of the active theme system.
-  if (value === 'standard-light' || value === 'studio-light') return 'modern-minimal-light';
-  if (
-    value === 'standard-dark' ||
-    value === 'cyber-dark' ||
-    value === 'midnight-blue' ||
-    value === 'oled-black' ||
-    value === 'titanium-gray'
-  ) {
-    return 'modern-minimal-dark';
-  }
-
   return DEFAULT_THEME;
 }
 
 export function isLightTheme(theme: unknown): boolean {
-  return normalizeTheme(theme).endsWith('-light');
+  return normalizeTheme(theme) === 'modern-minimal-light';
 }
 
 export function getThemeMode(theme: unknown): ThemeMode {
@@ -121,14 +62,11 @@ export function getThemeMode(theme: unknown): ThemeMode {
 }
 
 export function getThemeDefinition(theme: unknown): ThemeDefinition {
-  const normalized = normalizeTheme(theme);
-  return THEME_DEFINITIONS.find((entry) => entry.id === normalized) ?? THEME_DEFINITIONS[1];
+  return THEME_DEFINITIONS.find((entry) => entry.id === normalizeTheme(theme)) ?? THEME_DEFINITIONS[0];
 }
 
 export function getPairedTheme(theme: unknown): FlowGraphTheme {
-  const current = getThemeDefinition(theme);
-  const targetMode: ThemeMode = current.mode === 'light' ? 'dark' : 'light';
-  return THEME_DEFINITIONS.find((entry) => entry.family === current.family && entry.mode === targetMode)?.id ?? DEFAULT_THEME;
+  return isLightTheme(theme) ? 'modern-minimal-dark' : 'modern-minimal-light';
 }
 
 let themeApplyEpoch = 0;

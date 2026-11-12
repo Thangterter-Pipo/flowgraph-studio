@@ -91,7 +91,7 @@ describe('media provenance', () => {
     const resolvePreviewUrl = vi.fn(async () => '');
     const executor = new UploadImageExecutor({ adapter: { uploadImage, resolvePreviewUrl } as any });
     const out = await executor.execute(ctx({ mediaId: 'dropped-abc' }));
-    expect(uploadImage).toHaveBeenCalledWith(expect.objectContaining({ projectId: PROJECT, mimeType: 'image/png' }));
+    expect(uploadImage).toHaveBeenCalledWith(expect.objectContaining({ projectId: PROJECT, mimeType: 'image/png', fileName: 'dropped-abc.png' }));
     expect((out.outputs.image.value as { mediaId: string }).mediaId).toBe('uploaded-local');
   });
 

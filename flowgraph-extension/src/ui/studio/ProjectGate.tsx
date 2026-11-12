@@ -2,8 +2,9 @@
 // When the canvas is locked the user sees PROJECT REQUIRED and can select or
 // create a real Google Flow project before the runtime will accept a Run.
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, FolderKanban, Plus, RefreshCcw, X } from 'lucide-react';
-import type { ProjectInfo } from '../../shared/bridge';
+import { Check, ChevronDown, Coins, FolderKanban, Plus, RefreshCcw, X } from 'lucide-react';
+import type { CreditsData, ProjectInfo } from '../../shared/bridge';
+import { formatCreditsResetLabel } from '../../background/flowCreditsRpc';
 import type { ActiveProjectState, StudioConnection, RunBlockReason } from './useStudioConnection';
 
 export function ConnectionPill({ state, label, onRefresh, icon, title, className }: {
@@ -27,7 +28,7 @@ export function ConnectionPill({ state, label, onRefresh, icon, title, className
         type="button"
         className={`connection-pill ${state} ${className ?? ''}`}
         onClick={onRefresh}
-        title={title ?? 'Click to refresh'}
+        title={title ?? 'Bấm để làm mới'}
       >
         {content}
       </button>
@@ -173,15 +174,29 @@ export function ProjectGateOverlay({ connection, children }: {
   connection: StudioConnection;
   children: React.ReactNode;
 }) {
-  if (connection.isCanvasUnlocked) return <>{children}</>;
+  const [localBypass, setLocalBypass] = useState(false);
+
+  if (connection.isCanvasUnlocked || localBypass) return <>{children}</>;
   // Studio chỉ được mở từ lịch sử hoặc sau khi tạo Project trong Sidepanel.
   // Nếu người dùng mở trực tiếp studio.html, không dựng canvas/gate card giả;
-  // giữ một màn hình khóa tối giản cho tới khi có Project được chọn thật.
+  // giữ một màn hình khóa tối giản cho tới khi có Project được chọn thật, hoặc cho phép chuyển sang chế độ cục bộ.
   if (!connection.activeProject?.projectId) {
-    return <div className="canvas-project-required" role="status" aria-live="polite">
-      <strong>Chưa có Project</strong>
-      <span>Hãy chọn hoặc tạo Project trong Sidepanel để mở Studio.</span>
-    </div>;
+    return (
+      <div className="canvas-project-required" role="status" aria-live="polite">
+        <FolderKanban size={32} style={{ opacity: 0.6, marginBottom: 8 }} />
+        <strong>Chưa có Project</strong>
+        <span>Chọn hoặc tạo Project trong Sidepanel, hoặc làm việc ở chế độ Cục Bộ để tạo graph và dùng Thư viện Media máy tính.</span>
+        <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
+          <button
+            type="button"
+            className="fg-btn fg-btn-primary"
+            onClick={() => setLocalBypass(true)}
+          >
+            Làm việc Cục bộ (Offline)
+          </button>
+        </div>
+      </div>
+    );
   }
   const block = connection.runBlockReason;
 
@@ -199,22 +214,22 @@ export function ProjectGateOverlay({ connection, children }: {
       if (connection.account.state === 'ERROR') {
         return connection.account.error || 'Không xác minh được tài khoản Google. Hãy làm mới tab Flow.';
       }
-      return 'Hãy kết nối tài khoản Google và mở Google Flow để mở khóa workspace.';
+      return 'Hãy kết nối tài khoản Google và mở Google Flow để mở khóa workspace, hoặc tiếp tục làm việc độc lập ở chế độ Cục bộ.';
     }
     if (connection.flow.state === 'ERROR') {
       return connection.flow.error || 'Tab Google Flow đang báo lỗi. Hãy kiểm tra tab Flow và làm mới.';
     }
     if (connection.flow.state === 'DISCONNECTED' || !connection.flow.url) {
-      return 'Chưa tìm thấy tab Google Flow. Hãy mở https://flow.google.com/ trong tab khác.';
+      return 'Chưa tìm thấy tab Google Flow. Hãy mở https://flow.google.com/ trong tab khác hoặc làm việc Cục bộ.';
     }
     if (connection.flow.state === 'PROJECT_REQUIRED' || !connection.flow.projectId) {
-      return 'Google Flow đã mở nhưng chưa ở trong Project. Hãy mở một Project trong Flow.';
+      return 'Google Flow đã mở nhưng chưa ở trong Project. Hãy mở một Project trong Flow hoặc làm việc Cục bộ.';
     }
     if (block?.code === 'PROJECT_MISMATCH') {
       return block.message;
     }
     if (!connection.activeProject?.projectId) {
-      return 'Chọn hoặc tạo Project Google Flow để mở khóa workspace.';
+      return 'Chọn hoặc tạo Project Google Flow để mở khóa workspace, hoặc bấm làm việc Cục bộ.';
     }
     return block?.message || 'Chọn hoặc tạo Project Google Flow để mở khóa workspace.';
   };
@@ -243,6 +258,15 @@ export function ProjectGateOverlay({ connection, children }: {
       {children}
       <div className="canvas-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="canvas-gate-title" aria-describedby="canvas-gate-description" aria-busy={connection.account.state === 'CHECKING' || connection.flow.state === 'CHECKING'}>
         <div className="canvas-gate-card">
+          <button
+            type="button"
+            className="canvas-gate-close-btn"
+            onClick={() => setLocalBypass(true)}
+            title="Bỏ qua & Làm việc Cục bộ"
+            aria-label="Đóng"
+          >
+            <X size={15} />
+          </button>
           <FolderKanban size={30} />
           <h2 id="canvas-gate-title">{getTitle()}</h2>
           <p id="canvas-gate-description" role="status" aria-live="polite">{getExplanation()}</p>
@@ -251,10 +275,44 @@ export function ProjectGateOverlay({ connection, children }: {
             <button className="fg-btn" onClick={() => { void connection.refreshFlow(); void connection.refreshAccount(); }}>
               Làm mới trạng thái
             </button>
+            <button className="fg-btn fg-btn-primary" onClick={() => setLocalBypass(true)}>
+              Làm việc Cục bộ (Offline)
+            </button>
           </div>
         </div>
       </div>
     </div>
+  );
+}
+
+export function CreditsPill({ accountState, credits, onRefresh }: {
+  accountState: string;
+  credits?: CreditsData;
+  onRefresh?: () => void;
+}) {
+  if (accountState !== 'CONNECTED') return null;
+  const known = typeof credits?.credits === 'number' && Number.isFinite(credits.credits) && credits.credits >= 0;
+  const text = known ? `${credits!.credits!.toLocaleString('vi-VN')} cr` : '— cr';
+  const resetText = formatCreditsResetLabel(credits?.resetAt);
+  const title = known
+    ? [
+        `${credits!.credits!.toLocaleString('vi-VN')} tín dụng Google Flow`,
+        resetText,
+        'Bấm để làm mới',
+      ].filter(Boolean).join(' · ')
+    : `${credits?.error || 'Chưa đọc được số dư tín dụng'} · Bấm để làm mới`;
+
+  return (
+    <button
+      type="button"
+      className={`connection-pill credits-pill ${known ? (credits!.credits === 0 ? 'zero' : 'known') : 'unknown'}`}
+      onClick={onRefresh}
+      title={title}
+      aria-label={known ? `Số dư: ${credits!.credits!.toLocaleString('vi-VN')} tín dụng Google Flow` : 'Số dư tín dụng chưa xác định'}
+    >
+      <Coins size={13} aria-hidden="true" />
+      <span className="credits-value">{text}</span>
+    </button>
   );
 }
 

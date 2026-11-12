@@ -1446,6 +1446,37 @@
     if (!opened.ok || !opened.menu) {
       return { ok: false, code: 'UI_NOT_READY', message: opened.message || 'Flow settings menu did not open.', originEventId };
     }
+    const sliderInput = opened.menu.querySelector('mat-slider input[type="range"], input[type="range"]');
+    if (sliderInput) {
+      const paneText = normalizeSettingText(opened.menu.innerText || '');
+      const secMatch = paneText.match(/(?:độ dài|duration)\s*(\d+)\s*(?:s|sec|seconds?|giây|giay)/i);
+      const currentSec = secMatch ? Number(secMatch[1]) : NaN;
+      const min = Number(sliderInput.min || 0);
+      const max = Number(sliderInput.max || 0);
+      const currentVal = Number(sliderInput.value);
+      if (Number.isFinite(currentSec) && Number.isFinite(min) && Number.isFinite(max) && Number.isFinite(currentVal)) {
+        const targetVal = currentVal + (value - currentSec);
+        if (targetVal < min || targetVal > max) {
+          await closeOpenMenus();
+          return { ok: false, code: 'INVALID_VALUE', message: `Flow does not expose ${value}s on the duration slider.`, originEventId };
+        }
+        suppressEcho('durationSeconds', value);
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        if (setter) setter.call(sliderInput, String(targetVal));
+        else sliderInput.value = String(targetVal);
+        sliderInput.dispatchEvent(new Event('input', { bubbles: true }));
+        sliderInput.dispatchEvent(new Event('change', { bubbles: true }));
+        await syncSleep(400);
+        const applied = durationFromChip(findModelChip());
+        await closeOpenMenus();
+        if (applied === value) {
+          emitSyncState();
+          return { ok: true, value, originEventId };
+        }
+        echoSuppression.delete('durationSeconds');
+        return { ok: false, code: 'UI_NOT_READY', message: `Flow duration slider did not commit ${value}s.`, originEventId };
+      }
+    }
     const controls = Array.from(opened.menu.querySelectorAll('button, [role="tab"], [role="radio"], .mat-button-toggle-button'));
     const durationControls = controls.filter((control) => durationSecondsFromText(control.innerText || control.textContent) !== null);
     const target = durationControls.find((control) => durationSecondsFromText(control.innerText || control.textContent) === value);

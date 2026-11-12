@@ -6,6 +6,7 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import { asMedia } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { isStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import { isImageArtifact, imageArtifactUrl } from '../image/ImageArtifactStore';
 
 export interface DownloadExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -39,9 +40,40 @@ export class DownloadExecutor implements NodeExecutor {
       );
     }
 
-    const fileName = String(context.config.fileName ?? `flowgraph-${media.mediaId.slice(0, 8)}`);
+    const fileName = media.watermarkStatus === 'unchanged'
+      ? 'flowgraph-original-unchanged'
+      : String(context.config.fileName ?? `flowgraph-${media.mediaId.slice(0, 8)}`);
     // User preference: never download finished media unexpectedly.
     const autoDownload = context.config.autoDownload === 'true' || context.config.autoDownload === true;
+    if (isImageArtifact(media.mediaId)) {
+      const previewUrl = await imageArtifactUrl(media.mediaId, activeProject);
+      const sourceMimeType = media.mimeType || 'image/png';
+      const extension = sourceMimeType === 'image/jpeg' ? '.jpg' : sourceMimeType === 'image/webp' ? '.webp' : '.png';
+      const filename = fileName.replace(/\.(?:png|jpe?g|webp)$/i, '') + extension;
+      let savedFile = filename;
+      if (autoDownload) {
+        if (typeof chrome === 'undefined' || !chrome.downloads?.download) {
+          throw new RuntimeError('MEDIA_FAILED', 'Chrome downloads permission is required.');
+        }
+        const safeName = filename.replace(/[\\/:*?"<>|]/g, '_');
+        const id = await chrome.downloads.download({ url: previewUrl, filename: safeName,
+          saveAs: false, conflictAction: 'uniquify' });
+        if (!Number.isSafeInteger(id) || id <= 0) throw new RuntimeError('MEDIA_FAILED', 'Local image download was rejected.');
+        const started = Date.now();
+        for (;;) {
+          context.context.throwIfAborted();
+          const [item] = await chrome.downloads.search({ id });
+          if (item?.state === 'complete') { savedFile = item.filename || safeName; break; }
+          if (item?.state === 'interrupted') throw new RuntimeError('MEDIA_FAILED', 'Local image download failed.');
+          if (Date.now() - started > 90_000) throw new RuntimeError('TIMEOUT', 'Local image download timed out.');
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+      }
+      return { outputs: { file: { type: 'file', value: savedFile } },
+        result: { type: 'image', mediaId: media.mediaId, projectId: activeProject,
+          previewUrl, mimeType: sourceMimeType, fileName: savedFile,
+          watermarkStatus: media.watermarkStatus } };
+    }
     if (isStitchArtifact(media.mediaId)) {
       const previewUrl = await stitchArtifactUrl(media.mediaId, activeProject);
       let savedFile = media.mediaId;
@@ -54,7 +86,9 @@ export class DownloadExecutor implements NodeExecutor {
         // path/reserved chars so the download filename is filesystem-safe.
         // eslint-disable-next-line no-control-regex
         const safeName = baseName.replace(/[\\/:*?"<>|\x00-\x1F]/g, '_');
-        const filename = safeName.toLowerCase().endsWith('.webm') ? safeName : safeName + '.webm';
+        const extension = media.mimeType === 'video/mp4' ? '.mp4' : '.webm';
+        const basename = safeName.replace(/\.(?:mp4|webm)$/i, '');
+        const filename = basename + extension;
         const id = await chrome.downloads.download({
           url: previewUrl, filename, saveAs: false, conflictAction: 'uniquify',
         });

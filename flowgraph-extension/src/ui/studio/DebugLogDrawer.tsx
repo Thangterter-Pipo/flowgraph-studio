@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   Activity, CheckCircle2, XCircle, AlertTriangle, Clock, RefreshCw, 
   ChevronRight, ChevronDown, Copy, Check, Trash2, Terminal
@@ -53,6 +53,24 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
   const [copiedId, setCopiedId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'realtime' | 'history'>('realtime');
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [drawerHeight, setDrawerHeight] = useState(380);
+  const resizeControllerRef = useRef<AbortController | null>(null);
+  useEffect(() => () => resizeControllerRef.current?.abort(), []);
+  const clampHeight = (height: number) => Math.max(190, Math.min(height, window.innerHeight - 90));
+  const beginResize = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    resizeControllerRef.current?.abort();
+    const controller = new AbortController();
+    resizeControllerRef.current = controller;
+    const startY = event.clientY;
+    const startHeight = drawerHeight;
+    window.addEventListener('pointermove', next => {
+      setDrawerHeight(clampHeight(startHeight + startY - next.clientY));
+    }, {signal: controller.signal});
+    window.addEventListener('pointerup', () => controller.abort(), {once: true, signal: controller.signal});
+    window.addEventListener('pointercancel', () => controller.abort(), {once: true, signal: controller.signal});
+  };
 
   const loadHistory = () => {
     try {
@@ -107,18 +125,29 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
   const currentRun = runs.find((r) => r.runId === selectedRunId) || runs[0];
 
   return (
-    <aside className="debug-log-drawer" aria-label="Workflow execution logs">
+    <aside className="debug-log-drawer" aria-label="Nhật ký chạy workflow" style={{height: drawerHeight}}>
+      <div className="debug-resize-grip" role="separator" tabIndex={0}
+        aria-label="Thay đổi chiều cao nhật ký" aria-orientation="horizontal"
+        aria-valuemin={190} aria-valuemax={Math.max(190, window.innerHeight - 90)} aria-valuenow={drawerHeight}
+        onPointerDown={beginResize}
+        onKeyDown={event => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          setDrawerHeight(h => clampHeight(h + (event.key === 'ArrowUp' ? 20 : -20)));
+        }}>
+        <span aria-hidden="true" />
+      </div>
       <div className="debug-log-header">
         <div className="debug-header-title">
           <Terminal size={16} className="text-purple" />
-          <span>Workflow Execution & Debug Log</span>
-          <span className="debug-run-count">{runs.length} runs</span>
+          <span>Nhật ký chạy workflow</span>
+          <span className="debug-run-count">{runs.length} lượt</span>
           <div className="debug-mode-toggles">
             <button
               className={`debug-mode-btn ${activeTab === 'realtime' ? 'active' : ''}`}
               onClick={() => setActiveTab('realtime')}
             >
-              <span className="live-dot" /> Live Events ({activeLiveEvents.length})
+              <span className="live-dot" /> Trực tiếp ({activeLiveEvents.length})
             </button>
             <button
               className={`debug-mode-btn ${activeTab === 'history' ? 'active' : ''}`}
@@ -155,15 +184,15 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
             <div className="debug-realtime-toolbar">
               <div className="debug-realtime-status">
                 <span className={`realtime-pulse ${liveStatus === 'running' ? 'active' : ''}`} />
-                <span>Trạng thái luồng: <strong>{liveStatus === 'running' ? 'ĐANG CHẠY (EXECUTING)' : 'SẴN SÀNG (READY)'}</strong></span>
+                <span>Trạng thái luồng: <strong>{liveStatus === 'running' ? 'Đang chạy' : 'Sẵn sàng'}</strong></span>
               </div>
               <div className="debug-realtime-meta">
-                <span>Realtime Events: {activeLiveEvents.length}</span>
+                <span>Sự kiện: {activeLiveEvents.length}</span>
               </div>
             </div>
             <div className="debug-realtime-stream">
               {activeLiveEvents.length === 0 ? (
-                <div className="debug-empty-detail">Chưa có sự kiện realtime nào. Bấm <strong>Chạy workflow</strong> để lắng nghe log trực tiếp theo từng mili-giây.</div>
+                <div className="debug-empty-detail"><span>Chưa có sự kiện realtime nào. Bấm <strong>Chạy workflow</strong> để lắng nghe log trực tiếp theo từng mili-giây.</span></div>
               ) : (
                 activeLiveEvents.map((evt, idx) => {
                   const isErr = evt.status === 'failed' || evt.kind?.includes('error');

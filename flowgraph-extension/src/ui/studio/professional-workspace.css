@@ -1,0 +1,615 @@
+/* FlowGraph Studio — Professional Workspace visual refinement.
+   Scoped to Studio dark themes. Original theme.css is intentionally untouched.
+   No behavior, graph coordinate, port geometry, or editor runtime changes. */
+html:not([data-theme*="light"]) .studio-app {
+  --bg: #11151c;
+  --panel: #181e27;
+  --panel-2: #202835;
+  --panel-3: #283447;
+  --line: #303d4f;
+  --line-strong: #4a5d76;
+  --text: #f1f4fb;
+  --muted: #aab8ce;
+  --accent: #598dff;
+  --accent-strong: #80aaff;
+  --accent-soft: rgba(89,141,255,.12);
+  --surface-input: #161e29;
+  --surface-hover: #2b384b;
+  --canvas-dot: #2b3543;
+}
+html:not([data-theme*="light"]) body .studio-topbar {
+  height: 56px !important;
+  min-height: 56px;
+  padding-inline: 18px !important;
+  background: #181e27 !important;
+  border-bottom: 1px solid #303d4f !important;
+  box-shadow: none !important;
+}
+html:not([data-theme*="light"]) .studio-app {
+  grid-template-rows: 56px minmax(0,1fr);
+}
+html:not([data-theme*="light"]) body .studio-nav-dock {
+  width: 72px;
+  background: #181e27 !important;
+  backdrop-filter: none;
+  border-color: #303d4f !important;
+  padding-top: 16px;
+}
+html:not([data-theme*="light"]) .dock-tab-btn {
+  width: 56px;
+  min-height: 54px;
+  border-radius: 10px;
+  transition: background-color .16s ease, color .16s ease, border-color .16s ease;
+}
+html:not([data-theme*="light"]) .dock-tab-btn:hover {
+  transform: none;
+  background: #273346;
+}
+html:not([data-theme*="light"]) .dock-tab-btn.active {
+  background: rgba(89,141,255,.14);
+  border-color: rgba(89,141,255,.35);
+  color: #9fbfff;
+  box-shadow: inset 3px 0 0 #598dff;
+}
+html:not([data-theme*="light"]) .dock-tab-btn.active svg { color: #9fbfff; }
+html:not([data-theme*="light"]) body .node-library.modern-sidebar {
+  width: 248px;
+  padding: 16px 12px 12px;
+  background: #1b222e !important;
+  border: 0 !important;
+  border-right: 1px solid #344155 !important;
+  border-radius: 0 !important;
+  backdrop-filter: none;
+  box-shadow: 8px 0 22px rgba(0,0,0,.12) !important;
+}
+html:not([data-theme*="light"]) .sidebar-modern-search {
+  min-height: 38px;
+  height: 38px;
+  border-radius: 9px;
+  padding-inline: 10px;
+  margin-bottom: 14px;
+}
+html:not([data-theme*="light"]) body .sidebar-modern-search {
+  background: #141b25 !important;
+  border: 1px solid #3a485b !important;
+}
+html:not([data-theme*="light"]) .sidebar-modern-search input {
+  font-size: 12.5px;
+}
+html:not([data-theme*="light"]) .sidebar-nodes-list {
+  gap: 16px;
+  padding-right: 2px;
+}
+html:not([data-theme*="light"]) .sidebar-category-group { gap: 6px; }
+html:not([data-theme*="light"]) .sidebar-category-title {
+  color: #9aabc4;
+  font-size: 10.5px;
+  font-weight: 750;
+  letter-spacing: .09em;
+  padding: 7px 8px 4px;
+}
+html:not([data-theme*="light"]) .palette-node.compact.modern-node-row {
+  min-height: 37px;
+  padding: 7px 9px;
+  gap: 10px;
+  border-radius: 8px;
+  transition: background-color .14s ease, color .14s ease;
+}
+html:not([data-theme*="light"]) .palette-node.compact.modern-node-row:hover {
+  transform: none;
+  background: #2a3648 !important;
+}
+html:not([data-theme*="light"]) .palette-node.compact .palette-node-title {
+  color: #dce5f5;
+  font-size: 12.5px;
+  font-weight: 570;
+}
+html:not([data-theme*="light"]) .palette-node.compact .palette-icon {
+  opacity: .95;
+}
+html:not([data-theme*="light"]) .canvas-wrap,
+html:not([data-theme*="light"]) .react-flow__background {
+  background-color: #11151c !important;
+}
+html:not([data-theme*="light"]) .react-flow__background-pattern {
+  opacity: .48;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node {
+  background: #222b38 !important;
+  border: 1px solid #4a5b70 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 10px 30px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.045) !important;
+  transition: border-color .16s ease, box-shadow .16s ease !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node:hover {
+  transform: none !important;
+  border-color: #83aaff !important;
+  box-shadow: 0 10px 30px rgba(0,0,0,.28), 0 0 0 1px rgba(131,170,255,.22), 0 0 12px rgba(89,141,255,.10) !important;
+}
+/* Selection is functional only: no visual change unless the pointer is hovering. */
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node.selected:not(.running):not(.error) {
+  border-color: #4a5b70 !important;
+  outline: none !important;
+  transform: none !important;
+  box-shadow: 0 10px 30px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.045) !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node.selected:not(.running):not(.error):hover {
+  border-color: #83aaff !important;
+  box-shadow: 0 10px 30px rgba(0,0,0,.28), 0 0 0 1px rgba(131,170,255,.22), 0 0 12px rgba(89,141,255,.10) !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node.selected:not(.running):not(.error) .flow-card-body {
+  border-color: #354458 !important;
+  box-shadow: none !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node.running {
+  border-color: #41c9bc !important;
+  box-shadow: 0 0 0 1px rgba(65,201,188,.7), 0 12px 30px rgba(0,0,0,.3) !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node.error {
+  border-color: #f16d83 !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node .flow-card-header {
+  background: #293548 !important;
+  border-bottom: 1px solid #3c4a5d !important;
+  height: 39px !important;
+  min-height: 39px !important;
+  padding: 0 12px !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node .card-title {
+  font-size: 12.5px !important;
+  font-weight: 680 !important;
+  color: #f2f5ff !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node .flow-card-footer {
+  padding: 10px 12px 12px !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node .empty-media-copy {
+  font-size: 12px !important;
+  color: #bac8dc !important;
+}
+html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node .custom-combobox-wrap {
+  background: #171f2b !important;
+  border-color: #40516a !important;
+  min-height: 34px !important;
+}
+html:not([data-theme*="light"]) body .studio-app .fg-btn-primary,
+html:not([data-theme*="light"]) body .studio-app .run-split-btn {
+  background: #315fc3 !important;
+  border-color: #527ecf !important;
+  box-shadow: none !important;
+}
+html:not([data-theme*="light"]) body .studio-app .fg-btn-primary:hover,
+html:not([data-theme*="light"]) body .studio-app .run-split-btn:hover {
+  background: #2855b3 !important;
+  box-shadow: 0 3px 14px rgba(49,95,195,.22) !important;
+}
+html:not([data-theme*="light"]) body .studio-app .canvas-toolbar {
+  background: #202835 !important;
+  border-color: #405067 !important;
+  box-shadow: 0 8px 22px rgba(0,0,0,.22) !important;
+}
+@media (max-width: 900px) {
+  html:not([data-theme*="light"]) body .node-library.modern-sidebar { width: min(248px, calc(100vw - 90px)); }
+  html:not([data-theme*="light"]) .studio-topbar { padding-inline: 9px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:not([data-theme*="light"]) .studio-app .flow-card-stitch,
+  html:not([data-theme*="light"]) .studio-app .palette-node,
+  html:not([data-theme*="light"]) .studio-app .dock-tab-btn {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+
+/* NODE FORM REPAIR — labels are in normal layout flow, never floating over a prior row.
+   Scope to dark Studio cards; no changes to React Flow handles or business logic. */
+html:not([data-theme*="light"]) body .studio-app .media-first-node {
+  height: auto !important;
+  min-height: 0 !important;
+  padding-bottom: 0 !important;
+  align-self: flex-start;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node:not(.collapsed-node) .flow-card-footer {
+  position: relative !important;
+  inset: auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  padding: 12px 12px 14px !important;
+  margin: 0 !important;
+  width: 100% !important;
+  background: #222b38 !important;
+  border-top: 1px solid #354458 !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .inline-combobox-toolbar {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0,1fr)) !important;
+  align-items: start !important;
+  gap: 12px 10px !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .custom-combobox-wrap {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 6px !important;
+  position: relative !important;
+  width: 100% !important;
+  height: auto !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  flex: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .custom-combobox-wrap::before {
+  content: attr(data-label) !important;
+  display: block !important;
+  position: static !important;
+  inset: auto !important;
+  width: auto !important;
+  height: auto !important;
+  min-height: 14px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  color: #afbed3 !important;
+  font-size: 11.5px !important;
+  font-weight: 620 !important;
+  line-height: 14px !important;
+  letter-spacing: .005em !important;
+  text-align: left !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .custom-combobox-trigger {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  width: 100% !important;
+  height: 35px !important;
+  min-height: 35px !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+  padding: 0 9px !important;
+  border-radius: 8px !important;
+  border: 1px solid #465670 !important;
+  background: #171f2b !important;
+  color: #f0f4fc !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .custom-combobox-wrap:hover .custom-combobox-trigger,
+html:not([data-theme*="light"]) body .studio-app .media-first-node .custom-combobox-wrap.is-open .custom-combobox-trigger {
+  border-color: #7ea4f5 !important;
+  background: #202b3d !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .custom-combobox-wrap:focus-visible {
+  outline: 2px solid #85acff !important;
+  outline-offset: 2px !important;
+  border-radius: 8px !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .custom-combobox-value {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+  text-overflow: ellipsis !important;
+  font-size: 12px !important;
+  line-height: 1.25 !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .custom-combobox-dropdown {
+  top: calc(100% + 5px) !important;
+}
+/* Keep the media-holder flexible; avoid the old reserved 88px ghost footer. */
+html:not([data-theme*="light"]) body .studio-app .media-first-node.has-media-surface .flow-card-body {
+  flex: 0 0 auto !important;
+  min-height: 0 !important;
+  margin-bottom: 0 !important;
+}
+/* For one-parameter nodes, the control should not occupy a lonely half-width cell. */
+html:not([data-theme*="light"]) body .studio-app .media-first-node.videoUpscale .inline-combobox-toolbar,
+html:not([data-theme*="light"]) body .studio-app .media-first-node.imageUpscale .inline-combobox-toolbar {
+  grid-template-columns: minmax(0,1fr) !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node .download-actions-toolbar {
+  height: auto !important;
+  min-height: 36px !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node.collapsed-node {
+  min-height: 39px !important;
+  height: 39px !important;
+}
+
+/* Compatibility with the combobox markup already loaded in Chrome:
+   legacy: icon + label + caret are direct children of the wrapper.
+   current: children live inside .custom-combobox-trigger. */
+html:not([data-theme*="light"]) body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) {
+  display: grid !important;
+  grid-template-columns: 16px minmax(0, 1fr) 14px !important;
+  grid-template-rows: 14px 35px !important;
+  column-gap: 7px !important;
+  row-gap: 6px !important;
+  align-items: center !important;
+  padding: 0 9px !important;
+  box-sizing: border-box !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger))::before {
+  grid-column: 1 / -1 !important;
+  grid-row: 1 !important;
+  margin-left: -9px !important;
+  align-self: start !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger))::after {
+  content: "" !important;
+  position: absolute !important;
+  z-index: 0 !important;
+  pointer-events: none !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 35px !important;
+  border: 1px solid #465670 !important;
+  border-radius: 8px !important;
+  background: #171f2b !important;
+  box-sizing: border-box !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)):is(:hover,.is-open)::after {
+  border-color: #7ea4f5 !important;
+  background: #202b3d !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) > .custom-combobox-icon {
+  grid-column: 1 !important;
+  grid-row: 2 !important;
+  z-index: 1 !important;
+  height: 35px !important;
+  width: 16px !important;
+  display: grid !important;
+  align-items: center !important;
+  justify-items: center !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) > .custom-combobox-label {
+  grid-column: 2 !important;
+  grid-row: 2 !important;
+  z-index: 1 !important;
+  display: block !important;
+  color: #f0f4fc !important;
+  font-size: 12px !important;
+  font-weight: 560 !important;
+  line-height: 1.2 !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+html:not([data-theme*="light"]) body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) > .custom-combobox-caret {
+  grid-column: 3 !important;
+  grid-row: 2 !important;
+  z-index: 1 !important;
+  width: 12px !important;
+  height: 12px !important;
+  color: #93aacf !important;
+  justify-self: center !important;
+}
+/* New DOM variant: the trigger is the single full-width grid child. */
+html:not([data-theme*="light"]) body .studio-app .media-first-node
+.custom-combobox-wrap:has(> .custom-combobox-trigger) > .custom-combobox-trigger {
+  width: 100% !important;
+}
+
+/* Shared theme picker geometry (Dark + Light): two choices, not eight. */
+html body .theme-selector-grid.theme-selector-grid-2 {
+  display: grid !important;
+  grid-template-columns: repeat(2,minmax(0,1fr)) !important;
+  gap: 12px !important;
+}
+@media(max-width:640px) {
+  html body .theme-selector-grid.theme-selector-grid-2 {
+    grid-template-columns: minmax(0,1fr) !important;
+  }
+}
+
+/* Readable node configuration surface independent of React Flow zoom. */
+.studio-app .fg-node-inspector {
+  position: absolute;
+  right: 16px;
+  bottom: 18px;
+  z-index: 30;
+  width: min(310px, calc(100% - 32px));
+  max-height: min(540px, calc(100% - 32px));
+  overflow-y: auto;
+  padding: 14px;
+  background: var(--panel, #181e27);
+  color: var(--text, #f1f4fb);
+  border: 1px solid var(--line, #303d4f);
+  border-radius: 13px;
+  box-shadow: 0 14px 38px rgba(0,0,0,.28);
+  font-size: 13px;
+  line-height: 1.45;
+  pointer-events: auto;
+}
+.studio-app .fg-node-inspector-header,
+.studio-app .fg-node-inspector-heading {display:flex;align-items:center;gap:9px;}
+.studio-app .fg-node-inspector-header {justify-content:space-between;}
+.studio-app .fg-node-inspector-heading {min-width:0;}
+.studio-app .fg-node-inspector-heading strong {font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.studio-app .fg-node-inspector-close {
+  display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;
+  border:1px solid var(--line, #303d4f);border-radius:8px;
+  background:transparent;color:inherit;cursor:pointer;
+}
+.studio-app .fg-node-inspector-close:hover {background:var(--surface-input, #293548);}
+.studio-app .fg-node-inspector-hint {
+  margin:8px 0 13px;
+  color:var(--text-muted, #aab8ce);
+  font-size:12px;
+}
+.studio-app .fg-node-inspector-fields {display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+.studio-app .fg-node-inspector-field {min-width:0;display:grid;gap:5px;}
+.studio-app .fg-node-inspector-field span {font-size:12px;color:var(--text-muted, #aab8ce);}
+.studio-app .fg-node-inspector-field select {
+  min-width:0;width:100%;min-height:40px;
+  padding:7px 8px;border:1px solid var(--line, #303d4f);border-radius:8px;
+  background:var(--surface-input, #171f2b);color:var(--text, #f1f4fb);
+  font:inherit;font-size:13px;cursor:pointer;
+}
+.studio-app .fg-node-inspector-field select:focus-visible,
+.studio-app .fg-node-inspector-close:focus-visible {
+  outline:2px solid var(--accent, #598dff);outline-offset:2px;
+}
+.studio-app .fg-node-inspector-field select:disabled {opacity:.55;cursor:not-allowed;}
+@media(max-width:600px) {
+  .studio-app .fg-node-inspector {
+    left:10px;right:10px;bottom:10px;
+    width:auto;max-height:48vh;padding:12px;
+  }
+}
+@media(prefers-reduced-motion:reduce) {
+  .studio-app .fg-node-inspector * {transition:none!important;}
+}
+
+/* Slightly larger connection-hit target; connector visual remains compact.
+   At low canvas zoom, prefer the fixed inspector for parameter editing. */
+.studio-app .flow-card-stitch .single-port-button {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+}
+
+/* Shared accessible actions across preview, prompt and video node archetypes. */
+.studio-app .preview-retry-action {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  border:1px solid var(--line, #40516a);
+  border-radius:7px;
+  padding:5px 8px;
+  background:var(--surface-input, #171f2b);
+  color:var(--text, #f1f4fb);
+  cursor:pointer;
+  font-size:12px;
+}
+.studio-app .preview-retry-action:hover {border-color:var(--accent, #598dff);}
+.studio-app .expand-icon {
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:28px;min-height:28px;padding:4px;border:0;border-radius:6px;
+  background:transparent;color:inherit;cursor:pointer;
+}
+.studio-app :is(.preview-retry-action,.expand-icon,.prompt-display-view):focus-visible {
+  outline:2px solid var(--accent, #598dff);
+  outline-offset:2px;
+}
+@media(max-width:600px) {
+  .studio-app .fg-node-inspector-fields {grid-template-columns:1fr;}
+}
+.studio-app .fg-node-inspector-field-wide {grid-column:1/-1;}
+.studio-app .fg-node-inspector-field :is(input,textarea) {
+  min-width:0;width:100%;min-height:40px;padding:8px 10px;
+  border:1px solid var(--line, #303d4f);border-radius:8px;
+  background:var(--surface-input, #171f2b);
+  color:var(--text, #f1f4fb);font:inherit;font-size:13px;
+}
+.studio-app .fg-node-inspector-field textarea {
+  min-height:78px;resize:vertical;line-height:1.55;
+}
+.studio-app .fg-node-inspector-field :is(input,textarea):focus-visible {
+  outline:2px solid var(--accent, #598dff);outline-offset:2px;
+}
+.studio-app .fg-node-inspector-field :is(input,textarea):disabled {opacity:.55;}
+
+/* Port alignment: the visible IN/OUT circles and their React Flow handles
+   share the node border's vertical midpoint, not the cropped media preview.
+   This also keeps short and expanded nodes visually consistent. */
+.studio-app .media-first-node .dynamic-port-strip {
+  height: 100% !important;
+}
+html body .studio-app .media-first-node .single-port-anchor.in {
+  left: -16px !important;
+}
+html body .studio-app .media-first-node .single-port-anchor.out {
+  right: -16px !important;
+}
+.studio-app .media-first-node .single-port-anchor .stitch-port-handle.single-port-core {
+  top: 50% !important;
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  min-height: 32px !important;
+  opacity: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  transform: translateY(-50%) !important;
+  pointer-events: auto !important;
+}
+.studio-app .media-first-node .single-port-anchor.in .stitch-port-handle.single-port-core {
+  left: 0 !important;
+  right: auto !important;
+}
+.studio-app .media-first-node .single-port-anchor.out .stitch-port-handle.single-port-core {
+  right: 0 !important;
+  left: auto !important;
+}
+
+/* OUT label stays inward; OUT button sits at the exterior edge, exactly
+   aligned with the underlying connection handle. */
+.studio-app .media-first-node .single-port-anchor.out {
+  flex-direction: row !important;
+}
+
+/* Media node bottom-corner repair.
+   Keep the card overflow visible for XYFlow ports/popovers, but clip the
+   footer's own painted surface to the same rounded outline as the card. */
+html body .studio-app .flow-card-stitch.media-first-node:not(.collapsed-node) {
+  border-radius: 12px !important;
+  overflow: visible !important;
+  isolation: isolate;
+}
+html body .studio-app .flow-card-stitch.media-first-node:not(.collapsed-node) > .flow-card-footer {
+  border-radius: 0 0 11px 11px !important;
+  background-clip: padding-box !important;
+  box-sizing: border-box !important;
+}
+html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-node:not(.collapsed-node) > .flow-card-footer {
+  /* Footer paints only inside its rounded corners, not over the frame. */
+  background: #222b38 !important;
+}
+
+/* Monochrome topbar credits balance pill (never clipped by email ellipsis). */
+.studio-app .studio-topbar .credits-pill {
+  flex: 0 0 auto;
+  flex-shrink: 0;
+  gap: 5px;
+  padding: 0 10px;
+  min-height: 32px;
+  background: var(--panel-2, var(--surface-input));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: none;
+  cursor: pointer;
+}
+.studio-app .studio-topbar .credits-pill:hover {
+  border-color: var(--text-muted, var(--muted));
+}
+.studio-app .studio-topbar .credits-pill.unknown {
+  color: var(--muted);
+}
+.studio-app .studio-topbar .credits-pill.zero {
+  color: var(--text);
+  opacity: 0.75;
+}

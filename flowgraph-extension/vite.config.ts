@@ -18,6 +18,7 @@ export default defineConfig({
       input: {
         sidepanel: resolve(rootDir, 'sidepanel.html'),
         studio: resolve(rootDir, 'studio.html'),
+        watermark: resolve(rootDir, 'watermark.html'),
       },
       output: {
         manualChunks: (id) => {

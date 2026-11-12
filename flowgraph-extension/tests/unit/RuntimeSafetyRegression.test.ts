@@ -11,7 +11,7 @@ const options: RuntimeRunOptions = { workflowId: 'safety', activeProject: { proj
 function graph(kind = 't2v') {
   const nodes: NodeSpecForValidation[] = ['a', 'b'].flatMap((id): NodeSpecForValidation[] => [
     { id: `p-${id}`, kind: 'prompt', config: { prompt: id }, ...portsForKind('prompt') },
-    { id, kind, config: { model: 'Veo 3.1 - Fast', usageKey: 'veo_3_1_t2v_fast' }, ...portsForKind(kind) },
+    { id, kind, config: { model: 'Veo 3.1 - Lite', usageKey: 'veo_3_1_t2v_lite' }, ...portsForKind(kind) },
   ]);
   const edges = ['a', 'b'].map((id) => ({ id, source: `p-${id}`, sourceHandle: 'prompt', target: id, targetHandle: 'prompt' }));
   return { nodes, edges };

@@ -28,7 +28,7 @@ export const EXTEND_CHIP_TEXT_EXPRESSION = `(() => {
   const direct = [...document.querySelectorAll(${JSON.stringify(EXTEND_CHIP_SELECTOR)})].find(visible);
   if (direct) return clean(direct.innerText);
   const byText = [...document.querySelectorAll('button')].find((b) => visible(b)
-    && /^(Mở rộng|Extend)\\b/i.test(clean(b.innerText)) && /close$/.test(clean(b.innerText))
+    && /^(Mở rộng|Kéo dài|Extend)\\b/i.test(clean(b.innerText)) && /close$/.test(clean(b.innerText))
     && !b.closest('[role="menu"], .cdk-overlay-pane'));
   return byText ? clean(byText.innerText) : '';
 })()`;
@@ -60,7 +60,7 @@ export const EXTEND_ENGAGE_EXPRESSION = `(async () => {
     const tagged = document.querySelector('flow-menu-item.extend-clip-option button, flow-menu-item.extend-clip-option [role="menuitem"]');
     if (tagged) return tagged;
     return [...document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button')]
-      .find((b) => /^(keyboard_double_arrow_right\\s*)?(Mở rộng|Extend)\\b/i.test(clean(b.innerText))) || null;
+      .find((b) => /^(keyboard_double_arrow_right\\s*)?(Mở rộng|Kéo dài|Extend)\\b/i.test(clean(b.innerText))) || null;
   };
   let item = findItem();
   for (let open = 0; open < 3 && !item; open += 1) {
@@ -69,13 +69,15 @@ export const EXTEND_ENGAGE_EXPRESSION = `(async () => {
   }
   if (!item) return { ok: false, stage: 'no-extend-item', chip: '' };
   const itemText = clean(item.innerText).replace(/^keyboard_double_arrow_right\\s*/, '');
+  const ir = item.getBoundingClientRect();
+  const itemRect = ir.width > 0 && ir.height > 0 ? { x: ir.left + ir.width / 2, y: ir.top + ir.height / 2 } : null;
   item.click();
   for (let i = 0; i < 20; i += 1) {
     const chip = chipText();
     if (chip) return { ok: true, stage: 'engaged', chip, item: itemText };
     await sleep(150);
   }
-  return { ok: false, stage: 'chip-not-visible', chip: '', item: itemText };
+  return { ok: false, stage: 'chip-not-visible', chip: '', item: itemText, itemRect };
 })()`;
 
 /** "Mở rộng (Veo 3.1 - Lite) close" -> "Veo 3.1 - Lite". */

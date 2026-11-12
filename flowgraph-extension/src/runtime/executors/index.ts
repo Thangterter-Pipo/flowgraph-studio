@@ -10,6 +10,8 @@ import { TextToVideoExecutor } from './TextToVideoExecutor';
 import { InterpolationExecutor } from './InterpolationExecutor';
 import { ReferenceVideoExecutor } from './ReferenceVideoExecutor';
 import { ExtendVideoExecutor } from './ExtendVideoExecutor';
+import { ImageWatermarkRemoveExecutor } from './ImageWatermarkRemoveExecutor';
+import { VideoWatermarkRemoveExecutor } from './VideoWatermarkRemoveExecutor';
 import { ImageUpscaleExecutor } from './ImageUpscaleExecutor';
 import { VideoUpscaleExecutor } from './VideoUpscaleExecutor';
 import { VideoConcatExecutor } from './VideoConcatExecutor';
@@ -38,6 +40,8 @@ export const RUNTIME_SUPPORTED_KINDS: ReadonlySet<string> = new Set([
   'reference',
   'extend',
   'imageUpscale',
+  'imageWatermarkRemove',
+  'videoWatermarkRemove',
   'videoUpscale',
   'videoConcat',
   'videoLastFrame',
@@ -69,6 +73,8 @@ export function buildExecutors(adapter: GoogleFlowAdapter, poller?: PollManager)
     new ReferenceVideoExecutor({ adapter, poller }),
     new ExtendVideoExecutor({ adapter, poller }),
     new ImageUpscaleExecutor({ adapter }),
+    new ImageWatermarkRemoveExecutor(adapter),
+    new VideoWatermarkRemoveExecutor(adapter),
     new VideoUpscaleExecutor({ adapter, poller }),
     new VideoConcatExecutor({ adapter }),
     new VideoLastFrameExecutor({ adapter }),

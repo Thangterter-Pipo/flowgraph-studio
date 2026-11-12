@@ -24,7 +24,7 @@ export interface NodeExecutionContext {
 export interface NodeExecutorOutput<TOutputs extends RuntimeOutputs = Record<string, RuntimeValue>> {
   outputs: TOutputs;
   /** Media result for UI preview, when the node produced media. */
-  result?: { type: 'image' | 'video'; mediaId: string; previewUrl: string; mimeType?: string; fileName?: string; projectId?: string };
+  result?: { type: 'image' | 'video'; mediaId: string; previewUrl: string; mimeType?: string; fileName?: string; projectId?: string; watermarkStatus?: 'cleaned' | 'unchanged'; watermarkReason?: string };
   creditsUsed?: number;
 }
 

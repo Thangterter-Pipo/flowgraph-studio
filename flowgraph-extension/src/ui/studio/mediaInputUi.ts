@@ -49,6 +49,18 @@ export function allowedProviderMediaTypes(kind: string): ReadonlyArray<'IMAGE' |
   return [];
 }
 
+/** Preflight only: prevent empty manual bind requests before dispatching to Studio.
+ * Project/type provenance is still validated by bindProviderMediaInput in Studio.
+ */
+export function validateManualProviderMediaFields(mediaId: string, projectId: string):
+  { ok: true; mediaId: string; projectId: string } | { ok: false; message: string } {
+  const id = String(mediaId ?? '').trim();
+  const project = String(projectId ?? '').trim();
+  if (!id) return { ok: false, message: 'Nhập mediaId của ảnh hoặc video Google Flow trước khi liên kết.' };
+  if (!project) return { ok: false, message: 'Nhập projectId gốc của media trước khi liên kết.' };
+  return { ok: true, mediaId: id, projectId: project };
+}
+
 export function bindProviderMediaInput(args: {
   kind: string;
   mediaId: string;

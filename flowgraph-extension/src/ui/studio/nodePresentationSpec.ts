@@ -148,6 +148,11 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
     isVideoMedia: false,
     controls: ['model', 'aspectRatio', 'batch'],
   },
+  imageWatermarkRemove: {
+    kind: 'imageWatermarkRemove', archetype: 'transform', icon: Crop,
+    category: 'IMAGE', defaultTone: 'blue', isMediaHolder: true,
+    isVideoMedia: false, controls: [],
+  },
   imageUpscale: {
     kind: 'imageUpscale',
     archetype: 'transform',
@@ -219,6 +224,11 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
     isMediaHolder: true,
     isVideoMedia: true,
     controls: ['model', 'duration', 'resolution', 'aspectRatio'],
+  },
+  videoWatermarkRemove: {
+    kind: 'videoWatermarkRemove', archetype: 'transform', icon: Film,
+    category: 'VIDEO', defaultTone: 'green', isMediaHolder: true,
+    isVideoMedia: true, controls: [],
   },
   videoUpscale: {
     kind: 'videoUpscale',

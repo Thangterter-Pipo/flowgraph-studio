@@ -176,105 +176,18 @@ export function useStudioConnection(): StudioConnection {
     setProjectsLoading(true);
     setProjectsError(undefined);
     try {
-      const knownProjectsMap = new Map<string, ProjectInfo>();
-
-      // Chỉ trích xuất và hiển thị các dự án của tài khoản đang được kết nối thực tế
-      try {
-        if (typeof chrome !== 'undefined' && chrome.tabs) {
-          const tabs = await chrome.tabs.query({ url: '*://flow.google.com/*' });
-          const flowTab = tabs[0];
-          if (flowTab?.id) {
-            const injected = await chrome.scripting.executeScript({
-              target: { tabId: flowTab.id },
-              func: () => {
-                const list: Array<{ id: string; title: string; thumbnailUrl?: string }> = [];
-                const regex = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-
-                // 1. Quét toàn bộ project cards trên trang flow.google.com
-                const cards = Array.from(document.querySelectorAll('flow-project-card'));
-                for (const c of cards) {
-                  const a = c.querySelector('a.project-thumbnail-container');
-                  const footer = c.querySelector('.project-card-footer') as HTMLElement | null;
-                  const img = c.querySelector('img') as HTMLImageElement | null;
-                  const href = a ? a.getAttribute('href') : '';
-                  const m = href ? href.match(regex) : null;
-                  if (m) {
-                    const id = m[0].toLowerCase();
-                    let title = footer ? (footer.innerText || footer.textContent || '').split('\n')[0].trim() : '';
-                    title = title.replace(/\b(edit|delete|add)\b/gi, '').trim();
-                    const thumbnailUrl = img?.getAttribute('src') || img?.currentSrc || undefined;
-                    if (!list.some((item) => item.id === id)) {
-                      list.push({ id, title: title || 'Untitled Project', thumbnailUrl });
-                    }
-                  }
-                }
-
-                // 2. Nếu đang ở trong trang project cụ thể (/project/:id), nạp thêm nếu chưa có
-                const pathMatch = location.pathname.match(/\/project\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
-                if (pathMatch && pathMatch[1]) {
-                  const currentId = pathMatch[1].toLowerCase();
-                  if (!list.some((item) => item.id === currentId)) {
-                    let docTitle = document.title.replace(/^Google Flow\s*[–—-]\s*/i, '').trim();
-                    if (!docTitle || docTitle.toLowerCase() === 'new project') {
-                      docTitle = 'Dự án Hiện tại (new project)';
-                    }
-                    list.unshift({ id: currentId, title: docTitle });
-                  }
-                }
-
-                return list;
-              },
-            });
-            const scraped = injected?.[0]?.result;
-            if (Array.isArray(scraped)) {
-              for (const s of scraped) {
-                if (s.id) {
-                  knownProjectsMap.set(s.id, { projectId: s.id, projectTitle: s.title, thumbnailUrl: s.thumbnailUrl });
-                }
-              }
-            }
-          }
-        }
-      } catch {}
-
-      // 3. Quét các key lưu workflow trong localStorage nhưng CHỈ LẤY những project có format UUID hợp lệ
-      try {
-        const cachedRaw = localStorage.getItem('flowgraph.cachedProjects.v1');
-        if (cachedRaw) {
-          const cachedList = JSON.parse(cachedRaw);
-          if (Array.isArray(cachedList)) {
-            for (const p of cachedList) {
-              if (p?.projectId && !knownProjectsMap.has(p.projectId)) {
-                knownProjectsMap.set(p.projectId, p);
-              }
-            }
-          }
-        }
-      } catch {}
-
-      // Nếu tab Flow quét được danh sách mới (khi ở trang chủ flow.google.com)
-      if (knownProjectsMap.size > 0) {
-        const list = Array.from(knownProjectsMap.values());
-        setProjects(list);
-        try {
-          // Lưu cache danh sách dự án của tài khoản này
-          if (list.length > 1) {
-            localStorage.setItem('flowgraph.cachedProjects.v1', JSON.stringify(list));
-          }
-        } catch {}
+      // The worker reads only the currently authenticated Flow tab.
+      // Never union with extension-local caches from other Google accounts.
+      const data = await adapter().listProjects();
+      if (data.error || data.source === 'fallback') {
+        setProjects([]);
+        setProjectsError(data.error || 'Không thể xác nhận danh sách dự án của tài khoản hiện tại.');
         return;
       }
-
-      // Fallback: Nếu không đọc được từ tab, chỉ dùng activeProject hiện tại nếu khớp ID của tab
-      const currentActive = loadPersistedProject();
-      if (currentActive?.projectId) {
-        knownProjectsMap.set(currentActive.projectId, {
-          projectId: currentActive.projectId,
-          projectTitle: currentActive.projectName || 'Dự án Hiện tại',
-        });
-      }
-      setProjects(Array.from(knownProjectsMap.values()));
+      setProjects(data.projects.filter(project => Boolean(project.projectId && project.projectTitle)));
+      if (data.partial) setProjectsError('Danh sách chỉ bao gồm các dự án đang hiển thị ở trang Google Flow.');
     } catch (error) {
+      setProjects([]);
       setProjectsError(error instanceof Error ? error.message : String(error));
     } finally {
       setProjectsLoading(false);

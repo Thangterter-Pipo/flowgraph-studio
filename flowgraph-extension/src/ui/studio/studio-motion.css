@@ -1,0 +1,84 @@
+/* FlowGraph interaction motion — lean CSS implementation inspired by Motion
+   and Open Props. No additional JavaScript runtime or React Flow transforms. */
+html .studio-app {
+  --fg-motion-fast: 140ms;
+  --fg-motion-normal: 200ms;
+  --fg-motion-panel: 220ms;
+  --fg-motion-ease: cubic-bezier(.2,.8,.2,1);
+}
+@keyframes fg-panel-enter {
+  from { opacity: 0; translate: -10px 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes fg-overlay-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes fg-dialog-enter {
+  from { opacity: 0; translate: 0 8px; scale: .985; }
+  to { opacity: 1; translate: 0 0; scale: 1; }
+}
+@keyframes fg-toast-enter {
+  from { opacity: 0; translate: 0 -6px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes fg-list-enter {
+  from { opacity: 0; translate: 0 5px; }
+  to { opacity: 1; translate: 0 0; }
+}
+html .studio-app :is(.node-library.modern-sidebar, .media-library-sidebar) {
+  animation: fg-panel-enter var(--fg-motion-panel) var(--fg-motion-ease) both;
+}
+html body :is(.templates-modal-backdrop, .settings-modal-backdrop) {
+  animation: fg-overlay-enter var(--fg-motion-normal) ease-out both;
+}
+html body :is(.templates-modal-window, .settings-modal-content) {
+  animation: fg-dialog-enter var(--fg-motion-normal) var(--fg-motion-ease) both;
+}
+html body .studio-app .run-feedback-toast {
+  animation: fg-toast-enter 180ms var(--fg-motion-ease) both;
+}
+html .studio-app .sidebar-category-group {
+  animation: fg-list-enter 180ms ease-out both;
+}
+html .studio-app :is(.fg-btn, .dock-tab-btn, .filter-pill-btn, .node-collapse-btn) {
+  transition-property: color, background-color, border-color, box-shadow, opacity;
+  transition-duration: var(--fg-motion-fast);
+  transition-timing-function: var(--fg-motion-ease);
+}
+html .studio-app .fg-btn:active:not(:disabled) {
+  filter: brightness(.94);
+}
+/* Keep graph geometry completely stable; only distinguish an active execution path. */
+html .studio-app .react-flow__edge.running-active .react-flow__edge-path {
+  stroke: #41c9bc !important;
+  stroke-width: 2.6px !important;
+  stroke-dasharray: 6 5 !important;
+  animation: flowEdgePulse 1.15s linear infinite !important;
+  filter: none !important;
+}
+html .studio-app .react-flow__edge.running-success .react-flow__edge-path {
+  stroke: #35c997 !important;
+  stroke-dasharray: none !important;
+  animation: none !important;
+  filter: none !important;
+}
+/* Edge inspection is a restrained color cue; no persistent animated chase on hover. */
+html .studio-app .react-flow__edge:is(:hover,.edge-light-hovered,.edge-light-incoming,.edge-light-outgoing) .react-flow__edge-path {
+  animation: none !important;
+  filter: none !important;
+  stroke-width: 2.8px !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html .studio-app *,
+  html .studio-app *::before,
+  html .studio-app *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+  html body :is(.templates-modal-backdrop,.templates-modal-window,.settings-modal-backdrop,.settings-modal-content) {
+    animation: none !important;
+  }
+}

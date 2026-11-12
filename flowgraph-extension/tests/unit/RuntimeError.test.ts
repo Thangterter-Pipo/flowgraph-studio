@@ -12,8 +12,15 @@ describe('RuntimeError', () => {
     expect(new RuntimeError('CAPTCHA_REQUIRED', 'x').retryable).toBe(true);
     expect(new RuntimeError('TIMEOUT', 'x').retryable).toBe(true);
     expect(new RuntimeError('INVALID_INPUT', 'x').retryable).toBe(false);
+    expect(new RuntimeError('INSUFFICIENT_CREDITS', 'x').retryable).toBe(false);
     expect(new RuntimeError('MEDIA_FAILED', 'x').retryable).toBe(false);
     expect(new RuntimeError('PROJECT_ISOLATION', 'x').retryable).toBe(false);
+  });
+
+  it('preserves INSUFFICIENT_CREDITS as non-retryable via toRuntimeError', () => {
+    const err = toRuntimeError({ code: 'INSUFFICIENT_CREDITS', message: 'Google Flow reported insufficient credits.', retryable: false });
+    expect(err.code).toBe('INSUFFICIENT_CREDITS');
+    expect(err.retryable).toBe(false);
   });
 
   it('generates a diagnostic id per error', () => {

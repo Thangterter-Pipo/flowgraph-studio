@@ -1,0 +1,163 @@
+/* FlowGraph Light: same workspace density/geometry as Professional Dark.
+   Keep legacy data-theme id for migration and existing component selectors. */
+html[data-theme="modern-minimal-light"] .studio-app {
+  --bg:#f5f7fb;--panel:#fff;--panel-2:#edf1f6;--panel-3:#e3eaf3;
+  --line:#d0d9e5;--line-strong:#a9b9cd;--text:#1d2a3d;--muted:#5c6d83;
+  --accent:#356be6;--accent-strong:#2156cf;--accent-soft:rgba(53,107,230,.10);
+  --surface-input:#fff;--surface-hover:#e8eef7;--canvas-dot:#d5deea;
+  grid-template-rows:56px minmax(0,1fr);
+}
+html[data-theme="modern-minimal-light"] body .studio-topbar {
+  height:56px !important;min-height:56px!important;padding-inline:18px!important;
+  background:#fff!important;border-bottom:1px solid #d0d9e5!important;box-shadow:none!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-nav-dock {
+  width:72px!important;padding-top:16px!important;
+  background:#fff!important;border-color:#d0d9e5!important;backdrop-filter:none!important;
+}
+html[data-theme="modern-minimal-light"] .dock-tab-btn {
+  width:56px;min-height:54px;border-radius:10px;
+  transition:background-color .16s ease,color .16s ease,border-color .16s ease;
+}
+html[data-theme="modern-minimal-light"] .dock-tab-btn:hover {transform:none;background:#e8eef7!important;}
+html[data-theme="modern-minimal-light"] .dock-tab-btn.active {
+  background:#e6eeff!important;color:#2156cf!important;border-color:#b6c9f7!important;
+  box-shadow:inset 3px 0 0 #356be6!important;
+}
+html[data-theme="modern-minimal-light"] body .node-library.modern-sidebar {
+  width:248px!important;padding:16px 12px 12px!important;
+  background:#fff!important;border:0!important;border-right:1px solid #d0d9e5!important;
+  border-radius:0!important;box-shadow:8px 0 22px rgba(37,55,85,.06)!important;
+}
+html[data-theme="modern-minimal-light"] body .sidebar-modern-search {
+  background:#f5f7fb!important;border:1px solid #cbd5e1!important;
+}
+html[data-theme="modern-minimal-light"] .sidebar-nodes-list {gap:16px;padding-right:2px;}
+html[data-theme="modern-minimal-light"] .sidebar-category-title {color:#596b80!important;font-size:10.5px;font-weight:750;letter-spacing:.09em;}
+html[data-theme="modern-minimal-light"] .palette-node.compact.modern-node-row {
+  min-height:37px;padding:7px 9px;gap:10px;border-radius:8px;
+}
+html[data-theme="modern-minimal-light"] .palette-node.compact.modern-node-row:hover {
+  transform:none!important;background:#e8eef7!important;
+}
+html[data-theme="modern-minimal-light"] .palette-node.compact .palette-node-title {
+  color:#263548!important;font-size:12.5px;font-weight:570;
+}
+html[data-theme="modern-minimal-light"] body .canvas-wrap,
+html[data-theme="modern-minimal-light"] .react-flow__background {background-color:#f5f7fb!important;}
+html[data-theme="modern-minimal-light"] .react-flow__background-pattern {opacity:.6;}
+html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node {
+  background:#fff!important;border:1px solid #bcc8d8!important;border-radius:12px!important;
+  box-shadow:0 10px 26px rgba(39,57,83,.10)!important;
+  transition:border-color .16s ease,box-shadow .16s ease!important;
+}
+html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node:is(:hover,.selected:hover) {
+  transform:none!important;border-color:#7494d0!important;
+  box-shadow:0 10px 26px rgba(39,57,83,.10),0 0 0 1px rgba(53,107,230,.12)!important;
+}
+html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node.selected:not(:hover):not(.running):not(.error) {
+  outline:0!important;border-color:#bcc8d8!important;box-shadow:0 10px 26px rgba(39,57,83,.10)!important;
+}
+html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node .flow-card-header {
+  background:#edf1f6!important;border-bottom:1px solid #d0d9e5!important;
+  height:39px!important;min-height:39px!important;padding:0 12px!important;
+}
+html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node .card-title {
+  color:#1d2a3d!important;font-size:12.5px!important;font-weight:680!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node {
+  height:auto!important;min-height:0!important;padding-bottom:0!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node:not(.collapsed-node) .flow-card-footer {
+  position:relative!important;inset:auto!important;width:100%!important;height:auto!important;
+  min-height:0!important;margin:0!important;padding:12px 12px 14px!important;
+  border-top:1px solid #d0d9e5!important;background:#fff!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .inline-combobox-toolbar {
+  display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;
+  align-items:start!important;gap:12px 10px!important;height:auto!important;
+  min-height:0!important;overflow:visible!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .custom-combobox-wrap {
+  display:flex!important;flex-direction:column!important;align-items:stretch!important;
+  justify-content:flex-start!important;gap:6px!important;position:relative!important;
+  width:100%!important;height:auto!important;min-height:0!important;min-width:0!important;
+  flex:none!important;padding:0!important;margin:0!important;
+  border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .custom-combobox-wrap::before {
+  content:attr(data-label)!important;display:block!important;position:static!important;
+  inset:auto!important;width:auto!important;height:auto!important;min-height:14px!important;
+  margin:0!important;padding:0!important;color:#55677d!important;font-size:11.5px!important;
+  font-weight:620!important;line-height:14px!important;letter-spacing:.005em!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .custom-combobox-trigger {
+  display:flex!important;align-items:center!important;gap:6px!important;width:100%!important;
+  height:35px!important;min-height:35px!important;min-width:0!important;box-sizing:border-box!important;
+  padding:0 9px!important;border-radius:8px!important;border:1px solid #bdcbdc!important;
+  background:#f8fafc!important;color:#1d2a3d!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .custom-combobox-wrap:hover .custom-combobox-trigger,
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .custom-combobox-wrap.is-open .custom-combobox-trigger {
+  border-color:#7395df!important;background:#eef4ff!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .custom-combobox-value {
+  flex:1 1 auto!important;min-width:0!important;overflow:hidden!important;
+  text-overflow:ellipsis!important;white-space:nowrap!important;color:#1d2a3d!important;font-size:12px!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) {
+  display:grid!important;grid-template-columns:16px minmax(0,1fr) 14px!important;
+  grid-template-rows:14px 35px!important;column-gap:7px!important;row-gap:6px!important;
+  align-items:center!important;padding:0 9px!important;box-sizing:border-box!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger))::before {
+  grid-column:1/-1!important;grid-row:1!important;margin-left:-9px!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger))::after {
+  content:""!important;position:absolute!important;z-index:0!important;pointer-events:none!important;
+  bottom:0!important;left:0!important;width:100%!important;height:35px!important;
+  border:1px solid #bdcbdc!important;border-radius:8px!important;background:#f8fafc!important;box-sizing:border-box!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)):is(:hover,.is-open)::after {
+  border-color:#7395df!important;background:#eef4ff!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) > :is(.custom-combobox-icon,.custom-combobox-label,.custom-combobox-caret) {
+  grid-row:2!important;z-index:1!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) > .custom-combobox-icon {
+  grid-column:1!important;display:grid!important;place-items:center!important;height:35px!important;color:#55677d!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) > .custom-combobox-label {
+  grid-column:2!important;min-width:0!important;overflow:hidden!important;white-space:nowrap!important;
+  text-overflow:ellipsis!important;color:#1d2a3d!important;font-size:12px!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node
+.custom-combobox-wrap:not(:has(> .custom-combobox-trigger)) > .custom-combobox-caret {
+  grid-column:3!important;color:#64748b!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .flow-card-body {
+  border-color:#bdcbdc!important;box-shadow:none!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .placeholder-art.empty-media-well {
+  background:#f3f6fa!important;color:#617389!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node .empty-media-copy {
+  color:#617389!important;font-size:12px!important;opacity:1!important;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node.videoUpscale .inline-combobox-toolbar,
+html[data-theme="modern-minimal-light"] body .studio-app .media-first-node.imageUpscale .inline-combobox-toolbar {
+  grid-template-columns:minmax(0,1fr)!important;
+}
+html[data-theme="modern-minimal-light"] body .theme-selector-grid-2 {
+  display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px!important;
+}
+@media(max-width:640px) {
+  html[data-theme="modern-minimal-light"] body .theme-selector-grid-2 {grid-template-columns:1fr!important;}
+}

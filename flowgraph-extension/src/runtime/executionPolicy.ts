@@ -16,6 +16,7 @@ const STAGE_1 = new Set([
   'characterCreate',
   'characterAssign',
   'imageUpscale',
+  'imageWatermarkRemove',
   'imageTransform',
   'storyboardSplit',
 ]);
@@ -28,7 +29,7 @@ const STAGE_2 = new Set([
   'reference',
 ]);
 
-const STAGE_3 = new Set(['videoUpscale', 'videoConcat', 'videoLastFrame']);
+const STAGE_3 = new Set(['videoUpscale', 'videoWatermarkRemove', 'videoConcat', 'videoLastFrame']);
 
 const STAGE_4 = new Set(['preview', 'download']);
 

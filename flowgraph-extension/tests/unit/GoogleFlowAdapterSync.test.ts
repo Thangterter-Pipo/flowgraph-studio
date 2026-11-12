@@ -19,7 +19,7 @@ const event: FlowSyncEvent = {
 describe('RealGoogleFlowAdapter realtime sync', () => {
   it('normalizes Studio registry decorations and the legacy Omni label for Flow UI', () => {
     expect(normalizeFlowUiModelLabel('🍌 Nano Banana 2')).toBe('Nano Banana 2');
-    expect(normalizeFlowUiModelLabel('Omni Flash')).toBe('Omni 1.1 Flash');
+    expect(normalizeFlowUiModelLabel('Omni Flash')).toBe('Omni 1.2 Flash');
     expect(normalizeFlowUiModelLabel('Veo 3.1 - Quality')).toBe('Veo 3.1 - Quality');
   });
 

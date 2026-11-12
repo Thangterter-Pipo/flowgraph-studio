@@ -11,6 +11,7 @@ import {
   type RunGeneration,
 } from './runGenerationGuard';
 import { portsForKind } from './ports';
+import { capabilityFor } from './capabilities';
 import type { FlowEdge, FlowNode, NodeStatus, RunStatus } from './model';
 import { syncValuesForNode } from './studioHelpers';
 import { recordRun } from './useRunHistory';
@@ -102,13 +103,24 @@ function getRuntime(runtimeRef: MutableRefObject<WorkflowRuntime | null>): Workf
   return runtimeRef.current;
 }
 
-function buildSpecs(nodes: FlowNode[]) {
+export function isLocalWatermarkOnlyImageInput(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[]): boolean {
+  if (node.data.kind !== 'imageInput' || !node.data.config.mediaId?.match(/^(local-|dropped-)/)) return false;
+  const outgoing = edges.filter(edge => edge.source === node.id);
+  return outgoing.length > 0 && outgoing.every(edge => {
+    const target = nodes.find(candidate => candidate.id === edge.target);
+    return target?.data.kind === 'imageWatermarkRemove' && (edge.targetHandle === 'image' || !edge.targetHandle);
+  });
+}
+
+function buildSpecs(nodes: FlowNode[], edges: FlowEdge[]) {
   return nodes.map((node) => {
     const portSpec = portsForKind(node.data.kind);
     return {
       id: node.id,
       kind: node.data.kind,
-      config: node.data.config,
+      config: isLocalWatermarkOnlyImageInput(node, nodes, edges)
+        ? { ...node.data.config, localOnly: 'true' }
+        : node.data.config,
       inputs: portSpec.inputs.map((port) => ({
         id: port.id,
         label: port.label,
@@ -134,7 +146,7 @@ export function validateWorkflowGraph(
   edges: FlowEdge[],
   activeProjectId: string | undefined,
 ) {
-  return validateGraph(buildSpecs(nodes), edges, {
+  return validateGraph(buildSpecs(nodes, edges), edges, {
     activeProject: activeProjectId ? { projectId: activeProjectId } : null,
     supportedKinds,
     modelResolver: registryModelResolver,
@@ -288,7 +300,7 @@ export async function executeRunWorkflow(
       setRunFeedback('Không có công việc cần chạy. Các đầu ra hiện tại vẫn hợp lệ.');
       return;
     }
-    if (!allowExperimental && !settings.skipExperimentalPrompt && nodes.some((node) => runPlan.run.includes(node.id) && node.data.experimental)) {
+    if (!allowExperimental && !settings.skipExperimentalPrompt && nodes.some((node) => runPlan.run.includes(node.id) && capabilityFor(node.data.kind).experimental)) {
       pendingRunModeRef.current = mode;
       setExperimentalGate({ open: true, failureMode });
       return;
@@ -347,7 +359,7 @@ export async function executeRunWorkflow(
     }));
     timerRef.current = window.setInterval(() => setElapsed((value) => value + 1), 1000);
 
-    const specs = buildSpecs(nodes);
+    const specs = buildSpecs(nodes, edges);
     const runEvents: RuntimeEvent[] = [];
     const { transport, stickyFlowUi } = resolveRunTransport(forceTransport, localStorage);
     if (stickyFlowUi) setRunFeedback('Google Flow vừa từ chối đường gửi batch, lần chạy này tự dùng giao diện Flow (Flow UI).');
@@ -492,6 +504,9 @@ export async function executeRunWorkflow(
           selectedAt: connection.activeProject?.selectedAt ?? new Date().toISOString(),
         }, forcedStatus);
       }
+      if (typeof connection.refreshAccount === 'function') {
+        void connection.refreshAccount();
+      }
     }
   } finally {
     runStartingRef.current = false;
@@ -550,7 +565,7 @@ export async function retryFailedNodeRun(
   setElapsed(0);
   if (timerRef.current) window.clearInterval(timerRef.current);
   timerRef.current = window.setInterval(() => setElapsed((value) => value + 1), 1000);
-  const specs = buildSpecs(nodes);
+  const specs = buildSpecs(nodes, edges);
   try {
     await getRuntime(runtimeRef).retryNode(nodeId, specs, edges, {
       workflowId: activeWorkflowId,

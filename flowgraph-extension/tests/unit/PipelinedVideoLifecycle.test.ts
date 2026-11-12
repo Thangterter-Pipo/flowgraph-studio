@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 
-const sw = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
+const sw = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8').replace(/\r\n/g, '\n');
 const section = sw.slice(sw.indexOf('// A finished Extend lands on /scene/'));
 const declaration = section.slice(section.indexOf('const sceneClipId ='), section.indexOf('        if (\n          sceneClipId'));
 const code = ts.transpileModule(`async function probe(payload, evalOnPage) {

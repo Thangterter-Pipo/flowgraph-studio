@@ -1,4 +1,6 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown } from 'lucide-react';
 
 export interface CustomComboboxProps {
   id: string;
@@ -163,21 +165,22 @@ export function CustomCombobox({
       <div className="custom-combobox-trigger">
         {icon ? <span className="custom-combobox-icon">{icon}</span> : null}
         <span className="custom-combobox-value">{currentOption?.label ?? value}</span>
-        <span className="custom-combobox-arrow">▼</span>
+        <ChevronDown size={11} className="custom-combobox-arrow" />
       </div>
-      {open && (
+      {open && typeof document !== 'undefined' && createPortal(
         <div
           ref={dropRef}
           id={`${id}-listbox`}
           role="listbox"
           tabIndex={-1}
-          className="custom-combobox-dropdown nodrag nopan nowheel"
+          className="custom-combobox-dropdown flowgraph-combobox-portal nodrag nopan nowheel"
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 6px)',
-            left: 0,
-            right: 0,
-            maxHeight: `${coords.maxHeight}px`,
+            position: 'fixed',
+            top: coords.top,
+            left: coords.left,
+            width: coords.width,
+            right: 'auto',
+            maxHeight: coords.maxHeight,
             zIndex: 9999,
           }}
         >
@@ -190,7 +193,7 @@ export function CustomCombobox({
                 id={`${id}-option-${index}`}
                 role="option"
                 aria-selected={isSelected}
-                className={`custom-combobox-item ${isSelected ? 'is-selected' : ''} ${isActive ? 'is-active' : ''}`}
+                className={`custom-combobox-option custom-combobox-item ${isSelected ? 'selected is-selected' : ''} ${isActive ? 'active is-active' : ''}`}
                 onClick={(e) => {
                   e.stopPropagation();
                   onChange(option.value);
@@ -203,7 +206,8 @@ export function CustomCombobox({
               </div>
             );
           })}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

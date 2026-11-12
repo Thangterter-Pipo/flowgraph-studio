@@ -102,7 +102,9 @@ export class UploadImageExecutor implements NodeExecutor {
     }
     const mimeType = match[1];
     const imageBytesBase64 = match[2];
-    const fileName = String(context.config.fileName ?? mediaId.replace(/[^a-z0-9\-_.]/gi, '') ?? 'upload');
+    const rawFileName = String(context.config.fileName ?? (mediaId.replace(/[^a-z0-9\-_.]/gi, '') || 'upload'));
+    const ext = mimeType === 'image/jpeg' ? '.jpg' : mimeType === 'image/webp' ? '.webp' : mimeType === 'image/gif' ? '.gif' : '.png';
+    const fileName = /\.(png|jpe?g|webp|gif)$/i.test(rawFileName) ? rawFileName : `${rawFileName}${ext}`;
 
     let ref;
     try {

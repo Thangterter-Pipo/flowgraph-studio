@@ -9,7 +9,7 @@ export const MEDIA_SESSION_LABEL = 'Media gần đây';
 export const MEDIA_EMPTY_TITLE = 'Chưa có media gần đây';
 export const MEDIA_EMPTY_HINT = 'Tải lên một ảnh hoặc dán bằng Ctrl+V.';
 export const MEDIA_ADD_TITLE = 'Thêm media';
-export const MEDIA_DROP_COPY = 'Kéo tệp vào đây hoặc chọn tệp';
+export const MEDIA_DROP_COPY = 'Thả tệp vào đây';
 export const MEDIA_AUDIO_COMING_SOON = 'Âm thanh sắp có';
 
 export type SessionMediaFilter = 'all' | 'IMAGE' | 'VIDEO' | 'AUDIO';

@@ -3,7 +3,7 @@
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, RuntimeOutputs, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMediaList, asText, mediaRefFromPayload, mergeCharacterDna } from '../RuntimeValue';
-import { RuntimeError } from '../RuntimeError';
+import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
 import { raceWithSignal } from '../ExecutionContext';
@@ -144,6 +144,5 @@ export class TextToImageExecutor implements NodeExecutor {
 }
 
 function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  if (error instanceof RuntimeError) return error;
-  return new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error), { nodeId });
+  return toRuntimeError(error, nodeId);
 }

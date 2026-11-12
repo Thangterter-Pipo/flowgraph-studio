@@ -303,14 +303,15 @@ describe('fail-closed Flow model switch', () => {
   });
 
   it('canonicalizes legacy Omni and Veo punctuation without collapsing distinct variants', () => {
-    expect(normalizeFlowUiModelLabel('Omni Flash')).toBe('Omni 1.1 Flash');
-    expect(normalizeFlowUiModelLabel('Omni 1.1 Flash')).toBe('Omni 1.1 Flash');
+    expect(normalizeFlowUiModelLabel('Omni Flash')).toBe('Omni 1.2 Flash');
+    expect(normalizeFlowUiModelLabel('Omni 1.1 Flash')).toBe('Omni 1.2 Flash');
+    expect(normalizeFlowUiModelLabel('Omni 1.2 Flash')).toBe('Omni 1.2 Flash');
     expect(normalizeFlowUiModelLabel('Veo 3.1 Lite')).toBe('Veo 3.1 - Lite');
     expect(normalizeFlowUiModelLabel('Veo Lite')).toBe('Veo 3.1 - Lite');
     expect(normalizeFlowUiModelLabel('Veo Lite [Lower Priority]')).toBe('Veo 3.1 - Lite [Lower Priority]');
     expect(normalizeFlowUiModelLabel('Veo 3.1 – Fast')).toBe('Veo 3.1 - Fast');
     expect(normalizeFlowUiModelLabel('Veo 3.1 — Quality')).toBe('Veo 3.1 - Quality');
-    expect(flowUiModelLabelsEquivalent('Omni Flash', 'Omni 1.1 Flash')).toBe(true);
+    expect(flowUiModelLabelsEquivalent('Omni Flash', 'Omni 1.2 Flash')).toBe(true);
     expect(flowUiModelLabelsEquivalent('Veo 3.1 Lite', 'Veo 3.1 - Lite')).toBe(true);
     expect(flowUiModelLabelsEquivalent('Veo 3.1 - Lite', 'Veo 3.1 - Fast')).toBe(false);
   });

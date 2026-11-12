@@ -14,8 +14,9 @@ export function compactModel(value?: string) {
     .replace('Veo 3.1 – Quality', 'Veo Quality')
     .replace('Veo 3.1 - ', 'Veo ')
     .replace('Veo 3.1 – ', 'Veo ')
-    .replace('Omni 1.1 Flash', 'Omni')
-    .replace('Omni Flash', 'Omni')
+    .replace('Omni 1.2 Flash', 'Omni 1.2')
+    .replace('Omni 1.1 Flash', 'Omni 1.2')
+    .replace('Omni Flash', 'Omni 1.2')
     .replace('Nano Banana 2 Lite', 'Banana Lite')
     .replace('Nano Banana Pro', 'Banana Pro')
     .replace('Nano Banana 2', 'Banana 2');

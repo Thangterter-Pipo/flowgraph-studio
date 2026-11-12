@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import type { FlowNode, FlowNodeData, NodeMediaResult } from './model';
+import { capabilityFor } from './capabilities';
 import {
   modelFamilyOptions,
   durationOptions,
@@ -30,6 +31,7 @@ import {
   videoResolutionOptions,
 } from './flowModelRegistry';
 import { portsForKind, portTypeClass } from './ports';
+import { CompatibleNodesMenu } from './nodes/base/CompatibleNodesMenu';
 
 import { getPresentationSpec, isVideoPresentationNode } from './nodePresentationSpec';
 import {
@@ -49,11 +51,13 @@ import {
   shouldShowProviderSuccessBadge,
   shortMediaId,
   mediaNodeSettingsRows,
+  validateManualProviderMediaFields,
   type VerifiedGraphMedia,
 } from './mediaInputUi';
 import { isLocalMediaKey } from '../../runtime/mediaProvenance';
+import { isImageArtifact, imageArtifactUrl } from '../../runtime/image/ImageArtifactStore';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
-import { playVerified, recoverExactVideo, shouldRecoverVideoSource } from './videoPlaybackRecovery';
+import { playVerified, recoverExactVideoShared, shouldRecoverVideoSource } from './videoPlaybackRecovery';
 import { friendlyError } from './errorCopy';
 import { downloadFileName, saveMediaToDisk } from './mediaDownload';
 
@@ -510,6 +514,14 @@ function SafeImage({
       return;
     }
 
+    // Cleaned PNG media are kept in the project's durable local image store.
+    if (mediaId && projectId && isImageArtifact(mediaId)) {
+      void imageArtifactUrl(mediaId, projectId).then(url => {
+        if (active) { setBlobUrl(url); setIsLoading(false); }
+      }).catch(() => { if (active) setIsLoading(false); });
+      return;
+    }
+
     // 2. Nếu là local mediaId (ảnh kéo từ máy vào: 'local-...' hoặc 'dropped-...')
     if (mediaId && (mediaId.startsWith('local-') || mediaId.startsWith('dropped-'))) {
       void getMediaBlob(mediaId).then((cached) => {
@@ -624,16 +636,18 @@ function SafeImage({
     if (hasRealMedia) {
       return (
         <div className="placeholder-art empty-media-well preview-unavailable">
-          <span
-            className="empty-media-copy"
-            title="Ảnh đã tạo trên Flow (bản xem trước không bắt buộc)"
+          <button type="button"
+            className="empty-media-copy preview-retry-action nodrag nopan"
+            title="Thử tải lại bản xem trước ảnh đã tạo"
+            aria-label="Thử tải lại bản xem trước ảnh đã tạo"
             onClick={(e) => { e.stopPropagation(); setReloadKey((k) => k + 1); }}
-          >Đã tạo</span>
+          >Đã tạo · Tải lại ảnh</button>
         </div>
       );
     }
     return (
       <div className="placeholder-art empty-media-well" aria-hidden="true">
+        <div className="empty-media-glyph" />
         <span className="empty-media-copy">Chưa có ảnh</span>
       </div>
     );
@@ -717,7 +731,25 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
   const [verifiedMedia, setVerifiedMedia] = useState<VerifiedGraphMedia[]>([]);
   const [manualMediaId, setManualMediaId] = useState('');
   const [manualProjectId, setManualProjectId] = useState('');
+  const [manualMediaError, setManualMediaError] = useState('');
   const [manualMediaType, setManualMediaType] = useState<'IMAGE' | 'VIDEO'>(data.kind === 'videoInput' ? 'VIDEO' : 'IMAGE');
+  const submitManualProviderMedia = () => {
+    const fields = validateManualProviderMediaFields(manualMediaId, manualProjectId);
+    if (!fields.ok) {
+      setManualMediaError(fields.message);
+      return;
+    }
+    setManualMediaError('');
+    window.dispatchEvent(new CustomEvent('flowgraph:bind-provider-media', {
+      detail: {
+        nodeId: id,
+        kind: data.kind,
+        mediaId: fields.mediaId,
+        mediaType: data.kind === 'videoInput' ? 'VIDEO' : data.kind === 'mediaInput' ? manualMediaType : 'IMAGE',
+        projectId: fields.projectId,
+      },
+    }));
+  };
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const nodeRootRef = React.useRef<HTMLDivElement | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
@@ -754,8 +786,22 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       const detail = (e as CustomEvent<{ nodeId: string; items: VerifiedGraphMedia[] }>).detail;
       if (detail?.nodeId === id) setVerifiedMedia(detail.items ?? []);
     };
+    const onBindResult = (e: Event) => {
+      const detail = (e as CustomEvent<{nodeId: string; ok: boolean; message?: string}>).detail;
+      if (detail?.nodeId !== id) return;
+      if (detail.ok) {
+        setManualMediaError('');
+        setMediaPickerOpen(false);
+      } else {
+        setManualMediaError(detail.message || 'Không thể liên kết media.');
+      }
+    };
     window.addEventListener('flowgraph:verified-media', onVerified);
-    return () => window.removeEventListener('flowgraph:verified-media', onVerified);
+    window.addEventListener('flowgraph:provider-media-bind-result', onBindResult);
+    return () => {
+      window.removeEventListener('flowgraph:verified-media', onVerified);
+      window.removeEventListener('flowgraph:provider-media-bind-result', onBindResult);
+    };
   }, [id]);
 
   // React Flow caches handle geometry. Any node reflow (ratio, collapse, media/footer
@@ -781,7 +827,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
   const availableModels = modelFamilyOptions(data.kind, data.config).length
     ? modelFamilyOptions(data.kind, data.config)
     : isVideoNode
-      ? ['Omni 1.1 Flash', 'Veo 3.1 - Lite', 'Veo 3.1 - Fast', 'Veo 3.1 - Quality']
+      ? ['Omni 1.2 Flash', 'Veo 3.1 - Lite']
       : ['🍌 Nano Banana Pro', '🍌 Nano Banana 2', '🍌 Nano Banana 2 Lite'];
 
   const registryRatios = aspectRatioOptions(data.kind, data.config)
@@ -836,6 +882,8 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     playAttemptGeneration.current += 1;
     lastTimeRef.current = 0;
   }, [playbackIdentity]);
+  const [activePortMenu, setActivePortMenu] = useState<'in' | 'out' | null>(null);
+  const [portMenuPos, setPortMenuPos] = useState<{ x: number; y: number } | null>(null);
   React.useEffect(() => {
     currentPlaybackSourceToken.current = playbackSourceToken;
     lastTimeRef.current = 0;
@@ -860,7 +908,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     setPlaybackMessage(refresh ? PLAYBACK_REFRESHING : PLAYBACK_RECOVERING);
     try {
       const adapter = new RealGoogleFlowAdapter();
-      const url = await recoverExactVideo(
+      const url = await recoverExactVideoShared(
         result.mediaId,
         result.projectId,
         (payload) => adapter.waitForMedia(payload),
@@ -890,7 +938,10 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       || recoveryStatusRef.current !== 'idle'
       || !shouldRecoverVideoSource(result.previewUrl)
     ) return;
-    void recoverPlayback(false);
+    // A provider generation may return a verified Media ID but no playable URL.
+    // Resolve that exact clip automatically (deduplicated across Preview/Download
+    // nodes), rather than leaving three black panels awaiting manual clicks.
+    void recoverPlayback(!result.previewUrl);
   }, [playbackIdentity, recoveredVideoUrl, result?.type, result?.mediaId, result?.projectId, result?.previewUrl]);
 
   // Committed clock handler: only verifies the currently mounted source after
@@ -1010,17 +1061,22 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       const mediaId = result?.mediaId || '';
       const projectId = result?.projectId || '';
       let url = recoveredVideoUrl || result?.previewUrl || '';
+      if (!url && isImageArtifact(mediaId) && projectId) {
+        try { url = await imageArtifactUrl(mediaId, projectId); }
+        catch { /* leave download unavailable when exact local image is missing */ }
+      }
       const needsFresh = !url || url.startsWith('blob:') || mediaId.startsWith('stitch-');
       if (needsFresh && mediaId && projectId && result?.type !== 'image') {
         try {
           const adapter = new RealGoogleFlowAdapter();
-          url = await recoverExactVideo(mediaId, projectId, (payload) => adapter.waitForMedia(payload), false);
+          url = await recoverExactVideoShared(mediaId, projectId, (payload) => adapter.waitForMedia(payload), false);
         } catch { /* keep whatever source we had */ }
       }
       const configName = typeof data.config.fileName === 'string' ? data.config.fileName.trim() : '';
       const filename = downloadFileName({
         base: result?.fileName || configName || `flowgraph-${result?.type || 'media'}`,
         type: result?.type,
+        mimeType: result?.mimeType,
         mediaId,
       });
       const saved = await saveMediaToDisk({ url, filename });
@@ -1088,8 +1144,11 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
               ? (result?.type === 'image' ? 'Xuất ảnh' : result?.type === 'video' ? 'Xuất video' : 'Xuất media')
               : data.kind === 'preview' ? 'Xem trước' : (data.title || data.kind)}
           </strong>
-          {data.experimental ? (
-            <span className="node-experimental-badge" title="Tính năng thử nghiệm, có thể bị nhà cung cấp chặn">Thử nghiệm</span>
+          {data.kind === 'imageWatermarkRemove' && result?.watermarkStatus === 'unchanged' ? (
+            <span className="node-experimental-badge" title={result.watermarkReason || 'Ảnh gốc không thay đổi'}>Giữ ảnh gốc</span>
+          ) : null}
+          {capabilityFor(data.kind).experimental ? (
+            <span className="node-experimental-badge" title="Chưa xác minh hoàn chỉnh trên runtime thực tế">Thử nghiệm</span>
           ) : null}
         </div>
 
@@ -1173,6 +1232,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
           isEditingPrompt ? (
             <textarea
               ref={promptInputRef}
+              aria-label="Nội dung prompt"
               className="prompt-textarea nodrag nopan"
               autoFocus
               rows={3}
@@ -1203,6 +1263,16 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
           ) : (
             <div
               className="prompt-display-view"
+              role="button"
+              tabIndex={0}
+              aria-label="Chỉnh sửa nội dung prompt"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setIsEditingPrompt(true);
+                }
+              }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
                 setIsEditingPrompt(true);
@@ -1299,6 +1369,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                 />
               ) : (
                 <div className="placeholder-art empty-media-well" aria-hidden="true">
+                  <div className="empty-media-glyph" />
                   <span className="empty-media-copy">Chưa có ảnh</span>
                 </div>
               )}
@@ -1332,6 +1403,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                 <span className="delay-timer-icon">⏱</span>
                 <input
                   type="number"
+                  aria-label="Thời gian chờ (giây)"
                   step="0.5"
                   min="0"
                   className="delay-input-box nodrag nopan"
@@ -1344,6 +1416,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
             ) : data.kind === 'note' ? (
               <div className="compact-note-body">
                 <textarea
+                  aria-label="Nội dung ghi chú"
                   className="note-text-area nodrag nopan"
                   placeholder="Ghi chú công việc..."
                   value={data.config.note || ''}
@@ -1387,6 +1460,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                 </div>
                 <input
                   type="text"
+                  aria-label="Tên phân cảnh"
                   className="scenegroup-title-input nodrag nopan"
                   style={{
                     width: '100%',
@@ -1403,6 +1477,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                   placeholder="Tên phân cảnh..."
                 />
                 <textarea
+                  aria-label="Mô tả phân cảnh"
                   className="scenegroup-desc-input nodrag nopan"
                   style={{
                     width: '100%',
@@ -1466,6 +1541,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                   />
                 ) : (
                   <div className="placeholder-art empty-media-well" aria-hidden="true">
+                    <div className="empty-media-glyph" />
                     <span className="empty-media-copy">{emptyMediaCopy}</span>
                   </div>
                 )}
@@ -1478,9 +1554,10 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                   )}
                   <div className="player-meta-bottom">
                     <span className="timestamp" role="status">{playbackMessage || formatPlayerTimestamp(playbackClock.current, playbackClock.duration)}</span>
-                    <span className="expand-icon" onClick={handleOpenClick} title="Toàn màn hình">
-                      <Maximize2 size={11} />
-                    </span>
+                    <button type="button" className="expand-icon nodrag nopan" onClick={handleOpenClick}
+                      title="Toàn màn hình" aria-label="Mở video toàn màn hình">
+                      <Maximize2 size={11} aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
                 ) : null}
@@ -1550,34 +1627,26 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                         ))}
                         <input
                           className="provider-media-field"
+                          aria-label="Mã media"
                           placeholder="mediaId"
                           value={manualMediaId}
-                          onChange={(e) => setManualMediaId(e.target.value)}
+                          onChange={(e) => { setManualMediaId(e.target.value); setManualMediaError(''); }}
                         />
                         <input
                           className="provider-media-field"
+                          aria-label="Mã dự án Google Flow"
                           placeholder="projectId"
                           value={manualProjectId}
-                          onChange={(e) => setManualProjectId(e.target.value)}
+                          onChange={(e) => { setManualProjectId(e.target.value); setManualMediaError(''); }}
                         />
                         <button
                           type="button"
                           className="provider-media-cta"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            window.dispatchEvent(new CustomEvent('flowgraph:bind-provider-media', {
-                              detail: {
-                                nodeId: id,
-                                kind: data.kind,
-                                mediaId: manualMediaId,
-                                mediaType: data.kind === 'videoInput' ? 'VIDEO' : 'IMAGE',
-                                projectId: manualProjectId,
-                              },
-                            }));
-                          }}
+                          onClick={(e) => { e.stopPropagation(); submitManualProviderMedia(); }}
                         >
-                          Bind
+                          Liên kết media
                         </button>
+                        {manualMediaError ? <p className="provider-media-bind-error" role="alert">{manualMediaError}</p> : null}
                       </div>
                     ) : null}
                   </div>
@@ -1715,12 +1784,14 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                         ))}
                         <input
                           className="provider-media-field"
+                          aria-label="Mã media"
                           placeholder="mediaId"
                           value={manualMediaId}
                           onChange={(e) => setManualMediaId(e.target.value)}
                         />
                         <input
                           className="provider-media-field"
+                          aria-label="Mã dự án Google Flow"
                           placeholder="projectId"
                           value={manualProjectId}
                           onChange={(e) => setManualProjectId(e.target.value)}
@@ -1734,21 +1805,11 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                         <button
                           type="button"
                           className="provider-media-cta"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            window.dispatchEvent(new CustomEvent('flowgraph:bind-provider-media', {
-                              detail: {
-                                nodeId: id,
-                                kind: data.kind,
-                                mediaId: manualMediaId,
-                                mediaType: data.kind === 'videoInput' ? 'VIDEO' : data.kind === 'mediaInput' ? manualMediaType : 'IMAGE',
-                                projectId: manualProjectId,
-                              },
-                            }));
-                          }}
+                          onClick={(e) => { e.stopPropagation(); submitManualProviderMedia(); }}
                         >
-                          Bind
+                          Liên kết media
                         </button>
+                        {manualMediaError ? <p className="provider-media-bind-error" role="alert">{manualMediaError}</p> : null}
                       </div>
                     ) : null}
                   </div>
@@ -1792,6 +1853,19 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
               </button>
               <button className="btn-stitch-secondary" onClick={handleOpenClick}>
                 <ExternalLink size={12} /> Mở
+              </button>
+              <button
+                className="btn-stitch-secondary"
+                type="button"
+                title="Hậu xử lý watermark cục bộ cho ảnh hoặc video đã tải. Không ghi đè file gốc."
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const type = result?.type === 'video' ? 'video' : 'image';
+                  const page = chrome.runtime.getURL(`watermark.html?type=${type}`);
+                  void chrome.tabs.create({ url: page });
+                }}
+              >
+                Xóa watermark
               </button>
             </div>
           ) : isGemini ? (
@@ -1915,7 +1989,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                   title="Chọn Mô hình AI"
                   label="Model"
                   icon={<Box size={11} className="model-icon" />}
-                  value={data.config.model || (data.kind === 't2i' ? '🍌 Nano Banana 2' : 'Omni 1.1 Flash')}
+                  value={data.config.model || (data.kind === 't2i' ? '🍌 Nano Banana 2' : 'Omni 1.2 Flash')}
                   options={availableModels.map((m) => ({ value: m, label: compactModel(m) ?? m }))}
                   onChange={(val) => dispatchUpdate('model', val)}
                 />
@@ -2030,40 +2104,91 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
         </div>
       )}
 
-      {/* Dynamic typed ports live outside the visual surface. */}
+      {/* Thiết kế lại: Chỉ hiển thị 1 cổng input bên trái và 1 cổng output bên phải */}
       <div className="dynamic-port-strip">
-        {/* Left Inputs */}
-        {visibleInputs.map((port, idx) => (
-          <div key={port.id} className="port-anchor-wrap in" style={{ top: portTop(idx, visibleInputs.length, 'in') }}>
-            <Handle
-              type="target"
-              position={Position.Left}
-              id={port.id}
-              className={`stitch-port-handle in ${portTypeClass(port.type)}`}
-              title={port.note}
-            />
-            <span className="port-badge-tag in" title={port.note}>
-              {port.label}
-            </span>
+        {/* Cổng vào duy nhất (Input bên trái) */}
+        {visibleInputs.length > 0 && (
+          <div className="single-port-anchor in nodrag nopan" style={{ top: '50%' }}>
+            {visibleInputs.map((port) => (
+              <Handle
+                key={port.id}
+                type="target"
+                position={Position.Left}
+                id={port.id}
+                className={`stitch-port-handle in single-port-core ${portTypeClass(port.type)}`}
+                title={`Cổng vào: ${port.label} (${port.type})`}
+              />
+            ))}
+            <button
+              type="button"
+              className={`single-port-button in nodrag nopan ${activePortMenu === 'in' ? 'active' : ''}`}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                setPortMenuPos({ x: rect.left, y: rect.top + rect.height / 2 });
+                setActivePortMenu((prev) => (prev === 'in' ? null : 'in'));
+              }}
+              title="Nhấn để xem các node tương thích có thể kết nối"
+              aria-label="Cổng đầu vào (Input)"
+            >
+              <span className="single-port-center-dot in" />
+            </button>
+            <span className="single-port-pill-tag in">IN</span>
           </div>
-        ))}
+        )}
 
-        {/* Right Outputs */}
-        {visibleOutputs.map((port, idx) => (
-          <div key={port.id} className="port-anchor-wrap out" style={{ top: portTop(idx, visibleOutputs.length, 'out') }}>
-            <span className="port-badge-tag out" title={port.note}>
-              {port.label}
-            </span>
-            <Handle
-              type="source"
-              position={Position.Right}
-              id={port.id}
-              className={`stitch-port-handle out ${portTypeClass(port.type)}`}
-              title={port.note}
-            />
+        {/* Cổng ra duy nhất (Output bên phải) */}
+        {visibleOutputs.length > 0 && (
+          <div className="single-port-anchor out nodrag nopan" style={{ top: '50%' }}>
+            <span className="single-port-pill-tag out">OUT</span>
+            <button
+              type="button"
+              className={`single-port-button out nodrag nopan ${activePortMenu === 'out' ? 'active' : ''}`}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                setPortMenuPos({ x: rect.right, y: rect.top + rect.height / 2 });
+                setActivePortMenu((prev) => (prev === 'out' ? null : 'out'));
+              }}
+              title="Nhấn để xem các node tương thích có thể kết nối"
+              aria-label="Cổng đầu ra (Output)"
+            >
+              <span className="single-port-center-dot out" />
+            </button>
+            {visibleOutputs.map((port) => (
+              <Handle
+                key={port.id}
+                type="source"
+                position={Position.Right}
+                id={port.id}
+                className={`stitch-port-handle out single-port-core ${portTypeClass(port.type)}`}
+                title={`Cổng ra: ${port.label} (${port.type})`}
+              />
+            ))}
           </div>
-        ))}
+        )}
       </div>
+
+      {/* Menu hiển thị các node tương thích khi click cổng (Tự ẩn khi rê chuột ra ngoài) */}
+      {activePortMenu && portMenuPos && (
+        <CompatibleNodesMenu
+          side={activePortMenu}
+          nodeId={id}
+          nodeKind={data.kind}
+          nodeTitle={data.title || data.kind}
+          position={portMenuPos}
+          onClose={() => setActivePortMenu(null)}
+          onConnect={(source, sourceHandle, target, targetHandle) => {
+            window.dispatchEvent(
+              new CustomEvent('flowgraph:connect-nodes', {
+                detail: { source, sourceHandle, target, targetHandle },
+              }),
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

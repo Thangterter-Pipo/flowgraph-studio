@@ -14,23 +14,23 @@ describe('node model combobox', () => {
     expect(models).toHaveLength(3);
   });
 
-  it('lists canonical Omni plus Veo Lite / Fast / Quality for every compatible video node', () => {
-    const expected = ['Omni 1.1 Flash', 'Veo 3.1 - Lite', 'Veo 3.1 - Fast', 'Veo 3.1 - Quality'];
+  it('lists active Omni 1.2 Flash and Veo 3.1 - Lite for every compatible video node', () => {
+    const expected = ['Omni 1.2 Flash', 'Veo 3.1 - Lite'];
     for (const kind of ['t2v', 'i2v', 'interpolation'] as const) {
       const models = modelFamilyOptions(kind, { serviceTier: 'SERVICE_TIER_INTERMEDIATE' });
       expect(models).toEqual(expect.arrayContaining(expected));
-      expect(models.filter((name) => /Omni/i.test(name))).toEqual(['Omni 1.1 Flash']);
+      expect(models.filter((name) => /Omni/i.test(name))).toEqual(['Omni 1.2 Flash']);
       expect(models).not.toContain('Omni Flash');
       expect(models.some((name) => /lower priority/i.test(name))).toBe(false);
     }
   });
 
-  it('keeps node-specific video model capability sets canonical', () => {
+  it('keeps active video model capability sets canonical (Omni 1.2 Flash and Veo 3.1 - Lite)', () => {
     expect(modelFamilyOptions('extend', { serviceTier: 'SERVICE_TIER_INTERMEDIATE' })).toEqual([
-      'Veo 3.1 - Lite', 'Veo 3.1 - Fast', 'Veo 3.1 - Quality',
+      'Omni 1.2 Flash', 'Veo 3.1 - Lite',
     ]);
     expect(modelFamilyOptions('reference', { serviceTier: 'SERVICE_TIER_INTERMEDIATE' })).toEqual([
-      'Omni 1.1 Flash', 'Veo 3.1 - Lite', 'Veo 3.1 - Fast',
+      'Omni 1.2 Flash', 'Veo 3.1 - Lite',
     ]);
   });
 

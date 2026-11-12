@@ -4,6 +4,7 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import { asMedia, mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { isStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import { isImageArtifact, imageArtifactUrl } from '../image/ImageArtifactStore';
 
 export interface PreviewExecutorOptions {
   adapter?: GoogleFlowAdapter;
@@ -55,6 +56,9 @@ export class PreviewExecutor implements NodeExecutor {
     // or block the chain because a preview source is missing. The Studio card
     // recovers a playable source lazily (and quietly) on its own.
     let transientPreviewUrl = mediaRef.previewUrl;
+    if (!transientPreviewUrl && isImageArtifact(mediaRef.mediaId)) {
+      transientPreviewUrl = await imageArtifactUrl(mediaRef.mediaId, projectId);
+    }
     if (!transientPreviewUrl && isStitchArtifact(mediaRef.mediaId)) {
       try {
         transientPreviewUrl = await stitchArtifactUrl(mediaRef.mediaId, projectId);

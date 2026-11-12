@@ -33,7 +33,7 @@ describe('E2E UI Canvas Contract & Settings Verification', () => {
 
     // 3. Image to Video Node
     expect(i2vNode.data.kind).toBe('i2v');
-    expect(i2vNode.data.config.model).toBe('Omni 1.1 Flash');
+    expect(i2vNode.data.config.model).toBe('Omni 1.2 Flash');
     expect(i2vNode.data.config.duration).toBe('8 seconds');
     expect(i2vNode.data.config.resolution).toBe('720p');
     expect(i2vNode.data.config.costCredits).not.toBe('12');

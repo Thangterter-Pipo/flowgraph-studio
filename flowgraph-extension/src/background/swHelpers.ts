@@ -38,6 +38,22 @@ export function projectIdFromUrl(url: string): string | undefined {
  * Google migrated Flow from labs.google/fx to flow.google.com; both surfaces are
  * accepted so the bridge keeps working during and after the migration.
  */
+/** Build a Flow project URL while preserving the Google account slot of the actual tab.
+ * Never silently navigate an /u/N session to the default account. */
+export function flowProjectUrlForTab(tabUrl: string, projectId: string): string {
+  const page = new URL(tabUrl);
+  if (page.protocol !== 'https:' || page.hostname !== 'flow.google.com' || page.port || page.username || page.password) {
+    throw bridgeError('FLOW_ACCOUNT_UNVERIFIED', 'An active Google Flow account tab is required.', false);
+  }
+  const validId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(projectId);
+  if (!validId) throw bridgeError('INVALID_PROJECT', 'A valid project ID is required.', false);
+  if (/^\/404(?:\/|$)/.test(page.pathname)) {
+    throw bridgeError('FLOW_ACCOUNT_UNVERIFIED', 'Flow is on a 404 page; account identity cannot be trusted.', false);
+  }
+  const slot = page.pathname.match(/^\/u\/(\d+)(?:\/|$)/)?.[1];
+  return `https://flow.google.com/${slot === undefined ? '' : `u/${slot}/`}project/${projectId}`;
+}
+
 export function isFlowUrl(url: string): boolean {
   return url.includes('labs.google/fx') || /^https:\/\/(www\.)?flow\.google\.com\//.test(url);
 }

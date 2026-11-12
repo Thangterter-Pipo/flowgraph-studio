@@ -78,7 +78,7 @@ describe('Media tab asset library', () => {
     expect(mediaSrc).toContain('PROJECT_UPLOAD_VIDEO_DISABLED');
     expect(mediaSrc).toContain('MEDIA_AUDIO_COMING_SOON');
     expect(mediaSrc).toMatch(/disabled[\s\S]{0,120}MEDIA_AUDIO_COMING_SOON/);
-    expect(mediaSrc).toMatch(/>\s*Audio\s*</);
+    expect(mediaSrc).toMatch(/>\s*Âm thanh\s*</);
     expect(mediaSrc).toMatch(/disabled[\s\S]{0,80}PROJECT_UPLOAD_VIDEO_DISABLED/);
   });
 
@@ -107,7 +107,7 @@ describe('Media tab asset library', () => {
 
   it('Add media area is compact and not UPLOAD TO PROJECT', () => {
     expect(MEDIA_ADD_TITLE).toBe('Thêm media');
-    expect(MEDIA_DROP_COPY).toBe('Kéo tệp vào đây hoặc chọn tệp');
+    expect(MEDIA_DROP_COPY).toBe('Thả tệp vào đây');
     const mediaSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/MediaLibrary.tsx'), 'utf8');
     expect(mediaSrc).toContain('MEDIA_ADD_TITLE');
     expect(mediaSrc).toContain('MEDIA_DROP_COPY');
