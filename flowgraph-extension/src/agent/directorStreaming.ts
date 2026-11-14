@@ -45,7 +45,15 @@ export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:Abort
   if(signal?.aborted)throw Error('EVAL_SSE_ABORTED');
   while(true){const next=await Promise.race([reader.read(),cancelled]);if(next.done)break;bytes+=next.value.byteLength;if(bytes>MAX_BYTES)fail('BYTE_LIMIT');buffer+=decoder.decode(next.value,{stream:true});flush();}
   buffer+=decoder.decode();flush(true);if(data.length)event();
-  if(!done||!finish)fail('INCOMPLETE');
+  // A valid terminal finish_reason is authoritative even when compatible
+  // gateways omit [DONE]. [DONE] alone is also explicit termination.
+  // Clean EOF without either marker is ambiguous: never execute a possibly
+  // truncated tool sequence merely because its current arguments parse.
+  if(signal?.aborted)fail('ABORTED');
+  if(!finish){
+   if(!done||(!content.trim()&&!calls.size))fail('INCOMPLETE');
+   finish=calls.size?'tool_calls':'stop';
+  }
   const ordered=[...calls].sort(([a],[b])=>a-b);
   if(finish!=='length'){
    if((finish==='tool_calls')!==(ordered.length>0))fail('FINISH_MISMATCH');

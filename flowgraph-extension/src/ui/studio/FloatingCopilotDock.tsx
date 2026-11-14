@@ -542,6 +542,9 @@ ${fullPrompt}`;
     setChatVisible(true);
     setApprovalRequest(null);
     setSteps([]);stream.clear();
+    // The submitted prompt is already captured in this turn and history.
+    // Consume it at acceptance, not only on successful completion.
+    setPrompt('');
 
     setAgentStatus('running');setFeedback('Đang xử lý yêu cầu…');
     agentMutationSnapshotTakenRef.current = false;
@@ -627,7 +630,6 @@ ${fullPrompt}`;
       if (res.success) {
         releaseFilePreviews(attachedFiles);
         setAttachedFiles([]);
-        setPrompt('');
       }
     } catch (err: unknown) {
       if(!owns())return;
@@ -640,7 +642,7 @@ ${fullPrompt}`;
   };
 
   const handleStop = () => {
-    sendTicketRef.current=null;stream.clear();
+    sendTicketRef.current=null;stream.clear();setPrompt('');
     mediaPreparationAbortRef.current?.abort();
     mediaPreparationAbortRef.current=null;
     if (agentRef.current) {

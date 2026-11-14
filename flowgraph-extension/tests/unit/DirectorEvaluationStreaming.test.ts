@@ -26,7 +26,24 @@ describe('Evaluation SSE gateway integration',()=>{
   const input=event({content:'Tiếng Việt'})+event({tool_calls:[{index:1,id:'b',type:'function',function:{name:'validate_',arguments:'{'}},{index:0,id:'a',type:'function',function:{name:'get_',arguments:'{'}}]})+event({tool_calls:[{index:0,function:{name:'current_graph',arguments:'}'}},{index:1,function:{name:'graph',arguments:'}'}}]})+event({},'tool_calls')+usage+done;
   const r=await parseChatSSE(stream(input));expect(r.message.content).toBe('Tiếng Việt');expect(r.message.tool_calls?.map(x=>[x.id,x.function.name,x.function.arguments])).toEqual([['a','get_current_graph','{}'],['b','validate_graph','{}']]);expect(r.usage?.totalTokens).toBe(18);
  });
- it.each([['missing done',event({},'stop'),'INCOMPLETE'],['malformed JSON','data: {broken}\n\n'+done,'INVALID_JSON'],['incomplete args',event({tool_calls:[{index:0,id:'a',function:{name:'add_node',arguments:'{"kind":'}}]})+event({},'tool_calls')+done,'TOOL_ARGUMENTS'],['after done',event({},'stop')+done+event({content:'late'}),'AFTER_DONE']])('fails closed: %s',async(_,payload,error)=>{await expect(parseChatSSE(stream(payload))).rejects.toThrow(error);});
+ it.each([['missing terminal marker',event({content:'truncated'}),'INCOMPLETE'],['malformed JSON','data: {broken}\n\n'+done,'INVALID_JSON'],['incomplete args',event({tool_calls:[{index:0,id:'a',function:{name:'add_node',arguments:'{"kind":'}}]})+event({},'tool_calls')+done,'TOOL_ARGUMENTS'],['after done',event({},'stop')+done+event({content:'late'}),'AFTER_DONE']])('fails closed: %s',async(_,payload,error)=>{await expect(parseChatSSE(stream(payload))).rejects.toThrow(error);});
+ it('accepts explicit finish_reason with clean EOF and missing DONE',async()=>{
+  const r=await parseChatSSE(stream(event({content:'Complete'})+event({},'stop')+usage));
+  expect(r.message.content).toBe('Complete');expect(r.finishReason).toBe('stop');expect(r.usage?.totalTokens).toBe(18);
+  const tool=await parseChatSSE(stream(event({tool_calls:[{index:0,id:'a',function:{name:'get_current_graph',arguments:'{}'}}]})+event({},'tool_calls')));
+  expect(tool.finishReason).toBe('tool_calls');expect(tool.message.tool_calls?.[0].function.arguments).toBe('{}');
+ });
+ it('accepts DONE-only with complete text or validated tool calls',async()=>{
+  expect((await parseChatSSE(stream(event({content:'Complete'})+done))).finishReason).toBe('stop');
+  expect((await parseChatSSE(stream(event({tool_calls:[{index:0,id:'a',function:{name:'get_current_graph',arguments:'{}'}}]})+done))).finishReason).toBe('tool_calls');
+ });
+ it.each([
+  ['unmarked EOF with valid args',event({tool_calls:[{index:0,id:'a',function:{name:'get_current_graph',arguments:'{}'}}]}),'INCOMPLETE'],
+  ['DONE-only with unfinished args',event({tool_calls:[{index:0,id:'a',function:{name:'get_current_graph',arguments:'{'}}]})+done,'TOOL_ARGUMENTS'],
+  ['finish-only with unfinished args',event({tool_calls:[{index:0,id:'a',function:{name:'get_current_graph',arguments:'{'}}]})+event({},'tool_calls'),'TOOL_ARGUMENTS'],
+  ['empty DONE',done,'INCOMPLETE'],
+  ['after finish',event({content:'complete'},'stop')+event({content:'late'}),'AFTER_FINISH']
+ ])('rejects %s',async(_,payload,error)=>{await expect(parseChatSSE(stream(payload))).rejects.toThrow(error);});
  it('aborts a stalled stream',async()=>{const controller=new AbortController();const pending=parseChatSSE(new ReadableStream<Uint8Array>({start(c){c.enqueue(enc.encode('data: '));}}),controller.signal);controller.abort();await expect(pending).rejects.toThrow('ABORTED');});
  it('runs actual tool loop over fragmented local HTTP SSE, records and replays without extra HTTP',async()=>{
   const scenario=scenarios[1],fixture=scenario.mock();let requests=0;

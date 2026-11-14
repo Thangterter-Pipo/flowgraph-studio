@@ -55,5 +55,13 @@ export function useDirectorFollowScroll(visible:boolean,projectId?:string){
   mo?.observe(flow,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['open']});
   return()=>{ro?.disconnect();mo?.disconnect();cancel();};
  },[visible,projectId,schedule,cancel,setPinned]);
+ // React has already coalesced streamed updates in useDirectorStream.
+ // Follow in the commit's layout phase, before the new trace/text is
+ // painted. ResizeObserver/RAF still covers changes outside React (fonts,
+ // opened details, viewport resize), while readers who unpin stay put.
+ useLayoutEffect(()=>{
+  const el=streamRef.current;
+  if(visible&&pinned.current&&el&&el.clientHeight>0)el.scrollTop=el.scrollHeight;
+ });
  return {streamRef,flowRef,following,onScroll,onWheel,resume};
 }
