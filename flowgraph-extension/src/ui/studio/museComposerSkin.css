@@ -162,3 +162,614 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
     background: var(--panel, #151D30) !important;
   }
 }
+
+
+/* AI Director · GPT-inspired single-line composer (2026-11-13).
+ * Keep every existing control working; visual rearrangement only. */
+.copilot-workspace .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed):not(.has-approval) {
+  width: min(660px, calc(100% - 28px)) !important;
+  min-height: 62px !important;
+  height: auto !important;
+  max-height: min(280px, calc(100% - 24px)) !important;
+  border-radius: 32px !important;
+  border: 1px solid color-mix(in srgb, var(--director-line) 68%, transparent) !important;
+  box-shadow: 0 8px 28px -13px rgba(0, 0, 0, .42) !important;
+}
+
+.copilot-workspace .copilot-dock-panel.copilot-director-compact:not(.has-approval) .copilot-panel-composer {
+  position: relative;
+  display: grid !important;
+  grid-template-columns: 12px 34px 34px minmax(0, 1fr) 38px 28px;
+  grid-auto-rows: minmax(42px, auto);
+  align-items: center;
+  column-gap: 5px;
+  row-gap: 0;
+  padding: 8px 11px !important;
+  margin: 0 !important;
+  border-radius: inherit !important;
+}
+.copilot-director-compact:not(.has-approval) .copilot-compact-toolbar,
+.copilot-director-compact:not(.has-approval) .copilot-composer-controls,
+.copilot-director-compact:not(.has-approval) .composer-left-tools,
+.copilot-director-compact:not(.has-approval) .composer-right-tools {
+  display: contents !important;
+}
+/* Keep the draggable handle, without wasting an entire header row. */
+.copilot-director-compact:not(.has-approval) .copilot-compact-drag {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  cursor: grab;
+  min-height: 34px;
+  opacity: .36;
+}
+.copilot-director-compact:not(.has-approval) .copilot-compact-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.copilot-director-compact:not(.has-approval) .copilot-compact-collapse {
+  grid-column: 6;
+  grid-row: 1;
+  width: 28px !important;
+  height: 30px !important;
+  min-width: 0;
+  margin: 0 !important;
+  border: 0 !important;
+  flex: none;
+  border-radius: 50%;
+  opacity: .8;
+}
+.copilot-director-compact:not(.has-approval) .composer-left-tools > .composer-ghost-btn:first-child {
+  grid-column: 3;
+  grid-row: 1;
+}
+.copilot-director-compact:not(.has-approval) .composer-left-tools > .composer-ghost-btn:nth-child(2) {
+  grid-column: 2;
+  grid-row: 1;
+}
+.studio-app .copilot-director-compact:not(.has-approval) .composer-ghost-btn {
+  height: 34px !important;
+  width: 34px !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  color: var(--director-muted) !important;
+}
+.studio-app .copilot-director-compact:not(.has-approval) .composer-ghost-btn:hover {
+  background: var(--bg-hover, #273248) !important;
+  color: var(--director-ink) !important;
+}
+.copilot-director-compact:not(.has-approval) .copilot-textarea-wrapper {
+  grid-column: 4;
+  grid-row: 1;
+  align-self: center;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  margin: 0 !important;
+}
+.studio-app .copilot-director-compact:not(.has-approval) .copilot-pure-textarea {
+  display: block;
+  min-height: 26px !important;
+  max-height: 104px !important;
+  width: 100%;
+  height: 26px;
+  padding: 3px 3px !important;
+  line-height: 21px !important;
+  resize: none;
+  overflow-y: auto;
+}
+.copilot-director-compact:not(.has-approval) .composer-right-tools > .composer-round-submit {
+  grid-column: 5;
+  grid-row: 1;
+  margin: 0;
+  place-self: center;
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 50%;
+}
+/* Attachments and optional model/genre controls expand downward only as needed. */
+.copilot-director-compact:not(.has-approval) .copilot-attachment-tray {
+  grid-column: 2 / -2;
+  grid-row: 2;
+  min-width: 0;
+  margin-top: 3px;
+}
+.copilot-director-compact:not(.has-approval) .composer-genre-select:not([hidden]) {
+  grid-column: 2 / 4;
+  grid-row: 3;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 7px;
+}
+.copilot-director-compact:not(.has-approval) .composer-model-selector:not([hidden]) {
+  grid-column: 4 / 6;
+  grid-row: 3;
+  min-width: 0;
+  margin-top: 7px;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.show-options:not(.has-approval):not(.copilot-dock-collapsed) {
+  min-height: 98px !important;
+}
+.copilot-director-compact:not(.has-approval) .copilot-compact-toolbar {
+  cursor: default;
+}
+@media (max-width: 520px) {
+  .copilot-workspace .copilot-dock-panel.copilot-director-compact:not(.has-approval) .copilot-panel-composer {
+    grid-template-columns: 9px 30px 30px minmax(0, 1fr) 34px 24px;
+    column-gap: 3px;
+    padding: 8px !important;
+  }
+  .studio-app .copilot-director-compact:not(.has-approval) .composer-ghost-btn,
+  .copilot-director-compact:not(.has-approval) .composer-right-tools > .composer-round-submit {
+    width: 32px !important;
+    height: 32px !important;
+  }
+  .copilot-director-compact:not(.has-approval) .copilot-compact-collapse {
+    width: 24px !important;
+  }
+}
+
+
+/* Permanently dock AI Director bottom-center; no drag, resize or collapse. */
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed {
+  position: absolute !important;
+  left: 50% !important;
+  right: auto !important;
+  top: auto !important;
+  bottom: 14px !important;
+  transform: translateX(-50%) !important;
+  margin: 0 !important;
+  min-height: 62px !important;
+  max-width: calc(100% - 20px) !important;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed .copilot-resize-divider,
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed .copilot-compact-toolbar {
+  display: none !important;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed:not(.has-approval) .copilot-panel-composer {
+  grid-template-columns: 34px 34px minmax(0, 1fr) 38px !important;
+  column-gap: 7px;
+  padding: 8px 12px !important;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .composer-left-tools > .composer-ghost-btn:nth-child(2) {
+  grid-column: 1;
+  grid-row: 1;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .composer-left-tools > .composer-ghost-btn:first-child {
+  grid-column: 2;
+  grid-row: 1;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .copilot-textarea-wrapper {
+  grid-column: 3;
+  grid-row: 1;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .composer-right-tools > .composer-round-submit {
+  grid-column: 4;
+  grid-row: 1;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .copilot-attachment-tray {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .composer-genre-select:not([hidden]) {
+  grid-column: 1 / 3;
+  grid-row: 3;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .composer-model-selector:not([hidden]) {
+  grid-column: 3 / 5;
+  grid-row: 3;
+}
+@media (max-width: 640px) {
+  .copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed {
+    position: fixed !important;
+    left: 8px !important;
+    right: 8px !important;
+    bottom: 12px !important;
+    width: calc(100vw - 16px) !important;
+    transform: none !important;
+  }
+  .copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed:not(.has-approval) .copilot-panel-composer {
+    grid-template-columns: 30px 30px minmax(0, 1fr) 34px !important;
+    column-gap: 5px;
+  }
+}
+
+
+/* AI Director translucent on-canvas chat transcript. Nothing opaque blocks
+ * workflow nodes: only the narrow transcript and actionable approvals receive clicks. */
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed {
+  overflow: visible !important;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed .copilot-panel-composer {
+  background: var(--director-panel, #151D30) !important;
+  border-radius: inherit !important;
+  flex: 0 0 auto;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed .copilot-panel-content {
+  position: absolute !important;
+  bottom: calc(100% + 16px) !important;
+  left: 0 !important;
+  right: 0 !important;
+  top: auto !important;
+  width: 100% !important;
+  min-height: 0 !important;
+  max-height: min(48vh, 360px) !important;
+  box-sizing: border-box !important;
+  border: 0 !important;
+  padding: 0 8px !important;
+  margin: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  display: flex !important;
+  flex-direction: column;
+  gap: 8px;
+  overflow: visible !important;
+  pointer-events: none;
+}
+.copilot-director-compact.director-fixed.director-chat-hidden:not(.has-approval) .copilot-panel-content {
+  display: none !important;
+}
+.copilot-director-compact.director-fixed .director-chat-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  max-height: min(40vh, 310px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(150, 165, 195, .28) transparent;
+  background: transparent;
+  border: 0;
+  padding: 5px 7px 8px;
+  pointer-events: auto;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+}
+.copilot-director-compact.director-fixed .director-chat-message {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  max-width: 100%;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  color: var(--director-ink, #e8edfa);
+  opacity: .72;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-shadow: 0 1px 3px rgba(2, 7, 16, .8);
+  transition: opacity .15s ease;
+}
+.copilot-director-compact.director-fixed .director-chat-message:hover,
+.copilot-director-compact.director-fixed .director-chat-message:focus-within {
+  opacity: 1;
+}
+.copilot-director-compact.director-fixed .director-chat-user { text-align: right; }
+.copilot-director-compact.director-fixed .director-chat-assistant { text-align: left; }
+.copilot-director-compact.director-fixed .director-chat-speaker {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  color: var(--director-muted, #a8b5cf);
+}
+.copilot-director-compact.director-fixed .director-chat-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.copilot-director-compact.director-fixed .director-chat-progress {
+  align-self: flex-start;
+  font-size: 11px;
+  padding: 4px 6px;
+  color: var(--director-muted, #a8b5cf);
+  opacity: .82;
+  text-shadow: 0 1px 3px rgba(0,0,0,.8);
+}
+.copilot-director-compact.director-fixed .copilot-panel-content > :not(.director-chat-stream) {
+  pointer-events: auto;
+}
+.copilot-director-compact.director-fixed .copilot-panel-content > .copilot-steps-container {
+  max-height: 170px;
+  overflow-y: auto;
+}
+.copilot-director-compact.director-fixed .copilot-panel-content > .copilot-approval-card {
+  background: var(--director-panel, #151D30) !important;
+  border: 1px solid var(--director-line, #334155);
+  opacity: 1;
+  max-height: min(55vh, 480px);
+  overflow-y: auto;
+}
+/* Toggle is in the composer, not in the conversation overlay. */
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed:not(.has-approval) .copilot-panel-composer {
+  grid-template-columns: 34px 34px minmax(0, 1fr) 33px 38px !important;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .composer-right-tools > .director-chat-toggle {
+  grid-column: 4;
+  grid-row: 1;
+  justify-self: center;
+  margin: 0;
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .composer-right-tools > .composer-round-submit {
+  grid-column: 5;
+  grid-row: 1;
+}
+.copilot-director-compact.director-fixed:not(.has-approval) .composer-model-selector:not([hidden]) {
+  grid-column: 3 / 6;
+}
+@media (max-width: 640px) {
+  .copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed:not(.has-approval) .copilot-panel-composer {
+    grid-template-columns: 30px 30px minmax(0, 1fr) 30px 34px !important;
+    column-gap: 4px;
+  }
+  .copilot-director-compact.director-fixed .director-chat-stream {
+    max-height: min(38vh, 260px);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .copilot-director-compact.director-fixed .director-chat-message {
+    opacity: 1;
+  }
+}
+
+/* Readable, unobtrusive AI responses above the graph. */
+.director-chat-formatted { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.director-chat-paragraph { margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.director-chat-heading { display:block; font-weight:650; }
+.director-chat-list { margin:1px 0 3px 0; padding-left:18px; list-style:disc; }
+.director-chat-list li { margin:2px 0; }
+.director-chat-code { max-width:100%; overflow-x:auto; white-space:pre; font-size:11px; line-height:1.45; margin:4px 0; padding:7px 9px; border:1px solid rgba(148,163,184,.22); background:rgba(10,16,26,.45); border-radius:8px; }
+
+.director-chat-inline-code { font-family:ui-monospace,Consolas,monospace; font-size:.9em; padding:1px 4px; border-radius:4px; background:rgba(150,165,195,.15); }
+
+/* Compact confirmation mode: the approval is a small card floating ABOVE the
+ * unchanged one-line composer, never a giant composer or opaque canvas panel. */
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed.has-approval {
+  width: min(660px, calc(100% - 28px)) !important;
+  height: auto !important;
+  min-height: 62px !important;
+  max-height: min(220px, calc(100% - 24px)) !important;
+  border-radius: 32px !important;
+  border: 1px solid var(--director-line, #2b3953) !important;
+  box-shadow: 0 8px 28px -13px rgba(0,0,0,.42) !important;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed.has-approval .copilot-panel-composer {
+  position: relative;
+  display: grid !important;
+  grid-template-columns: 34px 34px minmax(0, 1fr) 33px 38px !important;
+  grid-auto-rows: minmax(42px, auto);
+  align-items: center;
+  gap: 0 7px;
+  padding: 8px 12px !important;
+  margin: 0 !important;
+  min-height: 62px !important;
+}
+.copilot-director-compact.director-fixed.has-approval .copilot-composer-controls,
+.copilot-director-compact.director-fixed.has-approval .composer-left-tools,
+.copilot-director-compact.director-fixed.has-approval .composer-right-tools {
+  display: contents !important;
+}
+.copilot-director-compact.director-fixed.has-approval .composer-left-tools > .composer-ghost-btn:nth-child(2) {
+  grid-area: 1 / 1;
+}
+.copilot-director-compact.director-fixed.has-approval .composer-left-tools > .composer-ghost-btn:first-child {
+  grid-area: 1 / 2;
+}
+.copilot-director-compact.director-fixed.has-approval .copilot-textarea-wrapper {
+  grid-area: 1 / 3;
+  min-width: 0;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+.copilot-director-compact.director-fixed.has-approval .composer-right-tools > .director-chat-toggle {
+  grid-area: 1 / 4;
+  width: 32px !important;
+  height: 32px !important;
+  margin: 0;
+}
+.copilot-director-compact.director-fixed.has-approval .composer-right-tools > .composer-round-submit {
+  grid-area: 1 / 5;
+  width: 36px !important;
+  height: 36px !important;
+  margin: 0;
+}
+.copilot-director-compact.director-fixed.has-approval .copilot-attachment-tray {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.copilot-director-compact.director-fixed.has-approval .composer-genre-select:not([hidden]) {
+  grid-column: 1 / 3;
+  grid-row: 3;
+}
+.copilot-director-compact.director-fixed.has-approval .composer-model-selector:not([hidden]) {
+  grid-column: 3 / 6;
+  grid-row: 3;
+}
+/* Only a destructive confirmation is compacted. Render approvals retain
+ * their full scene detail and existing explicit approval semantics. */
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed.has-approval
+  .copilot-panel-content:has(> .copilot-approval-card.is-destructive) {
+  max-height: min(240px, 44vh) !important;
+  bottom: calc(100% + 12px) !important;
+  padding: 0 !important;
+  gap: 0 !important;
+}
+.copilot-director-compact.director-fixed.has-approval
+  .copilot-panel-content:has(> .copilot-approval-card.is-destructive) > :not(.copilot-approval-card) {
+  display: none !important;
+}
+.copilot-workspace .copilot-director-compact.director-fixed
+  .copilot-approval-card.is-destructive {
+  align-self: center;
+  width: min(440px, 100%) !important;
+  max-height: min(240px, 44vh) !important;
+  padding: 14px 16px !important;
+  border-radius: 14px !important;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 9px !important;
+  background: var(--director-panel, #151d30) !important;
+  border: 1px solid var(--director-line, #2b3953) !important;
+  box-shadow: 0 12px 32px rgba(0,0,0,.3);
+}
+.copilot-director-compact .copilot-approval-card.is-destructive .approval-card-header {
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.copilot-director-compact .copilot-approval-card.is-destructive .approval-card-title-group h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.copilot-director-compact .copilot-approval-card.is-destructive .approval-danger-tag {
+  padding: 3px 6px;
+  font-size: 10px;
+}
+.copilot-director-compact .copilot-approval-card.is-destructive .approval-destructive-summary {
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.copilot-director-compact .copilot-approval-card.is-destructive .approval-destructive-summary strong {
+  color: var(--director-ink, #e8edfa);
+}
+.copilot-director-compact .copilot-approval-card.is-destructive .approval-undo-hint {
+  color: var(--director-muted, #a8b5cf);
+}
+.copilot-director-compact .copilot-approval-card.is-destructive .approval-card-actions {
+  margin: 0 !important;
+  padding: 0 !important;
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.copilot-director-compact .copilot-approval-card.is-destructive .approval-card-actions button {
+  min-height: 34px !important;
+  padding: 6px 10px !important;
+  font-size: 12px;
+}
+@media (max-width: 640px) {
+  .copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed.has-approval .copilot-panel-composer {
+    grid-template-columns: 30px 30px minmax(0,1fr) 30px 34px !important;
+    column-gap: 4px;
+  }
+  .copilot-workspace .copilot-director-compact.director-fixed .copilot-approval-card.is-destructive {
+    width: min(440px, calc(100vw - 28px)) !important;
+  }
+}
+
+/* P1 project-scoped Film Bible editor, explicitly opened via AI options. */
+.copilot-director-compact.director-fixed.director-bible-open .copilot-panel-content:not(:has(.copilot-approval-card)) {
+  display: none !important;
+}
+.copilot-workspace .copilot-director-compact.director-fixed .director-bible-panel {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(480px, calc(100vw - 30px));
+  box-sizing: border-box;
+  max-height: min(65vh, 600px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  z-index: 60;
+  padding: 16px;
+  border-radius: 15px;
+  border: 1px solid var(--director-line, #34415a);
+  background: #18202f;
+  box-shadow: 0 16px 44px rgba(0,0,0,.46);
+  color: var(--director-ink, #f0f4ff);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: auto;
+}
+.director-bible-heading { display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:700; }
+.director-bible-heading > span { display:flex;align-items:center;gap:8px; }
+.director-bible-heading button { border:0;background:none;color:inherit;cursor:pointer; padding:4px; }
+.director-bible-meta { color:var(--director-muted,#9caac3);font-size:11px; }
+.director-bible-label { display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:500; }
+.director-bible-label input,.director-bible-label textarea,.director-bible-label select {
+  box-sizing:border-box;width:100%;background:#111827;color:inherit;
+  border:1px solid #38445a;border-radius:8px;font:inherit;font-weight:400;
+  padding:8px;outline:none;min-width:0;
+}
+.director-bible-label :is(input,textarea,select):focus-visible { border-color:#648af1; }
+.director-bible-label textarea { resize:vertical;max-height:140px; }
+.director-bible-status { font-size:12px;color:#b8ceff;overflow-wrap:anywhere; }
+.director-bible-actions {display:flex;justify-content:flex-end;gap:8px;}
+.director-bible-actions button {
+  padding:8px 12px;border:1px solid #3c4a64;border-radius:9px;
+  background:#253044;color:#eaf0ff;cursor:pointer;font-size:12px;
+}
+.director-bible-actions button.primary {background:#426cd3;border-color:#557de0;}
+.copilot-director-compact.director-fixed .director-bible-trigger {
+  grid-column: 1 / -1;
+  grid-row: 4;
+  display:inline-flex;
+  justify-self:start;
+  align-items:center;
+  gap:6px;
+  padding:5px 9px;
+  border-radius:8px;
+  border:1px solid #35425a;
+  background:#253047;
+  color:#d9e5fb;
+  cursor:pointer;
+  font-size:11px;
+}
+
+.copilot-director-compact.director-fixed .director-qc-trigger {
+  grid-column: 3 / 6; grid-row: 4; justify-self:start;
+}
+.director-qc-panel { max-height:min(62vh,580px) !important; }
+.director-qc-summary {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;}
+.director-qc-summary strong {font-size:13px;}
+.director-qc-summary span {color:#a9b7d2;}
+.director-qc-caution {margin:0;font-size:11px;line-height:1.5;color:#bbcaf0;}
+.director-qc-counters {display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:#c8d4eb;}
+.director-qc-list {display:flex;flex-direction:column;gap:7px;overflow-y:auto;min-height:0;}
+.director-qc-shot {padding:8px;border:1px solid #34415b;border-radius:9px;background:#141b29;}
+.director-qc-shot-title {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;}
+.director-qc-shot-title span {color:#aebdda;font-size:11px;}
+.director-qc-issue {font-size:11px;line-height:1.45;margin:5px 0 0;color:#bcc8e0;}
+.director-qc-panel .director-bible-actions button {display:inline-flex;align-items:center;gap:6px;}
+
+.director-qc-vision-result {display:flex;flex-direction:column;gap:5px;font-size:11px;margin:7px 0;}
+.director-qc-vision-result > p {margin:0;line-height:1.48;overflow-wrap:anywhere;}
+.director-qc-vision-result > strong {color:#b9d2ff;font-size:12px;}
+.director-qc-vision-button {display:inline-flex;align-items:center;gap:6px;margin-top:8px;padding:6px 9px;border:1px solid #405b7b;background:#243650;color:#dce9ff;border-radius:8px;font-size:11px;cursor:pointer;}
+.director-qc-vision-button:disabled {opacity:.42;cursor:not-allowed;}
+
+/* Local post-production panel; keep native controls in the existing theme. */
+.director-master-panel{padding:9px;border:1px solid var(--border,rgba(128,128,128,.25));border-radius:8px;margin:8px 0;min-width:0;}
+.director-master-panel summary{font-size:12px;font-weight:600;cursor:pointer;}
+.director-master-panel label{display:flex;flex-direction:column;gap:4px;font-size:11px;margin:8px 0;min-width:0;}
+.director-master-panel input,.director-master-panel select{max-width:100%;min-width:0;width:100%;box-sizing:border-box;}
+.director-master-panel input[type=file]{font-size:10px;}
+.director-master-hint,.director-master-status,.director-master-receipt p{font-size:11px;line-height:1.4;overflow-wrap:anywhere;}
+.director-master-track{border-top:1px solid var(--border,rgba(128,128,128,.18));}
+.director-master-render,.director-master-download{font-size:11px;padding:7px 9px;border-radius:5px;margin:6px 0;background:var(--panel,transparent);color:inherit;border:1px solid var(--border,#777);}
+.director-master-panel button:disabled{opacity:.45;}
+.director-master-receipt video{display:block;max-width:100%;max-height:160px;margin-top:7px;}
+.director-master-receipt code{font-size:10px;display:block;overflow-wrap:anywhere;}

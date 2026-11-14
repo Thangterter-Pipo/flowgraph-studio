@@ -25,12 +25,28 @@ export function runNodeSignatures(nodes: FlowNode[], edges: FlowEdge[], projectI
     projectId,
     kind: node.data.kind,
     config: Object.fromEntries(Object.entries(node.data.config)
-      .filter(([key]) => !['signedPreviewUrl', 'transientUrl'].includes(key))
+      .filter(([key]) => !['signedPreviewUrl', 'transientUrl', 'flowMode'].includes(key)
+        && !(node.data.kind === 'prompt' && key === 'serviceTier'))
       .sort(([a], [b]) => a.localeCompare(b))),
     incoming: edges.filter((edge) => edge.target === node.id).map((edge) => [
       edge.source, edge.sourceHandle ?? '', edge.targetHandle ?? '',
     ]),
   })]));
+}
+
+// Reverse-sync writes flowMode on successful nodes as a UI control hint.
+ // A past receipt can include this UI-only field even when the generation
+ // model/prompt/inputs did not change. Ignore that one legacy field when
+ // comparing signatures; all execution fields, handles and project remain strict.
+function sameExecutionSignature(a: string, b: string | undefined): boolean {
+  if (!b) return false;
+  if (a === b) return true;
+  try {
+    const parsed = JSON.parse(a) as { config?: Record<string, unknown> };
+    if (!parsed?.config || !Object.prototype.hasOwnProperty.call(parsed.config, 'flowMode')) return false;
+    delete parsed.config.flowMode;
+    return JSON.stringify(parsed) === b;
+  } catch { return false; }
 }
 
 function validValue(value: RuntimeValue | undefined, projectId: string): boolean {
@@ -98,7 +114,7 @@ export function buildRunModePlan(mode: WorkflowRunMode, nodes: FlowNode[], edges
     }
     const upstreamValid = edges.filter((edge) => edge.target === id).every((edge) => initialCompleted.has(edge.source));
     if (mode === 'continue' && node.data.status === 'success' && upstreamValid
-      && receipt && receipt.signature === signatures.get(id) && receipt.outputs
+      && receipt && sameExecutionSignature(receipt.signature, signatures.get(id)) && receipt.outputs
       && validOutputs(node, receipt.outputs, projectId)) {
       reuse.push(id);
       initialCompleted.add(id);

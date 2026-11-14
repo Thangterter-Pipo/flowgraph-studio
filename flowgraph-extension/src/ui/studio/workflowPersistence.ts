@@ -58,7 +58,13 @@ export function migrateSavedWorkflow(raw: unknown): SavedWorkflow | undefined {
     workflowId: candidate.workflowId,
     name: typeof candidate.name === 'string' ? candidate.name : 'Untitled workflow',
     savedAt: typeof candidate.savedAt === 'string' ? candidate.savedAt : new Date().toISOString(),
-    nodes: candidate.nodes as FlowNode[],
+    nodes: (candidate.nodes as FlowNode[]).map((node) => {
+      if (node.data?.status !== 'success' || !node.data.errorMessage) return node;
+      // Old node-level retries kept HTTP errors after a successful run.
+      // Successful media receipts are authoritative; stale errors are not.
+      return { ...node, data: { ...node.data, errorMessage: undefined,
+        errorCode: undefined, errorRetryable: undefined, diagnosticId: undefined } };
+    }),
     edges: candidate.edges as FlowEdge[],
     projectBinding: candidate.projectBinding,
     runtimeResults: candidate.runtimeResults,

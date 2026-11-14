@@ -908,12 +908,18 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     setPlaybackMessage(refresh ? PLAYBACK_REFRESHING : PLAYBACK_RECOVERING);
     try {
       const adapter = new RealGoogleFlowAdapter();
-      const url = await recoverExactVideoShared(
-        result.mediaId,
-        result.projectId,
-        (payload) => adapter.waitForMedia(payload),
-        refresh,
-      );
+      // Passive lookup can expire before Google's media-status bridge resolves a
+      // newly generated clip. On initial mount, refresh this exact provider
+      // media once, without submitting another generation job.
+      const requestStatus = (payload: Parameters<typeof adapter.waitForMedia>[0]) => adapter.waitForMedia(payload);
+      let url: string;
+      try {
+        url = await recoverExactVideoShared(result.mediaId, result.projectId, requestStatus, refresh);
+      } catch (initialError) {
+        if (refresh || recoveryGeneration.current !== gen
+          || currentPlaybackIdentity.current !== identity) throw initialError;
+        url = await recoverExactVideoShared(result.mediaId, result.projectId, requestStatus, true);
+      }
       if (recoveryGeneration.current !== gen || currentPlaybackIdentity.current !== identity) return;
       if (!refresh && url === currentSource) throw new Error('Unchanged source');
       setRecoveredVideoSource({ identity, url, generation: gen });
@@ -921,8 +927,15 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       setRecoveryStatus('recovered');
       setPlaybackMessage(PLAYBACK_READY);
       setPlaybackVerified(false);
-    } catch {
+    } catch (error) {
       if (recoveryGeneration.current === gen && currentPlaybackIdentity.current === identity) {
+        // Keep a useful diagnostic without exposing signed URLs or secrets.
+        console.warn('[FlowGraph] Video preview recovery', {
+          nodeId: id,
+          mediaId: result?.mediaId,
+          code: typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'UNKNOWN',
+          reason: error instanceof Error ? error.message.slice(0, 180).replace(/https?:\/\/\S+/g, '[url]') : 'unknown',
+        });
         recoveryStatusRef.current = 'failed';
         setRecoveryStatus('failed');
         setPlaybackMessage(PLAYBACK_FAILED);
@@ -1059,11 +1072,35 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     e.stopPropagation();
     void (async () => {
       const mediaId = result?.mediaId || '';
-      const projectId = result?.projectId || '';
+      // DownloadExecutor now preserves projectId. Older persisted workflows may
+      // lack it, so use the active FlowGraph project only for an exact-ID lookup.
+      const activeProject = (() => {
+        try { return JSON.parse(localStorage.getItem('flowgraph.activeProject') || 'null')?.projectId || ''; }
+        catch { return ''; }
+      })();
+      const projectId = result?.projectId || data.config.projectId || activeProject;
       let url = recoveredVideoUrl || result?.previewUrl || '';
       if (!url && isImageArtifact(mediaId) && projectId) {
         try { url = await imageArtifactUrl(mediaId, projectId); }
         catch { /* leave download unavailable when exact local image is missing */ }
+      }
+      if (!url && result?.type === 'image' && mediaId && projectId && !isImageArtifact(mediaId)) {
+        try {
+          const response = await new RealGoogleFlowAdapter().waitForMedia({ mediaId, projectId, mediaType: 'IMAGE' });
+          const image = response.media;
+          if (response.status === 'SUCCESSFUL' && image && image.mediaId === mediaId
+            && image.projectId === projectId && image.type === 'IMAGE'
+            && typeof image.previewUrl === 'string' && /^https:\/\//i.test(image.previewUrl)) {
+            url = image.previewUrl;
+          }
+        } catch { /* The provider status endpoint may be unavailable after UI generation. */ }
+      }
+      if (!url && result?.type === 'image' && mediaId) {
+        // The exact node's ImagePreview may already hold verified image bytes
+        // as an extension-owned blob URL, even when provider metadata is stale.
+        const img = nodeRootRef.current?.querySelector('img');
+        const displayed = img?.complete && img.naturalWidth > 0 ? img.currentSrc || img.src : '';
+        if (/^(?:blob:|https:\/\/)/i.test(displayed)) url = displayed;
       }
       const needsFresh = !url || url.startsWith('blob:') || mediaId.startsWith('stitch-');
       if (needsFresh && mediaId && projectId && result?.type !== 'image') {
@@ -1971,8 +2008,8 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
                 value={data.config.targetResolution || (data.kind === 'videoUpscale' ? '1080p' : '4K')}
                 options={
                   data.kind === 'videoUpscale'
-                    ? VIDEO_UPSCALE_RESOLUTIONS.map((value) => ({ value, label: value === '4K' ? '4K UHD' : '1080p FHD' }))
-                    : [{ value: '2K', label: 'Nâng cấp 2K' }, { value: '4K', label: 'Nâng cấp 4K' }]
+                    ? VIDEO_UPSCALE_RESOLUTIONS.map((value) => ({ value, label: value === '4K' ? '4K UHD (Ultra)' : value === '1080p' ? '1080p FHD' : value === '720p' ? '720p (Bản gốc)' : '270p GIF' }))
+                    : [{ value: '1K', label: '1K (Bản gốc)' }, { value: '2K', label: 'Nâng cấp 2K' }, { value: '4K', label: 'Nâng cấp 4K (Ultra)' }]
                 }
                 onChange={(val) => dispatchUpdate('targetResolution', val)}
               />
@@ -2184,6 +2221,13 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
             window.dispatchEvent(
               new CustomEvent('flowgraph:connect-nodes', {
                 detail: { source, sourceHandle, target, targetHandle },
+              }),
+            );
+          }}
+          onDisconnect={(edgeId) => {
+            window.dispatchEvent(
+              new CustomEvent('flowgraph:disconnect-edge', {
+                detail: { edgeId },
               }),
             );
           }}

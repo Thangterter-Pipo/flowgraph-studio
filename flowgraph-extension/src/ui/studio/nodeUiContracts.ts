@@ -6,7 +6,8 @@ export const VIDEO_DURATION_OPTIONS = [
   '13 seconds', '14 seconds', '15 seconds',
 ] as const;
 
-export const VIDEO_UPSCALE_RESOLUTIONS = ['1080p', '4K'] as const;
+// 270p in Flow is GIF only; this node outputs MP4. 720p remains a valid MP4 download.
+export const VIDEO_UPSCALE_RESOLUTIONS = ['720p', '1080p', '4K'] as const;
 
 function formatClock(raw: number): string {
   const seconds = Number.isFinite(raw) && raw > 0 ? raw : 0;

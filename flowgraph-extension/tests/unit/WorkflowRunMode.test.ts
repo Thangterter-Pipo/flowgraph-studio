@@ -10,6 +10,19 @@ const node = (id: string, kind: string, status: NodeStatus = 'success'): FlowNod
 const edges = [{ id: 'e', source: 'a', sourceHandle: 'image', target: 'b', targetHandle: 'media' }];
 
 describe('workflow run modes', () => {
+  it('preserves Prompt receipts when UI-only serviceTier is added', () => {
+    const n = node('scene-prompt', 'prompt');
+    const original = runNodeSignatures([n], [], 'p').get(n.id)!;
+    n.data.runReceipt = createRunReceipt(original, {
+      prompt: { type: 'text', value: 'boat' },
+    });
+    n.data.config.serviceTier = 'SERVICE_TIER_INTERMEDIATE';
+    expect(runNodeSignatures([n], [], 'p').get(n.id)).toBe(original);
+    expect(buildRunModePlan('continue', [n], [], 'p').reuse).toEqual([n.id]);
+    n.data.config.prompt = 'changed';
+    expect(buildRunModePlan('continue', [n], [], 'p').run).toEqual([n.id]);
+  });
+
   it('reuses only a complete ordered x2 T2I receipt and strips transient URLs', () => {
     const n = node('batch', 't2i');
     n.data.config.batchCount = '2';
@@ -23,6 +36,23 @@ describe('workflow run modes', () => {
       n.data.runReceipt = createRunReceipt(signature, { images });
       expect(buildRunModePlan('continue', [n], [], 'p').run).toEqual(['batch']);
     }
+  });
+
+  it('reuses an exact generated video after reverse-sync changes UI-only flowMode', () => {
+    const n = node('shot', 't2v');
+    const clean = runNodeSignatures([n], [], 'p').get('shot')!;
+    const old = JSON.parse(clean);
+    old.config.flowMode = 'VIDEO';
+    n.data.config.flowMode = 'VIDEO';
+    n.data.runReceipt = createRunReceipt(JSON.stringify(old), {
+      video: { type: 'video', value: {
+        provider: 'GOOGLE_FLOW', type: 'VIDEO', mediaId: 'provider-shot-1', projectId: 'p',
+      } },
+    });
+    expect(runNodeSignatures([n], [], 'p').get('shot')).toBe(clean);
+    expect(buildRunModePlan('continue', [n], [], 'p').reuse).toEqual(['shot']);
+    n.data.config.prompt = 'new scene prompt';
+    expect(buildRunModePlan('continue', [n], [], 'p').run).toEqual(['shot']);
   });
 
   it('does not reuse an unverified IndexedDB artifact merely from its receipt', () => {

@@ -134,7 +134,7 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'blue',
     group: 'Image',
     preview: 'image',
-    experimental: true,
+    experimental: false,
     config: { model: '2K', serviceTier: 'SERVICE_TIER_INTERMEDIATE', targetResolution: '2K', mediaSource: 'Input MediaRef' },
   },
   {
@@ -149,20 +149,20 @@ const allPaletteSpecs: PaletteSpec[] = [
   {
     kind: 't2v',
     title: 'Text to Video',
-    subtitle: 'Veo 3.1 / Omni 1.1 Flash',
+    subtitle: 'Veo 3.1 / Omni 1.2 Flash',
     tone: 'green',
     group: 'Video',
     preview: 'video',
     isNew: true,
     config: {
-      model: 'Omni 1.1 Flash',
+      model: 'Omni 1.2 Flash',
       serviceTier: 'SERVICE_TIER_INTERMEDIATE',
       aspectRatio: '16:9 (Landscape)',
-      duration: '10 seconds',
+      duration: '3 seconds',
       resolution: '720p',
       frameRate: '24 fps',
       nativeAudio: 'Enabled',
-      estimatedCredits: '15 credits',
+      estimatedCredits: 'Unverified',
     },
   },
   {
@@ -173,10 +173,10 @@ const allPaletteSpecs: PaletteSpec[] = [
     group: 'Video',
     preview: 'video',
     config: {
-      model: 'Omni 1.1 Flash',
+      model: 'Omni 1.2 Flash',
       mode: 'Thành phần',
       serviceTier: 'SERVICE_TIER_INTERMEDIATE',
-      duration: '8 seconds',
+      duration: '3 seconds',
       aspectRatio: '16:9',
       resolution: '720p',
       batchCount: '1',
@@ -201,10 +201,10 @@ const allPaletteSpecs: PaletteSpec[] = [
     group: 'Video',
     preview: 'video',
     config: {
-      model: 'Omni 1.1 Flash',
+      model: 'Omni 1.2 Flash',
       mode: 'Khung hình',
       serviceTier: 'SERVICE_TIER_INTERMEDIATE',
-      duration: '8 seconds',
+      duration: '3 seconds',
       aspectRatio: '16:9',
       resolution: '720p',
       batchCount: '1',
@@ -219,7 +219,7 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'green',
     group: 'Video',
     preview: 'video',
-    config: { model: 'Omni 1.1 Flash', serviceTier: 'SERVICE_TIER_INTERMEDIATE', duration: '8 seconds', aspectRatio: '16:9 (Landscape)', usageType: 'ASSET', references: '1+ Image MediaRefs' },
+    config: { model: 'Omni 1.2 Flash', serviceTier: 'SERVICE_TIER_INTERMEDIATE', duration: '3 seconds', aspectRatio: '16:9 (Landscape)', usageType: 'ASSET', references: '1+ Image MediaRefs' },
   },
   {
     kind: 'videoWatermarkRemove',
@@ -237,7 +237,7 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'green',
     group: 'Video',
     preview: 'video',
-    experimental: true,
+    experimental: false,
     config: { targetResolution: '1080p', model: 'Veo 3.1 - Upsampler 1080P', serviceTier: 'SERVICE_TIER_INTERMEDIATE', duration: '60 seconds', aspectRatio: '16:9 (Landscape)', estimatedCredits: '0 credits', videoSource: 'Input MediaRef' },
   },
   {
@@ -291,15 +291,6 @@ const allPaletteSpecs: PaletteSpec[] = [
     group: 'Character',
     preview: 'image',
     config: { characterId: 'Select Character', imageReferenceIndex: '1', mediaSource: 'Input MediaRef' },
-  },
-  {
-    kind: 'characterCreate',
-    title: 'Character Creation',
-    subtitle: 'Tạo Character DNA cục bộ từ ảnh tham chiếu',
-    tone: 'orange',
-    group: 'Character',
-    preview: 'image',
-    config: { displayName: 'Character name', primaryMedia: 'Input MediaRef', model: '🍌 Nano Banana 2', serviceTier: 'SERVICE_TIER_INTERMEDIATE', aspectRatio: '1:1 (Square)' },
   },
   {
     kind: 'creationAgent',
@@ -451,7 +442,7 @@ export const initialNodes: FlowNode[] = [
   }),
   node('3', 'i2v', 740, 140, {
     config: {
-      model: 'Omni 1.1 Flash',
+      model: 'Omni 1.2 Flash',
       mode: 'Thành phần',
       serviceTier: 'SERVICE_TIER_INTERMEDIATE',
       duration: '8 seconds',

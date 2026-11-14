@@ -157,7 +157,9 @@ describe('Storyboard 9-Grid & Scene Group Container (LibTV Architecture)', () =>
 
       expect(out.outputs.mediaOut).toBeDefined();
       expect(out.outputs.mediaOut.type).toBe('video');
-      expect(out.result?.fileName).toBe('Scene 1: Bưu điện 17.group');
+      expect(out.result?.mediaId).toBe('scene-vid-1');
+      expect(out.result?.type).toBe('video');
+      expect(out.result?.projectId).toBe('proj-123');
     });
   });
 

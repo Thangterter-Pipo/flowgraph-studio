@@ -252,16 +252,6 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
   },
 
   // 5. CHARACTER
-  characterCreate: {
-    kind: 'characterCreate',
-    archetype: 'character-card',
-    icon: UserPlus,
-    category: 'CHARACTER',
-    defaultTone: 'orange',
-    isMediaHolder: true,
-    isVideoMedia: false,
-    controls: [],
-  },
   characterAssign: {
     kind: 'characterAssign',
     archetype: 'character-card',

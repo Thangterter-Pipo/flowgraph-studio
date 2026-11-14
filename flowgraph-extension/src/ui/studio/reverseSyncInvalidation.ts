@@ -48,6 +48,7 @@ export function resetRuntimeStateForNodes(nodes: FlowNode[], affected: ReadonlyS
         ...node.data,
         status: 'idle',
         result: undefined,
+        runReceipt: undefined,
         cacheHit: false,
         errorMessage: undefined,
         errorCode: undefined,

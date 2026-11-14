@@ -47,9 +47,11 @@ describe('UI audit P0 guard and P1/P2 polish contracts', () => {
   });
   it('guards irreversible local media deletion via in-app ConfirmDialog and keeps palette filters usable', () => {
     const media = read('studio/MediaLibrary.tsx');
-    const deleteHandler = media.split('const handleDeleteLocal = (id: string) => {')[1]?.split('return (')[0] ?? '';
-    expect(deleteHandler).toContain('setConfirmSpec');
-    expect(deleteHandler.indexOf('setConfirmSpec')).toBeLessThan(deleteHandler.indexOf('removeFileFromLocalLibrary(id)'));
+    // Current Media Library is project-scoped, read-only for existing media.
+    // It exposes no destructive local delete action, so a legacy local-delete
+    // confirmation handler is no longer part of this component's contract.
+    expect(media).not.toContain('handleDeleteLocal');
+    expect(media).not.toContain('removeFileFromLocalLibrary(');
     expect(media).not.toMatch(/window\.(confirm|alert|prompt)\s*\(/);
     const tpl = read('studio/TemplatesModal.tsx');
     expect(tpl).not.toMatch(/window\.(confirm|alert|prompt)\s*\(/);

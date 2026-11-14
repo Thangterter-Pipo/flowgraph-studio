@@ -21,7 +21,9 @@
     "film:master": "python scripts/film_master.py",
     "film:production": "python scripts/film_production.py",
     "film:qc": "python scripts/film_editorial_qc.py",
-    "watermark:remove": "node scripts/watermark-postprocess.mjs"
+    "watermark:remove": "node scripts/watermark-postprocess.mjs",
+    "test:templates": "vitest run tests/unit/AllWorkflowTemplatesMatrix.test.ts tests/unit/AllWorkflowTemplatesUi.test.tsx tests/unit/NodeModelCombobox.test.ts tests/unit/StoryboardGridAndSceneGroup.test.ts",
+    "test:templates:chrome": "node scripts/audit_all_templates_ui.mjs && node scripts/audit_custom_templates_graph.mjs"
   },
   "dependencies": {
     "@pilio/gemini-watermark-remover": "^1.0.46",

@@ -1,0 +1,99 @@
+import type { RecentProjectUpload } from './projectMediaUploadUi';
+
+const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function imageThumbnail(record: unknown): string | undefined {
+  const found: string[] = [];
+  const visit = (node: unknown, depth: number): void => {
+    if (depth > 10 || found.length >= 8) return;
+    if (typeof node === 'string') {
+      if (/^https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com)\/asb\//i.test(node)) found.push(node);
+      return;
+    }
+    if (Array.isArray(node)) for (const child of node) visit(child, depth + 1);
+  };
+  visit(record, 0);
+  return found[0];
+}
+
+function imageTitle(record: unknown[], mediaId: string): string {
+  const row5 = Array.isArray(record[5]) ? record[5] : [];
+  const row6 = Array.isArray(record[6]) ? record[6] : [];
+  const nested = Array.isArray(row5[6]) ? row5[6] : [];
+  const generated = Array.isArray(nested[2]) ? nested[2] : [];
+  const first = Array.isArray(generated[0]) ? generated[0] : [];
+  const secondary = Array.isArray(row6[0]) ? row6[0] : [];
+  const options = [first[0], row5[1], secondary[7]];
+  const prompt = options.find(value => typeof value === 'string'
+    && value.length >= 10 && !/^https?:/i.test(value)
+    && !ID_RE.test(value) && !/^[A-Z0-9_]+$/.test(value));
+  return typeof prompt === 'string'
+    ? prompt.replace(/\s+/g, ' ').trim().slice(0, 180)
+    : 'Flow image · ' + mediaId.slice(0, 8);
+}
+
+export interface ProviderProjectMediaListing {
+  projectId: string;
+  items: RecentProjectUpload[];
+  imageCount: number;
+  videoCount: number;
+}
+
+/**
+ * Zzl0ze read-only project listing. Slots 1 and 2 are distinct collections
+ * (video operations and images). Slot 3 is the model catalogue, NOT media.
+ * All IDs and project ownership must match the selected project.
+ */
+export function parseProviderProjectMediaListing(payload: unknown, projectId: string): ProviderProjectMediaListing {
+  if (!ID_RE.test(projectId) || !Array.isArray(payload)
+    || !Array.isArray(payload[1]) || !Array.isArray(payload[2])) {
+    throw new Error('Google Flow project media listing returned an unexpected schema.');
+  }
+  const seen = new Set<string>();
+  const items: RecentProjectUpload[] = [];
+  let imageCount = 0;
+  let videoCount = 0;
+  const operationTitles = new Map<string, string>();
+  // PROJECT_MEDIA slot 1 contains operations, NOT separate assets. Link their
+  // human-friendly titles to the actual asset ids in slot 2.
+  for (const record of payload[1]) {
+    if (!Array.isArray(record) || record[4] !== projectId || !Array.isArray(record[3])) continue;
+    const assetId = record[3][4];
+    const title = record[3][0];
+    if (typeof assetId === 'string' && typeof title === 'string') {
+      operationTitles.set(assetId, title.slice(0, 180));
+    }
+  }
+
+  for (const record of payload[2]) {
+    if (!Array.isArray(record) || record[1] !== projectId) continue;
+    const mediaId = record[0];
+    // Flow also exposes a genuine upsampled rendition as <uuid>_upsampled.
+    // It can be listed, but the UI must not bind non-UUID IDs to graph nodes.
+    if (typeof mediaId !== 'string'
+      || !(ID_RE.test(mediaId) || (mediaId.endsWith('_upsampled') && ID_RE.test(mediaId.slice(0, -10))))
+      || seen.has(mediaId)) continue;
+    seen.add(mediaId);
+    const details = Array.isArray(record[5]) ? record[5] : [];
+    const spec = Array.isArray(details[6]) ? details[6] : [];
+    const variants = Array.isArray(spec[1]) ? spec[1] : [];
+    const firstVariant = Array.isArray(variants[0]) ? variants[0] : [];
+    const model = firstVariant[0];
+    const isVideo = typeof model === 'string'
+      && /(?:_t2v_|_r2v_|_i2v_|_upsampler_|^veo_|^omni_|video)/i.test(model);
+    const title = operationTitles.get(mediaId)
+      || (isVideo
+        ? mediaId.endsWith('_upsampled') ? 'Video Upscaled' : 'Flow video · ' + mediaId.slice(0, 8)
+        : imageTitle(record, mediaId));
+    const mediaType = isVideo ? 'VIDEO' : 'IMAGE';
+    items.push({
+      id: projectId + ':' + mediaId,
+      mediaId, projectId, mediaType,
+      fileName: title,
+      previewUrl: isVideo ? undefined : imageThumbnail(record),
+    });
+    if (isVideo) videoCount++;
+    else imageCount++;
+  }
+  return { projectId, items, imageCount, videoCount };
+}

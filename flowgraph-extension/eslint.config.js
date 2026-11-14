@@ -13,6 +13,8 @@ export default tseslint.config(
       'node_modules/**',
       'public/background/**',
       'public/content/**',
+      // Bundled browser audit harnesses are generated artifacts, not editable source.
+      'tests/ui-audit/*_harness.js',
       'scripts/**',
       '**/*.config.js',
       '**/*.config.ts',

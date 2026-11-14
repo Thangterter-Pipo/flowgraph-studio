@@ -4,7 +4,7 @@ import { useReactFlow } from '@xyflow/react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  Check,
+  Unplug,
   Film,
   Image as ImageIcon,
   MessageSquare,
@@ -27,6 +27,7 @@ export interface CompatibleNodesMenuProps {
   position: { x: number; y: number };
   onClose: () => void;
   onConnect: (source: string, sourceHandle: string, target: string, targetHandle: string) => void;
+  onDisconnect: (edgeId: string) => void;
 }
 
 interface CompatibleCandidate {
@@ -38,7 +39,7 @@ interface CompatibleCandidate {
     targetType: PortDataType;
     label: string;
   };
-  isConnected: boolean;
+  connectedEdgeId?: string;
 }
 
 export function CompatibleNodesMenu({
@@ -49,6 +50,7 @@ export function CompatibleNodesMenu({
   position,
   onClose,
   onConnect,
+  onDisconnect,
 }: CompatibleNodesMenuProps) {
   const { getNodes, getEdges } = useReactFlow();
   const allNodes = getNodes() as FlowNode[];
@@ -69,7 +71,7 @@ export function CompatibleNodesMenu({
       for (const outP of sourceOutputs) {
         for (const inP of myInputs) {
           if (portTypesCompatible(outP.type, inP.type)) {
-            const isConnected = allEdges.some(
+            const connectedEdge = allEdges.find(
               (e) =>
                 e.source === sourceNode.id &&
                 (e.sourceHandle === outP.id || !e.sourceHandle) &&
@@ -85,7 +87,7 @@ export function CompatibleNodesMenu({
                 targetType: inP.type,
                 label: `${outP.type}`,
               },
-              isConnected,
+              connectedEdgeId: connectedEdge?.id,
             });
             break; // 1 kết nối đại diện cho mỗi node
           }
@@ -101,7 +103,7 @@ export function CompatibleNodesMenu({
       for (const outP of myOutputs) {
         for (const inP of targetInputs) {
           if (portTypesCompatible(outP.type, inP.type)) {
-            const isConnected = allEdges.some(
+            const connectedEdge = allEdges.find(
               (e) =>
                 e.source === nodeId &&
                 (e.sourceHandle === outP.id || !e.sourceHandle) &&
@@ -117,7 +119,7 @@ export function CompatibleNodesMenu({
                 targetType: inP.type,
                 label: `${outP.type}`,
               },
-              isConnected,
+              connectedEdgeId: connectedEdge?.id,
             });
             break; // 1 kết nối đại diện cho mỗi node
           }
@@ -164,12 +166,18 @@ export function CompatibleNodesMenu({
   }
 
   const handleConnectCandidate = (candidate: CompatibleCandidate) => {
-    if (candidate.isConnected) return;
+    if (candidate.connectedEdgeId) return;
     if (side === 'in') {
       onConnect(candidate.node.id, candidate.pair.sourceHandle, nodeId, candidate.pair.targetHandle);
     } else {
       onConnect(nodeId, candidate.pair.sourceHandle, candidate.node.id, candidate.pair.targetHandle);
     }
+    onClose();
+  };
+
+  const handleDisconnectCandidate = (candidate: CompatibleCandidate) => {
+    if (!candidate.connectedEdgeId) return;
+    onDisconnect(candidate.connectedEdgeId);
     onClose();
   };
 
@@ -262,9 +270,9 @@ export function CompatibleNodesMenu({
             return (
               <div
                 key={cand.node.id}
-                className={`cmp-node-item ${cand.isConnected ? 'already-connected' : ''}`}
+                className={`cmp-node-item ${cand.connectedEdgeId ? 'already-connected' : ''}`}
                 onClick={() => handleConnectCandidate(cand)}
-                title={cand.isConnected ? 'Đã kết nối với node này' : 'Nhấn để tạo dây nối ngay'}
+                title={cand.connectedEdgeId ? 'Đã nối — dùng nút Ngắt để tháo dây' : 'Nhấn để tạo dây nối ngay'}
               >
                 <div className="cmp-node-item-left">
                   <span className={`cmp-item-icon ${cand.node.data.tone || 'purple'}`}>
@@ -277,10 +285,19 @@ export function CompatibleNodesMenu({
                 </div>
 
                 <div className="cmp-node-item-right">
-                  {cand.isConnected ? (
-                    <span className="cmp-badge-connected" title="Đã kết nối">
-                      <Check size={11} /> Đã nối
-                    </span>
+                  {cand.connectedEdgeId ? (
+                    <button
+                      type="button"
+                      className="cmp-disconnect-btn"
+                      aria-label={`Ngắt kết nối với ${cand.node.data.title || cand.node.data.kind}`}
+                      title="Ngắt dây nối này (Ctrl+Z để hoàn tác)"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDisconnectCandidate(cand);
+                      }}
+                    >
+                      <Unplug size={11} /> Ngắt
+                    </button>
                   ) : (
                     <button
                       type="button"

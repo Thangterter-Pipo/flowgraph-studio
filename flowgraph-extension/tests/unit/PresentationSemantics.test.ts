@@ -4,18 +4,18 @@ import { resolve } from 'node:path';
 import { getPresentationSpec, isVideoPresentationNode } from '../../src/ui/studio/nodePresentationSpec';
 
 describe('PresentationSemantics & Renderer Verification', () => {
-  const ALL_27_KINDS = [
+  const ALL_KINDS = [
     'prompt', 'uploadImage', 'mediaInput', 'imageInput', 'videoInput', 'audioInput',
     'gemini', 'creationAgent',
     't2i', 'imageTransform', 'imageUpscale',
     't2v', 'i2v', 'extend', 'interpolation', 'reference', 'videoUpscale',
-    'characterCreate', 'characterAssign', 'likenessCheck', 'likenessList',
+    'characterAssign', 'likenessCheck', 'likenessList',
     'download', 'preview',
     'condition', 'delay', 'note', 'cancelGeneration'
   ];
 
   it('∀ NodeKind → presentation spec exists and is fully categorized without fallback', () => {
-    for (const kind of ALL_27_KINDS) {
+    for (const kind of ALL_KINDS) {
       const spec = getPresentationSpec(kind);
       expect(spec).toBeDefined();
       expect(spec.archetype).toBeDefined();

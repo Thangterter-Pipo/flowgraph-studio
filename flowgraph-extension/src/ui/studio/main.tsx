@@ -229,6 +229,7 @@ function Studio() {
   const [selectedNodeId, setSelectedNodeId] = useState<string>(initialSelectedNodeId);
   const [hoveredNodeId, setHoveredNodeId] = useState<string>('');
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string>('');
+  const [edgeDisconnectMenu, setEdgeDisconnectMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [search, setSearch] = useState('');
   const [activeWorkflowId, setActiveWorkflowId] = useState('main');
   const [workflowName, setWorkflowName] = useState('FlowGraph V1 Pipeline');
@@ -1257,6 +1258,16 @@ function Studio() {
     onEdgesChangeRaw(next);
   }, [edges, invalidateFromTargets, onEdgesChangeRaw, runStatus]);
 
+  const disconnectEdge = useCallback((edgeId: string) => {
+    if (!connection.isCanvasUnlocked || isSemanticMutationLocked(runStatus)) return;
+    const edge = edges.find((candidate) => candidate.id === edgeId);
+    if (!edge) return;
+    pushHistory(nodes, edges);
+    invalidateFromTargets([edge.target], edges);
+    setEdges((current) => current.filter((candidate) => candidate.id !== edgeId));
+    setEdgeDisconnectMenu(null);
+  }, [connection.isCanvasUnlocked, runStatus, edges, nodes, pushHistory, invalidateFromTargets, setEdges]);
+
   const onNodesChangeGuarded = useCallback((changes: NodeChange<FlowNode>[]) => {
     const next = filterNodeChangesDuringRun(changes, runStatus);
     if (next.length) onNodesChange(next);
@@ -1520,6 +1531,11 @@ function Studio() {
       });
     };
 
+    const handleDisconnectEdgeFromPort = (event: Event) => {
+      const edgeId = (event as CustomEvent<{ edgeId?: string }>).detail?.edgeId;
+      if (edgeId) disconnectEdge(edgeId);
+    };
+
     const handleSpawnAndConnect = (e: Event) => {
       if (!connection.isCanvasUnlocked) {
         setRunFeedback(connection.runBlockReason?.message || 'Hãy mở một dự án Google Flow ở tab Flow để thêm và nối node.');
@@ -1576,6 +1592,7 @@ function Studio() {
     window.addEventListener('flowgraph:request-verified-media', handleRequestVerifiedMedia);
     window.addEventListener('flowgraph:bind-provider-media', handleBindProviderMedia);
     window.addEventListener('flowgraph:connect-nodes', handleConnectNodes);
+    window.addEventListener('flowgraph:disconnect-edge', handleDisconnectEdgeFromPort);
     window.addEventListener('flowgraph:spawn-and-connect', handleSpawnAndConnect);
 
     return () => {
@@ -1586,10 +1603,11 @@ function Studio() {
       window.removeEventListener('flowgraph:request-verified-media', handleRequestVerifiedMedia);
       window.removeEventListener('flowgraph:bind-provider-media', handleBindProviderMedia);
       window.removeEventListener('flowgraph:connect-nodes', handleConnectNodes);
+      window.removeEventListener('flowgraph:disconnect-edge', handleDisconnectEdgeFromPort);
       window.removeEventListener('flowgraph:spawn-and-connect', handleSpawnAndConnect);
     };
   }, [nodes, edges, connection.activeProject, connection.isCanvasUnlocked, connection.runBlockReason,
-      pushHistory, invalidateFromTargets, setNodes, setEdges, runStatus]);
+      pushHistory, invalidateFromTargets, setNodes, setEdges, runStatus, disconnectEdge]);
 
   const onDragOver = useCallback((event: React.DragEvent) => {
     event.preventDefault();
@@ -2421,9 +2439,14 @@ function Studio() {
                     onNodeClick={(_, node) => { if (connection.isCanvasUnlocked) setSelectedNodeId(node.id); }}
                     onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
                     onNodeMouseLeave={() => setHoveredNodeId('')}
+                    onEdgeClick={(event, edge) => {
+                      if (!connection.isCanvasUnlocked || isSemanticMutationLocked(runStatus)) return;
+                      setEdgeDisconnectMenu({ id: edge.id, x: Math.min(event.clientX + 12, window.innerWidth - 175), y: Math.min(event.clientY + 12, window.innerHeight - 56) });
+                    }}
+                    onEdgeDoubleClick={(_, edge) => disconnectEdge(edge.id)}
                     onEdgeMouseEnter={(_, edge) => setHoveredEdgeId(edge.id)}
                     onEdgeMouseLeave={() => setHoveredEdgeId('')}
-                    onPaneClick={() => setSelectedNodeId('')}
+                    onPaneClick={() => { setSelectedNodeId(''); setEdgeDisconnectMenu(null); }}
                     fitView
                     fitViewOptions={{ padding: .15, maxZoom: 1.0, minZoom: .4 }}
                     minZoom={.4}
@@ -2439,6 +2462,18 @@ function Studio() {
                       color="var(--canvas-dot)"
                     />
                   </ReactFlow>
+                  {edgeDisconnectMenu && edges.some((edge) => edge.id === edgeDisconnectMenu.id) && connection.isCanvasUnlocked && !isSemanticMutationLocked(runStatus) && (
+                    <button
+                      type="button"
+                      aria-label="Ngắt kết nối dây đã chọn"
+                      title="Ngắt dây nối này (Ctrl+Z để hoàn tác)"
+                      className="fg-btn fg-btn-danger nodrag nopan"
+                      style={{ position: 'fixed', left: edgeDisconnectMenu.x, top: edgeDisconnectMenu.y, zIndex: 1100, padding: '6px 10px', fontSize: 12 }}
+                      onClick={() => disconnectEdge(edgeDisconnectMenu.id)}
+                    >
+                      Ngắt kết nối
+                    </button>
+                  )}
                   {nodes.length === 0 && (
                     <div className="canvas-empty-state" style={{
                       position: 'absolute',

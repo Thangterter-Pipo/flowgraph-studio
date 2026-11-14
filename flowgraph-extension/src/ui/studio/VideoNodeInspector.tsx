@@ -32,7 +32,7 @@ const labels: Record<string, string> = {
 const textual: Record<string, string[]> = {
   prompt: ['prompt'], note: ['note'], sceneGroup: ['sceneName', 'description'],
   condition: ['conditionExpression'], delay: ['delaySeconds'],
-  characterCreate: ['displayName'], download: ['fileName'],
+  download: ['fileName'],
 };
 const editableExtras: Record<string, string[]> = {
   storyboardSplit: ['gridFormat', 'cleanBorders'],
@@ -45,7 +45,7 @@ const fixedChoices: Record<string, string[]> = {
   cleanBorders: ['true', 'false'],
   index: ['0', '1', '2', '3'],
   transition: ['crossfade', 'crossfade_1s', 'cut'],
-  targetResolution: ['2K', '4K'],
+  targetResolution: ['1K', '2K', '4K'],
   style: ['AUTO', 'CINEMATIC', 'ANIME', 'PHOTOREALISTIC'],
 };
 
@@ -61,7 +61,7 @@ export function inspectorFields(node: FlowNode): Field[] {
   if (kind === 'videoUpscale') keys.add('targetResolution');
   return [...keys].map(key => {
     let choices = fixedChoices[key];
-    if (key === 'targetResolution' && kind === 'videoUpscale') choices = ['1080p', '4K'];
+    if (key === 'targetResolution' && kind === 'videoUpscale') choices = ['270p', '720p', '1080p', '4K'];
     if (key === 'model') choices = kind === 'gemini' ? [] : modelFamilyOptions(kind, config);
     if (key === 'duration') choices = durationOptions(kind, config);
     if (key === 'resolution') choices = videoResolutionOptions(kind, config);

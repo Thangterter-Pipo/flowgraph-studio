@@ -17,6 +17,7 @@ import { syncValuesForNode } from './studioHelpers';
 import { recordRun } from './useRunHistory';
 import { isBatchRefusal, markBatchRefused, resolveRunTransport } from './batchTransportFallback';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
+import { reconcileRuntimeNodeEvent } from './nodeMediaReconciliation';
 import { WorkflowRuntime, type RuntimeEvent } from '../../runtime/WorkflowRuntime';
 import { RuntimeError } from '../../runtime/RuntimeError';
 import { validateGraph } from '../../runtime/GraphValidator';
@@ -72,7 +73,13 @@ function updateStatus(
   id: string,
   status: NodeStatus,
 ): void {
-  setNodes((current) => current.map((node) => (node.id === id ? { ...node, data: { ...node.data, status } } : node)));
+  setNodes((current) => current.map((node) => (node.id === id ? {
+    ...node,
+    data: (status === 'running' || status === 'success')
+      ? { ...node.data, status, errorMessage: undefined, errorCode: undefined,
+          errorRetryable: undefined, diagnosticId: undefined }
+      : { ...node.data, status },
+  } : node)));
 }
 
 function applyResult(setNodes: Dispatch<SetStateAction<FlowNode[]>>, id: string, result: any): void {
@@ -268,6 +275,18 @@ export async function executeRunWorkflow(
         runStartingRef.current = false;
         return;
       }
+      // Protect completed T2V assets even when the user confirms a generic Continue.
+      const completedVideoWithoutReceipt = runPlan.blocked.filter((id) => {
+        const candidate = nodes.find((node) => node.id === id);
+        return candidate?.data.kind === 't2v' && candidate.data.status === 'success';
+      });
+      if (completedVideoWithoutReceipt.length) {
+        setRunError({ code: 'MISSING_T2V_RECEIPT',
+          message: 'Cannot safely Continue: completed T2V scenes lack verified run receipts; no provider media was regenerated.',
+          retryable: false });
+        setRunStatus('error');
+        return;
+      }
       runPlan.run = Array.from(new Set([...runPlan.run, ...runPlan.blocked]));
       runPlan.bypassCacheNodeIds = new Set([...Array.from(runPlan.bypassCacheNodeIds), ...runPlan.blocked]);
       runPlan.blocked = [];
@@ -384,21 +403,32 @@ export async function executeRunWorkflow(
       }]);
       (window as any).__lastLiveEvent = event;
       if (event.type === 'node') {
-        updateStatus(setNodes, event.nodeId, event.state);
-        if (event.result) applyResult(setNodes, event.nodeId, event.result);
-        if (event.state === 'success' && event.outputs) {
-          const runReceipt = createRunReceipt(runPlan.signatures.get(event.nodeId)!, event.outputs);
-          setNodes((current) => current.map((node) => (node.id === event.nodeId
-            ? { ...node, data: { ...node.data, runReceipt } }
-            : node)));
+        const signature = runPlan.signatures.get(event.nodeId);
+        const receipt = event.state === 'success' && event.outputs && signature
+          ? createRunReceipt(signature, event.outputs) : undefined;
+        // One functional state update binds status, media result and run receipt.
+        // Never leave a green success node with a missing or mismatched media ID.
+        setNodes((current) => current.map((node) =>
+          node.id === event.nodeId
+            ? reconcileRuntimeNodeEvent(node, event, projectIdAtStart, receipt).node
+            : node,
+        ));
+        const target = nodes.find((node) => node.id === event.nodeId);
+        const mapping = target
+          ? reconcileRuntimeNodeEvent(target, event, projectIdAtStart, receipt).error
+          : undefined;
+        if (mapping) {
+          const error = { code: mapping.code, message: mapping.message, retryable: false };
+          lastForwardedNodeError = error;
+          setRunError(error);
+          setRunStatus('error');
+          console.warn('[FlowGraph] Media reconciliation blocked invalid success', {
+            nodeId: event.nodeId, runId: event.runId, code: mapping.code,
+          });
         }
         if (event.error) {
-          applyError(setNodes, event.nodeId, event.error);
           lastForwardedNodeError = event.error;
           noteBatchRefusal(event.error);
-        }
-        if (event.cacheHit) {
-          setNodes((current) => current.map((node) => (node.id === event.nodeId ? { ...node, data: { ...node.data, cacheHit: true } } : node)));
         }
         if (event.creditsUsed !== undefined) {
           setCreditsAfter((value) => (value ?? creditsBefore ?? 0) - event.creditsUsed!);
@@ -538,6 +568,29 @@ export function stopWorkflowRun(ctx: Pick<
   ctx.setRunStatus('ready');
 }
 
+/**
+ * Isolate the selected failed node and its dependencies. A node-level Retry
+ * must not be blocked by an unrelated downstream incomplete node.
+ * Upstream receipts are checked by buildRunModePlan before any paid request.
+ */
+export function retryNodeScope(nodes: FlowNode[], edges: FlowEdge[], targetId: string) {
+  const included = new Set<string>([targetId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const edge of edges) {
+      if (included.has(edge.target) && !included.has(edge.source)) {
+        included.add(edge.source);
+        changed = true;
+      }
+    }
+  }
+  return {
+    nodes: nodes.filter((node) => included.has(node.id)),
+    edges: edges.filter((edge) => included.has(edge.source) && included.has(edge.target)),
+  };
+}
+
 export async function retryFailedNodeRun(
   ctx: RunWorkflowExecutionContext,
   nodeId: string,
@@ -566,45 +619,76 @@ export async function retryFailedNodeRun(
   if (timerRef.current) window.clearInterval(timerRef.current);
   timerRef.current = window.setInterval(() => setElapsed((value) => value + 1), 1000);
   const specs = buildSpecs(nodes, edges);
+  const handleEvent = (event: RuntimeEvent) => {
+      if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
+      if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
+        runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
+      }
+      if (event.type === 'node') {
+        const signature = signatures.get(event.nodeId);
+        const receipt = event.state === 'success' && event.outputs && signature
+          ? createRunReceipt(signature, event.outputs) : undefined;
+        setNodes((current) => current.map((node) => node.id === event.nodeId
+          ? reconcileRuntimeNodeEvent(node, event, projectIdAtStart, receipt).node
+          : node));
+      } else if (event.type === 'run') {
+        if (event.state === 'success') setRunStatus('success');
+        if (event.state === 'failed') setRunStatus('error');
+      }
+  };
   try {
     await getRuntime(runtimeRef).retryNode(nodeId, specs, edges, {
       workflowId: activeWorkflowId,
       activeProject: connection.activeProject!,
       account: connection.account,
       flow: connection.flow,
-    }, (event) => {
-      if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
-      if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
-        runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
-      }
-      if (event.type === 'node') {
-        updateStatus(setNodes, event.nodeId, event.state);
-        if (event.result) applyResult(setNodes, event.nodeId, event.result);
-        if (event.state === 'success' && event.outputs) {
-          const signature = signatures.get(event.nodeId);
-          if (signature) {
-            const runReceipt = createRunReceipt(signature, event.outputs);
-            setNodes((current) => current.map((node) => (node.id === event.nodeId
-              ? { ...node, data: { ...node.data, runReceipt } }
-              : node)));
-          }
-        }
-        if (event.error) applyError(setNodes, event.nodeId, event.error);
-      } else if (event.type === 'run') {
-        if (event.state === 'success') setRunStatus('success');
-        if (event.state === 'failed') setRunStatus('error');
-      }
-    });
+    }, handleEvent);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (/No run session to retry|has no retryable failure/.test(message)) {
-      // After a reload there is no in-memory run session, and a Flow refusal is
-      // not auto-retryable; the user's explicit "Thử lại" continues the workflow
-      // instead (upstream successes are reused by run receipt).
+      // A reloaded Studio has no in-memory retry session. Re-run only this
+      // failed node and its upstream dependencies, never the entire graph:
+      // unrelated incomplete I2V/video nodes must not block T2I retry.
       if (timerRef.current) window.clearInterval(timerRef.current);
-      setRunStatus('ready');
-      // Let React commit the ready status first, or runWorkflow sees 'running' and ignores it.
-      window.setTimeout(() => window.dispatchEvent(new CustomEvent('flowgraph:run-workflow', { detail: { mode: 'continue', confirmed: true } })), 300);
+      const scope = retryNodeScope(nodes, edges, nodeId);
+      const projectId = connection.activeProject!.projectId;
+      const report = validateWorkflowGraph(scope.nodes, scope.edges, projectId);
+      if (!report.valid) {
+        setRunStatus('error');
+        return;
+      }
+      const plan = buildRunModePlan('continue', scope.nodes, scope.edges, projectId);
+      // Do not re-create paid upstream media merely because its saved receipt
+      // was lost. Such a case requires an explicit broader run confirmation.
+      const unavailable = scope.nodes.filter((node) => node.id !== nodeId
+        && node.data.status === 'success'
+        && node.data.kind !== 'prompt'
+        && !plan.reuse.includes(node.id));
+      if (plan.blocked.length || unavailable.length) {
+        setRunStatus('error');
+        return;
+      }
+      const required = scope.nodes.filter((node) => plan.run.includes(node.id));
+      if (!required.some((node) => node.id === nodeId)) {
+        setRunStatus('error');
+        return;
+      }
+      runGenerationRef.current = { runId: PENDING_RUN_ID, projectId };
+      setRunStatus('running');
+      try {
+        await getRuntime(runtimeRef).run(buildSpecs(scope.nodes, scope.edges), scope.edges, {
+          workflowId: activeWorkflowId,
+          activeProject: connection.activeProject!,
+          account: connection.account,
+          flow: connection.flow,
+          initialOutputs: plan.initialOutputs,
+          initialCompleted: plan.initialCompleted,
+          bypassCacheNodeIds: new Set([nodeId]),
+          qualityMode: ctx.qualityMode,
+        }, handleEvent);
+      } catch {
+        setRunStatus('error');
+      }
       return;
     }
     if (isLiveRun(epochAtStart, runEpochRef.current, runGenerationRef.current, projectIdAtStart)) {

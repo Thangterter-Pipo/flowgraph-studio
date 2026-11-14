@@ -1,15 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
-  Copy,
-  Download,
-  FolderOpen,
-  HardDrive,
+  RefreshCw,
   Image as ImageIcon,
-  Music,
   Play,
   Search,
-  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -17,9 +11,6 @@ import {
   MEDIA_ADD_TITLE,
   MEDIA_AUDIO_COMING_SOON,
   MEDIA_DROP_COPY,
-  MEDIA_EMPTY_HINT,
-  MEDIA_EMPTY_TITLE,
-  MEDIA_SESSION_LABEL,
   MEDIA_TAB_TITLE,
   PROJECT_UPLOAD_VIDEO_DISABLED,
   compactProjectLabel,
@@ -29,16 +20,7 @@ import {
   type RecentProjectUpload,
   type SessionMediaFilter,
 } from './projectMediaUploadUi';
-import {
-  addFileToLocalLibrary,
-  formatBytes,
-  loadLocalMediaList,
-  removeFileFromLocalLibrary,
-  resolveLocalMediaUrl,
-  type LocalMediaItem,
-} from './localMediaStore';
 import { FLOWGRAPH_MEDIA_CLIP, FLOWGRAPH_MEDIA_DRAG } from './studioClipboard';
-import { ConfirmDialog, type ConfirmDialogSpec } from './ConfirmDialog';
 
 export function MediaLibrary({
   enabled,
@@ -71,62 +53,115 @@ export function MediaLibrary({
   onAddToCanvas?: (item: RecentProjectUpload) => void;
   onClose?: () => void;
 }) {
-  const [sourceTab, setSourceTab] = useState<'local' | 'flow'>('local');
-  const [localList, setLocalList] = useState<LocalMediaItem[]>([]);
-  const [localUploading, setLocalUploading] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-
-  const localFileInputRef = useRef<HTMLInputElement>(null);
   const imagePickerRef = useRef<HTMLInputElement>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [kind, setKind] = useState<SessionMediaFilter>('all');
-  const [confirmSpec, setConfirmSpec] = useState<ConfirmDialogSpec | null>(null);
+  const [projectMedia, setProjectMedia] = useState<RecentProjectUpload[] | null>(null);
+  const [listingState, setListingState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [listingError, setListingError] = useState('');
+  const [refreshIndex, setRefreshIndex] = useState(0);
+  const [visibleLimit, setVisibleLimit] = useState(36);
+
+  useEffect(() => {
+    const id = String(projectId ?? '');
+    if (!/^[0-9a-f-]{36}$/i.test(id)) {
+      setProjectMedia(null);
+      setListingState('idle');
+      return;
+    }
+    let alive = true;
+    setProjectMedia(null);
+    setListingError('');
+    setListingState('loading');
+    chrome.runtime.sendMessage({
+      type: 'FLOWGRAPH_PROJECT_MEDIA_LIST',
+      requestId: crypto.randomUUID(),
+      payload: { projectId: id },
+    }, (reply: {
+      ok?: boolean;
+      data?: { projectId: string; items: RecentProjectUpload[] };
+      error?: { message?: string };
+    } | undefined) => {
+      if (!alive) return;
+      if (chrome.runtime.lastError || !reply?.ok || reply.data?.projectId !== id
+        || !Array.isArray(reply.data.items)) {
+        setListingState('error');
+        setListingError(chrome.runtime.lastError?.message || reply?.error?.message || 'Không thể đọc danh sách Google Flow.');
+        return;
+      }
+      const items = reply.data.items.filter(item => item.projectId === id);
+      setProjectMedia(items.map(item => item.mediaType === 'IMAGE' ? { ...item, previewUrl: undefined } : item));
+      setListingState('ready');
+
+      // Resolve each unique asset's authoritative type and signed image URL.
+      // The provider listing mixes images and videos; model hints are provisional.
+      // Never persist signed URLs or accept results from another project.
+      void (async () => {
+        const assets = items.filter(item => /^[0-9a-f-]{36}$/i.test(item.mediaId));
+        type MediaUpdate = { key: string; mediaType: 'IMAGE' | 'VIDEO'; previewUrl?: string };
+        for (let index = 0; index < assets.length && alive; index += 4) {
+          const group = assets.slice(index, index + 4);
+          const updates = await Promise.all(group.map(item => new Promise<MediaUpdate | null>(resolve => {
+            chrome.runtime.sendMessage({
+              type: 'FLOWGRAPH_MEDIA_STATUS',
+              requestId: crypto.randomUUID(),
+              payload: { projectId: id, mediaId: item.mediaId, mediaType: item.mediaType },
+            }, (status: {
+              ok?: boolean;
+              data?: { media?: { projectId?: string; type?: string; previewUrl?: string } };
+            } | undefined) => {
+              if (chrome.runtime.lastError || !status?.ok || status.data?.media?.projectId !== id) {
+                resolve(null);
+                return;
+              }
+              const media = status.data.media;
+              if (media?.type !== 'IMAGE' && media?.type !== 'VIDEO') {
+                resolve(null);
+                return;
+              }
+              const result: MediaUpdate = { key: item.id, mediaType: media.type };
+              try {
+                const url = media.previewUrl || '';
+                const parsed = new URL(url);
+                const validPath = media.type === 'IMAGE'
+                  ? /^\/image\/[0-9a-f-]{36}$/i.test(parsed.pathname)
+                  : /^\/video\/[0-9a-f-]{36}$/i.test(parsed.pathname);
+                if (parsed.origin === 'https://flow-content.google' && validPath) {
+                  result.previewUrl = url;
+                }
+              } catch { /* Missing provider preview is not a type failure. */ }
+              resolve(result);
+            });
+          })));
+          if (!alive) return;
+          const valid = new Map(updates.filter((entry): entry is MediaUpdate => Boolean(entry))
+            .map(entry => [entry.key, entry]));
+          if (valid.size) {
+            setProjectMedia(current => current?.map(item => {
+              const update = valid.get(item.id);
+              return update ? { ...item, mediaType: update.mediaType, previewUrl: update.previewUrl } : item;
+            }) ?? null);
+          }
+        }
+      })();
+    });
+    return () => { alive = false; };
+  }, [projectId, refreshIndex]);
 
   const projectLabel = compactProjectLabel(projectName, projectId);
-  const visibleFlow = useMemo(() => filterSessionMedia(recent, { query, kind }), [recent, query, kind]);
-  const selectedFlow = recent.find((item) => item.id === selectedId);
-  const inspectorFlow = selectedFlow ? sessionMediaInspector(selectedFlow) : null;
-  const uploading = state === 'uploading' || state === 'validating';
-
-  // Tải danh sách media cục bộ khi mở hoặc đổi tab
-  useEffect(() => {
-    setLocalList(loadLocalMediaList());
-  }, []);
-
-  const visibleLocal = useMemo(() => {
-    return localList.filter((item) => {
-      if (kind !== 'all' && item.type !== kind) return false;
-      if (query.trim()) {
-        const q = query.toLowerCase();
-        return item.name.toLowerCase().includes(q) || item.id.toLowerCase().includes(q);
-      }
-      return true;
-    });
-  }, [localList, query, kind]);
-
-  const selectedLocal = localList.find((item) => item.id === selectedId);
-
-  // Tổng dung lượng đã lưu trữ cục bộ
-  const totalLocalSize = useMemo(() => {
-    return localList.reduce((acc, cur) => acc + (cur.size || 0), 0);
-  }, [localList]);
-
-  // Xử lý nạp file cục bộ không qua Google
-  const handleLocalFiles = async (files: File[]) => {
-    if (!files || files.length === 0) return;
-    setLocalUploading(true);
-    try {
-      for (const file of files) {
-        await addFileToLocalLibrary(file);
-      }
-      setLocalList(loadLocalMediaList());
-    } catch (err) {
-      console.error('Lỗi lưu file vào kho cục bộ:', err);
-    } finally {
-      setLocalUploading(false);
+  const allFlow = useMemo(() => {
+    if (!projectMedia) return recent;
+    const merged = new Map(projectMedia.map(item => [item.id, item]));
+    for (const item of recent) {
+      if (item.projectId !== projectId) continue;
+      if (!merged.has(item.id)) merged.set(item.id, item);
     }
-  };
+    return [...merged.values()];
+  }, [projectMedia, recent, projectId]);
+  const visibleFlow = useMemo(() => filterSessionMedia(allFlow, { query, kind }), [allFlow, query, kind]);
+  const shownFlow = visibleFlow.slice(0, visibleLimit);
+  const uploading = state === 'uploading' || state === 'validating';
 
   const startDragFlow = (event: React.DragEvent, item: RecentProjectUpload) => {
     setDraggingId(item.id);
@@ -137,107 +172,18 @@ export function MediaLibrary({
     event.dataTransfer.setData('text/plain', item.fileName || item.mediaId);
   };
 
-  const startDragLocal = (event: React.DragEvent, item: LocalMediaItem) => {
-    setDraggingId(item.id);
-    const clipItem: RecentProjectUpload = {
-      id: item.id,
-      mediaId: item.id,
-      mediaType: item.type === 'AUDIO' ? 'IMAGE' : item.type,
-      projectId: 'local',
-      fileName: item.name,
-      previewUrl: item.previewUrl,
-    };
-    (window as any).__draggedLibraryMedia = clipItem;
-    event.dataTransfer.effectAllowed = 'copy';
-    event.dataTransfer.setData(FLOWGRAPH_MEDIA_DRAG, JSON.stringify(clipItem));
-    event.dataTransfer.setData(FLOWGRAPH_MEDIA_CLIP, JSON.stringify({ type: FLOWGRAPH_MEDIA_CLIP, item: clipItem }));
-    event.dataTransfer.setData('text/plain', item.name || item.id);
-  };
-
-  const handleAddLocalToCanvas = (item: LocalMediaItem) => {
-    if (!onAddToCanvas) return;
-    const clipItem: RecentProjectUpload = {
-      id: item.id,
-      mediaId: item.id,
-      mediaType: item.type === 'AUDIO' ? 'IMAGE' : item.type,
-      projectId: 'local',
-      fileName: item.name,
-      previewUrl: item.previewUrl,
-    };
-    onAddToCanvas(clipItem);
-  };
-
-  const handleDownloadLocal = async (item: LocalMediaItem) => {
-    const url = await resolveLocalMediaUrl(item.id);
-    if (!url) return;
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = item.name;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  };
-
-  const handleCopyId = (id: string) => {
-    void navigator.clipboard?.writeText(id);
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 1500);
-  };
-
-  const handleDeleteLocal = (id: string) => {
-    const target = localList.find((entry) => entry.id === id);
-    setConfirmSpec({
-      title: 'Xóa tệp khỏi kho cục bộ?',
-      description: target
-        ? `Tệp “${target.name}” sẽ bị xóa khỏi kho media cục bộ trong trình duyệt.`
-        : 'Tệp này sẽ bị xóa khỏi kho media cục bộ trong trình duyệt.',
-      metaChips: target ? [target.type, formatBytes(target.size || 0)] : undefined,
-      hint: 'Hành động này không thể hoàn tác. File gốc trên ổ đĩa máy tính không bị ảnh hưởng.',
-      confirmLabel: 'Xóa tệp',
-      cancelLabel: 'Giữ lại',
-      tone: 'danger',
-      onConfirm: async () => {
-        await removeFileFromLocalLibrary(id);
-        setLocalList(loadLocalMediaList());
-        if (selectedId === id) onSelect('');
-      },
-    });
-  };
-
   return (
     <aside className="node-library modern-sidebar media-library-sidebar">
       <div className="sidebar-modern-header">
         <div className="media-library-heading">
           <span className="sidebar-modern-title">{MEDIA_TAB_TITLE}</span>
-          {sourceTab === 'flow' && projectLabel ? <em className="media-library-project">{projectLabel}</em> : null}
+          {projectLabel ? <em className="media-library-project">{projectLabel}</em> : null}
         </div>
         {onClose ? (
           <button className="sidebar-close-btn" onClick={onClose} title="Thu gọn" aria-label="Thu gọn Media Library">
             <X size={15} />
           </button>
         ) : null}
-      </div>
-
-      {/* Điều hướng 2 nguồn: Kho Cục Bộ (Độc lập 100%) vs Dự án Google Flow */}
-      <div className="media-source-nav">
-        <button
-          type="button"
-          className={`media-source-btn ${sourceTab === 'local' ? 'active' : ''}`}
-          onClick={() => setSourceTab('local')}
-          title="Kho lưu trữ riêng trên máy tính (Không phụ thuộc Google)"
-        >
-          <HardDrive size={12} />
-          <span>Kho Cục Bộ</span>
-        </button>
-        <button
-          type="button"
-          className={`media-source-btn ${sourceTab === 'flow' ? 'active' : ''}`}
-          onClick={() => setSourceTab('flow')}
-          title="Media tải lên dự án Google Flow"
-        >
-          <FolderOpen size={12} />
-          <span>Dự Án Flow</span>
-        </button>
       </div>
 
       <div className="media-library-search">
@@ -247,8 +193,8 @@ export function MediaLibrary({
           type="search"
           aria-label="Tìm kiếm trong kho media"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={sourceTab === 'local' ? 'Tìm trong kho cục bộ...' : 'Tìm media dự án Flow...'}
+          onChange={(e) => { setQuery(e.target.value); setVisibleLimit(36); }}
+          placeholder="Tìm media dự án Flow..."
         />
       </div>
 
@@ -262,180 +208,21 @@ export function MediaLibrary({
             key={id}
             type="button"
             className={`filter-pill-btn ${kind === id ? 'active' : ''}`}
-            onClick={() => setKind(id)}
+            onClick={() => { setKind(id); setVisibleLimit(36); }}
           >
             {label}
           </button>
         ))}
-        {sourceTab === 'local' ? (
-          <button
-            type="button"
-            className={`filter-pill-btn ${kind === 'AUDIO' ? 'active' : ''}`}
-            onClick={() => setKind('AUDIO')}
-          >
-            Âm thanh
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="filter-pill-btn is-disabled"
-            disabled
-            title={MEDIA_AUDIO_COMING_SOON}
-          >
-            Âm thanh
-          </button>
-        )}
+        <button
+          type="button"
+          className="filter-pill-btn is-disabled"
+          disabled
+          title={MEDIA_AUDIO_COMING_SOON}
+        >
+          Âm thanh
+        </button>
       </div>
 
-      {/* ──────────────── TAB 1: KHO CỤC BỘ (100% ĐỘC LẬP GOOGLE) ──────────────── */}
-      {sourceTab === 'local' ? (
-        <>
-          <div className="media-add-panel">
-            <div className="media-add-title">{MEDIA_ADD_TITLE} (CỤC BỘ)</div>
-            <div
-              className={`media-add-drop ${localUploading ? 'is-uploading' : ''}`}
-              onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (localUploading) return;
-                void handleLocalFiles(Array.from(e.dataTransfer.files));
-              }}
-            >
-              <Upload size={14} className="media-drop-icon" />
-              <span>{localUploading ? 'Đang lưu vào máy…' : MEDIA_DROP_COPY}</span>
-              {localUploading ? <span className="media-add-progress" aria-hidden="true" /> : null}
-            </div>
-            <div className="media-add-actions">
-              <button
-                type="button"
-                className="project-upload-btn"
-                disabled={localUploading}
-                onClick={() => localFileInputRef.current?.click()}
-              >
-                Chọn tệp từ máy
-              </button>
-            </div>
-            <input
-              ref={localFileInputRef}
-              type="file"
-              multiple
-              accept="image/*,video/*,audio/*"
-              className="upload-file-input"
-              onChange={(e) => {
-                const files = e.target.files;
-                if (files && files.length > 0) {
-                  void handleLocalFiles(Array.from(files));
-                }
-                e.target.value = '';
-              }}
-            />
-          </div>
-
-          <div className="media-library-section-label">Tệp cục bộ ({visibleLocal.length})</div>
-          <div className="media-library-grid">
-            {visibleLocal.length === 0 ? (
-              <div className="media-library-empty">
-                <strong>{MEDIA_EMPTY_TITLE}</strong>
-                <span>{MEDIA_EMPTY_HINT}</span>
-              </div>
-            ) : (
-              visibleLocal.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`media-library-card ${selectedId === item.id ? 'is-selected' : ''} ${draggingId === item.id ? 'is-dragging' : ''}`}
-                  draggable
-                  onClick={() => onSelect(item.id)}
-                  onDoubleClick={() => handleAddLocalToCanvas(item)}
-                  onDragStart={(event) => startDragLocal(event, item)}
-                  onDragEnd={() => {
-                    setDraggingId(null);
-                    (window as any).__draggedLibraryMedia = null;
-                  }}
-                  title="Kéo ra canvas để tạo node · Double-click để thêm"
-                >
-                  <span className="media-library-thumb">
-                    {item.previewUrl ? (
-                      <img src={item.previewUrl} alt="" />
-                    ) : item.type === 'VIDEO' ? (
-                      <span className="project-upload-thumb">
-                        <Play size={18} style={{ opacity: 0.7 }} />
-                      </span>
-                    ) : item.type === 'AUDIO' ? (
-                      <span className="project-upload-thumb">
-                        <Music size={18} style={{ opacity: 0.7 }} />
-                      </span>
-                    ) : (
-                      <span className="project-upload-thumb" />
-                    )}
-                    {item.type === 'VIDEO' ? (
-                      <Play size={12} className="media-library-play" />
-                    ) : item.type === 'AUDIO' ? (
-                      <Music size={12} className="media-library-type-icon" />
-                    ) : (
-                      <ImageIcon size={11} className="media-library-type-icon" />
-                    )}
-                  </span>
-                  <span className="media-library-card-meta">
-                    <strong>{item.type} · {formatBytes(item.size)}</strong>
-                    <em>{item.name}</em>
-                  </span>
-                </button>
-              ))
-            )}
-          </div>
-
-          {selectedLocal ? (
-            <div className="media-library-inspector">
-              <div><span>Tên</span><strong>{selectedLocal.name}</strong></div>
-              <div><span>Loại</span><strong>{selectedLocal.type} ({selectedLocal.mimeType})</strong></div>
-              <div><span>Dung lượng</span><strong>{formatBytes(selectedLocal.size)}</strong></div>
-              <div><span>Mã ID</span><strong title={selectedLocal.id}>{selectedLocal.id.slice(0, 16)}…</strong></div>
-              <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="project-upload-btn"
-                  onClick={() => handleAddLocalToCanvas(selectedLocal)}
-                  title="Đưa node lên canvas"
-                >
-                  Thêm vào Canvas
-                </button>
-                <button
-                  type="button"
-                  className="fg-btn"
-                  onClick={() => handleDownloadLocal(selectedLocal)}
-                  title="Tải về máy tính"
-                >
-                  <Download size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="fg-btn"
-                  onClick={() => handleCopyId(selectedLocal.id)}
-                  title="Sao chép ID"
-                >
-                  {copiedId === selectedLocal.id ? <Check size={12} color="#34d399" /> : <Copy size={12} />}
-                </button>
-                <button
-                  type="button"
-                  className="fg-btn fg-btn-danger"
-                  onClick={() => void handleDeleteLocal(selectedLocal.id)}
-                  title="Xóa khỏi máy"
-                >
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          <div className="media-storage-footer">
-            <span>Tổng: {localList.length} tệp</span>
-            <span>{formatBytes(totalLocalSize)}</span>
-          </div>
-        </>
-      ) : (
-        /* ──────────────── TAB 2: DỰ ÁN GOOGLE FLOW (LEGACY RECENT) ──────────────── */
-        <>
           <div className="media-add-panel">
             <div className="media-add-title">{MEDIA_ADD_TITLE}</div>
             <div
@@ -487,33 +274,85 @@ export function MediaLibrary({
             ) : null}
           </div>
 
-          <div className="media-library-section-label">{MEDIA_SESSION_LABEL}</div>
-          <div className="media-library-grid">
+          <div className="media-library-section-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span>MEDIA DỰ ÁN ({visibleFlow.length})</span>
+            <button
+              type="button"
+              className="fg-btn"
+              title="Đồng bộ danh sách ảnh và video từ Google Flow"
+              aria-label="Làm mới media dự án"
+              onClick={() => { setVisibleLimit(36); setRefreshIndex(i => i + 1); }}
+              disabled={listingState === 'loading'}
+              style={{ padding: '4px 6px' }}
+            >
+              <RefreshCw size={13} />
+            </button>
+          </div>
+          {listingState === 'loading' ? (
+            <div className="project-upload-hint" role="status">Đang tải ảnh và video của dự án Google Flow…</div>
+          ) : null}
+          {listingState === 'error' ? (
+            <div className="project-upload-hint" role="alert">
+              Không thể đồng bộ toàn bộ media: {listingError}. Đang hiển thị media đã ghi nhận.
+            </div>
+          ) : null}
+          <div
+            className="media-library-grid nowheel nopan"
+            onWheelCapture={(event) => {
+              // Keep wheel input in the independently scrollable Media panel,
+              // not the ReactFlow canvas zoom/pan handler.
+              event.stopPropagation();
+            }}
+          >
             {visibleFlow.length === 0 ? (
-              <div className="media-library-empty">
-                <strong>{MEDIA_EMPTY_TITLE}</strong>
-                <span>{MEDIA_EMPTY_HINT}</span>
-                <em>{PROJECT_UPLOAD_VIDEO_DISABLED}</em>
+              listingState === 'loading' ? null : <div className="media-library-empty">
+                <strong>{listingState === 'error' ? 'Chưa có media đã đồng bộ' : 'Dự án chưa có media'}</strong>
+                <span>{listingState === 'error' ? 'Nhấn Làm mới để thử tải lại.' : 'Ảnh và video trong Google Flow sẽ xuất hiện tại đây.'}</span>
               </div>
-            ) : visibleFlow.map((item) => {
+            ) : shownFlow.map((item) => {
               const label = item.fileName || sessionMediaInspector(item).fileName;
               return (
                 <button
                   key={item.id}
                   type="button"
                   className={`media-library-card ${selectedId === item.id ? 'is-selected' : ''} ${draggingId === item.id ? 'is-dragging' : ''}`}
-                  draggable
+                  data-media-id={item.mediaId}
+                  draggable={/^[0-9a-f-]{36}$/i.test(item.mediaId)}
                   onClick={() => onSelect(item.id)}
-                  onDoubleClick={() => onAddToCanvas?.(item)}
-                  onDragStart={(event) => startDragFlow(event, item)}
+                  onDoubleClick={() => { if (/^[0-9a-f-]{36}$/i.test(item.mediaId)) onAddToCanvas?.(item); }}
+                  onDragStart={(event) => {
+                    if (!/^[0-9a-f-]{36}$/i.test(item.mediaId)) { event.preventDefault(); return; }
+                    startDragFlow(event, item);
+                  }}
                   onDragEnd={() => {
                     setDraggingId(null);
                     (window as any).__draggedLibraryMedia = null;
                   }}
-                  title="Kéo ra canvas · Ctrl+C/X"
+                  title={/^[0-9a-f-]{36}$/i.test(item.mediaId)
+                    ? 'Kéo ra canvas · Nhấp đúp để tạo node'
+                    : 'Phiên bản upscale của Flow — chưa hỗ trợ nối trực tiếp vào node'}
                 >
                   <span className="media-library-thumb">
-                    {item.previewUrl ? <img src={item.previewUrl} alt="" /> : <span className="project-upload-thumb" />}
+                    {item.previewUrl && item.mediaType === 'IMAGE' ? (
+                      <img src={item.previewUrl} alt={label} loading="lazy" />
+                    ) : item.previewUrl && item.mediaType === 'VIDEO' ? (
+                      <video
+                        src={item.previewUrl}
+                        preload="metadata"
+                        muted
+                        playsInline
+                        onLoadedMetadata={(event) => {
+                          const video = event.currentTarget;
+                          if (Number.isFinite(video.duration) && video.duration > 0.2) {
+                            video.currentTime = Math.min(0.12, video.duration / 2);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <span className="project-upload-thumb" aria-label="Chưa có hình xem trước">
+                        {item.mediaType === 'VIDEO' ? <Play size={21} /> : <ImageIcon size={21} />}
+                      </span>
+                    )}
                     {item.mediaType === 'VIDEO' ? <Play size={12} className="media-library-play" /> : <ImageIcon size={11} className="media-library-type-icon" />}
                   </span>
                   <span className="media-library-card-meta">
@@ -525,22 +364,17 @@ export function MediaLibrary({
             })}
           </div>
 
-          {inspectorFlow && selectedFlow ? (
-            <div className="media-library-inspector">
-              <div><span>Name</span><strong>{inspectorFlow.fileName}</strong></div>
-              <div><span>Type</span><strong>{inspectorFlow.type}</strong></div>
-              <div><span>Media</span><strong title={selectedFlow.mediaId}>{inspectorFlow.mediaId}</strong></div>
-              <div><span>Project</span><strong title={selectedFlow.projectId}>{inspectorFlow.projectId}</strong></div>
-              {onAddToCanvas ? (
-                <button type="button" className="project-upload-btn" onClick={() => onAddToCanvas(selectedFlow)}>
-                  Add to canvas
-                </button>
-              ) : null}
+          {visibleFlow.length > shownFlow.length ? (
+            <button type="button" className="project-upload-btn" onClick={() => setVisibleLimit(n => n + 36)}>
+              Hiển thị thêm ({shownFlow.length}/{visibleFlow.length})
+            </button>
+          ) : null}
+          {listingState === 'ready' ? (
+            <div className="media-storage-footer">
+              <span>{allFlow.filter(item => item.mediaType === 'IMAGE').length} ảnh · {allFlow.filter(item => item.mediaType === 'VIDEO').length} video</span>
+              <span>{allFlow.length} media</span>
             </div>
           ) : null}
-        </>
-      )}
-      <ConfirmDialog spec={confirmSpec} onCancel={() => setConfirmSpec(null)} />
     </aside>
   );
 }

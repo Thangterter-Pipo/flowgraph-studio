@@ -55,12 +55,6 @@ describe('Node conflict remediation — shared port compatibility', () => {
 });
 
 describe('Node conflict remediation — ports vs executors', () => {
-  it('characterCreate Face Ref is required to match executor fail-closed', () => {
-    const face = portsForKind('characterCreate').inputs.find((port) => port.id === 'image');
-    expect(face).toBeDefined();
-    expect(face?.required).toBe(true);
-  });
-
   it('i2v accepts optional CHARACTER[] so DNA can wire into video', () => {
     const chars = portsForKind('i2v').inputs.find((port) => port.id === 'characters');
     expect(chars).toBeDefined();
@@ -181,9 +175,9 @@ describe('Node conflict remediation — UI contracts', () => {
     expect(VIDEO_DURATION_OPTIONS).toContain('15 seconds');
   });
 
-  it('video upscale UI only offers 1080p and 4K', () => {
-    expect(VIDEO_UPSCALE_RESOLUTIONS).toEqual(['1080p', '4K']);
-    expect(VIDEO_UPSCALE_RESOLUTIONS).not.toContain('720p');
+  it('video upscale UI offers only MP4 resolutions; excludes GIF-only 270p', () => {
+    expect(VIDEO_UPSCALE_RESOLUTIONS).toEqual(['720p', '1080p', '4K']);
+    expect(VIDEO_UPSCALE_RESOLUTIONS).not.toContain('270p');
   });
 
   it('player timestamp reads real current/duration seconds', () => {
@@ -201,7 +195,7 @@ describe('Node conflict remediation — UI contracts', () => {
     expect(getPresentationSpec('download').isVideoMedia).toBe(false);
   });
 
-  it('VideoUpscaleExecutor rejects 720p the same way the UI stops offering it', () => {
+  it('VideoUpscaleExecutor accepts 720p MP4 download but rejects 270p GIF', () => {
     const executor = new VideoUpscaleExecutor({ adapter: {} as never });
     const result = executor.validate({
       runId: 'r',
@@ -212,8 +206,15 @@ describe('Node conflict remediation — UI contracts', () => {
       config: { targetResolution: '720p' },
       context: { activeProject: { projectId: 'p' }, throwIfAborted: () => undefined } as never,
     });
-    expect(result.valid).toBe(false);
-    expect(result.errors[0]).toContain('720p');
+    expect(result.valid).toBe(true);
+    const gif = executor.validate({
+      runId:'r', nodeId:'n',
+      inputs:{video:{type:'video',value:{mediaId:'v',projectId:'p',type:'VIDEO'}}},
+      config:{targetResolution:'270p'},
+      context:{activeProject:{projectId:'p'},throwIfAborted:()=>undefined} as never,
+    });
+    expect(gif.valid).toBe(false);
+    expect(gif.errors.join(' ')).toContain('270p');
   });
 
   it('i2v sync fields do not leak interpolation endImage', () => {

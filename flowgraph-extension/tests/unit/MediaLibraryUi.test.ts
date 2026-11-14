@@ -63,11 +63,13 @@ describe('Media tab asset library', () => {
     expect(MEDIA_EMPTY_TITLE.toLowerCase()).not.toMatch(/project library/);
     expect(MEDIA_EMPTY_HINT.toLowerCase()).not.toMatch(/project library/);
     const mediaSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/MediaLibrary.tsx'), 'utf8');
-    expect(mediaSrc).toContain('MEDIA_EMPTY_TITLE');
-    expect(mediaSrc).toContain('MEDIA_EMPTY_HINT');
-    // Copy must come from the constants, not be hard-coded inline in the component.
+    // Current Media Library discovers the full active Flow project catalog.
+    // Legacy recent-only labels remain exported for other consumers, but
+    // the project UI intentionally uses explicit project-scoped empty copy.
+    expect(mediaSrc).toContain('PROJECT_MEDIA_LIST');
+    expect(mediaSrc).toContain('Dự án chưa có media');
+    expect(mediaSrc).toContain('Không thể đồng bộ toàn bộ media');
     expect(mediaSrc).not.toMatch(/Chưa có media gần đây/);
-    expect(mediaSrc).not.toMatch(/Project library/i);
   });
 
   it('keeps video upload fail-closed and exposes Audio only as a disabled coming-soon filter', () => {
@@ -113,6 +115,8 @@ describe('Media tab asset library', () => {
     expect(mediaSrc).toContain('MEDIA_DROP_COPY');
     expect(mediaSrc).not.toContain('PROJECT_UPLOAD_TITLE');
     expect(mediaSrc).toContain('media-library-grid');
-    expect(mediaSrc).toContain('media-library-inspector');
+    expect(mediaSrc).toContain('media-library-card');
+    expect(mediaSrc).toContain('selectedId === item.id');
+    expect(mediaSrc).not.toContain('token=secret-token');
   });
 });

@@ -114,9 +114,8 @@ describe('Node combination matrix — real catalog', () => {
     expect(can('videoLastFrame', 'image', 't2i', 'references')).toBe(true);
     // Storyboard shot → scene group (IMAGE → MEDIA)
     expect(can('storyboardSplit', 'shot1', 'sceneGroup', 'mediaIn')).toBe(true);
-    // Character DNA → generator character slots
-    expect(can('characterCreate', 'character', 't2i', 'characters')).toBe(true);
-    expect(can('characterCreate', 'character', 'i2v', 'characters')).toBe(true);
+    // Original character portrait feeds the next scene directly.
+    expect(can('t2i', 'image', 't2i', 'references')).toBe(true);
   });
 
   it('confirms the known-invalid combinations are rejected', () => {

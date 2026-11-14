@@ -35,29 +35,29 @@ function renderDock() {
   );
 }
 
-describe('FloatingCopilotDock collapse persistence', () => {
+describe('FloatingCopilotDock compact composer conversation visibility', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => localStorage.clear());
 
-  it('is collapsed by default (no stored preference)', () => {
+  it('shows inline AI conversation by default (no obsolete collapsed launcher)', () => {
     renderDock();
-    // Collapsed branch shows only the compact launcher, not the full panel.
-    expect(screen.getByLabelText('Mở AI Director')).toBeInTheDocument();
-    // Persists the default so the choice is remembered.
-    expect(localStorage.getItem(KEY)).toBe('true');
-  });
-
-  it('stays expanded when the stored preference is "false"', () => {
-    localStorage.setItem(KEY, 'false');
-    renderDock();
-    // Expanded: the collapsed launcher is absent.
+    expect(screen.getByLabelText('Hội thoại AI Director')).toBeInTheDocument();
+    expect(screen.getByLabelText('Ẩn hội thoại AI Director')).toBeInTheDocument();
     expect(screen.queryByLabelText('Mở AI Director')).not.toBeInTheDocument();
+    expect(localStorage.getItem(KEY)).toBeNull();
   });
-
-  it('expanding the dock writes the preference back', () => {
+  it('restores the compact conversation even when a legacy collapse key is set', () => {
+    localStorage.setItem(KEY, 'true');
     renderDock();
-    fireEvent.click(screen.getByLabelText('Mở AI Director'));
-    expect(localStorage.getItem(KEY)).toBe('false');
+    expect(screen.getByLabelText('Ẩn hội thoại AI Director')).toBeInTheDocument();
+  });
+  it('toggles the visible conversation without hiding the compact composer', () => {
+    renderDock();
+    fireEvent.click(screen.getByLabelText('Ẩn hội thoại AI Director'));
+    expect(screen.getByLabelText('Hiện hội thoại AI Director')).toBeInTheDocument();
+    expect(screen.getByLabelText('Nhập yêu cầu cho AI Director')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Hiện hội thoại AI Director'));
+    expect(screen.getByLabelText('Ẩn hội thoại AI Director')).toBeInTheDocument();
   });
 });
 

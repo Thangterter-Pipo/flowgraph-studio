@@ -161,9 +161,11 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
   sceneGroup: {
     inputs: [
       p('mediaIn', 'Vào', 'MEDIA', 'Đầu vào phân cảnh'),
+      p('imageIn', 'Ảnh', 'IMAGE', 'Ảnh đầu vào phân cảnh'),
     ],
     outputs: [
       p('mediaOut', 'Ra', 'MEDIA', 'Đầu ra phân cảnh'),
+      p('imageOut', 'Ảnh', 'IMAGE', 'Ảnh ra giữ kiểu'),
     ],
   },
   cancelGeneration: {
@@ -184,16 +186,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('character', 'Char', 'CHARACTER', 'Nhân vật'),
     ],
     outputs: [p('character', 'Char', 'CHARACTER', 'Nhân vật đã gán')],
-  },
-  characterCreate: {
-    inputs: [
-      p('image', 'Face', 'IMAGE', 'Ảnh mặt', { required: true }),
-      p('prompt', 'Desc', 'PROMPT', 'Mô tả DNA'),
-    ],
-    outputs: [
-      p('character', 'Char', 'CHARACTER', 'Thực thể nhân vật'),
-      p('image', 'Image', 'IMAGE', 'Ảnh DNA'),
-    ],
   },
   creationAgent: {
     inputs: [p('prompt', 'Prompt', 'PROMPT', 'Yêu cầu', { required: true })],

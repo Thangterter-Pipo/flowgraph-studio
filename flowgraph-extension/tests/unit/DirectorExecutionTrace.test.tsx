@@ -1,0 +1,39 @@
+// @vitest-environment happy-dom
+import React from 'react';
+import {describe,it,expect,afterEach} from 'vitest';
+import {render,cleanup,screen,fireEvent} from '@testing-library/react';
+import {DirectorExecutionTrace,pairDirectorSteps,publicToolFields} from '../../src/ui/studio/DirectorExecutionTrace';
+import {DirectorChatContent} from '../../src/ui/studio/DirectorChatContent';
+import type {AgentStep} from '../../src/agent/types';
+const step=(id:string,type:AgentStep['type'],toolName?:string,toolResult?:unknown):AgentStep=>({id,type,toolName,title:'Internal data',timestamp:1700000000000+(Number(id)||0)*1000,toolResult,toolArgs:{nodeId:'6',token:'SECRET_FIXTURE',prompt:'PRIVATE_PROMPT',mediaUrl:'https://example.invalid/private'}});
+afterEach(cleanup);
+describe('Director execution conversation surface',()=>{
+ it('pairs actual calls and results, not a false completion when result failed',()=>{
+  const steps=[step('1','tool_call','run_autonomous_qc'),step('2','tool_result','run_autonomous_qc',{success:false,error:'QC_NO_CAPTURE_BLOB',token:'SECRET_FIXTURE'}),step('3','tool_call','prepare_master')];
+  expect(pairDirectorSteps(steps)).toHaveLength(2);
+  const {container}=render(<DirectorExecutionTrace steps={steps} status="running" active/>);
+  expect(screen.getByText('1/2 tool đã phản hồi')).toBeTruthy();
+  expect(screen.getByText('Có lỗi')).toBeTruthy();
+  expect(screen.getByText('Đang chạy')).toBeTruthy();
+  expect(container.textContent).not.toContain('SECRET_FIXTURE');
+  expect(container.textContent).not.toContain('PRIVATE_PROMPT');
+  expect(container.textContent).toContain('QC_NO_CAPTURE_BLOB');
+  fireEvent.click(screen.getByRole('button',{name:/Hoạt động của AI/}));
+  expect(screen.queryByText('Có lỗi')).toBeNull();
+ });
+ it('retains warning disposition and excludes hidden thought',()=>{
+  const steps=[step('1','thought'),step('2','tool_call','prepare_master'),step('3','tool_result','prepare_master',{success:true,qualityDisposition:'SIGN_OFF_OVERRIDE'})];
+  render(<DirectorExecutionTrace steps={steps} status="success" active/>);
+  expect(screen.getByText('Cần xem xét')).toBeTruthy();
+  expect(screen.queryByText('Internal data')).toBeNull();
+  expect(publicToolFields({apiKey:'HIDDEN',nodeId:'6',error:'https://example.invalid/signed',receipt:{sha256:'abc',blob:'base64'}})).toEqual({nodeId:'6',receipt:{sha256:'abc'},error:'TOOL_ERROR'});
+ });
+ it('renders tables, quotes, ordered lists and dividers as typed blocks',()=>{
+  const {container}=render(<DirectorChatContent text={'# Kết quả\n\n| Cảnh | Trạng thái |\n|---|---|\n| 3 | **PASS** |\n\n> Chỉ kiểm tra\n\n1. Đọc canvas\n2. Xác minh\n\n---\n\n*Ghi chú*'}/>);
+  expect(screen.getByRole('table')).toBeTruthy();expect(screen.getByRole('columnheader',{name:'Cảnh'})).toBeTruthy();
+  expect(screen.getByText('PASS')).toBeTruthy();
+  expect(container.querySelector('blockquote')?.textContent).toBe('Chỉ kiểm tra');
+  expect(container.querySelectorAll('ol li')).toHaveLength(2);
+  expect(container.querySelector('hr')).toBeTruthy();expect(container.querySelector('em')?.textContent).toBe('Ghi chú');
+ });
+});

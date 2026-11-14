@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { normalizeDirectorOutput } from './directorOutput';
 
 interface DirectorActivity {
   status: string;
@@ -23,6 +24,15 @@ export function CanvasDirectorActivity() {
     return () => window.removeEventListener('flowgraph:director-activity', receive);
   }, []);
 
+  useEffect(() => {
+    if (!activity) return;
+    const ongoing = activity.status === 'running' || activity.status === 'rendering'
+      || activity.runStatus === 'running' || activity.awaitingApproval;
+    if (ongoing) return;
+    const timeout = window.setTimeout(() => setActivity(null), 4500);
+    return () => window.clearTimeout(timeout);
+  }, [activity]);
+
   if (!activity) return null;
   const active = activity.status === 'running' || activity.status === 'rendering' ||
     activity.runStatus === 'running';
@@ -34,7 +44,7 @@ export function CanvasDirectorActivity() {
 
   const stateLabel = requiresApproval ? 'Chờ xác nhận' : failed ? 'Có lỗi' :
     active ? 'Đang hoạt động' : activity.status === 'success' ? 'Hoàn tất' : 'Đã dừng';
-  const detail = String(activity.error || activity.detail || '').trim();
+  const detail = normalizeDirectorOutput(activity.error || activity.detail || '', failed);
   return (
     <div className={`canvas-director-activity ${failed ? 'is-error' : active ? 'is-running' : ''}`}
       role="status" aria-live="polite" aria-label="Hoạt động AI Director trên canvas">

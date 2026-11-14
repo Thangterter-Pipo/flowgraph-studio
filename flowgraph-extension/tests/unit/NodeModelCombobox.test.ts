@@ -25,9 +25,11 @@ describe('node model combobox', () => {
     }
   });
 
-  it('keeps active video model capability sets canonical (Omni 1.2 Flash and Veo 3.1 - Lite)', () => {
+  it('shows only provider-supported model families for each operation', () => {
+    // Extend is Veo Lite-only in the verified registry; advertising Omni
+    // caused template and user-run preflight failures.
     expect(modelFamilyOptions('extend', { serviceTier: 'SERVICE_TIER_INTERMEDIATE' })).toEqual([
-      'Omni 1.2 Flash', 'Veo 3.1 - Lite',
+      'Veo 3.1 - Lite',
     ]);
     expect(modelFamilyOptions('reference', { serviceTier: 'SERVICE_TIER_INTERMEDIATE' })).toEqual([
       'Omni 1.2 Flash', 'Veo 3.1 - Lite',

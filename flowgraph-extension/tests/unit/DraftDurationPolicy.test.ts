@@ -9,12 +9,12 @@ describe('Draft duration policy', () => {
     expect(resolveVideoDurationSeconds({ isDraft: true, config: { model: 'Veo 3.1 - Fast', duration: '8' } })).toBe(8);
     expect(resolveVideoDurationSeconds({ isDraft: true, config: { model: 'Veo 3.1 - Lite' } })).toBe(8);
   });
-  it('clamps variable-duration models (Omni) to 4s in Draft', () => {
-    expect(resolveVideoDurationSeconds({ isDraft: true, config: { model: 'Omni 1.1 Flash', duration: '10' } })).toBe(4);
-    expect(resolveVideoDurationSeconds({ isDraft: true, config: { model: 'Omni 1.1 Flash' } })).toBe(4);
+  it('preserves selected Omni Length and uses 3s default in Draft', () => {
+    expect(resolveVideoDurationSeconds({ isDraft: true, config: { model: 'Omni 1.2 Flash', duration: '10' } })).toBe(10);
+    expect(resolveVideoDurationSeconds({ isDraft: true, config: { model: 'Omni 1.2 Flash' } })).toBe(3);
   });
   it('uses the configured duration outside Draft', () => {
-    expect(resolveVideoDurationSeconds({ isDraft: false, config: { model: 'Omni 1.1 Flash', duration: '6 seconds' } })).toBe(6);
-    expect(resolveVideoDurationSeconds({ isDraft: false, config: { model: 'Omni 1.1 Flash' } })).toBeUndefined();
+    expect(resolveVideoDurationSeconds({ isDraft: false, config: { model: 'Omni 1.2 Flash', duration: '6 seconds' } })).toBe(6);
+    expect(resolveVideoDurationSeconds({ isDraft: false, config: { model: 'Omni 1.2 Flash' } })).toBe(3);
   });
 });

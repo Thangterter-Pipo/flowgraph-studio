@@ -74,7 +74,7 @@ const registryVariants: FlowModelVariant[] = Object.values(registry)
     source: 'registry-2026-08-27',
   }));
 
-// Runtime-verified on 2026-08-30; the normalized registry snapshot predates this profile.
+// Live Flow UI 2026-11-13: Omni 1.2 Flash Length slider current 3 sec at thumb 0,\n// input range min=0, max=12, step=1; maps to 3..15 seconds. The old\n// normalized registry contains only 4/6/8/10 second Abra keys.
 const omniDurations = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] as const;
 
 const runtimeOverlays: FlowModelVariant[] = [
@@ -87,10 +87,10 @@ const runtimeOverlays: FlowModelVariant[] = [
     durationSeconds: s,
     aspectRatios: ['LANDSCAPE', 'PORTRAIT'],
     creditMapping: {
-      SERVICE_TIER_ENTRY: Math.max(5, Math.round(s * 1.5)),
-      SERVICE_TIER_INTERMEDIATE: Math.max(5, Math.round(s * 1.5)),
-      SERVICE_TIER_ADVANCED: Math.max(5, Math.round(s * 1.5)),
-    },
+      SERVICE_TIER_ENTRY: 'UNAVAILABLE',
+      SERVICE_TIER_INTERMEDIATE: 'UNAVAILABLE',
+      SERVICE_TIER_ADVANCED: 'UNAVAILABLE',
+    }, // No verified pricing for every duration/resolution/tier.
     outputsAudio: true,
     source: 'runtime-overlay-2026-08-30',
   })),
@@ -106,13 +106,30 @@ const runtimeOverlays: FlowModelVariant[] = [
     durationSeconds: s,
     aspectRatios: ['LANDSCAPE', 'PORTRAIT'],
     creditMapping: {
-      SERVICE_TIER_ENTRY: Math.max(5, Math.round(s * 1.5)),
-      SERVICE_TIER_INTERMEDIATE: Math.max(5, Math.round(s * 1.5)),
-      SERVICE_TIER_ADVANCED: Math.max(5, Math.round(s * 1.5)),
-    },
+      SERVICE_TIER_ENTRY: 'UNAVAILABLE',
+      SERVICE_TIER_INTERMEDIATE: 'UNAVAILABLE',
+      SERVICE_TIER_ADVANCED: 'UNAVAILABLE',
+    }, // No verified pricing for every duration/resolution/tier.
     outputsAudio: true,
     source: 'runtime-overlay-2026-08-30',
   }))),
+  // 2026-11-13 live Ingredients UI: Omni 1.2 Length slider shows 3..15s.
+  ...omniDurations.map((secs): FlowModelVariant => ({
+    usageKey: 'abra_r2v_' + secs + 's',
+    familyId: 'omni_1_2_flash',
+    familyName: 'Omni 1.2 Flash',
+    kind: 'video',
+    mode: 'r2v',
+    durationSeconds: secs,
+    aspectRatios: ['LANDSCAPE', 'PORTRAIT'],
+    creditMapping: {
+      SERVICE_TIER_ENTRY: 'UNAVAILABLE',
+      SERVICE_TIER_INTERMEDIATE: 'UNAVAILABLE',
+      SERVICE_TIER_ADVANCED: 'UNAVAILABLE',
+    }, // Price is not known for all provider settings.
+    outputsAudio: true,
+    source: 'runtime-overlay-2026-08-30',
+  })),
   {
     usageKey: 'veo_3_1_edit_lite',
     familyId: 'veo_3_1_edit_lite',
@@ -129,7 +146,12 @@ const runtimeOverlays: FlowModelVariant[] = [
   },
 ];
 
-export const flowModelVariants: FlowModelVariant[] = [...registryVariants, ...runtimeOverlays];
+// The old Omni snapshot only lists 4/6/8/10s and cannot describe the
+// current 3..15s slider or its credit price. Prefer the live UI overlay.
+export const flowModelVariants: FlowModelVariant[] = [
+  ...registryVariants.filter(v => !(v.familyName === 'Omni 1.2 Flash' && ['t2v','i2v','r2v'].includes(v.mode))),
+  ...runtimeOverlays,
+];
 
 export const serviceTierOptions: ServiceTier[] = [
   'SERVICE_TIER_ENTRY',
@@ -142,7 +164,7 @@ export function tierLabel(tier: ServiceTier): string {
 }
 
 export function modeForNode(kind: string, config?: Record<string, string>): FlowModelMode | undefined {
-  if (kind === 't2i' || kind === 'characterCreate') return 'image-gen';
+  if (kind === 't2i') return 'image-gen';
   if (kind === 'imageUpscale' || kind === 'videoUpscale') return 'upsample';
   if (kind === 't2v') return 't2v';
   if (kind === 'i2v') return 'i2v';
@@ -153,13 +175,13 @@ export function modeForNode(kind: string, config?: Record<string, string>): Flow
 }
 
 function kindForNode(kind: string): 'image' | 'video' | undefined {
-  if (kind === 't2i' || kind === 'characterCreate' || kind === 'imageUpscale') return 'image';
+  if (kind === 't2i' || kind === 'imageUpscale') return 'image';
   if (['t2v', 'i2v', 'reference', 'interpolation', 'extend', 'videoUpscale'].includes(kind)) return 'video';
   return undefined;
 }
 
 function tierAvailable(variant: FlowModelVariant, tier: ServiceTier): boolean {
-  return variant.creditMapping[tier] !== 'UNAVAILABLE' && variant.creditMapping[tier] !== undefined;
+  return variant.creditMapping[tier] !== undefined && (variant.source === 'runtime-overlay-2026-08-30' || variant.creditMapping[tier] !== 'UNAVAILABLE');
 }
 
 export function variantsForNode(kind: string, config: Record<string, string>): FlowModelVariant[] {
@@ -173,11 +195,11 @@ export function variantsForNode(kind: string, config: Record<string, string>): F
 export function modelFamilyOptions(kind: string, config: Record<string, string>): string[] {
   const modelKind = kindForNode(kind);
   if (modelKind === 'video') {
-    const list = ['Omni 1.2 Flash', 'Veo 3.1 - Lite'];
-    if (config.serviceTier === 'SERVICE_TIER_ADVANCED') {
-      list.push('Veo 3.1 - Lite [Lower Priority]');
-    }
-    return list;
+    // Only advertise variants supporting this node's operation.
+    const available = new Set(variantsForNode(kind, config).map(variant => variant.familyName));
+    const preferred = ['Omni 1.2 Flash', 'Veo 3.1 - Lite', 'Veo 3.1 - Lite [Lower Priority]'];
+    return [...preferred.filter(name => available.has(name)),
+      ...[...available].filter(name => !preferred.includes(name))];
   }
   return [...new Set(
     variantsForNode(kind, config).map((variant) => variant.familyName),
@@ -191,19 +213,12 @@ function secondsFromLabel(value?: string): number | undefined {
 
 export function durationOptions(kind: string, config: Record<string, string>): string[] {
   const family = config.model;
-  if (!family || /Omni/i.test(family)) {
-    return [
-      '3 seconds', '4 seconds', '5 seconds', '6 seconds', '7 seconds',
-      '8 seconds', '9 seconds', '10 seconds', '11 seconds', '12 seconds',
-      '13 seconds', '14 seconds', '15 seconds',
-    ];
-  }
-  const values = variantsForNode(kind, config)
-    .filter((variant) => !family || variant.familyName === family)
-    .map((variant) => variant.durationSeconds)
+  const variants = variantsForNode(kind, config).filter(variant => !family || variant.familyName === family);
+  const values = variants
+    .map(variant => variant.durationSeconds)
     .filter((value): value is number => typeof value === 'number');
-  const result = [...new Set(values)].sort((a, b) => a - b).map((value) => `${value} seconds`);
-  return result.length ? result : ['5 seconds', '8 seconds'];
+  // Never offer durations absent from the operation's registry variants.
+  return [...new Set(values)].sort((a, b) => a - b).map(value => String(value) + ' seconds');
 }
 
 /**
@@ -274,7 +289,11 @@ export function deriveRegistryConfig(kind: string, config: Record<string, string
   if (families.length && !families.includes(next.model)) next.model = families[0];
 
   const durations = durationOptions(kind, next);
-  if (durations.length && !durations.includes(next.duration)) next.duration = durations[0];
+  if (durations.length) {
+    // Preserve a template's numeric duration even when its spelling differs.
+    const equivalent = durations.find(option => secondsFromLabel(option) === secondsFromLabel(next.duration));
+    next.duration = equivalent ?? durations[0];
+  }
 
   const ratios = aspectRatioOptions(kind, next);
   const currentRatioShort = next.aspectRatio?.match(/\d+:\d+/)?.[0] ?? next.aspectRatio;

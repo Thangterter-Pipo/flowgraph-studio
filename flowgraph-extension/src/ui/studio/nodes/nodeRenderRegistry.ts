@@ -32,5 +32,4 @@ export const nodeTypes: Record<string, React.ComponentType<NodeProps>> = {
   download: asRenderer(WorkflowNode),
   preview: asRenderer(WorkflowNode),
   gemini: asRenderer(WorkflowNode),
-  characterCreate: asRenderer(WorkflowNode),
 };
