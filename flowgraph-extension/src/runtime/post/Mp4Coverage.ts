@@ -1,8 +1,10 @@
-import {Input,BlobSource,MP4,EncodedPacketSink} from 'mediabunny';
+
 import {stitchWait} from '../stitch/StitchAsync';
 import {assertFrameClock} from './DeliveryFormat';
 export async function assertMp4Coverage(blob:Blob,duration:number,fps:number,width:number,height:number,signal?:AbortSignal){
  if(blob.type!=='video/mp4'||!blob.size||blob.size>256*1024*1024)throw Error('DELIVERY_MP4_SIZE');
+ const {Input,BlobSource,MP4,EncodedPacketSink}=await import('mediabunny');
+ if(signal?.aborted)throw Error('MASTER_CANCELLED');
  const input=new Input({formats:[MP4],source:new BlobSource(blob)});
  const wait=<T>(p:Promise<T>)=>stitchWait(p,signal);
  try{

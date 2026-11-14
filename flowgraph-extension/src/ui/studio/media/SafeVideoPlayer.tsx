@@ -27,6 +27,8 @@ export function SafeVideoPlayer({
 
   React.useEffect(() => {
     let active = true;
+    let ownedPoster: string | undefined;
+    setBlobPoster(null);
     const targetUrl = posterUrl || (src.includes('/asb/') ? src : null);
     if (!targetUrl) return;
 
@@ -38,7 +40,7 @@ export function SafeVideoPlayer({
     fetch(targetUrl)
       .then((res) => res.blob())
       .then((blob) => {
-        if (active) setBlobPoster(URL.createObjectURL(blob));
+        if (active) {ownedPoster=URL.createObjectURL(blob);setBlobPoster(ownedPoster);}
       })
       .catch(() => {
         if (active) setBlobPoster(targetUrl);
@@ -46,6 +48,7 @@ export function SafeVideoPlayer({
 
     return () => {
       active = false;
+      if(ownedPoster)URL.revokeObjectURL(ownedPoster);
     };
   }, [posterUrl, src]);
 

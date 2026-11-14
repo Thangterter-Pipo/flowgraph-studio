@@ -94,7 +94,7 @@ describe('Stitch offline facade coverage boundary', () => {
     const result = stitchInBrowser(sources, config, controller.signal).then(publish);
     const rejected = expect(result).rejects.toMatchObject({ code: 'CANCELLED' });
     // The old facade never invokes the renderer; fail instead of waiting forever.
-    await Promise.resolve(); expect(render).toHaveBeenCalledOnce();
+    await vi.waitFor(()=>expect(render).toHaveBeenCalledOnce());
     await pending; controller.abort(); await rejected;
     await Promise.resolve(); await Promise.resolve();
     expect(cancel).toHaveBeenCalled(); expect(stream.locked).toBe(false);

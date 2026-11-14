@@ -1,7 +1,7 @@
-import { assertMp4Coverage } from '../post/Mp4Coverage';
+
 import { RuntimeError } from '../RuntimeError';
 import type { StitchArtifact } from './StitchArtifactStore';
-import { renderOfflineStitch, type OfflinePostMix } from './OfflineStitchEngine';
+import type { OfflinePostMix } from './OfflineStitchEngine';
 import { stitchWait } from './StitchAsync';
 import { assertWebmCoverage, readWebmBytes } from './WebmCoverage';
 
@@ -19,6 +19,8 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
   const cancelRead = () => readerController.abort();
   try {
     check();
+    const {renderOfflineStitch}=await import('./OfflineStitchEngine');
+    check();
     const artifact = await (postMix?renderOfflineStitch(sources,config,signal,postMix):renderOfflineStitch(sources,config,signal));
     check();
     if (!Number.isFinite(artifact.duration) || artifact.duration <= 0
@@ -29,6 +31,8 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
     signal?.addEventListener('abort', cancelRead, { once: true });
     // A timed-out read is cancelled in finally, not merely abandoned.
     if(artifact.blob.type==='video/mp4'){
+      const {assertMp4Coverage}=await import('../post/Mp4Coverage');
+      check();
       await assertMp4Coverage(artifact.blob,artifact.duration,Number(config.fps??30),artifact.width,artifact.height,signal);
     }else{
       const bytes = await stitchWait(readWebmBytes(artifact.blob, readerController.signal), signal);

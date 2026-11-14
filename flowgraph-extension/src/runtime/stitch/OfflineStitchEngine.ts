@@ -1,4 +1,4 @@
-import { Input, BlobSource, MP4, WEBM, VideoSampleSink, AudioBufferSink, Output, WebMOutputFormat, Mp4OutputFormat, canEncodeVideo, canEncodeAudio, StreamTarget, CanvasSource, AudioBufferSource, Quality } from 'mediabunny';
+import type { Input, Output } from 'mediabunny';
 import type { InputVideoTrack, InputAudioTrack, StreamTargetChunk } from 'mediabunny';
 import { chooseDeliveryFormat } from '../post/DeliveryFormat';
 import { RuntimeError } from '../RuntimeError';
@@ -6,7 +6,7 @@ import type { StitchArtifact } from './StitchArtifactStore';
 import { selectStitchClipDurations, planStitchTimeline, stitchFrames } from './StitchTimeline';
 import { stitchWait, stitchYield } from './StitchAsync';
 import { MAX_AUDIO_BYTES, STITCH_SAMPLE_RATE, mixStitchPcm } from './StitchAudio';
-import { mixMasterAudio, type MasterMixOptions, type MixMetrics } from '../post/MasterAudioMixer';
+import type { MasterMixOptions, MixMetrics } from '../post/MasterAudioMixer';
 export type OfflinePostMix={options:MasterMixOptions;onMetrics?:(metrics:MixMetrics)=>void};
 
 const INPUT_CAP = 128 * 1024 * 1024;
@@ -66,6 +66,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
   const inputs: Input[] = [];
   const iterators: AsyncGenerator<unknown, void, unknown>[] = [];
   let output: Output | undefined;
+  let canvas: OffscreenCanvas | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let finished = false;
   let artifact: StitchArtifact | undefined;
@@ -87,6 +88,8 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     planStitchTimeline(sources.map(() => 4), config);
     if (typeof OffscreenCanvas === 'undefined' || typeof AudioBuffer === 'undefined'
       || !['VideoEncoder', 'AudioEncoder', 'VideoDecoder', 'AudioDecoder'].every(name => typeof (globalThis as unknown as Record<string, unknown>)[name] === 'function')) fail();
+    const {Input,BlobSource,MP4,WEBM,VideoSampleSink,AudioBufferSink,Output,WebMOutputFormat,Mp4OutputFormat,canEncodeVideo,canEncodeAudio,StreamTarget,CanvasSource,AudioBufferSource,Quality}=await import('mediabunny');
+    check();
     let bytes = 0;
     const tracks: { video: InputVideoTrack; audio: InputAudioTrack; duration: number; audioEnd: number; rate: number; channels: number; width: number; height: number; priming: boolean }[] = [];
     for (const source of sources) {
@@ -199,9 +202,9 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
         && available < Math.ceil(track.audioEnd * track.rate - SAMPLE_EPSILON)) fail();
       await mixStitchPcm(pcm, sourcePcm.map(channel => channel.subarray(0, available)), track.rate, timeline.starts[i], durations[i], timeline.overlap, i > 0, i < tracks.length - 1, controller.signal);
     }
-    if(postMix)postMix.onMetrics?.(await mixMasterAudio(mixed,postMix.options,controller.signal));
+    if(postMix){const {mixMasterAudio}=await import('../post/MasterAudioMixer');check();const metrics=await mixMasterAudio(mixed,postMix.options,controller.signal);postMix.onMetrics?.(metrics);}
     const { width, height } = tracks[0];
-    const canvas = new OffscreenCanvas(width, height);
+    canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) fail();
     collector = createStitchOutputCollector(OUTPUT_CAP, controller.signal);
@@ -295,6 +298,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     for (const input of inputs) { try { input.dispose(); } catch { /* already disposed */ } }
     for (const iterator of iterators) { try { cleanup.push(iterator.return(undefined)); } catch { /* closed */ } }
     await stitchWait(Promise.allSettled(cleanup), undefined, 1000).catch(() => undefined);
+    if(canvas){canvas.width=0;canvas.height=0;}
     signal?.removeEventListener('abort', cancel);
   }
   if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.');
