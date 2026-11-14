@@ -1,0 +1,5 @@
+const tabs=await(await fetch('http://127.0.0.1:9222/json/list')).json();const t=tabs.find(x=>x.type==='page'&&x.url?.includes('/studio.html'));
+const ws=new WebSocket(t.webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));
+const expression="(()=>{const k=Object.keys(localStorage).find(k=>k.startsWith('flowgraph.workflow.v1.9952965e')&&k.endsWith('.main'));const w=k?JSON.parse(localStorage.getItem(k)):null;const t=w?.nodes?.find(n=>n.data?.kind==='t2v');return {workflowName:w?.name,t2vConfig:t?.data?.config,error:t?.data?.errorMessage,runDiagnostic:window.__runDiagnostic,lastEvent:window.__lastLiveEvent,transportBatchRefused:localStorage.getItem('flowgraph.transport.batchRpcRefused.v1')}})()";
+ws.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression,returnByValue:true}}));
+const r=await new Promise((res,rej)=>{const tm=setTimeout(()=>rej(Error('timeout')),10000);ws.addEventListener('message',e=>{const m=JSON.parse(e.data);if(m.id===1){clearTimeout(tm);res(m.result?.result?.value)}})});console.log(JSON.stringify(r,null,2));ws.close();

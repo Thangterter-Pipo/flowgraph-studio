@@ -1,0 +1,1 @@
+const base='http://127.0.0.1:9222';const uri='chrome-extension://doibgbebcgbecadimjcclbbhpaodijdp/studio.html';const tab=await(await fetch(base+'/json/new?'+encodeURIComponent(uri),{method:'PUT'})).json();console.log(JSON.stringify({id:tab.id,url:tab.url}));await new Promise(r=>setTimeout(r,3500));

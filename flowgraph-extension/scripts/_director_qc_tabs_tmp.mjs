@@ -1,0 +1,1 @@
+const tabs=await(await fetch('http://127.0.0.1:9222/json/list')).json();console.log(JSON.stringify(tabs.filter(t=>t.type==='page').map(t=>({studio:t.url?.includes('/studio.html'),flow:t.url?.includes('flow.google'),path:t.url?.includes('flow.google')?new URL(t.url).pathname:undefined})),null,2));

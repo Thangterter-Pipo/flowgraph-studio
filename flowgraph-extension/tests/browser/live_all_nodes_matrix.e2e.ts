@@ -773,35 +773,7 @@ window.__liveAllNodesMatrix = {
       });
     }
 
-    // 5. Nhóm Character & Utility
-    // 5.1 Character Creation
-    if (liveImageRef) {
-      reportItem(
-        await runNode(
-          executors,
-          'A',
-          '5. Utility & Character',
-          'characterCreate',
-          'Character Creation: Tạo thực thể Character DNA cố định',
-          projectId,
-          account,
-          flow,
-          { characterId: 'CHAR_LUNA', displayName: 'Luna' },
-          { image: liveImageRef, prompt: textValue('A brave explorer with silver hair') },
-        ),
-      );
-    } else {
-      reportItem({
-        layer: 'A',
-        group: '5. Utility & Character',
-        kind: 'characterCreate',
-        title: 'Character Creation',
-        ok: false,
-        error: 'Skipped: live image unavailable',
-        ms: 0,
-      });
-    }
-
+    // 5. Utility (Character Creation has been retired).
     // 5.2 Upload Image
     const localMediaKey = `local-test-${Date.now()}`;
     await setMediaBlob(localMediaKey, createRealSampleImageDataUrl());

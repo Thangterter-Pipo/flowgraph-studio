@@ -1,0 +1,11 @@
+const base='http://127.0.0.1:9222';
+const list=await(await fetch(base+'/json/list')).json();
+const ext=list.find(t=>t.type==='page'&&t.url?.includes('/sidepanel.html'));
+if(!ext)throw Error('FlowGraph sidepanel missing');
+const extId=ext.url.split('/')[2];
+const tab=await(await fetch(base+'/json/new?'+encodeURIComponent('chrome-extension://'+extId+'/studio.html'),{method:'PUT'})).json();
+const ws=new WebSocket(tab.webSocketDebuggerUrl);await new Promise((r,j)=>{ws.addEventListener('open',r,{once:true});ws.addEventListener('error',j,{once:true})});
+let seq=0;const ev=(expression,timeout=12000)=>new Promise((resolve,reject)=>{const id=++seq;const tm=setTimeout(()=>reject(new Error('Timeout')),timeout);const fn=e=>{const m=JSON.parse(e.data);if(m.id!==id)return;ws.removeEventListener('message',fn);clearTimeout(tm);if(m.result?.exceptionDetails)reject(new Error(m.result.exceptionDetails.text));else resolve(m.result?.result?.value)};ws.addEventListener('message',fn);ws.send(JSON.stringify({id,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}))});
+for(let i=0;i<50;i++){if(await ev("Boolean(document.querySelector('.studio-app'))"))break;await new Promise(r=>setTimeout(r,300))}
+const info=await ev("(()=>({title:document.title,url:location.href,buttons:[...document.querySelectorAll('button')].filter(x=>x.offsetWidth>0).map(x=>({text:x.textContent?.trim().slice(0,50),title:x.title,aria:x.getAttribute('aria-label'),disabled:x.disabled})).slice(0,70),canvasNodes:document.querySelectorAll('.react-flow__node').length,storage:[...Array(localStorage.length)].map((_,i)=>localStorage.key(i)).filter(k=>k.startsWith('flowgraph.')).slice(0,40),account:JSON.parse(localStorage.getItem('flowgraph.accountStatus')||'null')?.state,flow:JSON.parse(localStorage.getItem('flowgraph.flowStatus')||'null')?.state,activeProject:JSON.parse(localStorage.getItem('flowgraph.activeProject')||'null')?.projectId}))()");
+console.log(JSON.stringify({tabId:tab.id,info},null,2));ws.close();
