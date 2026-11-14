@@ -3,7 +3,7 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import { asMediaList, mediaValue } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { stitchInBrowser, stitchWait } from '../stitch/BrowserStitchEngine';
-import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
 
 export class VideoConcatExecutor implements NodeExecutor {
   readonly kind = 'videoConcat';
@@ -41,6 +41,7 @@ export class VideoConcatExecutor implements NodeExecutor {
     }
     // Single input is an unchanged upstream reference, not a rendered artifact.
     if (videos.length === 1) return { outputs: { video: mediaValue(videos[0]) } };
+    const releases: (()=>void)[]=[];
     let phase = 'prepare';
     try {
       const sources: string[] = [];
@@ -82,7 +83,9 @@ export class VideoConcatExecutor implements NodeExecutor {
       for (const [index, video] of videos.entries()) {
         phase = 'exact-source-' + (index + 1);
         if (isStitchArtifact(video.mediaId)) {
-          addSource(video.mediaId, await stitchWait(stitchArtifactUrl(video.mediaId, projectId), signal));
+          const lease=await stitchWait(acquireStitchArtifactUrl(video.mediaId,projectId,'stitch-source'),signal,15000,l=>l.release());
+          releases.push(lease.release);
+          addSource(video.mediaId,lease.url);
           continue;
         }
         if (this.options.adapter?.captureStitchVideo) {
@@ -175,6 +178,6 @@ export class VideoConcatExecutor implements NodeExecutor {
       // Expose only a fixed stage and safe error class/code. Raw errors can
       // contain provider URLs, credentials, or internal browser details.
       throw new RuntimeError('MEDIA_FAILED', 'Stitch failed at ' + phase + ' (' + failureClass + '/' + knownCode + '/' + safeBridgeCode + '/' + safeReason + '); no completed output was published.', { nodeId: context.nodeId });
-    }
+    } finally { for(const release of releases)release(); }
   }
 }

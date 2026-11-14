@@ -2,7 +2,7 @@ import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, Validation
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMedia, mediaValue } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
-import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl, loadStitchArtifact } from '../stitch/StitchArtifactStore';
 
 type VideoAdapter = Pick<GoogleFlowAdapter, 'waitForMedia' | 'captureStitchVideo'>;
 const MAX_SOURCE_BYTES = 250_000_000;
@@ -166,8 +166,7 @@ export class VideoWatermarkRemoveExecutor implements NodeExecutor {
     try {
       let source: Blob;
       if (isStitchArtifact(input.mediaId)) {
-        const url = await stitchArtifactUrl(input.mediaId, projectId);
-        source = await fetch(url).then(r => r.blob());
+        source = (await loadStitchArtifact(input.mediaId,projectId)).blob;
       } else {
         source = await sourceVideoBlob(input.mediaId, projectId, input.previewUrl || '', this.adapter, signal);
       }

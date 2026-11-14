@@ -2,7 +2,7 @@ import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, Validation
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMedia, mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
-import { isStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import { isStitchArtifact, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
 
 export interface DecodedLastFrame {
   /** Decoded image pixels, never a thumbnail or the VIDEO mediaId. */
@@ -55,9 +55,11 @@ export class VideoLastFrameExecutor implements NodeExecutor {
 
     const source = asMedia(context.inputs.video)!;
     const projectId = context.context.activeProject.projectId;
+    let release: (()=>void)|undefined;
+    try {
     let url = source.previewUrl || '';
     if (isStitchArtifact(source.mediaId)) {
-      url = await stitchArtifactUrl(source.mediaId, projectId);
+      const lease=await acquireStitchArtifactUrl(source.mediaId,projectId,'last-frame');release=lease.release;url=lease.url;
     } else if (!/^https:\/\//i.test(url) || isPosterUrl(url)) {
       const status = await this.options.adapter.waitForMedia({
         mediaId: source.mediaId, projectId, playbackRecovery: true, mediaType: 'VIDEO',
@@ -128,6 +130,7 @@ export class VideoLastFrameExecutor implements NodeExecutor {
         projectId,
       },
     };
+    } finally {release?.();}
   }
 
   retryable(error: { code: string }): boolean {

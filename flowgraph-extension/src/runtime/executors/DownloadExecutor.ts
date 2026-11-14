@@ -5,8 +5,8 @@ import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, Validation
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMedia } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
-import { isStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
-import { isImageArtifact, imageArtifactUrl } from '../image/ImageArtifactStore';
+import { isStitchArtifact, stitchArtifactUrl, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import { isImageArtifact, imageArtifactUrl, acquireImageArtifactUrl } from '../image/ImageArtifactStore';
 
 export interface DownloadExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -46,7 +46,8 @@ export class DownloadExecutor implements NodeExecutor {
     // User preference: never download finished media unexpectedly.
     const autoDownload = context.config.autoDownload === 'true' || context.config.autoDownload === true;
     if (isImageArtifact(media.mediaId)) {
-      const previewUrl = await imageArtifactUrl(media.mediaId, activeProject);
+      const lease=autoDownload?await acquireImageArtifactUrl(media.mediaId,activeProject,'download'):undefined;
+      try {
       const sourceMimeType = media.mimeType || 'image/png';
       const extension = sourceMimeType === 'image/jpeg' ? '.jpg' : sourceMimeType === 'image/webp' ? '.webp' : '.png';
       const filename = fileName.replace(/\.(?:png|jpe?g|webp)$/i, '') + extension;
@@ -56,7 +57,7 @@ export class DownloadExecutor implements NodeExecutor {
           throw new RuntimeError('MEDIA_FAILED', 'Chrome downloads permission is required.');
         }
         const safeName = filename.replace(/[\\/:*?"<>|]/g, '_');
-        const id = await chrome.downloads.download({ url: previewUrl, filename: safeName,
+        const id = await chrome.downloads.download({ url: lease!.url, filename: safeName,
           saveAs: false, conflictAction: 'uniquify' });
         if (!Number.isSafeInteger(id) || id <= 0) throw new RuntimeError('MEDIA_FAILED', 'Local image download was rejected.');
         const started = Date.now();
@@ -71,11 +72,13 @@ export class DownloadExecutor implements NodeExecutor {
       }
       return { outputs: { file: { type: 'file', value: savedFile } },
         result: { type: 'image', mediaId: media.mediaId, projectId: activeProject,
-          previewUrl, mimeType: sourceMimeType, fileName: savedFile,
+          previewUrl: await imageArtifactUrl(media.mediaId,activeProject), mimeType: sourceMimeType, fileName: savedFile,
           watermarkStatus: media.watermarkStatus } };
+      }finally{lease?.release();}
     }
     if (isStitchArtifact(media.mediaId)) {
-      const previewUrl = await stitchArtifactUrl(media.mediaId, activeProject);
+      const lease=autoDownload?await acquireStitchArtifactUrl(media.mediaId,activeProject,'download'):undefined;
+      try {
       let savedFile = media.mediaId;
       if (autoDownload) {
         if (typeof chrome === 'undefined' || !chrome.downloads?.download) {
@@ -90,7 +93,7 @@ export class DownloadExecutor implements NodeExecutor {
         const basename = safeName.replace(/\.(?:mp4|webm)$/i, '');
         const filename = basename + extension;
         const id = await chrome.downloads.download({
-          url: previewUrl, filename, saveAs: false, conflictAction: 'uniquify',
+          url: lease!.url, filename, saveAs: false, conflictAction: 'uniquify',
         });
         if (!Number.isSafeInteger(id) || id <= 0) {
           throw new RuntimeError('MEDIA_FAILED', 'Chrome did not accept the Stitch artifact download.');
@@ -114,7 +117,8 @@ export class DownloadExecutor implements NodeExecutor {
       }
       return { outputs: { file: { type: 'file', value: savedFile } },
         result: { type: 'video', mediaId: media.mediaId, projectId: activeProject,
-          previewUrl, mimeType: media.mimeType, fileName: autoDownload ? savedFile : undefined } };
+          previewUrl: await stitchArtifactUrl(media.mediaId,activeProject), mimeType: media.mimeType, fileName: autoDownload ? savedFile : undefined } };
+      }finally{lease?.release();}
     }
 
     let savedFilename = fileName;

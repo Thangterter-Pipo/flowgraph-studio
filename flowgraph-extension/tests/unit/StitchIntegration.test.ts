@@ -35,6 +35,8 @@ describe('Stitch artifact integration', () => {
   });
   it('downloads an exact local Stitch WebM only when explicitly enabled', async () => {
     vi.spyOn(store, 'stitchArtifactUrl').mockResolvedValue('blob:live-stitch-source');
+    const release=vi.fn();
+    vi.spyOn(store,'acquireStitchArtifactUrl').mockResolvedValue({url:'blob:live-stitch-source',release});
     const download = vi.fn(async () => 42);
     const search = vi.fn(async () => [{ id: 42, state: 'complete', filename: 'C:/Downloads/film.webm' }]);
     vi.stubGlobal('chrome', { downloads: { download, search } });
@@ -47,6 +49,7 @@ describe('Stitch artifact integration', () => {
     }));
     expect(search).toHaveBeenCalledWith({ id: 42 });
     expect(result.outputs.file.value).toBe('C:/Downloads/film.webm');
+    expect(release).toHaveBeenCalledOnce();
   });
 
 });
