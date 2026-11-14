@@ -3,6 +3,7 @@ import './copilotCompact.css';
 import './museComposerSkin.css';
 import './directorChatSurface.css';
 import {DirectorExecutionTrace,publicToolFields} from './DirectorExecutionTrace';
+import {useDirectorStream} from './useDirectorStream';
 import {useDirectorFollowScroll} from './useDirectorFollowScroll';
 import type { FlowEdge, FlowNode } from './model';
 import type { WorkflowTemplate } from './workflowTemplates';
@@ -216,6 +217,9 @@ export function FloatingCopilotDock({
   const [prompt, setPrompt] = useState('');
   const [agentStatus, setAgentStatus] = useState<AgentStatus>('idle');
   const [steps, setSteps] = useState<AgentStep[]>([]);
+  const stream=useDirectorStream();
+  const sendTicketRef=useRef<object|null>(null);
+  const skipHistoryWriteRef=useRef(false);
   const [turnTraces,setTurnTraces]=useState<Record<string,AgentStep[]>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
   const [approvalRequest, setApprovalRequest] = useState<AgentApprovalRequest | null>(null);
@@ -270,6 +274,12 @@ export function FloatingCopilotDock({
     const key = activeProject?.projectId ?? '';
     if (historyProjectRef.current === key) return;
     historyProjectRef.current = key;
+    skipHistoryWriteRef.current=true;
+    sendTicketRef.current=null;
+    agentRef.current?.abort();agentRef.current=null;
+    approvalResolverRef.current?.(false);approvalResolverRef.current=null;
+    lastSentMessageRef.current=null;
+    stream.clear();setApprovalRequest(null);setAgentStatus('idle');setFeedback(null);
     mediaPreparationAbortRef.current?.abort();
     for(const url of attachmentObjectUrlsRef.current)URL.revokeObjectURL(url);
     attachmentObjectUrlsRef.current.clear();
@@ -282,6 +292,7 @@ export function FloatingCopilotDock({
   }, [activeProject?.projectId]);
 
   useEffect(() => {
+    if(skipHistoryWriteRef.current){skipHistoryWriteRef.current=false;return;}
     try {
       localStorage.setItem(chatStorageKey(historyProjectRef.current),
         JSON.stringify(chatHistory.slice(-40)));
@@ -347,6 +358,8 @@ export function FloatingCopilotDock({
   };
 
   useEffect(() => () => {
+    sendTicketRef.current=null;agentRef.current?.abort();agentRef.current=null;
+    approvalResolverRef.current?.(false);approvalResolverRef.current=null;
     mediaPreparationAbortRef.current?.abort();
     for(const url of attachmentObjectUrlsRef.current) URL.revokeObjectURL(url);
     attachmentObjectUrlsRef.current.clear();
@@ -432,7 +445,7 @@ export function FloatingCopilotDock({
   };
 
   const handleClearChat = () => {
-    if (agentStatus === 'running') return;
+    if (sendTicketRef.current||agentStatus==='running'||agentStatus==='awaiting_approval') return;
     mediaPreparationAbortRef.current?.abort();
     setSteps([]);
     setFeedback(null);
@@ -441,11 +454,18 @@ export function FloatingCopilotDock({
     setAttachedFiles([]);
     setPrompt('');
     setChatHistory([]);
-    setTurnTraces({});
+    setTurnTraces({});stream.clear();
     lastSentMessageRef.current = null;
   };
 
   const handleSend = async () => {
+    if(sendTicketRef.current||isCanvasLocked||agentStatus==='running'||agentStatus==='awaiting_approval')return;
+    const ticket={};sendTicketRef.current=ticket;
+    try{await performSend(ticket);}finally{if(sendTicketRef.current===ticket){sendTicketRef.current=null;agentRef.current=null;lastSentMessageRef.current=null;stream.clear();}}
+  };
+  const performSend = async (ticket:object) => {
+    const requestProject=historyProjectRef.current;
+    const owns=()=>sendTicketRef.current===ticket&&historyProjectRef.current===requestProject;
     // Media is decoded only after explicit Send. Blobs and base64 never enter
     // persisted chat history, logs, a node config, or Film Bible.
     if(isCanvasLocked || agentStatus==='running' || agentStatus==='awaiting_approval')return;
@@ -489,6 +509,7 @@ export function FloatingCopilotDock({
     }
 
     if(!fullPrompt && mediaParts.length) fullPrompt='Hãy phân tích media người dùng vừa đính kèm; mô tả rõ những gì có thể quan sát/nghe được, giới hạn bằng chứng và hỏi mục tiêu nếu chưa rõ. Không tự ý chỉnh workflow.';
+    if(!owns())return;
     const hasContent = Boolean(fullPrompt || mediaParts.length);
     if (!hasContent || isCanvasLocked) {
       if(mediaInputs.length)setAgentStatus('idle');
@@ -513,7 +534,6 @@ ${fullPrompt}`;
     const messageId = crypto.randomUUID();
     lastSentMessageRef.current = messageId;
     chatScroll.resume();
-    const requestProject=historyProjectRef.current;
     const fileLabels=attachedFiles.filter(f=>f.supported)
       .map(f=>'📎 '+f.name.replace(/[\r\n]/g,' ').slice(0,90)).join(', ');
     const displayedPrompt = [prompt.trim(),fileLabels].filter(Boolean).join(' ') || 'Yêu cầu mới';
@@ -521,9 +541,9 @@ ${fullPrompt}`;
       { id: messageId, role: 'user' as const, text: displayedPrompt.length>30000?displayedPrompt.slice(0,30000)+'\n[Nội dung dài hơn giới hạn hiển thị]':displayedPrompt }].slice(-40));
     setChatVisible(true);
     setApprovalRequest(null);
-    setSteps([]);
+    setSteps([]);stream.clear();
 
-    setFeedback('Đang xử lý yêu cầu…');
+    setAgentStatus('running');setFeedback('Đang xử lý yêu cầu…');
     agentMutationSnapshotTakenRef.current = false;
 
     const agent = new FlowGraphAgent(
@@ -531,24 +551,25 @@ ${fullPrompt}`;
         getAudioAttachments:()=>attachedFiles.filter(f=>f.supported&&f.type==='audio'&&f.file).map(f=>({id:f.id,file:f.file!})),
         getNodes: () => nodesRef.current,
         setNodes: (updater) => {
-          if (setNodes) {
+          if (owns()&&setNodes) {
             setNodes(updater);
             setTimeout(() => onFitView?.(), 100);
           }
         },
         getEdges: () => edgesRef.current,
         setEdges: (updater) => {
-          if (setEdges) {
+          if (owns()&&setEdges) {
             setEdges(updater);
           }
         },
         getActiveProject: () => activeProjectRef.current || null,
         onBeforeGraphMutation: () => {
-          if (agentMutationSnapshotTakenRef.current) return;
+          if (!owns()||agentMutationSnapshotTakenRef.current) return;
           agentMutationSnapshotTakenRef.current = true;
           onBeforeGraphMutation?.();
         },
         onRequestApproval: (request: AgentApprovalRequest) => {
+          if(!owns())return Promise.resolve(false);
           setApprovalRequest(request);
           setAgentStatus('awaiting_approval');
 
@@ -557,7 +578,7 @@ ${fullPrompt}`;
           });
         },
         onRunWorkflow: (mode) => {
-          if (onRunWorkflow) {
+          if (owns()&&onRunWorkflow) {
             return onRunWorkflow(mode || 'continue');
           }
         },
@@ -571,9 +592,10 @@ ${fullPrompt}`;
       },
       {
         maxTurns: 20,
-        onStatusChange: (status) => setAgentStatus(status),
+        onStatusChange: (status) => {if(owns())setAgentStatus(status);},
+        onStream:update=>{if(owns())stream.push(messageId,update);},
         onStep: (step) => {
-          if(historyProjectRef.current!==requestProject)return;
+          if(!owns())return;
           setSteps((prev) => [...prev, step]);
           if(step.type!=='thought')setTurnTraces(prev=>{
             const next={...prev,[messageId]:[...(prev[messageId]||[]),{id:step.id,timestamp:step.timestamp,type:step.type,title:'',toolName:step.toolName,toolArgs:publicToolFields(step.toolArgs),toolResult:publicToolFields(step.toolResult)}].slice(-100)};
@@ -594,6 +616,8 @@ ${fullPrompt}`;
 
     try {
       const res = await agent.runPrompt(fullPrompt, mediaParts, prompt.trim());
+      if(!owns())return;
+      stream.clear();setAgentStatus(res.success?'success':'error');
       const responseText = res.success
         ? String(res.summary || 'Đã xử lý yêu cầu.').trim()
         : String(res.error || 'Không thể hoàn thành yêu cầu.').trim();
@@ -606,6 +630,8 @@ ${fullPrompt}`;
         setPrompt('');
       }
     } catch (err: unknown) {
+      if(!owns())return;
+      stream.clear();setAgentStatus('error');
       const text = err instanceof Error ? err.message : 'Không thể thực thi Agent';
       setChatHistory(previous => [...previous,
         { id: messageId + '-error', role: 'assistant' as const, text: normalizeDirectorOutput(text.slice(0, 800), true), error: true }].slice(-40));
@@ -614,6 +640,7 @@ ${fullPrompt}`;
   };
 
   const handleStop = () => {
+    sendTicketRef.current=null;stream.clear();
     mediaPreparationAbortRef.current?.abort();
     mediaPreparationAbortRef.current=null;
     if (agentRef.current) {
@@ -732,7 +759,7 @@ ${fullPrompt}`;
               <div className="director-chat-heading-group"><strong>AI Director</strong><small>{activeModelLabel}</small></div>
               <span className={'director-chat-status is-'+agentStatus} aria-label="Trạng thái AI">{statusLabel(agentStatus)}</span>
             </header>
-            <div className="director-chat-stream" ref={chatScroll.streamRef} onScroll={chatScroll.onScroll} onWheel={chatScroll.onWheel} role="log" aria-live="polite" aria-relevant="additions text">
+            <div className="director-chat-stream" ref={chatScroll.streamRef} data-following={chatScroll.following} onScroll={chatScroll.onScroll} onWheel={chatScroll.onWheel} role="log" aria-live="polite" aria-relevant="additions text">
               <div className="director-chat-flow" ref={chatScroll.flowRef}>
               {chatHistory.length===0&&<div className="director-chat-empty"><Sparkles size={20}/><strong>AI Director</strong><p>Giao mục tiêu, tạo workflow hoặc kiểm tra chất lượng dự án.</p></div>}
               {chatHistory.map(message => (
@@ -741,7 +768,8 @@ ${fullPrompt}`;
                     <span className="director-chat-speaker">{message.role === 'user' ? 'Bạn' : <><Sparkles size={12}/>AI Director</>}</span>
                     <div className="director-chat-text"><DirectorChatContent text={message.text} error={message.error || (message.role === 'assistant' && /Agent chưa xác minh đồ thị bằng validate_graph/i.test(message.text))} /></div>
                   </div>
-                  {message.role==='user'&&turnTraces[message.id]?.length>0&&<DirectorExecutionTrace steps={turnTraces[message.id]} status={agentStatus} active={lastSentMessageRef.current===message.id}/>}
+                  {message.role==='user'&&((turnTraces[message.id]?.length??0)>0||(stream.draft?.messageId===message.id&&stream.draft.tools.length>0))&&<DirectorExecutionTrace steps={turnTraces[message.id]??[]} status={agentStatus} active={lastSentMessageRef.current===message.id} pendingTools={stream.draft?.messageId===message.id&&stream.draft.phase==='receiving'?stream.draft.tools:[]}/>}
+                  {message.role==='user'&&stream.draft?.messageId===message.id&&stream.draft.text&&<div className="director-chat-message director-chat-assistant director-chat-draft"><span className="director-chat-speaker"><Sparkles size={12}/>AI Director · {stream.draft.phase==='receiving'?'Đang trả lời':'Đang xử lý'}</span><div className="director-chat-text"><DirectorChatContent text={stream.draft.text} streaming={stream.draft.phase==='receiving'}/></div></div>}
                 </React.Fragment>
               ))}
               {(agentStatus==='running'||agentStatus==='rendering'||agentStatus==='error')&&feedback&&<div className="director-chat-progress" role="status">{agentStatus==='running'?<Sparkles size={12}/>:agentStatus==='error'?<AlertCircle size={12}/>:<Film size={12}/>}<span>{feedback}</span></div>}

@@ -120,3 +120,10 @@
 
 /* Explicit hidden state keeps React and native details state alive. */
 .copilot-director-compact.director-fixed .director-chat-shell[hidden]{display:none!important;}
+
+.director-chat-stream[data-following=true]{overflow-anchor:none;}
+.director-chat-streaming-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;line-height:1.65;}
+.director-stream-caret{display:inline-block;width:6px;height:1em;margin-left:3px;vertical-align:-.12em;background:var(--director-accent);border-radius:2px;animation:director-stream-blink 1s steps(2,start) infinite;}
+@keyframes director-stream-blink{to{visibility:hidden}}
+.director-tool-partial .director-tool-state{white-space:normal;text-align:right;}
+@media(prefers-reduced-motion:reduce){.director-stream-caret{animation:none;}}

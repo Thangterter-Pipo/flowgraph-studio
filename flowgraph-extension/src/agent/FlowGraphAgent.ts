@@ -183,6 +183,7 @@ Express full filmmaking ambition. You have complete creative mastery over every 
     const maxTurns = this.options.maxTurns || 15;
     let turnCount = 0;
     let finalSummary = '';
+    let continuedText = '';
     let completedDialogue = false;
     let validatedGraph = false;
     let renderStarted = false;
@@ -196,8 +197,32 @@ Express full filmmaking ambition. You have complete creative mastery over every 
         }
 
         turnCount++;
-        const response = await this.client.chat(messages, AGENT_TOOLS, signal);
+        const onStream=this.options.onStream;
+        if(onStream)onStream({round:turnCount,phase:'receiving',text:'',tools:[]});
+        const response = onStream
+          ? await this.client.chat(messages, AGENT_TOOLS, signal, snapshot=>{if(!signal.aborted)onStream({...snapshot,round:turnCount,phase:'receiving'});})
+          : await this.client.chat(messages, AGENT_TOOLS, signal);
+        if(signal.aborted)return {success:false,error:'Tác vụ đã bị hủy bởi người dùng.'};
+        if(onStream)onStream({round:turnCount,phase:'settled',text:typeof response.message.content==='string'?response.message.content:'',tools:[]});
         const assistantMsg = response.message;
+        // Never execute partially emitted tool JSON or report a truncated
+        // response as a completed action.
+        if (response.finishReason === 'length') {
+          if (assistantMsg.tool_calls?.length) {
+            messages.push({role:'user',content:
+              'Your previous response was truncated before a complete tool call. Retry with a COMPLETE valid tool call. ' +
+              'If the plan is too long, split into smaller build_workflow chunks. No tools were executed.'});
+          } else if (typeof assistantMsg.content === 'string' && assistantMsg.content.trim()) {
+            continuedText += (continuedText ? '\n' : '') + assistantMsg.content.trim();
+            messages.push({role:'assistant',content:assistantMsg.content});
+            messages.push({role:'user',content:
+              'Tiếp tục chính xác từ câu trả lời đang dở; không lặp nội dung cũ. Kết thúc gọn khi hoàn thành.'});
+          } else {
+            messages.push({role:'user',content:
+              'The response was truncated by output token limit. Continue with a shorter, complete answer.'});
+          }
+          continue;
+        }
         messages.push(assistantMsg);
 
         if (assistantMsg.content) {
@@ -206,7 +231,8 @@ Express full filmmaking ambition. You have complete creative mastery over every 
             title: turnCount === 1 ? '🎬 Bản Định Hướng Đạo Diễn (Director’s Treatment)' : `Tư duy phân cảnh (Lượt ${turnCount})`,
             details: assistantMsg.content,
           });
-          finalSummary = assistantMsg.content;
+          finalSummary = (continuedText ? continuedText + '\n' : '') + assistantMsg.content;
+          continuedText = '';
         }
 
         const toolCalls = assistantMsg.tool_calls;
@@ -224,7 +250,14 @@ Express full filmmaking ambition. You have complete creative mastery over every 
           try {
             args = JSON.parse(call.function.arguments || '{}');
           } catch {
-            args = {};
+            const result = { success: false, error: 'INVALID_TOOL_ARGUMENTS',
+              message: 'Công cụ trả tham số JSON không hợp lệ. Không thực thi thao tác; hãy gửi lại đúng định dạng.' };
+            unresolvedError = result.message;
+            messages.push({ role: 'tool', name: call.function.name, tool_call_id: call.id,
+              content: JSON.stringify(result) });
+            this.emitStep({ type: 'error', title: 'Tham số công cụ không hợp lệ',
+              toolName: call.function.name, details: result.message });
+            continue;
           }
 
           this.emitStep({
@@ -238,6 +271,7 @@ Express full filmmaking ambition. You have complete creative mastery over every 
           let result: any;
           try {
             result = await this.toolRunner.executeTool(call.function.name, args);
+            if(signal.aborted)return {success:false,error:'Tác vụ đã bị hủy bởi người dùng.'};
             if (['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(call.function.name) && result?.success === true && result?.changed !== false) {
               validatedGraph = false;
             }

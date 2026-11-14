@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Copy,Check} from 'lucide-react';
-import { normalizeDirectorOutput, parseDirectorText, directorTableCells } from './directorOutput';
+import { normalizeDirectorOutput, parseDirectorText, directorTableCells,normalizeDirectorStreamText } from './directorOutput';
 
 function inlineText(text: string): React.ReactNode[] {
   return text.split(/(\*\*[^*\n]+\*\*|\x60[^\x60\n]+\x60|\*[^*\n]+\*)/g).filter(Boolean).map((part, index) => {
@@ -27,7 +27,8 @@ function DirectorCodeBlock({code,language}:{code:string;language?:string}){
   return <div className="director-code-card"><div className="director-code-toolbar"><span>{language||'Code'}</span><button type="button" aria-label="Copy code" onClick={()=>void copy()}>{status==='copied'?<Check size={13}/>:<Copy size={13}/>}<span>{status==='copied'?'Đã sao chép':status==='error'?'Sao chép thất bại':'Copy code'}</span></button></div><pre className="director-chat-code" tabIndex={0}><code>{code}</code></pre></div>;
 }
 
-export function DirectorChatContent({ text, error = false }: { text: string; error?: boolean }) {
+export const DirectorChatContent=React.memo(function DirectorChatContent({ text, error = false, streaming=false }: { text: string; error?: boolean;streaming?:boolean }) {
+  if(streaming)return <div className="director-chat-streaming-text" aria-label="Phản hồi đang truyền">{normalizeDirectorStreamText(text)}<span className="director-stream-caret" aria-hidden="true"/></div>;
   const blocks = parseDirectorText(normalizeDirectorOutput(text, error));
   return <div className="director-chat-formatted">
     {blocks.map((block, index) => block.kind === 'heading'
@@ -43,4 +44,4 @@ export function DirectorChatContent({ text, error = false }: { text: string; err
           ? <DirectorCodeBlock key={index} code={block.lines.join('\n')} language={block.language}/>
           : <p className="director-chat-paragraph" key={index}>{inlineText(block.lines.join('\n'))}</p>)}
   </div>;
-}
+});

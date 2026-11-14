@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {Activity,AlertCircle,CheckCircle2,ChevronDown,Clock3,Loader2,ShieldCheck,Square,Wrench} from 'lucide-react';
+import type {AgentStreamTool} from '../../agent/streamTypes';
 import type {AgentStatus,AgentStep} from '../../agent/types';
 
 const labels:Record<string,string>={
@@ -67,13 +68,13 @@ function rowState(row:Row,busy:boolean,status:AgentStatus){
  if(v.sampleGate==='NOT_CLEARED'||v.downloadReady===false||v.qualityDisposition==='SIGN_OFF_OVERRIDE')return ['review','Cần xem xét'];
  return v.success===true||v.valid===true?['done','Hoàn thành']:['neutral','Đã trả kết quả'];
 }
-export function DirectorExecutionTrace({steps,status,active}:{steps:AgentStep[];status:AgentStatus;active:boolean}){
+export function DirectorExecutionTrace({steps,status,active,pendingTools=[]}:{steps:AgentStep[];status:AgentStatus;active:boolean;pendingTools?:AgentStreamTool[]}){
  const busy=active&&['running','rendering','awaiting_approval'].includes(status);
  const [now,setNow]=useState(Date.now);
  const [expanded,setExpanded]=useState(true);
  useEffect(()=>{if(!busy)return;setNow(Date.now());const id=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(id)},[busy]);
  const rows=pairDirectorSteps(steps);
- if(!rows.length)return null;
+ if(!rows.length&&!pendingTools.length)return null;
  const tools=rows.filter(r=>r.call||r.result),returned=tools.filter(r=>r.result).length;
  return <section className="director-execution" aria-label="Hoạt động AI Director">
   <button type="button" className="director-execution-heading" onClick={()=>setExpanded(v=>!v)} aria-expanded={expanded}>
@@ -96,6 +97,7 @@ export function DirectorExecutionTrace({steps,status,active}:{steps:AgentStep[];
       </div>
     </details>;
    })}
+   {pendingTools.map(p=><details key={'partial-'+p.index} className="director-tool-row tone-running director-tool-partial"><summary><Loader2 size={14} className="director-spin"/><span className="director-tool-name"><strong>{labels[p.name]||p.name||'Đang nhận tên công cụ'}</strong><code>{p.name||'tool'}</code></span><span className="director-tool-state">Đang nhận tham số · {p.argumentChars} ký tự</span><ChevronDown size={12}/></summary><div className="director-tool-detail"><span>INPUT · bản xem trước, chưa thực thi</span><pre>{Object.keys(p.fields).length?JSON.stringify(p.fields,null,2):'Đang nhận JSON chưa hoàn chỉnh.'}</pre></div></details>)}
   </div>}
  </section>
 }

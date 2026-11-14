@@ -27,6 +27,10 @@ export function normalizeDirectorOutput(value: unknown, error = false): string {
   }).join('\n');
 }
 
+// Streaming text is intentionally literal until the final Markdown arrives.
+// No speculative JSON parsing, fence closing, trim, or fallback messages.
+export function normalizeDirectorStreamText(text:string):string{return text.replace(/\x1b\[[0-9;]*m/g,'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'').replace(/\r\n?/g,'\n');}
+
 export type DirectorTextBlock = { kind: 'paragraph' | 'heading' | 'list' | 'ordered' | 'code' | 'table' | 'quote' | 'divider'; lines: string[]; language?:string };
 export function directorTableCells(line:string):string[]{
  const text=line.trim().replace(/^\|/,'').replace(/(?<!\\)\|$/,'');

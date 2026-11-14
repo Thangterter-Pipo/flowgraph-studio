@@ -75,6 +75,7 @@ export interface AgentApprovalRequest {
 }
 
 export interface AgentExecutionOptions {
+  onStream?: (update:import('./streamTypes').AgentStreamUpdate)=>void;
   maxTurns?: number;
   signal?: AbortSignal;
   onStep?: (step: AgentStep) => void;

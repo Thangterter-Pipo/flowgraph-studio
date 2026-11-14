@@ -21,7 +21,7 @@ export function useDirectorFollowScroll(visible:boolean,projectId?:string){
   if(!pinned.current||frame.current!==null)return;
   frame.current=requestAnimationFrame(()=>{
    frame.current=null;const el=streamRef.current;
-   if(el&&pinned.current)el.scrollTop=el.scrollHeight;
+   if(el&&pinned.current&&el.clientHeight>0)el.scrollTop=el.scrollHeight;
   });
  },[]);
  const onScroll=useCallback(()=>{
@@ -51,7 +51,7 @@ export function useDirectorFollowScroll(visible:boolean,projectId?:string){
   else el.scrollTop=savedTop.current;
   const ro=typeof ResizeObserver==='function'?new ResizeObserver(schedule):null;
   ro?.observe(el);ro?.observe(flow);
-  const mo=typeof MutationObserver==='function'?new MutationObserver(schedule):null;
+  const mo=!ro&&typeof MutationObserver==='function'?new MutationObserver(schedule):null;
   mo?.observe(flow,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['open']});
   return()=>{ro?.disconnect();mo?.disconnect();cancel();};
  },[visible,projectId,schedule,cancel,setPinned]);

@@ -1,3 +1,5 @@
+import {fetchDirectorStream} from './directorStreaming';
+import type {AgentStreamSnapshot} from './streamTypes';
 import { loadSettings } from '../ui/studio/SettingsModal';
 import type { AgentMessage, AgentTool, ToolCall } from './types';
 
@@ -127,7 +129,8 @@ export class AgentClient {
   public async chat(
     messages: AgentMessage[],
     tools: AgentTool[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onStream?: (snapshot:AgentStreamSnapshot)=>void
   ): Promise<ChatCompletionResponse> {
     if (!this.bearerToken) {
       throw new Error('Chưa thiết lập AI Token. Vui lòng mở Settings và kiểm tra cấu hình.');
@@ -151,15 +154,16 @@ export class AgentClient {
 
     let activeModel = this.model;
     let rawText: string;
+    const request=(modelName:string)=>onStream ? fetchDirectorStream(url,headers,makePayload(modelName),signal,onStream) : this.executeFetch(url,headers,JSON.stringify(makePayload(modelName)),signal);
 
     try {
-      rawText = await this.executeFetch(url, headers, JSON.stringify(makePayload(activeModel)), signal);
+      rawText = await request(activeModel);
     } catch (err: any) {
       if (err?.status === 404 && activeModel.startsWith('cx/')) {
         const fallbackModel = activeModel.replace(/^cx\//, 'x/');
         console.warn(`[AgentClient] Model ${activeModel} not found (404), trying fallback ${fallbackModel}`);
         try {
-          rawText = await this.executeFetch(url, headers, JSON.stringify(makePayload(fallbackModel)), signal);
+          rawText = await request(fallbackModel);
           activeModel = fallbackModel;
         } catch {
           throw err;
@@ -169,6 +173,7 @@ export class AgentClient {
       }
     }
 
+    if(signal?.aborted)throw Error('Aborted');
     const json = this.cleanJsonPayload(rawText);
     const choice = json.choices?.[0];
     if (!choice || !choice.message) {

@@ -1,0 +1,97 @@
+import type {ChatCompletionResponse} from './AgentClient';
+import type {AgentStreamSnapshot} from './streamTypes';
+type PartialCall={id:string;name:string;args:string};
+const MAX_BYTES=4*1024*1024;
+export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:AbortSignal,onSnapshot?:(snapshot:AgentStreamSnapshot)=>void):Promise<ChatCompletionResponse>{
+ const reader=body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
+ let bytes=0,buffer='',data:string[]=[],done=false,finish:string|undefined,content='';
+ let usage:ChatCompletionResponse['usage'];
+ const calls=new Map<number,PartialCall>();
+ const fail=(code:string):never=>{throw Error('EVAL_SSE_'+code);};
+ const event=()=>{
+  if(!data.length)return;const raw=data.join('\n');data=[];
+  if(done)fail('AFTER_DONE');
+  if(raw.trim()==='[DONE]'){done=true;return;}
+  let p:any;try{p=JSON.parse(raw);}catch{fail('INVALID_JSON');}
+  if(!p||typeof p!=='object'||p.error||!Array.isArray(p.choices))fail('INVALID_EVENT');
+  if(p.usage){const u=p.usage;const v=[u.prompt_tokens,u.completion_tokens,u.total_tokens];if(v.every(n=>Number.isSafeInteger(n)&&n>=0))usage={promptTokens:v[0],completionTokens:v[1],totalTokens:v[2]};else fail('INVALID_USAGE');}
+  for(const choice of p.choices){
+   if(choice.index!==0)fail('UNSUPPORTED_CHOICE');
+   if(finish)fail('AFTER_FINISH');
+   const d=choice.delta??{};
+   if(d.role!==undefined&&d.role!=='assistant')fail('ROLE');
+   if(d.content!=null){if(typeof d.content!=='string')fail('CONTENT');content+=d.content;}
+   if(d.tool_calls!==undefined){
+    if(!Array.isArray(d.tool_calls))fail('TOOL_CALLS');
+    for(const c of d.tool_calls){
+     if(!Number.isSafeInteger(c.index)||c.index<0||c.index>=40||(c.type!==undefined&&c.type!=='function'))fail('TOOL_INDEX');
+     const x=calls.get(c.index)??{id:'',name:'',args:''};
+     for(const [key,v] of [['id',c.id],['name',c.function?.name],['args',c.function?.arguments]] as const){if(v!==undefined){if(typeof v!=='string')fail('TOOL_FRAGMENT');x[key]+=v;}}
+     if(x.args.length>200000||x.id.length>160||x.name.length>96)fail('TOOL_LIMIT');
+     calls.set(c.index,x);
+    }
+   }
+   if(choice.finish_reason!=null){if(!['stop','tool_calls','length'].includes(choice.finish_reason))fail('FINISH_REASON');finish=choice.finish_reason;}
+  }
+  onSnapshot?.({text:content,tools:[...calls].sort(([a],[b])=>a-b).map(([index,x])=>({index,name:/^[a-zA-Z_][a-zA-Z0-9_]{0,95}$/.test(x.name)?x.name:'',argumentChars:x.args.length,fields:previewFields(x.args)}))});
+ };
+ const line=(s:string)=>{if(s===''){event();return;}if(s.startsWith(':'))return;const i=s.indexOf(':');const field=i<0?s:s.slice(0,i);let v=i<0?'':s.slice(i+1);if(v.startsWith(' '))v=v.slice(1);if(field==='data')data.push(v);};
+ const flush=(eof=false)=>{for(;;){const m=/[\r\n]/.exec(buffer);if(!m)break;const i=m.index;if(!eof&&buffer[i]==='\r'&&i===buffer.length-1)break;const skip=buffer[i]==='\r'&&buffer[i+1]==='\n'?2:1;line(buffer.slice(0,i));buffer=buffer.slice(i+skip);}if(eof&&buffer){line(buffer);buffer='';}};
+ let abortReject:(reason:Error)=>void=()=>{};
+ const cancelled=new Promise<never>((_,reject)=>{abortReject=reject;});
+ const abort=()=>abortReject(Error('EVAL_SSE_ABORTED'));
+ signal?.addEventListener('abort',abort,{once:true});
+ try{
+  if(signal?.aborted)throw Error('EVAL_SSE_ABORTED');
+  while(true){const next=await Promise.race([reader.read(),cancelled]);if(next.done)break;bytes+=next.value.byteLength;if(bytes>MAX_BYTES)fail('BYTE_LIMIT');buffer+=decoder.decode(next.value,{stream:true});flush();}
+  buffer+=decoder.decode();flush(true);if(data.length)event();
+  if(!done||!finish)fail('INCOMPLETE');
+  const ordered=[...calls].sort(([a],[b])=>a-b);
+  if(finish!=='length'){
+   if((finish==='tool_calls')!==(ordered.length>0))fail('FINISH_MISMATCH');
+   const ids=new Set<string>();
+   for(const [i,x] of ordered){if(i!==ids.size||!/^[\w.-]+$/.test(x.id)||ids.has(x.id)||!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(x.name))fail('TOOL_IDENTITY');ids.add(x.id);try{const a=JSON.parse(x.args);if(!a||typeof a!=='object'||Array.isArray(a))fail('TOOL_ARGUMENTS');}catch{fail('TOOL_ARGUMENTS');}}
+  }
+  return {message:{role:'assistant',content:content||null,...(ordered.length?{tool_calls:ordered.map(([,x])=>({id:x.id,type:'function' as const,function:{name:x.name,arguments:x.args}}))}:{})},finishReason:finish,...(usage?{usage}:{})};
+ }finally{signal?.removeEventListener('abort',abort);void reader.cancel().catch(()=>{});reader.releaseLock();}
+}
+
+// Partial JSON is not executable. Only preview safe structural keys from a
+// complete object, never raw prompts, credentials, URLs or arbitrary strings.
+function previewFields(args:string):Record<string,unknown>{
+ try{
+  const o=JSON.parse(args);if(!o||typeof o!=='object'||Array.isArray(o))return {};
+  const out:Record<string,unknown>={};
+  for(const k of ['kind','mode','nodeId','sourceNodeId','targetNodeId','sourceHandle','targetHandle','resolution','duration','aspectRatio','model','batchCount','estimatedCredits']){
+   const v=o[k]??(o.config&&typeof o.config==='object'?o.config[k]:undefined);
+   if(typeof v==='number'&&Number.isFinite(v)||typeof v==='boolean')out[k]=v;
+   else if(typeof v==='string'&&/^[\w .:-]{1,80}$/.test(v)&&!/(?:sk-|bearer|token|secret|password|api.?key)/i.test(v)&&!['model','nodeId','sourceNodeId','targetNodeId'].includes(k))out[k]=v;
+  }
+  if(Array.isArray(o.nodes))out.nodeCount=o.nodes.length;
+  if(Array.isArray(o.edges))out.edgeCount=o.edges.length;
+  return out;
+ }catch{return {};}
+}
+
+/** A Studio extension page already has gateway host permission. Fetch directly
+ * so abort cancels the HTTP body itself (not only a message bridge callback).
+ * No automatic retry after any response has been accepted. */
+export async function fetchDirectorStream(url:string,headers:Record<string,string>,payload:Record<string,unknown>,signal:AbortSignal|undefined,onSnapshot:(snapshot:AgentStreamSnapshot)=>void):Promise<string>{
+ const endpoint=new URL(url);
+ if(endpoint.username||endpoint.password||endpoint.hash||endpoint.search||!(endpoint.protocol==='https:'||(endpoint.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname))))throw Error('AI_STREAM_ENDPOINT_INVALID');
+ const controller=new AbortController();const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
+ const timeout=setTimeout(abort,180000);
+ try{
+  const res=await fetch(url,{method:'POST',redirect:'error',headers:{...headers,Accept:'text/event-stream, application/json'},body:JSON.stringify({...payload,stream:true,stream_options:{include_usage:true}}),signal:controller.signal});
+  if(!res.ok){const e=Error('AI Gateway error HTTP '+res.status) as Error&{status?:number;responseText?:string};e.status=res.status;e.responseText=(await res.text()).slice(0,1200);throw e;}
+  const ct=res.headers.get('content-type')?.toLowerCase()??'';
+  if(ct.includes('text/event-stream')){
+   if(!res.body)throw Error('AI_STREAM_EMPTY_BODY');
+   const result=await parseChatSSE(res.body,controller.signal,onSnapshot);
+   return JSON.stringify({choices:[{message:result.message,finish_reason:result.finishReason}],usage:result.usage?{prompt_tokens:result.usage.promptTokens,completion_tokens:result.usage.completionTokens,total_tokens:result.usage.totalTokens}:undefined});
+  }
+  // Some compatible gateways ignore stream=true and send a single JSON body.
+  if(!ct.includes('application/json'))throw Error('AI_STREAM_UNSUPPORTED_CONTENT_TYPE');
+  return await res.text();
+ }finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort);}
+}
