@@ -1,4 +1,5 @@
 import {AgentClient} from '../../src/agent/AgentClient';
+import {createStreamingGateway} from './streamGateway';
 import type {Gateway} from '../types';
 export function liveGatewayFromEnvironment(env:NodeJS.ProcessEnv=process.env):{gateway:Gateway;secret:string}{
  if(env.EVAL_ALLOW_LIVE!=='1')throw Error('EVAL_LIVE_EXPLICIT_OPT_IN_REQUIRED');
@@ -9,6 +10,7 @@ export function liveGatewayFromEnvironment(env:NodeJS.ProcessEnv=process.env):{g
  // Bind before the evaluation runner installs its temporary spy.
  // Never consult real Studio settings from the isolated Node harness.
  if(typeof window!=='undefined'||typeof chrome!=='undefined')throw Error('EVAL_LIVE_REQUIRES_NODE');
+ if(env.EVAL_GATEWAY_STREAM==='1')return {gateway:createStreamingGateway({baseUrl,token,model}),secret:token};
  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
  let client:AgentClient;
  try{

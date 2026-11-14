@@ -24,6 +24,6 @@ for(let current=directory;;current=path.dirname(current)){
  if(fs.existsSync(current)&&fs.lstatSync(current).isSymbolicLink()){console.error('Symlinked cassette path is not supported.');process.exit(2);}
  if(current===evidence)break;
 }
-const result=spawnSync(process.execPath,[path.join(root,'node_modules','vitest','vitest.mjs'),'run','tests/unit/DirectorEvaluationPhase3.test.ts','--maxWorkers=1','--minWorkers=1'],{cwd:root,stdio:'inherit',env:{...process.env,EVAL_PHASE3_RUN:'1',EVAL_PHASE3_MODE:mode,EVAL_PHASE3_RECORD:record?'1':'0',EVAL_PHASE3_OVERWRITE:overwrite?'1':'0',EVAL_PHASE3_CASSETTES:directory}});
+const result=spawnSync(process.execPath,[path.join(root,'node_modules','vitest','vitest.mjs'),'run','tests/unit/DirectorEvaluationPhase3.test.ts','tests/unit/DirectorEvaluationStreaming.test.ts','--maxWorkers=1','--minWorkers=1'],{cwd:root,stdio:'inherit',env:{...process.env,EVAL_PHASE3_RUN:'1',EVAL_PHASE3_MODE:mode,EVAL_PHASE3_RECORD:record?'1':'0',EVAL_PHASE3_OVERWRITE:overwrite?'1':'0',EVAL_PHASE3_CASSETTES:directory}});
 if(result.error)throw result.error;
 process.exitCode=result.status??1;

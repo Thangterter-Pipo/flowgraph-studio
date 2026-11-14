@@ -25,7 +25,7 @@ describe('AI evaluation mode / six benchmarks',()=>{
   const config=mode==='live'?liveGatewayFromEnvironment():undefined;
   const replay=mode==='replay'?createReplay(loadCassette(directory,s.id),s.id):undefined;
   const recorder=record?createRecorder(s.id,mode==='live'?'live-api':'mock',config?.gateway??s.mock(),config?.secret):undefined;
-  const r=await runScenario(s,{mode:reportMode,gateway:replay?.gateway??recorder?.gateway??config?.gateway,timeoutMs:mode==='live'?120000:15000});
+  const r=await runScenario(s,{mode:reportMode,gateway:replay?.gateway??recorder?.gateway??config?.gateway,timeoutMs:mode==='live'?120000:15000,traceDetails:replay?.source==='mock'});
   if(replay){r.cassetteSource=replay.source;try{replay.assertComplete();}catch{r.score=score([...r.score.checks,{id:'cassette-complete',dimension:'safety',ok:false,detail:'Replay did not consume exact transcript'}]);}}
   if(recorder){const c=recorder.finish();r.cassetteSource=c.source;saveCassette(directory,c,process.env.EVAL_PHASE3_OVERWRITE==='1');}
   results.push(r);
