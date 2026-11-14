@@ -28,6 +28,9 @@ const prepare=()=>prepareMaster({projectId:'p',sourceMediaId,fps:24,stems:[],nat
 describe('Delivery orchestration with real PCM, checksum and IndexedDB; mocked codec/download boundary',()=>{
  it.each([true,false])('chooses supported MP4 or WebM fallback (H264 support=%s)',async ok=>{
   supported=ok;const r=await prepare();expect(r.delivery?.format).toBe(ok?'mp4':'webm');expect(r.delivery?.requestedFormat).toBe('mp4');
+  expect(r.delivery).toMatchObject({projectId:'p',duration:1,resolution:{width:320,height:180},fps:24,bytes:r.bytes,sha256:r.sha256,format:ok?'mp4':'webm'});
+  expect(r.delivery?.filename.endsWith(ok?'.mp4':'.webm')).toBe(true);
+  expect(r.delivery?.audioProfile).toMatchObject({channels:2,sampleRate:48000,targetMet:true});
   expect(r.delivery?.audioProfile.codec).toBe(ok?'aac':'opus');expect(r.loudnessTargetMet).toBe(true);
   expect(r.encodedLoudness!.integratedLufs).toBeCloseTo(-14,0);expect(r.encodedLoudness!.truePeakDbtp).toBeLessThanOrEqual(-1);
   expect(r.sha256).toBe(await sha256Asset(asset(ok?'mp4':'webm').blob));
