@@ -1,0 +1,39 @@
+{
+  "startedAt": "2026-11-14T17:22:48.371Z",
+  "zipSha256": "775422642d7287d6c252d60f49cb5d2aed04c24721a506ddd83b7c79c2ff35d0",
+  "checks": {
+    "manifestV3": {
+      "version": 3,
+      "versionString": "0.1.4",
+      "worker": "background/service-worker.js"
+    },
+    "serviceWorkerInit": true,
+    "studio": {
+      "title": "FlowGraph Studio",
+      "body": "Flow\nGraph\nSTUDIO\nTài khoản đã ngắt kết nối\nLưu\nXuất\nChạy\nNode\nMedia\nMẫu\nNhật ký\nCài đặt\nCHƯA CÓ PROJECT\nChọn hoặc tạo Project trong Sidepanel, hoặc làm việc ở chế độ Cục Bộ để tạo graph và dùng Thư viện Media máy tính.\nLàm việc Cục bộ (Offline)",
+      "rootChildren": 1,
+      "entry": [
+        "chrome-extension://kcldejndnnjdbhbdhlblkmcmfdlfnfmk/assets/studio-DZr6FyKw.js"
+      ],
+      "capabilities": {
+        "videoEncoder": true,
+        "audioEncoder": true,
+        "canvas": true
+      }
+    },
+    "extensionErrorPage": {
+      "available": true,
+      "text": "",
+      "errors": 0
+    }
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "failedRequests": [],
+  "workerErrors": [],
+  "warnings": [],
+  "pass": true,
+  "browser": "156.0.8078.4",
+  "extensionId": "kcldejndnnjdbhbdhlblkmcmfdlfnfmk",
+  "finishedAt": "2026-11-14T17:23:00.105Z"
+}
