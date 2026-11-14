@@ -198,9 +198,13 @@ describe('Flow DOM image upload detection', () => {
     const helper = readFileSync(resolve(__dirname, '../../src/background/flowImageUpscaleUi.ts'), 'utf8');
     expect(helper).toMatch(/tuy chon khac|more options/i);
     expect(helper).toMatch(/tai noi dung nghe nhin xuong|download media/i);
-    expect(body).toContain("action('more')");
-    expect(body).toContain("action('download')");
-    expect(body).toContain('action(targetResolution)');
+    // Current Flow uses an atomic exact-editor transaction to prevent Angular
+    // rebuilding/closing nested menus between separate debugger awaits.
+    expect(body).toContain('selectImageUpscaleFromEditor.toString()');
+    expect(body).toContain('selected?.status');
+    expect(helper).toContain("header.getAttribute('aria-expanded') !== 'true'");
+    expect(helper).toContain("return { status: 'ambiguous' }");
+    expect(helper).toContain("return { status: 'clicked' }");
   });
 
   it('falls back to the exact editor image URL when provider redirect hydration is unavailable', () => {
@@ -209,15 +213,14 @@ describe('Flow DOM image upload detection', () => {
     expect(body).toContain('img[src*="/image/"]');
   });
 
-  it('reuses the trusted DOM uploader after an upscale download instead of stale direct file-input selectors', () => {
+  it('stores exact verified upscale output locally without silently accepting provider image-rights', () => {
     const body = imageUpscaleSource();
-    expect(body).toContain('uploadImageViaFlowTabDom');
-    expect(body).not.toContain("button.sidebar-upload-btn");
-    expect(body).not.toContain(`document.querySelector('input[type="file"]')`);
-    // Setting a local file on our own detached reader is not a provider upload.
-    expect(body).toContain("Object.assign(document.createElement('input'), { type: 'file' })");
-    expect(body).toContain('files: [downloaded.filename], objectId');
+    expect(body).toContain('await saveImageArtifact(payload.projectId, blob)');
     expect(body).toContain('verifyUpscaleRaster(sourceRaster, raster, targetResolution)');
-    expect(body).toContain('imageBytesBase64: raster.base64');
+    expect(body).toContain('raster.base64');
+    expect(body).not.toContain('await uploadImageViaFlowTabDom');
+    expect(body).not.toContain('button.sidebar-upload-btn');
+    expect(body).not.toContain('DOM.setFileInputFiles');
+    expect(body).not.toContain('Page.fileChooserOpened');
   });
 });

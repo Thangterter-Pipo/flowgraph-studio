@@ -17,7 +17,6 @@ import { VideoUpscaleExecutor } from './VideoUpscaleExecutor';
 import { VideoConcatExecutor } from './VideoConcatExecutor';
 import { MediaInputExecutor } from './MediaInputExecutor';
 import { UploadImageExecutor } from './UploadImageExecutor';
-import { CharacterCreateExecutor } from './CharacterCreateExecutor';
 import { ImageInputExecutor } from './ImageInputExecutor';
 import { VideoInputExecutor } from './VideoInputExecutor';
 import { PreviewExecutor } from './PreviewExecutor';
@@ -52,7 +51,6 @@ export const RUNTIME_SUPPORTED_KINDS: ReadonlySet<string> = new Set([
   'imageInput',
   'videoInput',
   'uploadImage',
-  'characterCreate',
   'preview',
   'download',
 ]);
@@ -83,7 +81,6 @@ export function buildExecutors(adapter: GoogleFlowAdapter, poller?: PollManager)
     new SceneGroupExecutor(),
     new MediaInputExecutor(),
     new UploadImageExecutor({ adapter }),
-    new CharacterCreateExecutor(),
     new ImageInputExecutor({ adapter }),
     new VideoInputExecutor(),
     new PreviewExecutor({ adapter }),
@@ -96,6 +93,6 @@ export function buildExecutors(adapter: GoogleFlowAdapter, poller?: PollManager)
 
 export { RUNTIME_SUPPORTED_KINDS as supportedKinds };
 export { VideoConcatExecutor, VideoLastFrameExecutor };
-export { ImageUpscaleExecutor, VideoUpscaleExecutor, MediaInputExecutor, ImageInputExecutor, VideoInputExecutor, PreviewExecutor, UploadImageExecutor, CharacterCreateExecutor, GeminiEnhanceExecutor, StoryboardSplitterExecutor, SceneGroupExecutor };
+export { ImageUpscaleExecutor, VideoUpscaleExecutor, MediaInputExecutor, ImageInputExecutor, VideoInputExecutor, PreviewExecutor, UploadImageExecutor, GeminiEnhanceExecutor, StoryboardSplitterExecutor, SceneGroupExecutor };
 
 

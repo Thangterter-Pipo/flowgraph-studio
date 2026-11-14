@@ -1,0 +1,1 @@
+export default "Compile shot action, canonical identity, camera, style, continuity and audio. Respect current 1150-char Flow UI limit; no silent truncation of essential requirements; use canonical text.";

@@ -11,12 +11,31 @@ describe('never submit with a model other than the node model', () => {
       .toBe('veo_3_1_i2v_s_fast');
   });
   it('Draft still uses the cheap draft key when the node model is that family or unset', () => {
-    expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'abra_i2v_8s', config: { model: 'Omni 1.1 Flash' } })).toBe('abra_i2v_8s');
+    expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'abra_i2v_8s', config: { model: 'Omni 1.1 Flash' } })).toBe('abra_i2v_3s');
     expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'abra_i2v_8s', config: {} })).toBe('abra_i2v_8s');
     expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'veo_3_1_t2v_fast', config: { model: 'Veo 3.1 - Fast' } })).toBe('veo_3_1_t2v_fast');
   });
   it('Draft with a Veo key but an Omni node keeps the node model', () => {
-    expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'veo_3_1_t2v_fast', config: { model: 'Omni 1.1 Flash', usageKey: 'abra_t2v_8s' } })).toBe('abra_t2v_8s');
+    expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'veo_3_1_t2v_fast', config: { model: 'Omni 1.1 Flash', usageKey: 'abra_t2v_8s' } })).toBe('abra_t2v_3s');
+  });
+  it('keeps the exact provider variant key aligned with Draft duration for Omni T2V and I2V', () => {
+    expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'veo_3_1_t2v_fast', config: {
+      model: 'Omni 1.2 Flash', usageKey: 'abra_t2v_6s', duration: '6 seconds',
+    } })).toBe('abra_t2v_6s');
+    expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'abra_i2v_8s', config: {
+      model: 'Omni 1.2 Flash', usageKey: 'abra_i2v_10s', duration: '10 seconds',
+    } })).toBe('abra_i2v_10s');
+    expect(resolveExecutorModelKey({ isDraft: false, draftKey: 'veo_3_1_t2v_fast', config: {
+      model: 'Omni 1.2 Flash', usageKey: 'abra_t2v_6s', duration: '6 seconds',
+    } })).toBe('abra_t2v_6s');
+  });
+  it('preserves 15s Omni duration and never overrides a new Omni node with Veo Draft key', () => {
+    expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'veo_3_1_t2v_fast', config: {
+      model: 'Omni 1.2 Flash', duration: '15 seconds',
+    } })).toBe('Omni 1.2 Flash');
+    expect(resolveExecutorModelKey({ isDraft: true, draftKey: 'abra_i2v_8s', config: {
+      model: 'Omni 1.2 Flash', duration: '3 seconds',
+    } })).toBe('abra_i2v_3s');
   });
   it('detects key/label family contradictions', () => {
     expect(modelKeyContradictsLabel('abra_i2v_8s', 'Veo 3.1 - Fast')).toBe(true);

@@ -66,8 +66,11 @@ export async function runFlowBatchPageRpc(
       const sourcePath = location.pathname || '/';
       const language = (document.documentElement.lang || navigator.language || 'en').split('-')[0];
 
+      // Google Flow account-specific pages use /u/<index>/_/ for batch RPC.
+      // The account prefix is read from the live Flow URL, never guessed.
+      const accountPrefix = /^\/u\/\d+(?=\/|$)/.exec(sourcePath)?.[0] ?? '';
       const url =
-        `${batchPath}?rpcids=${encodeURIComponent(rpcId)}`
+        `${accountPrefix}${batchPath}?rpcids=${encodeURIComponent(rpcId)}`
         + `&source-path=${encodeURIComponent(sourcePath)}`
         + `&bl=${encodeURIComponent(bl)}`
         + `&f.sid=${encodeURIComponent(sid)}`

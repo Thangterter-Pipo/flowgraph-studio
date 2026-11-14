@@ -1,0 +1,1 @@
+export default "For new video setup call plan_video_workflow with structured entities and ordered shots before build_workflow. Choose independent T2V, shared references, conditioned I2V, actual-frame continuation or interpolation. Preserve explicit recipe if compatible.";

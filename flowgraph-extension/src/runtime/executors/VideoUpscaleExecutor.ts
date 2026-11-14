@@ -8,6 +8,52 @@ import { PollManager } from '../PollManager';
 import { generateCancellable } from './generateCancellable';
 import { admitUpscaleMedia, checkUpscaleAbort, upscaleError, upscaleInput, upscaleMediaLease } from './upscaleBoundary';
 import { raceWithSignal } from '../ExecutionContext';
+import { saveStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
+
+async function inspectUpscaledVideo(blob: Blob, signal?: AbortSignal): Promise<{ duration: number; width: number; height: number }> {
+  if (typeof document === 'undefined' || !blob.size || blob.type !== 'video/mp4') {
+    throw new RuntimeError('MEDIA_FAILED', 'Upscaled video cannot be decoded.');
+  }
+  const url = URL.createObjectURL(blob);
+  const video = document.createElement('video');
+  video.preload = 'metadata';
+  video.muted = true;
+  try {
+    return await new Promise((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', cancelled);
+        video.onloadedmetadata = null;
+        video.onerror = null;
+      };
+      const cancelled = () => { cleanup(); reject(new RuntimeError('CANCELLED', 'Video upscale cancelled.')); };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new RuntimeError('TIMEOUT', 'Upscaled MP4 metadata could not be read.', { retryable: false }));
+      }, 30_000);
+      signal?.addEventListener('abort', cancelled, { once: true });
+      video.onerror = () => { cleanup(); reject(new RuntimeError('MEDIA_FAILED', 'Upscaled MP4 is not playable.')); };
+      video.onloadedmetadata = () => {
+        const duration = video.duration;
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        cleanup();
+        if (!Number.isFinite(duration) || duration <= 0 || !width || !height) {
+          reject(new RuntimeError('MEDIA_FAILED', 'Upscaled MP4 has invalid dimensions or duration.'));
+        } else {
+          resolve({ duration, width, height });
+        }
+      };
+      video.src = url;
+      video.load();
+      if (signal?.aborted) cancelled();
+    });
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
 
 export interface VideoUpscaleExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -39,8 +85,12 @@ export class VideoUpscaleExecutor implements NodeExecutor {
       }
     }
 
-    if (targetResolution !== '1080p' && targetResolution !== '4K' && targetResolution !== 'UPSAMPLE1080' && targetResolution !== 'UPSAMPLE4K') {
-      errors.push(`Invalid targetResolution "${targetResolution}". Must be "1080p" or "4K".`);
+    if (targetResolution !== '270p' && targetResolution !== '720p' && targetResolution !== '1080p' && targetResolution !== '4K' && targetResolution !== 'UPSAMPLE1080' && targetResolution !== 'UPSAMPLE4K') {
+      errors.push(`Invalid targetResolution "${targetResolution}". Must be "270p", "720p", "1080p" or "4K".`);
+    }
+
+    if (targetResolution === '270p') {
+      errors.push('Google Flow 270p is an Animated GIF download, not a VIDEO MP4. This Video Upscale node currently outputs MP4; choose 720p, 1080p or 4K.');
     }
 
     if (!context.context.activeProject.projectId) {
@@ -62,8 +112,48 @@ export class VideoUpscaleExecutor implements NodeExecutor {
     const is4k = targetResolution === '4K' || targetResolution === 'UPSAMPLE4K';
     const modelKey = String(context.config.usageKey ?? (is4k ? 'veo_3_1_upsampler_4k' : 'veo_3_1_upsampler_1080p'));
 
+    // 270p and 720p are downloaded Flow variants, not generation/upscale RPCs.
+    // Do not silently route either choice through the 1080p generator.
+    if ((targetResolution === '270p' || targetResolution === '720p') && !this.adapter.captureUpscaledVideo) {
+      throw new RuntimeError('INVALID_INPUT', 'Flow video download capture is required for 270p/720p.', { nodeId: context.nodeId });
+    }
+
     const lease = upscaleMediaLease(context.context);
     try {
+      if (this.adapter.captureUpscaledVideo) {
+        // Live Flow 2026-11-13: 1080p Upscaled is available from the exact
+        // video's Download menu, while the legacy labs.google upsample API
+        // fails AUTH_EXPIRED. Never submit a second Generate as fallback.
+        const captured = await raceWithSignal(
+          this.adapter.captureUpscaledVideo(refVideo.mediaId, projectId, targetResolution as '270p' | '720p' | '1080p' | '4K'),
+          signal,
+        );
+        checkUpscaleAbort(context, signal);
+        if (captured?.mediaId !== refVideo.mediaId || captured?.projectId !== projectId
+          || captured?.mimeType !== 'video/mp4'
+          || !captured.dataUrl?.startsWith('data:video/mp4;base64,')) {
+          throw new RuntimeError('MEDIA_FAILED', 'Video upscale returned an unverified source identity.', { nodeId: context.nodeId });
+        }
+        const blob = await (await fetch(captured.dataUrl)).blob();
+        if (!blob.size || blob.size > 24 * 1024 * 1024 || blob.type !== 'video/mp4') {
+          throw new RuntimeError('MEDIA_FAILED', 'Video upscale MP4 is invalid or too large.', { nodeId: context.nodeId });
+        }
+        const metadata = await inspectUpscaledVideo(blob, signal);
+        const requiredLongEdge = is4k ? 3840 : targetResolution === '1080p' ? 1920 : targetResolution === '720p' ? 1280 : 480;
+        if (Math.max(metadata.width, metadata.height) < requiredLongEdge) {
+          throw new RuntimeError('MEDIA_FAILED', 'Video upscale output did not reach the requested resolution.', { nodeId: context.nodeId });
+        }
+        checkUpscaleAbort(context, signal);
+        const mediaId = await saveStitchArtifact(projectId, { blob, ...metadata }, signal);
+        const previewUrl = await stitchArtifactUrl(mediaId, projectId);
+        const fileName = 'flowgraph-video-' + targetResolution.toLowerCase() + '.mp4';
+        const output = { mediaId, projectId, type: 'VIDEO' as const, provider: 'GOOGLE_FLOW' as const,
+          previewUrl, mimeType: 'video/mp4', fileName };
+        return {
+          outputs: { video: mediaRefFromPayload(output) },
+          result: { type: 'video', mediaId, projectId, previewUrl, mimeType: 'video/mp4', fileName },
+        };
+      }
       const initialResult = await generateCancellable(this.adapter, {
         kind: 'upscale',
         projectId,

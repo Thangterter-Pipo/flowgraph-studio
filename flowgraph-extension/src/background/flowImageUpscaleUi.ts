@@ -17,15 +17,89 @@ export function imageMenuAction(action: 'more' | 'download' | '2K' | '4K'): bool
       // Do not admit a direct download action just because it has the same label.
       const shortDownloadMenu = el.getAttribute('aria-haspopup') === 'menu'
         && (label === 'tai xuong' || (icons.includes('download') && /^(download\s*)?tai xuong$/.test(text)));
-      return shortDownloadMenu || /^(download|tai noi dung nghe nhin xuong)$/.test(label)
+      const editorSubmenu = el.getAttribute('role') === 'menuitem'
+        && el.getAttribute('aria-haspopup') === 'menu'
+        && /^(download\s+)?download media$/.test(text);
+      return shortDownloadMenu || editorSubmenu || (label === 'download media' && el.getAttribute('aria-haspopup') === 'menu' && Boolean(el.closest('flow-editor-header'))) || /^(download|tai noi dung nghe nhin xuong)$/.test(label)
         || (icons.includes('download') && /^(download\s*)?(tai noi dung nghe nhin xuong|download media)$/.test(text));
     }
     // Unknown labels and badges are not silently treated as entitled options.
     return text === `${action.toLowerCase()} da tang do phan giai` || text === `${action.toLowerCase()} upscaled`;
   });
-  if (matches.length !== 1) return false;
-  matches[0].click();
+  // Flow may expose both project and active media editor More menus.
+  const scoped = matches.filter(el => el.closest('flow-editor-header,flow-more-options-menu'));
+  const candidates = scoped.length ? scoped : matches;
+  if (candidates.length !== 1) return false;
+  // Angular Download media is a toggle. When the menu is already open,
+  // clicking it would CLOSE the enabled 2K option before selection.
+  if (action === 'download' && candidates[0].getAttribute('aria-expanded') === 'true') {
+    return true;
+  }
+  candidates[0].click();
   return true;
+}
+
+/** Observe, but never click, the active Flow resolution choice. A missing
+ * item is a menu/readiness problem, NOT proof of account entitlement. */
+export function imageResolutionState(resolution: '2K' | '4K'): 'available' | 'disabled' | 'missing' | 'ambiguous' {
+  const normalize = (text: string) => text.toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
+  const matches = [...document.querySelectorAll<HTMLElement>('button,[role="menuitem"]')].filter((element) => {
+    const box = element.getBoundingClientRect();
+    if (!box.width || !box.height) return false;
+    if (element.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+    const text = normalize(element.innerText || element.textContent || '');
+    return text === resolution.toLowerCase() + ' upscaled'
+      || text === resolution.toLowerCase() + ' da tang do phan giai';
+  });
+  if (!matches.length) return 'missing';
+  if (matches.length !== 1) return 'ambiguous';
+  const element = matches[0];
+  if (element.matches(':disabled,[aria-disabled="true"]')
+    || element.closest('[aria-disabled="true"]')) return 'disabled';
+  return 'available';
+}
+
+/** One operation-scoped menu transaction inside the Flow page.
+ * Never click more than one upscale item. No retry after click. */
+export async function selectImageUpscaleFromEditor(
+  resolution: '2K' | '4K', expectedEditorPath: string, waitMs = 8_000,
+): Promise<{ status: 'clicked' | 'disabled' | 'missing' | 'ambiguous' | 'editor-changed' | 'header-missing' }> {
+  if (location.pathname.replace(/\/$/, '') !== expectedEditorPath.replace(/\/$/, '')) {
+    return { status: 'editor-changed' };
+  }
+  const header = document.querySelector<HTMLElement>(
+    'flow-editor-header button[aria-label="Download media"][aria-haspopup="menu"]',
+  );
+  if (!header || !header.getBoundingClientRect().width) return { status: 'header-missing' };
+  if (header.getAttribute('aria-expanded') !== 'true') header.click();
+  const normalize = (value: string) => value.toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
+  const wanted = resolution.toLowerCase() + ' upscaled';
+  const localized = resolution.toLowerCase() + ' da tang do phan giai';
+  const expires = Date.now() + waitMs;
+  while (Date.now() <= expires) {
+    if (location.pathname.replace(/\/$/, '') !== expectedEditorPath.replace(/\/$/, '')) {
+      return { status: 'editor-changed' };
+    }
+    const found = [...document.querySelectorAll<HTMLElement>('button[role="menuitem"]')].filter(el => {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || el.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+      const text = normalize(el.innerText || el.textContent || '');
+      return text === wanted || text === localized;
+    });
+    if (found.length > 1) return { status: 'ambiguous' };
+    if (found.length === 1) {
+      const item = found[0];
+      if (item.matches(':disabled,[aria-disabled="true"]') || item.closest('[aria-disabled="true"]')) {
+        return { status: 'disabled' };
+      }
+      item.click();
+      return { status: 'clicked' };
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return { status: 'missing' };
 }
 
 export function sameEditorUrl(actual: string, expected: string): boolean {
@@ -102,4 +176,31 @@ export function uploadedImageIdentity(fileName: string, oldIds: string[]): strin
 export function selectNewFileInput(inputs: HTMLInputElement[], before: HTMLInputElement[]): HTMLInputElement | undefined {
   const candidates = inputs.filter((input) => input.type === 'file' && !before.includes(input) && !input.disabled);
   return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+/** One exact user-authorized image rights acknowledgement for an internally
+ * generated upscale. Other dialogs, terms and policies are never auto-accepted. */
+export function confirmGeneratedImageRightsDialog(): 'absent' | 'confirmed' | 'ambiguous' {
+  const visible = [...document.querySelectorAll<HTMLElement>('[role="dialog"], mat-dialog-container')]
+    .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
+  const rights = visible.filter(el =>
+    /rights to use this image|quyền sử dụng hình ảnh này/i.test(el.textContent || '')
+  );
+  if (!rights.length) return 'absent';
+  if (rights.length !== 1 || visible.length !== 1) return 'ambiguous';
+  const dialog = rights[0];
+  // The matching text must represent the exact dedicated image-rights prompt,
+  // not an arbitrary terms page containing those words.
+  const heading = (dialog.querySelector('[role="heading"],h1,h2,h3')?.textContent || '').trim();
+  if (!/^rights to use this image$|^quyền sử dụng hình ảnh này$/i.test(heading)) {
+    const text = (dialog.textContent || '').trim();
+    if (!/^rights to use this image|^quyền sử dụng hình ảnh này/i.test(text)) return 'ambiguous';
+  }
+  const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
+    .filter(b => b.getBoundingClientRect().width > 0 && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+  const accept = buttons.filter(b => /^(i agree|tôi đồng ý)$/i.test((b.textContent || '').trim()));
+  if (accept.length !== 1 || buttons.length !== 2 ||
+    !buttons.some(b => /^(cancel|hủy|huỷ)$/i.test((b.textContent || '').trim()))) return 'ambiguous';
+  accept[0].click();
+  return 'confirmed';
 }

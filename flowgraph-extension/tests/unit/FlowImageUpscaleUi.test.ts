@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { imageMenuAction, selectUpscaleDownload, verifyUpscaleRaster, uploadedImageIdentity, selectNewFileInput, sameEditorUrl } from '../../src/background/flowImageUpscaleUi';
+import { imageMenuAction, imageResolutionState, selectImageUpscaleFromEditor, selectUpscaleDownload, verifyUpscaleRaster, uploadedImageIdentity, selectNewFileInput, sameEditorUrl } from '../../src/background/flowImageUpscaleUi';
 
 beforeEach(() => {
   document.body.innerHTML = '';
@@ -14,6 +14,19 @@ describe('image upscale menu behavior', () => {
     expect(sameEditorUrl(editor + '?foo=1', editor)).toBe(true);
     expect(sameEditorUrl(editor + '/', editor)).toBe(true);
     expect(sameEditorUrl(editor + '-other', editor)).toBe(false);
+  });
+  it('does not confuse an unloaded 2K submenu with account entitlement', () => {
+    expect(imageResolutionState('2K')).toBe('missing');
+    document.body.innerHTML = '<button role="menuitem">2K Upscaled</button>';
+    expect(imageResolutionState('2K')).toBe('available');
+    document.body.innerHTML = '<button role="menuitem" disabled>2K Upscaled</button>';
+    expect(imageResolutionState('2K')).toBe('disabled');
+    document.body.innerHTML = '<button role="menuitem">2K Upscaled</button><button>2K Upscaled</button>';
+    expect(imageResolutionState('2K')).toBe('ambiguous');
+  });
+  it('serializes the read-only resolution observer into Flow page context', () => {
+    document.body.innerHTML = '<button role="menuitem">2K Upscaled</button>';
+    expect(new Function(`return (${imageResolutionState.toString()})('2K')`)()).toBe('available');
   });
   it('works when serialized without module scope as in Runtime.evaluate', () => {
     document.body.innerHTML = '<button>2K Đã tăng độ phân giải</button>';
@@ -35,6 +48,66 @@ describe('image upscale menu behavior', () => {
     expect(imageMenuAction('download')).toBe(true);
     const click = vi.fn(); document.querySelectorAll('button')[1].addEventListener('click', click);
     expect(imageMenuAction('2K')).toBe(true); expect(click).toHaveBeenCalledOnce();
+  });
+  it('opens and selects 2K once in a single Flow-page transaction', async () => {
+    document.body.innerHTML = '<flow-editor-header><button aria-label="Download media" aria-haspopup="menu" aria-expanded="false">Download</button></flow-editor-header>';
+    const header = document.querySelector('flow-editor-header button')!;
+    const selected = vi.fn();
+    const opened = vi.fn();
+    header.addEventListener('click', () => {
+      opened();
+      header.setAttribute('aria-expanded', 'true');
+      const button = document.createElement('button');
+      button.setAttribute('role', 'menuitem');
+      button.innerText = '2K Upscaled';
+      button.addEventListener('click', selected);
+      document.body.append(button);
+    });
+    const result = await selectImageUpscaleFromEditor('2K', location.pathname, 200);
+    expect(result.status).toBe('clicked');
+    expect(opened).toHaveBeenCalledOnce();
+    expect(selected).toHaveBeenCalledOnce();
+  });
+  it('does not toggle an already-open download menu in a transaction', async () => {
+    document.body.innerHTML = '<flow-editor-header><button aria-label="Download media" aria-haspopup="menu" aria-expanded="true">Download</button></flow-editor-header><button role="menuitem">2K Upscaled</button>';
+    const clickHeader = vi.fn();
+    const click2k = vi.fn();
+    document.querySelector('flow-editor-header button')!.addEventListener('click', clickHeader);
+    document.querySelector('[role="menuitem"]')!.addEventListener('click', click2k);
+    expect((await selectImageUpscaleFromEditor('2K', location.pathname, 200)).status).toBe('clicked');
+    expect(clickHeader).not.toHaveBeenCalled();
+    expect(click2k).toHaveBeenCalledOnce();
+  });
+  it('does not close an already-expanded Flow editor Download menu', () => {
+    document.body.innerHTML = '<flow-editor-header><button aria-label="Download media" aria-haspopup="menu" aria-expanded="true"><mat-icon>download</mat-icon></button></flow-editor-header><button role="menuitem">2K Upscaled</button>';
+    const button = document.querySelector('flow-editor-header button')!;
+    const clicked = vi.fn(); button.addEventListener('click', clicked);
+    expect(imageMenuAction('download')).toBe(true);
+    expect(imageResolutionState('2K')).toBe('available');
+    expect(clicked).not.toHaveBeenCalled();
+  });
+  it('clicks the actual editor header Download media submenu button', () => {
+    document.body.innerHTML = '<flow-editor-header><button aria-label="Download media" aria-haspopup="menu"><mat-icon>download</mat-icon></button></flow-editor-header>';
+    const clicked = vi.fn();
+    document.querySelector('button')!.addEventListener('click', clicked);
+    expect(imageMenuAction('download')).toBe(true);
+    expect(clicked).toHaveBeenCalledOnce();
+  });
+  it('opens current English Download media without opening Download project', () => {
+    document.body.innerHTML = '<button role="menuitem" aria-haspopup="menu"><mat-icon>download</mat-icon>Download media</button>'
+      + '<button role="menuitem"><mat-icon>download</mat-icon>Download project</button>';
+    const clicked = vi.fn();
+    document.querySelector('button')!.addEventListener('click', clicked);
+    expect(imageMenuAction('download')).toBe(true);
+    expect(clicked).toHaveBeenCalledOnce();
+  });
+  it('chooses unique editor More when global More also exists', () => {
+    document.body.innerHTML = '<button aria-label="More options"></button>'
+      + '<flow-editor-header><flow-more-options-menu><button aria-label="More options"></button></flow-more-options-menu></flow-editor-header>';
+    const clicked = vi.fn();
+    document.querySelector('flow-editor-header button')!.addEventListener('click', clicked);
+    expect(imageMenuAction('more')).toBe(true);
+    expect(clicked).toHaveBeenCalledOnce();
   });
   it('recognizes the live mat-icon More button', () => {
     document.body.innerHTML = '<button aria-label="Tuỳ chọn khác"><mat-icon>more_vert</mat-icon></button>';

@@ -22,7 +22,7 @@ function model(payload: Pick<GeneratePayload, 'modelKey'>): string {
  * path or fail closed; they are never silently coerced to a different mode.
  */
 export function resolveFlowCapabilityRoute(
-  payload: Pick<GeneratePayload, 'kind' | 'modelKey' | 'transportPreference'> & { modelLabel?: string },
+  payload: Pick<GeneratePayload, 'kind' | 'modelKey' | 'transportPreference' | 'imageRefs'> & { modelLabel?: string },
 ): FlowCapabilityRoute {
   if (payload.transportPreference === 'FLOW_UI') {
     return {
@@ -31,6 +31,12 @@ export function resolveFlowCapabilityRoute(
     };
   }
   const key = model(payload);
+  // The provider now exposes Length=3..15s. Older batch keys alone do not
+  // prove support; use the actual composer and verify before submission.
+  if (/^Omni\s*1\.2(?:\s+Flash)?$/i.test(String(payload.modelLabel || '').trim())
+    && ['t2v', 'i2v', 'interpolation', 'reference'].includes(payload.kind)) {
+    return { primary: 'FLOW_UI', reason: 'Omni 1.2 requires verified live Length control.' };
+  }
   // Live 2026-10-31 01:48 (UTC+7): an Omni batch key on a Veo node was submitted
   // as Omni. A key that contradicts the node's model label never takes a batch
   // route; the Flow UI path verifies the exact label before Generate.
@@ -43,10 +49,13 @@ export function resolveFlowCapabilityRoute(
 
   switch (payload.kind) {
     case 't2i':
+      // Live 2026-11-13: plain T2I x1 (Banana 2, 16:9) returned
+      // ogiZ0b HTTP 400. Reference-bearing T2I has the same failure.
+      // Do not submit batch then replay after a possibly accepted POST.
+      // Use the verified composer UI path from the outset for all T2I.
       return {
-        primary: 'BATCH_RPC',
-        fallback: 'FLOW_UI',
-        reason: 'Image generation ogiZ0b is captured on the current Flow frontend.',
+        primary: 'FLOW_UI',
+        reason: 'T2I uses the signed-in Flow composer; ogiZ0b x1 returned HTTP 400 and its current batch contract is unverified.',
       };
 
     case 't2v':
@@ -103,16 +112,15 @@ export function resolveFlowCapabilityRoute(
 
     case 'imageUpscale':
       return {
-        primary: 'BATCH_RPC',
-        fallback: 'FLOW_UI',
-        reason: 'Image upscale SPrCad is captured; Flow UI remains fallback for entitlement/rollout differences.',
+        primary: 'FLOW_UI',
+        reason: 'Live 2026-11-13: Flow editor image Download 2K Upscaled -> exact Blob -> project-local image-idb artifact. 4K requires account entitlement.',
       };
 
     case 'videoUpscale':
     case 'upscale':
       return {
-        primary: 'LEGACY_REST',
-        reason: 'Temporary migration hold: current batch video-upscale RPC is not captured. Remove legacy route after a verified replacement exists.',
+        primary: 'FLOW_UI',
+        reason: 'Live 2026-11-13: Flow editor video Download 1080p Upscaled -> exact MP4 Blob -> project-local stitch-idb artifact. 4K requires account entitlement.',
       };
 
     case 'extend':

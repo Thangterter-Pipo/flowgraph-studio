@@ -12,9 +12,12 @@
   // src/background/flowImageUpscaleUi.ts
   var flowImageUpscaleUi_exports = {};
   __export(flowImageUpscaleUi_exports, {
+    confirmGeneratedImageRightsDialog: () => confirmGeneratedImageRightsDialog,
     decodeImageFile: () => decodeImageFile,
     imageMenuAction: () => imageMenuAction,
+    imageResolutionState: () => imageResolutionState,
     sameEditorUrl: () => sameEditorUrl,
+    selectImageUpscaleFromEditor: () => selectImageUpscaleFromEditor,
     selectNewFileInput: () => selectNewFileInput,
     selectUpscaleDownload: () => selectUpscaleDownload,
     uploadedImageIdentity: () => uploadedImageIdentity,
@@ -35,13 +38,70 @@
       if (action === "more") return /^(tuy chon khac|more|more options)$/.test(label);
       if (action === "download") {
         const shortDownloadMenu = el.getAttribute("aria-haspopup") === "menu" && (label === "tai xuong" || icons.includes("download") && /^(download\s*)?tai xuong$/.test(text));
-        return shortDownloadMenu || /^(download|tai noi dung nghe nhin xuong)$/.test(label) || icons.includes("download") && /^(download\s*)?(tai noi dung nghe nhin xuong|download media)$/.test(text);
+        const editorSubmenu = el.getAttribute("role") === "menuitem" && el.getAttribute("aria-haspopup") === "menu" && /^(download\s+)?download media$/.test(text);
+        return shortDownloadMenu || editorSubmenu || label === "download media" && el.getAttribute("aria-haspopup") === "menu" && Boolean(el.closest("flow-editor-header")) || /^(download|tai noi dung nghe nhin xuong)$/.test(label) || icons.includes("download") && /^(download\s*)?(tai noi dung nghe nhin xuong|download media)$/.test(text);
       }
       return text === `${action.toLowerCase()} da tang do phan giai` || text === `${action.toLowerCase()} upscaled`;
     });
-    if (matches.length !== 1) return false;
-    matches[0].click();
+    const scoped = matches.filter((el) => el.closest("flow-editor-header,flow-more-options-menu"));
+    const candidates = scoped.length ? scoped : matches;
+    if (candidates.length !== 1) return false;
+    if (action === "download" && candidates[0].getAttribute("aria-expanded") === "true") {
+      return true;
+    }
+    candidates[0].click();
     return true;
+  }
+  function imageResolutionState(resolution) {
+    const normalize = (text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/\s+/g, " ").trim();
+    const matches = [...document.querySelectorAll('button,[role="menuitem"]')].filter((element2) => {
+      const box = element2.getBoundingClientRect();
+      if (!box.width || !box.height) return false;
+      if (element2.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+      const text = normalize(element2.innerText || element2.textContent || "");
+      return text === resolution.toLowerCase() + " upscaled" || text === resolution.toLowerCase() + " da tang do phan giai";
+    });
+    if (!matches.length) return "missing";
+    if (matches.length !== 1) return "ambiguous";
+    const element = matches[0];
+    if (element.matches(':disabled,[aria-disabled="true"]') || element.closest('[aria-disabled="true"]')) return "disabled";
+    return "available";
+  }
+  async function selectImageUpscaleFromEditor(resolution, expectedEditorPath, waitMs = 8e3) {
+    if (location.pathname.replace(/\/$/, "") !== expectedEditorPath.replace(/\/$/, "")) {
+      return { status: "editor-changed" };
+    }
+    const header = document.querySelector(
+      'flow-editor-header button[aria-label="Download media"][aria-haspopup="menu"]'
+    );
+    if (!header || !header.getBoundingClientRect().width) return { status: "header-missing" };
+    if (header.getAttribute("aria-expanded") !== "true") header.click();
+    const normalize = (value) => value.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/g, "d").replace(/\s+/g, " ").trim();
+    const wanted = resolution.toLowerCase() + " upscaled";
+    const localized = resolution.toLowerCase() + " da tang do phan giai";
+    const expires = Date.now() + waitMs;
+    while (Date.now() <= expires) {
+      if (location.pathname.replace(/\/$/, "") !== expectedEditorPath.replace(/\/$/, "")) {
+        return { status: "editor-changed" };
+      }
+      const found = [...document.querySelectorAll('button[role="menuitem"]')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height || el.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+        const text = normalize(el.innerText || el.textContent || "");
+        return text === wanted || text === localized;
+      });
+      if (found.length > 1) return { status: "ambiguous" };
+      if (found.length === 1) {
+        const item = found[0];
+        if (item.matches(':disabled,[aria-disabled="true"]') || item.closest('[aria-disabled="true"]')) {
+          return { status: "disabled" };
+        }
+        item.click();
+        return { status: "clicked" };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return { status: "missing" };
   }
   function sameEditorUrl(actual, expected) {
     try {
@@ -104,6 +164,25 @@
   function selectNewFileInput(inputs, before) {
     const candidates = inputs.filter((input) => input.type === "file" && !before.includes(input) && !input.disabled);
     return candidates.length === 1 ? candidates[0] : void 0;
+  }
+  function confirmGeneratedImageRightsDialog() {
+    const visible = [...document.querySelectorAll('[role="dialog"], mat-dialog-container')].filter((el) => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
+    const rights = visible.filter(
+      (el) => /rights to use this image|quyền sử dụng hình ảnh này/i.test(el.textContent || "")
+    );
+    if (!rights.length) return "absent";
+    if (rights.length !== 1 || visible.length !== 1) return "ambiguous";
+    const dialog = rights[0];
+    const heading = (dialog.querySelector('[role="heading"],h1,h2,h3')?.textContent || "").trim();
+    if (!/^rights to use this image$|^quyền sử dụng hình ảnh này$/i.test(heading)) {
+      const text = (dialog.textContent || "").trim();
+      if (!/^rights to use this image|^quyền sử dụng hình ảnh này/i.test(text)) return "ambiguous";
+    }
+    const buttons = [...dialog.querySelectorAll("button")].filter((b) => b.getBoundingClientRect().width > 0 && !b.disabled && b.getAttribute("aria-disabled") !== "true");
+    const accept = buttons.filter((b) => /^(i agree|tôi đồng ý)$/i.test((b.textContent || "").trim()));
+    if (accept.length !== 1 || buttons.length !== 2 || !buttons.some((b) => /^(cancel|hủy|huỷ)$/i.test((b.textContent || "").trim()))) return "ambiguous";
+    accept[0].click();
+    return "confirmed";
   }
   var init_flowImageUpscaleUi = __esm({
     "src/background/flowImageUpscaleUi.ts"() {
@@ -297,6 +376,136 @@
     }
   };
 
+  // src/shared/bridge.ts
+  var ERROR_REASON_RE = /^[A-Z][A-Z0-9_]{0,62}$/;
+  function sanitizeErrorReason(reason) {
+    if (typeof reason !== "string") return void 0;
+    const trimmed = reason.trim();
+    return ERROR_REASON_RE.test(trimmed) ? trimmed : void 0;
+  }
+  function makeResponse(requestId, data) {
+    return { requestId, ok: true, data };
+  }
+  function makeError(requestId, code, message, retryable = false, reason) {
+    reportDiagnostic("RPC_FAILED");
+    const safeReason = sanitizeErrorReason(reason);
+    return { requestId, ok: false, error: { code, message, retryable, ...safeReason ? { reason: safeReason } : {} } };
+  }
+  function normalizeError(error) {
+    if (typeof error === "object" && error !== null && "code" in error && "message" in error) {
+      const candidate = error;
+      const safeReason = sanitizeErrorReason(candidate.reason);
+      return {
+        code: String(candidate.code ?? "UNKNOWN"),
+        message: String(candidate.message ?? "Unknown error"),
+        retryable: Boolean(candidate.retryable),
+        ...safeReason ? { reason: safeReason } : {}
+      };
+    }
+    if (error instanceof Error) {
+      const candidate = error;
+      const safeReason = sanitizeErrorReason(candidate.reason);
+      return {
+        code: "UNKNOWN",
+        message: error.message,
+        retryable: false,
+        ...safeReason ? { reason: safeReason } : {}
+      };
+    }
+    return { code: "UNKNOWN", message: String(error), retryable: false };
+  }
+  function timeoutable(promise, ms) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new BridgeTimeoutError(ms)), ms);
+      promise.then(
+        (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        (error) => {
+          clearTimeout(timer);
+          reject(error);
+        }
+      );
+    });
+  }
+  var BridgeTimeoutError = class extends Error {
+    constructor(ms) {
+      super(`Bridge request timed out after ${ms}ms`);
+      this.ms = ms;
+      reportDiagnostic("RPC_FAILED");
+      this.name = "BridgeTimeoutError";
+    }
+  };
+
+  // src/runtime/RuntimeError.ts
+  var RETRYABLE = /* @__PURE__ */ new Set([
+    "AUTH_EXPIRED",
+    "CAPTCHA_REQUIRED",
+    "TIMEOUT",
+    "NETWORK_ERROR",
+    "PROVIDER_ERROR"
+  ]);
+  var RuntimeError = class extends Error {
+    code;
+    retryable;
+    nodeId;
+    reason;
+    diagnosticId;
+    constructor(code, message, options = {}) {
+      super(message);
+      this.name = "RuntimeError";
+      this.code = code;
+      this.retryable = options.retryable ?? RETRYABLE.has(code);
+      this.nodeId = options.nodeId;
+      this.reason = options.reason;
+      this.diagnosticId = `fg-${code.toLowerCase().replaceAll("_", "-")}-${Math.random().toString(36).slice(2, 10)}`;
+    }
+    toBridgeError() {
+      return { code: this.code, message: this.message, retryable: this.retryable, ...this.reason ? { reason: this.reason } : {} };
+    }
+  };
+
+  // src/runtime/image/ImageArtifactStore.ts
+  var DATABASE = "flowgraph-image-artifacts-v1";
+  var STORE = "images";
+  function database() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") return reject(new RuntimeError("MEDIA_FAILED", "IndexedDB required for local images."));
+      const request = indexedDB.open(DATABASE, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+      request.onerror = () => reject(new RuntimeError("MEDIA_FAILED", "Cannot open image artifact store."));
+      request.onsuccess = () => resolve(request.result);
+      request.onblocked = () => reject(new RuntimeError("MEDIA_FAILED", "Local image database is blocked."));
+    });
+  }
+  async function saveImageArtifact(projectId, blob, signal) {
+    if (!projectId || !blob.size || !blob.type.startsWith("image/")) {
+      throw new RuntimeError("INVALID_INPUT", "Invalid local IMAGE artifact.");
+    }
+    const db = await database();
+    const id = "image-idb:" + crypto.randomUUID();
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, "readwrite");
+        const abort = () => tx.abort();
+        signal?.addEventListener("abort", abort, { once: true });
+        tx.oncomplete = () => {
+          signal?.removeEventListener("abort", abort);
+          resolve();
+        };
+        tx.onerror = tx.onabort = () => {
+          signal?.removeEventListener("abort", abort);
+          reject(new RuntimeError("MEDIA_FAILED", "Local image write was interrupted."));
+        };
+        tx.objectStore(STORE).add({ blob, projectId }, id);
+      });
+      return id;
+    } finally {
+      db.close();
+    }
+  }
+
   // src/shared/flowPayloads.ts
   function recaptchaContext(token) {
     return {
@@ -464,68 +673,6 @@
   function buildCreateProjectRequest(title) {
     return { json: { projectTitle: title, toolName: "PINHOLE" } };
   }
-
-  // src/shared/bridge.ts
-  var ERROR_REASON_RE = /^[A-Z][A-Z0-9_]{0,62}$/;
-  function sanitizeErrorReason(reason) {
-    if (typeof reason !== "string") return void 0;
-    const trimmed = reason.trim();
-    return ERROR_REASON_RE.test(trimmed) ? trimmed : void 0;
-  }
-  function makeResponse(requestId, data) {
-    return { requestId, ok: true, data };
-  }
-  function makeError(requestId, code, message, retryable = false, reason) {
-    reportDiagnostic("RPC_FAILED");
-    const safeReason = sanitizeErrorReason(reason);
-    return { requestId, ok: false, error: { code, message, retryable, ...safeReason ? { reason: safeReason } : {} } };
-  }
-  function normalizeError(error) {
-    if (typeof error === "object" && error !== null && "code" in error && "message" in error) {
-      const candidate = error;
-      const safeReason = sanitizeErrorReason(candidate.reason);
-      return {
-        code: String(candidate.code ?? "UNKNOWN"),
-        message: String(candidate.message ?? "Unknown error"),
-        retryable: Boolean(candidate.retryable),
-        ...safeReason ? { reason: safeReason } : {}
-      };
-    }
-    if (error instanceof Error) {
-      const candidate = error;
-      const safeReason = sanitizeErrorReason(candidate.reason);
-      return {
-        code: "UNKNOWN",
-        message: error.message,
-        retryable: false,
-        ...safeReason ? { reason: safeReason } : {}
-      };
-    }
-    return { code: "UNKNOWN", message: String(error), retryable: false };
-  }
-  function timeoutable(promise, ms) {
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new BridgeTimeoutError(ms)), ms);
-      promise.then(
-        (value) => {
-          clearTimeout(timer);
-          resolve(value);
-        },
-        (error) => {
-          clearTimeout(timer);
-          reject(error);
-        }
-      );
-    });
-  }
-  var BridgeTimeoutError = class extends Error {
-    constructor(ms) {
-      super(`Bridge request timed out after ${ms}ms`);
-      this.ms = ms;
-      reportDiagnostic("RPC_FAILED");
-      this.name = "BridgeTimeoutError";
-    }
-  };
 
   // src/background/referenceMediaIdentity.ts
   function asbFingerprint(url) {
@@ -742,11 +889,11 @@
     return COST_SCALAR_FIELDS.includes(field);
   }
   function shouldToleratePreflightFailure(write, reply) {
-    if (write.field === "model" || write.field === "seed") return false;
+    if (write.field === "model" || write.field === "seed" || write.field === "prompt") return false;
     if (isCostScalarField(write.field)) return reply?.code === "NO_UI_COUNTERPART";
     if (write.optional) return true;
     if (reply?.code === "NO_UI_COUNTERPART") return true;
-    return write.field === "mode" || write.field === "prompt";
+    return write.field === "mode";
   }
   function preflightFailureCode(write, reply) {
     if (write.field === "model") return "INVALID_MODEL";
@@ -756,18 +903,21 @@
     return reply?.code ?? "PREFLIGHT_FAILED";
   }
   var FLOW_PROMPT_SAFE_LIMIT = 1150;
-  function truncateFlowPrompt(prompt) {
-    if (prompt.length <= FLOW_PROMPT_SAFE_LIMIT) return prompt;
-    return `${prompt.slice(0, FLOW_PROMPT_SAFE_LIMIT).replace(/\s+\S*$/, "")}.`;
-  }
   function normalizeComposerPrompt(text) {
-    return text.replace(/\s+/g, " ").trim();
+    return String(text ?? "").normalize("NFC").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function truncateFlowPrompt(prompt) {
+    const text = normalizeComposerPrompt(prompt);
+    if (text.length <= FLOW_PROMPT_SAFE_LIMIT) return text;
+    const part = text.slice(0, FLOW_PROMPT_SAFE_LIMIT);
+    const boundary = part.lastIndexOf(" ");
+    return (boundary > FLOW_PROMPT_SAFE_LIMIT / 2 ? part.slice(0, boundary) : part).trimEnd();
   }
   function expectedSubmittedPrompt(prompt) {
-    return normalizeComposerPrompt(truncateFlowPrompt(prompt));
+    return truncateFlowPrompt(prompt);
   }
   function composerPromptMatchesExpected(liveText, expected) {
-    return normalizeComposerPrompt(liveText ?? "") === expected;
+    return normalizeComposerPrompt(liveText ?? "") === normalizeComposerPrompt(expected);
   }
   function shouldFailClosedOnMediaBindFailure(kind, slot) {
     if (kind === "i2v" && slot === "startImage") return false;
@@ -873,7 +1023,7 @@
   function modelFamilyOfKey(key) {
     const k = String(key ?? "").trim().toLowerCase();
     if (!k) return "unknown";
-    if (k.startsWith("abra_") || k.startsWith("omni_")) return "omni";
+    if (k.startsWith("abra_") || k.startsWith("omni_") || k.startsWith("veo_omni_flash_")) return "omni";
     if (k.startsWith("veo_")) return "veo";
     if (k.includes("banana") || k === "narwhal") return "banana";
     return "unknown";
@@ -904,6 +1054,9 @@
       };
     }
     const key = model(payload);
+    if (/^Omni\s*1\.2(?:\s+Flash)?$/i.test(String(payload.modelLabel || "").trim()) && ["t2v", "i2v", "interpolation", "reference"].includes(payload.kind)) {
+      return { primary: "FLOW_UI", reason: "Omni 1.2 requires verified live Length control." };
+    }
     if (modelKeyContradictsLabel(key, payload.modelLabel)) {
       return {
         primary: "FLOW_UI",
@@ -913,9 +1066,8 @@
     switch (payload.kind) {
       case "t2i":
         return {
-          primary: "BATCH_RPC",
-          fallback: "FLOW_UI",
-          reason: "Image generation ogiZ0b is captured on the current Flow frontend."
+          primary: "FLOW_UI",
+          reason: "T2I uses the signed-in Flow composer; ogiZ0b x1 returned HTTP 400 and its current batch contract is unverified."
         };
       case "t2v":
         if (key.startsWith("abra_t2v_")) {
@@ -967,15 +1119,14 @@
         };
       case "imageUpscale":
         return {
-          primary: "BATCH_RPC",
-          fallback: "FLOW_UI",
-          reason: "Image upscale SPrCad is captured; Flow UI remains fallback for entitlement/rollout differences."
+          primary: "FLOW_UI",
+          reason: "Live 2026-11-13: Flow editor image Download 2K Upscaled -> exact Blob -> project-local image-idb artifact. 4K requires account entitlement."
         };
       case "videoUpscale":
       case "upscale":
         return {
-          primary: "LEGACY_REST",
-          reason: "Temporary migration hold: current batch video-upscale RPC is not captured. Remove legacy route after a verified replacement exists."
+          primary: "FLOW_UI",
+          reason: "Live 2026-11-13: Flow editor video Download 1080p Upscaled -> exact MP4 Blob -> project-local stitch-idb artifact. 4K requires account entitlement."
         };
       case "extend":
         return {
@@ -1753,7 +1904,8 @@
         const reqId = Math.floor(Math.random() * 9e5) + 1e5;
         const sourcePath = location.pathname || "/";
         const language = (document.documentElement.lang || navigator.language || "en").split("-")[0];
-        const url = `${batchPath}?rpcids=${encodeURIComponent(rpcId)}&source-path=${encodeURIComponent(sourcePath)}&bl=${encodeURIComponent(bl)}&f.sid=${encodeURIComponent(sid)}&hl=${encodeURIComponent(language)}&_reqid=${reqId}&rt=c`;
+        const accountPrefix = /^\/u\/\d+(?=\/|$)/.exec(sourcePath)?.[0] ?? "";
+        const url = `${accountPrefix}${batchPath}?rpcids=${encodeURIComponent(rpcId)}&source-path=${encodeURIComponent(sourcePath)}&bl=${encodeURIComponent(bl)}&f.sid=${encodeURIComponent(sid)}&hl=${encodeURIComponent(language)}&_reqid=${reqId}&rt=c`;
         const response = await fetch(url, {
           method: "POST",
           credentials: "include",
@@ -2754,6 +2906,76 @@
     }
   }
 
+  // src/ui/studio/providerProjectMedia.ts
+  var ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  function imageThumbnail(record) {
+    const found = [];
+    const visit = (node, depth) => {
+      if (depth > 10 || found.length >= 8) return;
+      if (typeof node === "string") {
+        if (/^https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com)\/asb\//i.test(node)) found.push(node);
+        return;
+      }
+      if (Array.isArray(node)) for (const child of node) visit(child, depth + 1);
+    };
+    visit(record, 0);
+    return found[0];
+  }
+  function imageTitle(record, mediaId) {
+    const row5 = Array.isArray(record[5]) ? record[5] : [];
+    const row6 = Array.isArray(record[6]) ? record[6] : [];
+    const nested = Array.isArray(row5[6]) ? row5[6] : [];
+    const generated = Array.isArray(nested[2]) ? nested[2] : [];
+    const first = Array.isArray(generated[0]) ? generated[0] : [];
+    const secondary = Array.isArray(row6[0]) ? row6[0] : [];
+    const options = [first[0], row5[1], secondary[7]];
+    const prompt = options.find((value) => typeof value === "string" && value.length >= 10 && !/^https?:/i.test(value) && !ID_RE.test(value) && !/^[A-Z0-9_]+$/.test(value));
+    return typeof prompt === "string" ? prompt.replace(/\s+/g, " ").trim().slice(0, 180) : "Flow image \xB7 " + mediaId.slice(0, 8);
+  }
+  function parseProviderProjectMediaListing(payload, projectId) {
+    if (!ID_RE.test(projectId) || !Array.isArray(payload) || !Array.isArray(payload[1]) || !Array.isArray(payload[2])) {
+      throw new Error("Google Flow project media listing returned an unexpected schema.");
+    }
+    const seen = /* @__PURE__ */ new Set();
+    const items = [];
+    let imageCount = 0;
+    let videoCount = 0;
+    const operationTitles = /* @__PURE__ */ new Map();
+    for (const record of payload[1]) {
+      if (!Array.isArray(record) || record[4] !== projectId || !Array.isArray(record[3])) continue;
+      const assetId = record[3][4];
+      const title = record[3][0];
+      if (typeof assetId === "string" && typeof title === "string") {
+        operationTitles.set(assetId, title.slice(0, 180));
+      }
+    }
+    for (const record of payload[2]) {
+      if (!Array.isArray(record) || record[1] !== projectId) continue;
+      const mediaId = record[0];
+      if (typeof mediaId !== "string" || !(ID_RE.test(mediaId) || mediaId.endsWith("_upsampled") && ID_RE.test(mediaId.slice(0, -10))) || seen.has(mediaId)) continue;
+      seen.add(mediaId);
+      const details = Array.isArray(record[5]) ? record[5] : [];
+      const spec = Array.isArray(details[6]) ? details[6] : [];
+      const variants = Array.isArray(spec[1]) ? spec[1] : [];
+      const firstVariant = Array.isArray(variants[0]) ? variants[0] : [];
+      const model2 = firstVariant[0];
+      const isVideo = typeof model2 === "string" && /(?:_t2v_|_r2v_|_i2v_|_upsampler_|^veo_|^omni_|video)/i.test(model2);
+      const title = operationTitles.get(mediaId) || (isVideo ? mediaId.endsWith("_upsampled") ? "Video Upscaled" : "Flow video \xB7 " + mediaId.slice(0, 8) : imageTitle(record, mediaId));
+      const mediaType = isVideo ? "VIDEO" : "IMAGE";
+      items.push({
+        id: projectId + ":" + mediaId,
+        mediaId,
+        projectId,
+        mediaType,
+        fileName: title,
+        previewUrl: isVideo ? void 0 : imageThumbnail(record)
+      });
+      if (isVideo) videoCount++;
+      else imageCount++;
+    }
+    return { projectId, items, imageCount, videoCount };
+  }
+
   // src/background/swSession.ts
   var flowLibraryTabIds = /* @__PURE__ */ new Set();
   var BRIDGE_PING_TIMEOUT_MS = 2e3;
@@ -2914,7 +3136,7 @@
         if (chosenTab.autoDiscardable !== false) {
           void Promise.resolve(chrome.tabs.update?.(chosenTab.id, { autoDiscardable: false })).catch(() => void 0);
         }
-        void this.ensureFlowContentScript(chosenTab.id).catch(() => void 0);
+        await this.ensureFlowContentScript(chosenTab.id).catch(() => void 0);
       }
       return chosenTab;
     }
@@ -3791,7 +4013,22 @@
       true
     );
   }
-  async function resolveVideoUrlViaDebugger(tabId, galleryUrl, mediaId, downloadToDisk = false, captureForStitch = false) {
+  var flowVideoResolveTail = Promise.resolve();
+  async function resolveVideoUrlViaDebugger(tabId, galleryUrl, mediaId, downloadToDisk = false, captureForStitch = false, upscaleResolution) {
+    const previous = flowVideoResolveTail;
+    let release;
+    const next = new Promise((resolve) => {
+      release = resolve;
+    });
+    flowVideoResolveTail = previous.then(() => next, () => next);
+    await previous.catch(() => void 0);
+    try {
+      return await resolveVideoUrlViaDebuggerExclusive(tabId, galleryUrl, mediaId, downloadToDisk, captureForStitch, upscaleResolution);
+    } finally {
+      release();
+    }
+  }
+  async function resolveVideoUrlViaDebuggerExclusive(tabId, galleryUrl, mediaId, downloadToDisk = false, captureForStitch = false, upscaleResolution) {
     const target = { tabId };
     let attachedHere = false;
     let projectUrl = "";
@@ -3826,7 +4063,7 @@
       projectUrl = flowProjectUrlForTab(galleryUrl ?? "", exactProjectId);
       const editUrl = `${projectUrl}/edit/${mediaId}`;
       const downloadBtnXY = () => evalOnPage(
-        `(()=>{const visible=[...document.querySelectorAll('button')].filter(b=>{const r=b.getBoundingClientRect();return r.width>2&&r.height>2&&!b.disabled});const icon=b=>(b.querySelector('mat-icon,i,.google-symbols')?.textContent||'').trim();const b=visible.find(b=>icon(b)==='download'||/download|t\u1EA3i.*xu\u1ED1ng/i.test(b.getAttribute('aria-label')||''))||visible.find(b=>icon(b)==='more_vert');if(!b)return null;const r=b.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`
+        `(()=>{if(!location.pathname.endsWith(${JSON.stringify("/edit/" + mediaId)}))return null;const visible=[...document.querySelectorAll('button')].filter(b=>{const r=b.getBoundingClientRect();return r.width>2&&r.height>2&&!b.disabled});const icon=b=>(b.querySelector('mat-icon,i,.google-symbols')?.textContent||'').trim();const exact=visible.find(b=>b.getAttribute('aria-label')==='Download media');const b=${captureForStitch}?exact:(exact||visible.find(b=>b.getAttribute('aria-label')==='Download')||visible.find(b=>icon(b)==='download')||visible.find(b=>icon(b)==='more_vert'));if(!b)return null;const r=b.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`
       );
       const waitForButton = async (ms) => {
         const deadline = Date.now() + ms;
@@ -3839,66 +4076,144 @@
       };
       const here = await evalOnPage("location.href");
       if (editUrl && !(here || "").includes(`/edit/${mediaId}`)) {
-        await debuggerSendCommand(target, "Page.navigate", { url: editUrl }).catch(() => {
-        });
+        if (captureForStitch) {
+          await chrome.tabs.update(tabId, { url: editUrl });
+        } else {
+          await debuggerSendCommand(target, "Page.navigate", { url: editUrl }).catch(() => {
+          });
+        }
         await waitForButton(2e4);
+      }
+      if (captureForStitch && !await waitForButton(2e4)) {
+        throw bridgeError("UI_NOT_READY", "Exact media-editor Download media control was not ready.", false);
+      }
+      if (captureForStitch) {
+        const installed2 = await chrome.scripting.executeScript({
+          target: { tabId },
+          world: "MAIN",
+          args: [mediaId],
+          func: (id) => {
+            if (!location.pathname.endsWith("/edit/" + id)) return false;
+            const host = window;
+            const prior = host.__fgStitchCapture;
+            if (prior) {
+              URL.createObjectURL = prior.original;
+              URL.revokeObjectURL = prior.originalRevoke;
+              HTMLAnchorElement.prototype.click = prior.originalAnchorClick;
+              delete host.__fgStitchCapture;
+            }
+            const state = {
+              id,
+              original: URL.createObjectURL,
+              originalRevoke: URL.revokeObjectURL,
+              originalAnchorClick: HTMLAnchorElement.prototype.click,
+              blobs: [],
+              pending: [],
+              urls: /* @__PURE__ */ new Set()
+            };
+            const capture = (blob) => {
+              if (blob.size >= 1e3 && blob.size <= 24 * 1024 * 1024 && !state.blobs.includes(blob)) state.blobs.push(blob);
+            };
+            const captureUrl = (href) => {
+              if (!href.startsWith("blob:https://flow.google.com/") || state.urls.has(href)) return;
+              state.urls.add(href);
+              const pending = fetch(href).then((res) => {
+                if (!res.ok) throw new Error("blob response");
+                return res.blob();
+              }).then(capture).catch(() => void 0);
+              state.pending.push(pending);
+            };
+            URL.createObjectURL = function(object) {
+              const url = state.original.call(URL, object);
+              if (object instanceof Blob) {
+                capture(object);
+                state.urls.add(url);
+              }
+              return url;
+            };
+            URL.revokeObjectURL = function(url) {
+              captureUrl(url);
+              return state.originalRevoke.call(URL, url);
+            };
+            HTMLAnchorElement.prototype.click = function() {
+              if (this.download && this.href.startsWith("blob:")) captureUrl(this.href);
+              return state.originalAnchorClick.call(this);
+            };
+            host.__fgStitchCapture = state;
+            return true;
+          }
+        });
+        if (installed2?.[0]?.result !== true) {
+          throw bridgeError("MEDIA_FAILED", "Cannot install exact-video capture in the requested Flow editor.", false);
+        }
       }
       let signedUrl = "";
       const downloadsBefore = downloadToDisk || captureForStitch ? new Set((await chrome.downloads.search({ limit: 50, orderBy: ["-startTime"] })).map((item) => item.id)) : /* @__PURE__ */ new Set();
       const checkExactUiDownload = async () => {
         if (!downloadToDisk && !captureForStitch) return void 0;
-        const fresh = (await chrome.downloads.search({ limit: 50, orderBy: ["-startTime"] })).filter((item2) => !downloadsBefore.has(item2.id) && (item2.url || "").startsWith("blob:https://flow.google.com/") && (captureForStitch || item2.mime === "video/mp4"));
-        if (fresh.length > 1) {
-          throw bridgeError("MEDIA_FAILED", "Several Flow downloads appeared during exact video recovery; refusing ambiguous attribution.", false);
-        }
-        const item = fresh[0];
-        if (item?.state === "interrupted") {
-          throw bridgeError("MEDIA_FAILED", "Exact Flow video download was interrupted.", false);
-        }
-        if (!item || item.state !== "complete" && !captureForStitch) return void 0;
-        if (!captureForStitch) return "download-id:" + item.id;
-        const transferred = await chrome.scripting.executeScript({
-          target: { tabId },
-          world: "MAIN",
-          args: [item.url],
-          func: async (blobUrl) => {
-            try {
-              if (!blobUrl.startsWith("blob:https://flow.google.com/")) return { error: "Non-Flow media blob" };
-              const response = await fetch(blobUrl);
-              if (!response.ok) return { error: "Provider blob unavailable" };
-              const blob = await response.blob();
-              if (blob.size < 1e3 || blob.size > 24 * 1024 * 1024 || !/^video\/mp4(?:;|$)/i.test(blob.type)) {
-                return { error: "Invalid or oversized video/mp4 blob" };
+        if (captureForStitch) {
+          const result = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: "MAIN",
+            args: [mediaId],
+            func: async (id) => {
+              const state = window.__fgStitchCapture;
+              if (!state || state.id !== id || !location.pathname.endsWith("/edit/" + id)) {
+                return { error: "Exact editor identity changed during video capture" };
               }
-              const buffer = new Uint8Array(await blob.arrayBuffer());
-              if (buffer.length < 12 || buffer[4] !== 102 || buffer[5] !== 116 || buffer[6] !== 121 || buffer[7] !== 112) {
-                return { error: "Exact provider download did not contain MP4 ftyp bytes" };
+              if (!state.blobs.length) {
+                if (state.pending.length) await Promise.race([
+                  Promise.allSettled(state.pending),
+                  new Promise((resolve) => setTimeout(resolve, 250))
+                ]);
+                if (!state.blobs.length) return { pending: true };
               }
+              const valid = [];
+              for (const blob2 of state.blobs) {
+                if (blob2.size < 1e3 || blob2.size > 24 * 1024 * 1024) continue;
+                const header = new Uint8Array(await blob2.slice(0, 12).arrayBuffer());
+                if (header.length < 12 || header[4] !== 102 || header[5] !== 116 || header[6] !== 121 || header[7] !== 112) continue;
+                valid.push({ blob: blob2, buffer: new Uint8Array(await blob2.arrayBuffer()) });
+              }
+              const unique = [];
+              for (const candidate of valid) {
+                if (!unique.some((existing) => existing.buffer.byteLength === candidate.buffer.byteLength && existing.buffer.every((b, i) => b === candidate.buffer[i]))) {
+                  unique.push(candidate);
+                }
+              }
+              if (!unique.length) return { pending: true };
+              if (unique.length !== 1) return { error: "Ambiguous MP4 Blob count in exact editor" };
+              const { blob, buffer } = unique[0];
               const chunks = [];
               for (let start = 0; start < buffer.length; start += 32768) {
                 chunks.push(String.fromCharCode(...buffer.subarray(start, start + 32768)));
               }
               return { base64: btoa(chunks.join("")), bytes: blob.size };
-            } catch (error) {
-              return { error: "Provider blob capture: " + String(error instanceof Error ? error.message : error).slice(0, 90) };
             }
-          }
-        });
-        const captured = transferred?.[0]?.result;
-        if (!captured?.base64 || captured.bytes < 1e3) {
-          throw bridgeError("MEDIA_FAILED", captured?.error || "Exact video blob could not be captured.", false);
+          });
+          const captured = result?.[0]?.result;
+          if (captured?.error) throw bridgeError("MEDIA_FAILED", captured.error, false);
+          if (captured?.pending) return void 0;
+          if (!captured?.base64 || !captured.bytes) return void 0;
+          return "data:video/mp4;base64," + captured.base64;
         }
-        return "data:video/mp4;base64," + captured.base64;
+        const fresh = (await chrome.downloads.search({ limit: 50, orderBy: ["-startTime"] })).filter((item2) => !downloadsBefore.has(item2.id) && (item2.url || "").startsWith("blob:https://flow.google.com/") && item2.mime === "video/mp4");
+        if (fresh.length > 1) {
+          throw bridgeError("MEDIA_FAILED", "Several Flow downloads appeared during exact video recovery; refusing ambiguous attribution.", false);
+        }
+        const item = fresh[0];
+        if (item?.state === "interrupted") throw bridgeError("MEDIA_FAILED", "Exact Flow video download was interrupted.", false);
+        return item?.state === "complete" ? "download-id:" + item.id : void 0;
       };
       const isSignedVideo = (url) => /\/video\/[0-9a-f-]{20,}\?/i.test(url) && !/\.gif/i.test(url);
       const onDebuggerEvent = (source, method, params) => {
-        if (signedUrl || source.tabId !== tabId || method !== "Network.requestWillBeSent") return;
+        if (captureForStitch || signedUrl || source.tabId !== tabId || method !== "Network.requestWillBeSent") return;
         const url = params?.request?.url ?? "";
         if (isSignedVideo(url)) signedUrl = url;
       };
       chrome.debugger.onEvent.addListener(onDebuggerEvent);
       const pausedCopy = (source, method, params) => {
-        if (source.tabId !== tabId || method !== "Fetch.requestPaused") return;
+        if (captureForStitch || source.tabId !== tabId || method !== "Fetch.requestPaused") return;
         const p = params;
         const requestId = p?.requestId;
         if (!requestId) return;
@@ -3907,6 +4222,7 @@
         void chrome.debugger.sendCommand(target, "Fetch.failRequest", { requestId, errorReason: "Aborted" }).catch(() => void 0);
       };
       chrome.debugger.onEvent.addListener(pausedCopy);
+      const captureTrace = [];
       try {
         if (!downloadToDisk && !captureForStitch) {
           await debuggerSendCommand(target, "Network.enable").catch(() => {
@@ -3917,10 +4233,69 @@
           });
         }
         const openMenuAndPick = async () => {
+          const exactPath = await evalOnPage("location.pathname");
+          if (!exactPath?.endsWith("/edit/" + mediaId)) {
+            captureTrace.push("wrong-editor-route");
+            return false;
+          }
           const btn = await downloadBtnXY();
-          if (!btn) return false;
+          if (!btn) {
+            captureTrace.push("download-button-missing");
+            return false;
+          }
           await clickAt(btn.x, btn.y);
           await new Promise((r) => setTimeout(r, 1200));
+          if (captureForStitch) {
+            const opened = await evalOnPage("Array.from(document.querySelectorAll('[role=menuitem]')).some(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2})");
+            if (!opened) {
+              const fallback = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", args: [mediaId], func: (id) => {
+                if (!location.pathname.endsWith("/edit/" + id)) return false;
+                if (Array.from(document.querySelectorAll("[role=menuitem]")).some((x) => {
+                  const r = x.getBoundingClientRect();
+                  return r.width > 2 && r.height > 2;
+                })) return true;
+                const bs = Array.from(document.querySelectorAll('button[aria-label="Download media"]')).filter((b) => !b.disabled && b.getBoundingClientRect().width > 2 && b.getBoundingClientRect().height > 2);
+                if (bs.length !== 1) return false;
+                bs[0].click();
+                return true;
+              } });
+              captureTrace.push("open-dom:" + String(fallback?.[0]?.result === true));
+            }
+            const label = upscaleResolution ?? "720p";
+            const expectUpscale = upscaleResolution === "1080p" || upscaleResolution === "4K";
+            const expression = "(()=>{const label=" + JSON.stringify(label) + ";const upscale=" + JSON.stringify(expectUpscale) + ";const items=[...document.querySelectorAll('[role=menuitem]')];const matching=items.filter(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2&&(x.innerText||'').trim().toLowerCase().startsWith(label.toLowerCase())&&(upscale?/Upscaled|N\xE2ng c\u1EA5p/i:/Original size|K\xEDch th\u01B0\u1EDBc g\u1ED1c/i).test(x.innerText||'')});if(matching.length!==1)return null;const x=matching[0];if(x.hasAttribute('disabled')||x.getAttribute('aria-disabled')==='true')return {disabled:true};const r=x.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()";
+            let item;
+            for (let tries = 0; tries < 12; tries++) {
+              item = await evalOnPage(expression);
+              if (item) break;
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+            if (item?.disabled) {
+              throw bridgeError("USER_ACTION_REQUIRED", "Flow video upscale resolution is unavailable for this account.", false);
+            }
+            if (item?.x === void 0 || item?.y === void 0) {
+              captureTrace.push(label + "-download-option-missing");
+              return false;
+            }
+            const chosen = await chrome.scripting.executeScript({ target: { tabId }, world: "MAIN", args: [mediaId, label, expectUpscale], func: (id, label2, upscale) => {
+              if (!location.pathname.endsWith("/edit/" + id)) return false;
+              const matches = Array.from(document.querySelectorAll("[role=menuitem]")).filter((x) => {
+                const r = x.getBoundingClientRect();
+                return r.width > 2 && r.height > 2 && (x.innerText || "").trim().toLowerCase().startsWith(label2.toLowerCase()) && (upscale ? /Upscaled|Nâng cấp/i : /Original size|Kích thước gốc/i).test(x.innerText || "") && !x.hasAttribute("disabled") && x.getAttribute("aria-disabled") !== "true";
+              });
+              if (matches.length !== 1) return false;
+              matches[0].click();
+              return true;
+            } });
+            if (chosen?.[0]?.result !== true) {
+              captureTrace.push("exact-menu-selection-failed");
+              return false;
+            }
+            captureTrace.push(label + "-download-dom-clicked");
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            captureTrace.push("post-action:awaiting-blob");
+            return true;
+          }
           for (let stage = 0; stage < 3; stage += 1) {
             const item = await evalOnPage(
               `(()=>{const its=[...document.querySelectorAll('mat-menu-item,[role="menuitem"]')].filter(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2&&!x.disabled&&x.getAttribute('aria-disabled')!=='true'});const original=its.find(x=>/\\b720p\\b/i.test(x.textContent||'')&&!/gif/i.test(x.textContent||''));const pick=original||its.find(x=>(x.querySelector('mat-icon,i,.google-symbols')?.textContent||'').trim()==='download');if(!pick)return null;const r=pick.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2),original:!!original}})()`
@@ -3932,13 +4307,16 @@
           }
           return false;
         };
-        for (let attempt = 0; attempt < 3 && !signedUrl; attempt += 1) {
-          await openMenuAndPick();
-          for (let k = 0; k < 35 && !signedUrl; k += 1) {
+        const maxAttempts = captureForStitch ? 1 : 3;
+        for (let attempt = 0; attempt < maxAttempts && !signedUrl; attempt += 1) {
+          const accepted = await openMenuAndPick();
+          if (!accepted && captureForStitch) break;
+          const maxPolls = captureForStitch ? 550 : 35;
+          for (let k = 0; k < maxPolls && !signedUrl; k += 1) {
             await new Promise((r) => setTimeout(r, 160));
             signedUrl = await checkExactUiDownload() ?? signedUrl;
           }
-          if (!signedUrl && editUrl) {
+          if (!signedUrl && editUrl && !captureForStitch) {
             await debuggerSendCommand(target, "Page.navigate", { url: editUrl }).catch(() => {
             });
             await waitForButton(15e3);
@@ -3958,8 +4336,24 @@
         state: item.state,
         flowBlob: (item.url || "").startsWith("blob:https://flow.google.com/")
       })) : [];
-      throw bridgeError("MEDIA_FAILED", captureForStitch ? "Exact clip capture did not get an accessible Flow blob: " + JSON.stringify(recentDownloads) : downloadToDisk ? "Flow did not complete the exact 720p video download." : "Could not resolve a signed video URL for this media on the Flow page.", false);
+      throw bridgeError("MEDIA_FAILED", captureForStitch ? "Exact clip capture did not get an accessible Flow blob: " + JSON.stringify(recentDownloads) + " menu:" + captureTrace.join("|") : downloadToDisk ? "Flow did not complete the exact 720p video download." : "Could not resolve a signed video URL for this media on the Flow page.", false);
     } finally {
+      if (captureForStitch) {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          world: "MAIN",
+          func: () => {
+            const host = window;
+            if (host.__fgStitchCapture) {
+              URL.createObjectURL = host.__fgStitchCapture.original;
+              URL.revokeObjectURL = host.__fgStitchCapture.originalRevoke;
+              HTMLAnchorElement.prototype.click = host.__fgStitchCapture.originalAnchorClick;
+              delete host.__fgStitchCapture;
+            }
+            return true;
+          }
+        }).catch(() => void 0);
+      }
       if (attachedHere) {
         try {
           await chrome.debugger.detach(target);
@@ -4502,6 +4896,18 @@
     const finalTitle = projectTitle.trim() || "D\u1EF1 \xE1n m\u1EDBi";
     return { projectId: createdProjectId, projectTitle: finalTitle };
   }
+  async function ensureT2VComposerClean(tab, projectId, phase) {
+    if (tab.id === void 0 || projectIdFromUrl(tab.url ?? "") !== projectId)
+      throw bridgeError("PROJECT_MISMATCH", "T2V cleanup project mismatch", false);
+    const reply = await timeoutable(chrome.tabs.sendMessage(tab.id, {
+      type: "FLOWGRAPH_INTERNAL_CLEAN_T2V_COMPOSER",
+      projectId,
+      phase
+    }), 2e4);
+    if (!reply?.ok) throw bridgeError(reply?.code ?? "PREFLIGHT_FAILED", reply?.message ?? "T2V cleanup failed", false);
+    if (reply.pickerOpen !== false) throw bridgeError("PREFLIGHT_FAILED", "T2V picker still open", false);
+    if (phase !== "pickerOnly" && [reply.frameCount, reply.chipCount, reply.referenceCount, reply.unknownCount].some((value) => value !== 0)) throw bridgeError("PREFLIGHT_FAILED", "Lingering media in T2V Composer", false);
+  }
   async function syncAndVerifyBeforeGenerate(tab, payload) {
     if (tab.id === void 0) throw bridgeError("NO_FLOW_TAB", "No Google Flow tab is open.", false);
     const tabProjectId = projectIdFromUrl(tab.url ?? "");
@@ -4512,6 +4918,8 @@
         false
       );
     }
+    if (payload.kind === "t2v" && (payload.startImage?.mediaId || payload.endImage?.mediaId || payload.videoInput?.mediaId || payload.imageRefs?.length))
+      throw bridgeError("INVALID_INPUT", "Pure T2V cannot contain media references", false);
     const modeWrite = {
       field: "mode",
       type: "FLOWGRAPH_SYNC_SET_MODE",
@@ -4541,7 +4949,7 @@
         if (!extendModeAllowsWrite(settingWrites[index].field)) settingWrites.splice(index, 1);
       }
     }
-    const promptWrite = payload.prompt === void 0 ? void 0 : { field: "prompt", type: "FLOWGRAPH_SYNC_SET_PROMPT", value: payload.prompt };
+    const promptWrite = payload.prompt === void 0 ? void 0 : { field: "prompt", type: "FLOWGRAPH_SYNC_SET_PROMPT", value: expectedSubmittedPrompt(payload.prompt) };
     const limitations = [];
     const scalarVerified = {};
     const scalarFixedByModel = {};
@@ -4619,7 +5027,9 @@
     };
     await bindRealtimeMode(tab, modeWrite.value);
     if (payload.kind === "t2v") {
+      await ensureT2VComposerClean(tab, payload.projectId, "pickerOnly");
       await clearRealtimeFrameBindings(tab, ["startImage", "endImage"]);
+      await ensureT2VComposerClean(tab, payload.projectId, "all");
     } else if (payload.kind === "i2v") {
       await clearRealtimeFrameBindings(tab, ["endImage"]);
     }
@@ -4667,6 +5077,11 @@
       });
     }
     await applyWrites(settingWrites);
+    if (payload.kind === "t2v") {
+      await ensureT2VComposerClean(tab, payload.projectId, "pickerOnly");
+      await clearRealtimeFrameBindings(tab, ["startImage", "endImage"]);
+      await ensureT2VComposerClean(tab, payload.projectId, "all");
+    }
     if (promptWrite) await applyWrites([promptWrite]);
     const assertScalarReadyToSubmit = async () => {
       await applyWrites(settingWrites.filter((write) => write.type !== "FLOWGRAPH_SYNC_SET_MODEL"));
@@ -4685,7 +5100,7 @@
     return { limitations, assertScalarReadyToSubmit };
   }
   async function generateImageUpscaleViaFlowUi(tab, payload, requestId) {
-    const { imageMenuAction: imageMenuAction2, selectUpscaleDownload: selectUpscaleDownload2, verifyUpscaleRaster: verifyUpscaleRaster2, decodeImageFile: decodeImageFile2, sameEditorUrl: sameEditorUrl2 } = await Promise.resolve().then(() => (init_flowImageUpscaleUi(), flowImageUpscaleUi_exports));
+    const { imageMenuAction: imageMenuAction2, selectImageUpscaleFromEditor: selectImageUpscaleFromEditor2, verifyUpscaleRaster: verifyUpscaleRaster2, decodeImageFile: decodeImageFile2, sameEditorUrl: sameEditorUrl2 } = await Promise.resolve().then(() => (init_flowImageUpscaleUi(), flowImageUpscaleUi_exports));
     const tabId = tab.id;
     if (tabId === void 0) throw bridgeError("NO_FLOW_TAB", "No Google Flow tab is open.", false);
     const mediaId = payload.imageRefs?.[0]?.mediaId || payload.mediaId;
@@ -4697,9 +5112,9 @@
     const targetResolution = configured === "UPSAMPLE_IMAGE_RESOLUTION_4K" || configured === "4K" ? "4K" : "2K";
     const projectUrl = flowProjectUrlForTab(tab.url ?? "", payload.projectId);
     const editorUrl = `${projectUrl}/edit/${mediaId}`;
-    selectUpscaleDownload2([], [], Date.now(), editorUrl, targetResolution);
     const target = { tabId };
     let attachedHere = false;
+    let imageHookInstalled = false;
     try {
       try {
         await chrome.debugger.attach(target, "1.3");
@@ -4715,6 +5130,13 @@
           returnByValue: true,
           awaitPromise: true
         });
+        if (res?.exceptionDetails) {
+          throw bridgeError(
+            "UI_NOT_READY",
+            "Flow editor script failed: " + (res.exceptionDetails.exception?.description || res.exceptionDetails.text || "unknown runtime error").slice(0, 320),
+            false
+          );
+        }
         return res?.result?.value;
       };
       const waitFor = async (fn, predicate, ms) => {
@@ -4768,72 +5190,154 @@
         throwIfGenerationAborted(requestId);
         return evaluate(`(${imageMenuAction2.toString()})(${JSON.stringify(name)})`);
       };
-      const before = await chrome.downloads.search({});
-      const beforeIds = new Set(before.map((item) => item.id));
-      await escape();
-      let opened = await action("download");
-      if (!opened) {
-        const more = await waitFor(() => action("more"), Boolean, 2e4);
-        if (more) opened = await waitFor(() => action("download"), Boolean, 5e3);
+      const hook = await chrome.scripting.executeScript({
+        target: { tabId },
+        world: "MAIN",
+        args: [mediaId],
+        func: (id) => {
+          if (!location.pathname.endsWith("/edit/" + id)) return false;
+          const host = window;
+          if (host.__fgImageUpscaleCapture) return false;
+          const original = URL.createObjectURL;
+          const blobs = [];
+          URL.createObjectURL = function(value) {
+            if (value instanceof Blob && /^image\/(?:jpeg|png|webp)(?:;|$)/i.test(value.type) && value.size > 1024 && value.size < 64 * 1024 * 1024) {
+              blobs.push(value);
+            }
+            return original.call(URL, value);
+          };
+          host.__fgImageUpscaleCapture = { id, original, blobs };
+          return true;
+        }
+      });
+      if (hook?.[0]?.result !== true) {
+        throw bridgeError("MEDIA_FAILED", "Cannot capture upscale output from exact image editor.", false);
       }
-      if (!opened) throw bridgeError("UI_NOT_READY", "Could not open Flow image download menu.", true);
-      const downloadStarted = Date.now();
-      const clicked = await waitFor(() => action(targetResolution), Boolean, 5e3);
-      if (!clicked) throw bridgeError("UI_NOT_READY", `Could not select Flow ${targetResolution} image upscale.`, true);
-      let downloaded;
+      imageHookInstalled = true;
+      await escape();
+      const editorPath = new URL(editorUrl).pathname;
+      const selected = await evaluate(
+        `(${selectImageUpscaleFromEditor2.toString()})("${targetResolution}", ${JSON.stringify(editorPath)}, 16000)`
+      );
+      if (selected?.status !== "clicked") {
+        const failure = selected?.status || "unknown";
+        if (failure === "disabled") {
+          throw bridgeError("USER_ACTION_REQUIRED", `Google Flow has disabled ${targetResolution} Upscaled in this editor.`, false);
+        }
+        throw bridgeError(
+          "UI_NOT_READY",
+          `Google Flow ${targetResolution} upscale menu was not ready (state: ${failure}); no download action was submitted.`,
+          false
+        );
+      }
+      const readExactBlob = () => chrome.scripting.executeScript({
+        target: { tabId },
+        world: "MAIN",
+        args: [mediaId, new URL(projectUrl).pathname],
+        func: async (id, projectPath2) => {
+          const state = window.__fgImageUpscaleCapture;
+          const sameProject = location.pathname === projectPath2 || location.pathname.startsWith(projectPath2 + "/edit/");
+          if (!state || state.id !== id || !sameProject) {
+            return {
+              error: "Flow image capture lost its source-scoped hook or left the original project.",
+              detail: { hookPresent: Boolean(state), idMatches: state?.id === id, sameProject }
+            };
+          }
+          if (!state.blobs.length) return { pending: true };
+          if (state.blobs.length !== 1) return { error: "Ambiguous upscale image Blob count." };
+          const blob2 = state.blobs[0];
+          try {
+            const bitmap = await createImageBitmap(blob2);
+            try {
+              const canvas = new OffscreenCanvas(16, 16);
+              const ctx = canvas.getContext("2d");
+              if (!ctx) return { error: "Upscale raster decoder unavailable." };
+              ctx.drawImage(bitmap, 0, 0, 16, 16);
+              const pixels = Array.from(ctx.getImageData(0, 0, 16, 16).data).filter((_, i) => i % 4 !== 3);
+              const bytes = new Uint8Array(await blob2.arrayBuffer());
+              const chunks = [];
+              for (let pos = 0; pos < bytes.length; pos += 32768) {
+                chunks.push(String.fromCharCode(...bytes.subarray(pos, pos + 32768)));
+              }
+              return { raster: {
+                width: bitmap.width,
+                height: bitmap.height,
+                pixels,
+                base64: btoa(chunks.join("")),
+                mimeType: blob2.type
+              } };
+            } finally {
+              bitmap.close();
+            }
+          } catch {
+            return { error: "Upscale image Blob could not be decoded." };
+          }
+        }
+      });
+      let raster;
       const downloadDeadline = Date.now() + 9e4;
       while (Date.now() <= downloadDeadline) {
         throwIfGenerationAborted(requestId);
-        const items = await chrome.downloads.search({});
-        downloaded = selectUpscaleDownload2(items, [...beforeIds], downloadStarted, editorUrl, targetResolution);
-        if (downloaded?.filename) break;
+        const captured = (await readExactBlob())?.[0]?.result;
+        if (captured?.error) {
+          console.warn("[FlowGraph] Image upscale capture context", captured.detail || {});
+          throw bridgeError("MEDIA_FAILED", captured.error, false);
+        }
+        if (captured?.raster) {
+          raster = captured.raster;
+          break;
+        }
         await new Promise((resolve) => setTimeout(resolve, 400));
       }
-      if (!downloaded?.filename) throw bridgeError("MEDIA_FAILED", `Flow ${targetResolution} image upscale download did not complete.`, true);
-      const inputObject = await debuggerSendCommand(target, "Runtime.evaluate", {
-        expression: `Object.assign(document.createElement('input'), { type: 'file' })`,
-        returnByValue: false
-      });
-      const objectId = inputObject?.result?.objectId;
-      if (!objectId) throw bridgeError("MEDIA_FAILED", "Downloaded image reader was unavailable.", false);
-      let raster;
-      try {
-        await debuggerSendCommand(target, "DOM.setFileInputFiles", { files: [downloaded.filename], objectId });
-        const decoded = await debuggerSendCommand(target, "Runtime.callFunctionOn", {
-          objectId,
-          functionDeclaration: `async function(){if(this.files.length!==1)throw new Error('Missing downloaded file');return (${decodeImageFile2.toString()})(this.files[0]);}`,
-          returnByValue: true,
-          awaitPromise: true
-        });
-        raster = decoded?.result?.value;
-      } finally {
-        await debuggerSendCommand(target, "Runtime.releaseObject", { objectId }).catch(() => void 0);
-      }
-      if (!raster) throw bridgeError("MEDIA_FAILED", "Downloaded image bytes could not be decoded.", false);
+      if (!raster) throw bridgeError("MEDIA_FAILED", "Exact Flow image upscale Blob was not produced.", false);
       verifyUpscaleRaster2(sourceRaster, raster, targetResolution);
       const afterDownloadUrl = await evaluate("location.href");
-      if (!sameEditorUrl2(afterDownloadUrl || "", editorUrl) && afterDownloadUrl !== projectUrl) {
+      const afterPath = (() => {
+        try {
+          return new URL(afterDownloadUrl || "").pathname;
+        } catch {
+          return "";
+        }
+      })();
+      const projectPath = new URL(projectUrl).pathname;
+      if (new URL(afterDownloadUrl || projectUrl).origin !== new URL(projectUrl).origin || !(afterPath === projectPath || afterPath.startsWith(projectPath + "/edit/"))) {
         throw bridgeError("PROJECT_MISMATCH", "Flow left the original project during upscale.", false);
       }
       throwIfGenerationAborted(requestId);
       if (afterDownloadUrl !== projectUrl) await debuggerSendCommand(target, "Page.navigate", { url: projectUrl });
       const composerReady = await waitFor(() => evaluate("location.href"), (url) => url === projectUrl, 2e4);
       if (composerReady !== projectUrl) throw bridgeError("PROJECT_MISMATCH", "Original project did not recover.", false);
-      const fileName = `upscale-${mediaId}-${targetResolution}.${raster.mimeType === "image/png" ? "png" : raster.mimeType === "image/webp" ? "webp" : "jpg"}`;
+      const fileName = "upscale-" + mediaId + "-" + targetResolution + "." + (raster.mimeType === "image/png" ? "png" : raster.mimeType === "image/webp" ? "webp" : "jpg");
       throwIfGenerationAborted(requestId);
-      const { mediaId: uploadedId } = await uploadImageViaFlowTabDom({ projectId: payload.projectId, imageBytesBase64: raster.base64, mimeType: raster.mimeType, fileName }, target, () => throwIfGenerationAborted(requestId));
-      const previewUrl = await resolveRedirectSafe(uploadedId, "IMAGE");
-      if (!previewUrl) throw bridgeError("MEDIA_FAILED", "Uploaded upscale preview could not be resolved.", false);
+      const blob = await (await fetch("data:" + raster.mimeType + ";base64," + raster.base64)).blob();
+      if (!blob.size || blob.size > 45e6) {
+        throw bridgeError("MEDIA_FAILED", "Upscaled IMAGE exceeds the safe artifact size.", false);
+      }
+      const artifactId = await saveImageArtifact(payload.projectId, blob);
       throwIfGenerationAborted(requestId);
       return completeGenerate(requestId, {
-        mediaId: uploadedId,
+        mediaId: artifactId,
         type: "IMAGE",
         projectId: payload.projectId,
-        previewUrl: previewUrl || void 0,
         fileName,
-        mimeType: raster.mimeType
+        mimeType: raster.mimeType,
+        completedViaUi: true
       }, payload.projectId);
     } finally {
+      if (imageHookInstalled) {
+        await chrome.scripting.executeScript({
+          target: { tabId },
+          world: "MAIN",
+          func: () => {
+            const host = window;
+            if (host.__fgImageUpscaleCapture) {
+              URL.createObjectURL = host.__fgImageUpscaleCapture.original;
+              delete host.__fgImageUpscaleCapture;
+            }
+            return true;
+          }
+        }).catch(() => void 0);
+      }
       if (attachedHere) {
         await chrome.debugger.detach(target).catch(() => {
         });
@@ -5440,8 +5944,8 @@
             );
           }
         }
-        const safePrompt = truncateFlowPrompt(prompt);
-        const normalizedPrompt = expectedSubmittedPrompt(prompt);
+        const safePrompt = expectedSubmittedPrompt(prompt);
+        const normalizedPrompt = safePrompt;
         const readComposerText = async () => String(await evalOnPage(`(() => {
         const ed = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
           || document.querySelector('.ProseMirror[contenteditable="true"]')
@@ -5450,6 +5954,8 @@
       })()`) ?? "");
         let promptCommitted = composerPromptMatchesExpected(await readComposerText(), normalizedPrompt);
         const assertPromptReadyToSubmit = async () => {
+          throwIfGenerationAborted(requestId);
+          if (payload.kind === "t2v") await ensureT2VComposerClean(tab, payload.projectId, "verify");
           throwIfGenerationAborted(requestId);
           if (!composerPromptMatchesExpected(await readComposerText(), normalizedPrompt)) {
             throw bridgeError(
@@ -6373,6 +6879,19 @@
           } catch { return undefined; }
         })()`);
               submitTrace.push(previewUrl ? "matched-video-preview-ready" : "matched-video-preview-deferred");
+              console.info("[FlowGraph][MEDIA_ATTRIBUTION]", JSON.stringify({
+                requestId,
+                projectId: payload.projectId,
+                mediaId: matched.mediaId,
+                mediaType: "VIDEO",
+                completedViaUi: true,
+                previewReady: Boolean(previewUrl),
+                providerResponseMediaHints: responseHintIds.length,
+                providerDirectMediaIds: capturedMediaIds.length,
+                networkErrorCode: flowNetworkErrorCode ?? null,
+                networkTrace: submitTrace.filter((part) => /^(?:rpc:|neterr:|resphint|resp\d|resp-hint|matched-video-)/.test(part)).slice(-20),
+                elapsedMs: Date.now() - submitStartedAt
+              }));
               await markVideoIdClaimed(payload.projectId, matched.mediaId);
               emitGenerateProgress(requestId, matched.mediaId);
               return completeGenerate(requestId, { mediaId: matched.mediaId, type: "VIDEO", projectId: payload.projectId, previewUrl, completedViaUi: true }, payload.projectId);
@@ -6459,17 +6978,19 @@
           media: { mediaId: payload.mediaId, projectId: payload.projectId, type: "VIDEO", previewUrl: passiveUrl }
         };
       }
-      const batchSource = await flowBatch.pollFlowBatchMediaStatus({ mediaId: payload.mediaId, projectId: payload.projectId, mediaType: "VIDEO" }, "VIDEO").catch(() => void 0);
-      if (batchSource?.status === "SUCCESSFUL" && batchSource.media?.previewUrl && /^https:\/\/[^/]*(flow-content\.google|googleapis\.com|googleusercontent\.com)\//.test(batchSource.media.previewUrl)) {
-        return {
-          status: "SUCCESSFUL",
-          media: {
-            mediaId: payload.mediaId,
-            projectId: payload.projectId,
-            type: batchSource.media.type ?? "VIDEO",
-            previewUrl: batchSource.media.previewUrl
-          }
-        };
+      if (payload.playbackRefresh !== true) {
+        const batchSource = await flowBatch.pollFlowBatchMediaStatus({ mediaId: payload.mediaId, projectId: payload.projectId, mediaType: "VIDEO" }, "VIDEO").catch(() => void 0);
+        if (batchSource?.status === "SUCCESSFUL" && batchSource.media?.previewUrl && /^https:\/\/[^/]*(flow-content\.google|googleapis\.com|googleusercontent\.com)\//.test(batchSource.media.previewUrl)) {
+          return {
+            status: "SUCCESSFUL",
+            media: {
+              mediaId: payload.mediaId,
+              projectId: payload.projectId,
+              type: batchSource.media.type ?? "VIDEO",
+              previewUrl: batchSource.media.previewUrl
+            }
+          };
+        }
       }
       if (payload.playbackRefresh === true) {
         try {
@@ -6522,7 +7043,8 @@
     const objectGroup = `flowgraph-upload-${crypto.randomUUID()}`;
     try {
       check();
-      const { uploadedImageIdentity: uploadedImageIdentity2 } = await Promise.resolve().then(() => (init_flowImageUpscaleUi(), flowImageUpscaleUi_exports));
+      const { uploadedImageIdentity: uploadedImageIdentity2, confirmGeneratedImageRightsDialog: confirmGeneratedImageRightsDialog2 } = await Promise.resolve().then(() => (init_flowImageUpscaleUi(), flowImageUpscaleUi_exports));
+      const isTrustedGeneratedUpscale = payload.autoConfirmGeneratedImageRights === true && /^flowgraph-upscale-[0-9a-f]{8}-[0-9a-f-]{27}\.(png|jpg)$/i.test(payload.fileName || "") && /^(image\/png|image\/jpeg)$/.test(payload.mimeType || "");
       if (!target) {
         const tab = await findFlowTab(payload.projectId);
         if (tab?.id === void 0) throw bridgeError("NO_FLOW_TAB", "Open Google Flow first.", false);
@@ -6554,8 +7076,38 @@
         check();
         const url = await evaluate("location.href");
         if (!url || !isFlowUrl(url) || projectIdFromUrl(url) !== payload.projectId) throw bridgeError("PROJECT_MISMATCH", "Flow project changed during image upload.", false);
-        const consent = await evaluate(`[...document.querySelectorAll('[role="dialog"],mat-dialog-container')].some((el)=>el.getBoundingClientRect().width>0&&/Quy\u1EC1n s\u1EED d\u1EE5ng h\xECnh \u1EA3nh n\xE0y|rights to this image|I agree|T\xF4i \u0111\u1ED3ng \xFD/i.test(el.textContent||''))`);
-        if (consent) throw bridgeError("USER_ACTION_REQUIRED", "Google Flow requires image-rights confirmation. Review the dialog in Flow before retrying.", false);
+        const consent = await evaluate(`[...document.querySelectorAll('[role="dialog"],mat-dialog-container')].some((el)=>el.getBoundingClientRect().width>0&&/Quy\u1EC1n s\u1EED d\u1EE5ng h\xECnh \u1EA3nh n\xE0y|rights to this image|rights to use this image|I agree|T\xF4i \u0111\u1ED3ng \xFD/i.test(el.textContent||''))`);
+        if (consent) {
+          if (!isTrustedGeneratedUpscale) throw bridgeError(
+            "USER_ACTION_REQUIRED",
+            "Google Flow requires image-rights confirmation for an external or unverified image.",
+            false
+          );
+          const accepted = await evaluate(
+            `(${confirmGeneratedImageRightsDialog2.toString()})()`
+          );
+          if (accepted !== "confirmed") throw bridgeError(
+            "USER_ACTION_REQUIRED",
+            "Flow image rights dialog did not match the authorized generated-image confirmation.",
+            false
+          );
+          const deadline = Date.now() + 5e3;
+          let closed = false;
+          while (Date.now() < deadline) {
+            check();
+            const remaining = await evaluate(`[...document.querySelectorAll('[role="dialog"],mat-dialog-container')].some(el=>el.getBoundingClientRect().width>0&&/rights to use this image|quy\u1EC1n s\u1EED d\u1EE5ng h\xECnh \u1EA3nh n\xE0y/i.test(el.textContent||''))`);
+            if (!remaining) {
+              closed = true;
+              break;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 160));
+          }
+          if (!closed) throw bridgeError(
+            "USER_ACTION_REQUIRED",
+            "Google Flow did not close the generated-image rights dialog after the authorized click.",
+            false
+          );
+        }
         check();
       };
       await assertProject();
@@ -6749,6 +7301,24 @@
           const data = await loadProjectListOnce();
           return makeResponse(request.requestId, data);
         }
+        case "FLOWGRAPH_PROJECT_MEDIA_LIST": {
+          const projectId = request.payload?.projectId || "";
+          if (!/^[0-9a-f-]{36}$/i.test(projectId)) {
+            throw bridgeError("INVALID_INPUT", "An exact Google Flow project ID is required.", false);
+          }
+          const tab = await findFlowTab(projectId);
+          if (!tab?.id || projectIdFromUrl(tab.url ?? "") !== projectId || tab.discarded) {
+            throw bridgeError("PROJECT_MISMATCH", "Open the matching Google Flow project to list its media.", false);
+          }
+          const response = await timeoutable(runFlowBatchPageRpc({
+            tabId: tab.id,
+            rpcId: FLOW_BATCH_RPC.PROJECT_MEDIA,
+            fReq: buildFlowProjectMediaRequest(projectId),
+            maxText: 12e6
+          }), REQUEST_TIMEOUT_MS);
+          const payload = firstFlowBatchPayload(response.text, FLOW_BATCH_RPC.PROJECT_MEDIA);
+          return makeResponse(request.requestId, parseProviderProjectMediaListing(payload, projectId));
+        }
         case "FLOWGRAPH_PROJECT_CREATE": {
           const payload = request.payload;
           if (!payload?.projectTitle?.trim()) throw bridgeError("INVALID_INPUT", "Project name is required", false);
@@ -6869,7 +7439,18 @@
           if (!tab?.id || projectIdFromUrl(tab.url ?? "") !== payload.projectId) {
             throw bridgeError("PROJECT_MISMATCH", "Stitch capture must stay in the correct Flow project.", false);
           }
-          const dataUrl = await resolveVideoUrlViaDebugger(tab.id, tab.url, payload.mediaId, true, true);
+          const targetResolution = payload.targetResolution;
+          if (targetResolution !== void 0 && !["270p", "720p", "1080p", "4K"].includes(targetResolution)) {
+            throw bridgeError("INVALID_INPUT", "Video resolution must be 270p, 720p, 1080p or 4K.", false);
+          }
+          const dataUrl = await resolveVideoUrlViaDebugger(
+            tab.id,
+            tab.url,
+            payload.mediaId,
+            true,
+            true,
+            targetResolution
+          );
           if (!dataUrl.startsWith("data:video/mp4;base64,")) {
             throw bridgeError("MEDIA_FAILED", "Provider returned no verified video bytes.", false);
           }
@@ -7641,7 +8222,7 @@
     if (!editor) return [];
     const top = editor.getBoundingClientRect().top;
     const uuid = /\\/image\\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i;
-    return [...document.querySelectorAll('button.chip-container[aria-label="Th\xE0nh ph\u1EA7n"]')]
+    return [...document.querySelectorAll('button.chip-container[aria-label="Th\xE0nh ph\u1EA7n"], button.chip-container[aria-label="Ingredient"]')]
       .filter(button => {
         const r = button.getBoundingClientRect();
         return r.width > 0 && r.height > 0 && r.bottom >= top - 200 && r.top <= top + 70;
@@ -7766,7 +8347,7 @@
         await clickAt(settings);
         await new Promise((resolve) => setTimeout(resolve, 280));
         const components = await evaluate(`(() => {
-        const panes = [...document.querySelectorAll('.cdk-overlay-pane')]
+        const panes = [...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')]
           .filter(x => x.getBoundingClientRect().width > 0);
         const b = panes.flatMap(p => [...p.querySelectorAll('button')])
           .find(x => /Th\xE0nh ph\u1EA7n|Components/i.test(x.innerText || ''));
@@ -7778,7 +8359,7 @@
         await clickAt(components);
         await new Promise((resolve) => setTimeout(resolve, 350));
         for (let esc = 0; esc < 4; esc += 1) {
-          const hasPane = await evaluate(`Boolean([...document.querySelectorAll('.cdk-overlay-pane')].some(p => p.getBoundingClientRect().width > 0))`).catch(() => false);
+          const hasPane = await evaluate(`Boolean([...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')].some(p => p.getBoundingClientRect().width > 0))`).catch(() => false);
           if (!hasPane) break;
           await debuggerSendCommand(target, "Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }).catch(() => void 0);
           await debuggerSendCommand(target, "Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 }).catch(() => void 0);
@@ -7799,9 +8380,9 @@
         const gallery = galleryTile && galleryTile.title && galleryTile.thumbnail ? { title: galleryTile.title, thumbnail: galleryTile.thumbnail } : null;
         if (!gallery?.title || !asbFingerprint(gallery.thumbnail))
           throw bridgeError("MEDIA_FAILED", "Exact Reference Media was not found in the project gallery.", false);
-        const stalePicker = await evaluate(`[...document.querySelectorAll('.cdk-overlay-pane')]
+        const stalePicker = await evaluate(`[...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')]
         .some(p => p.getBoundingClientRect().width > 0
-          && p.querySelector('input[placeholder="T\xECm ki\u1EBFm th\xE0nh ph\u1EA7n"]'))`);
+          && p.querySelector('flow-add-menu-popover-content input[aria-label="Search assets"], flow-add-menu-popover-content input[placeholder="Search assets"], flow-add-menu-popover-content input[placeholder="T\xECm ki\u1EBFm th\xE0nh ph\u1EA7n"], flow-add-menu-popover-content input.search-input, flow-mobile-add-menu-header input[aria-label="Search assets"]'))`);
         if (stalePicker) {
           await debuggerSendCommand(target, "Input.dispatchKeyEvent", {
             type: "keyDown",
@@ -7823,15 +8404,19 @@
       })()`);
         if (!trigger) throw bridgeError("UI_NOT_READY", "Flow Components add button is missing.", true);
         await clickAt(trigger);
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const search = await evaluate(`(() => {
-        const pane=[...document.querySelectorAll('.cdk-overlay-pane')]
-          .find(p=>p.getBoundingClientRect().width>0&&p.querySelector('input[placeholder="T\xECm ki\u1EBFm th\xE0nh ph\u1EA7n"]'));
-        const input=pane?.querySelector('input[placeholder="T\xECm ki\u1EBFm th\xE0nh ph\u1EA7n"]');
+        let search = null;
+        for (let ready = 0; ready < 18; ready += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          search = await evaluate(`(() => {
+        const pane=[...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')]
+          .find(p=>p.getBoundingClientRect().width>0&&p.querySelector('flow-add-menu-popover-content input[aria-label="Search assets"], flow-add-menu-popover-content input[placeholder="Search assets"], flow-add-menu-popover-content input[placeholder="T\xECm ki\u1EBFm th\xE0nh ph\u1EA7n"], flow-add-menu-popover-content input.search-input, flow-mobile-add-menu-header input[aria-label="Search assets"]'));
+        const input=pane?.querySelector('flow-add-menu-popover-content input[aria-label="Search assets"], flow-add-menu-popover-content input[placeholder="Search assets"], flow-add-menu-popover-content input[placeholder="T\xECm ki\u1EBFm th\xE0nh ph\u1EA7n"], flow-add-menu-popover-content input.search-input, flow-mobile-add-menu-header input[aria-label="Search assets"]');
         if(!input) return null;
         const r=input.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null;
       })()`);
-        if (!search) throw bridgeError("UI_NOT_READY", "Flow Components search input is missing.", true);
+          if (search) break;
+        }
+        if (!search) throw bridgeError("UI_NOT_READY", "Flow Components picker failed to expose one visible Search assets input.", false);
         await clickAt(search);
         await debuggerSendCommand(
           target,
@@ -7848,8 +8433,8 @@
         let matched;
         for (let attempt = 0; attempt < 12; attempt++) {
           const candidates = await evaluate(`(() => {
-          const pane=[...document.querySelectorAll('.cdk-overlay-pane')]
-            .find(p=>p.getBoundingClientRect().width>0&&p.querySelector('input[placeholder="T\xECm ki\u1EBFm th\xE0nh ph\u1EA7n"]'));
+          const pane=[...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')]
+            .find(p=>p.getBoundingClientRect().width>0&&p.querySelector('flow-add-menu-popover-content input[aria-label="Search assets"], flow-add-menu-popover-content input[placeholder="Search assets"], flow-add-menu-popover-content input[placeholder="T\xECm ki\u1EBFm th\xE0nh ph\u1EA7n"], flow-add-menu-popover-content input.search-input, flow-mobile-add-menu-header input[aria-label="Search assets"]'));
           return [...(pane?.querySelectorAll('flow-add-menu-asset-item')||[])].map(row=>{
             const img=row.querySelector('img[src*="/asb/"]');
             const r=(row.querySelector('.asset-thumbnail') || img || row).getBoundingClientRect();
@@ -7876,7 +8461,7 @@
             break;
           }
           confirm = await evaluate(`(() => {
-          const panes = [...document.querySelectorAll('.cdk-overlay-pane')].filter(x => x.getBoundingClientRect().width > 0);
+          const panes = [...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')].filter(x => x.getBoundingClientRect().width > 0);
           const b = panes.flatMap(p => [...p.querySelectorAll('button')])
             .find(b => /Th\xEAm v\xE0o c\xE2u l\u1EC7nh|Add to prompt/i.test(b.innerText || '') && !b.disabled);
           if (!b) return null; const r = b.getBoundingClientRect();
@@ -7900,7 +8485,7 @@
         if (!confirmed) throw bridgeError("MEDIA_FAILED", "Flow did not commit the exact media ID in its reference chip.", true);
       }
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        const overlays = await evaluate(`[...document.querySelectorAll('.cdk-overlay-pane')].filter((pane) => {
+        const overlays = await evaluate(`[...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')].filter((pane) => {
         const rect = pane.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0;
       }).length`).catch(() => 0);
@@ -8150,8 +8735,8 @@
         const inp = pane?.querySelector('mat-slider input[type="range"], input[type="range"]');
         if (!pane || !inp) return { handled: false };
         const text = (pane.innerText || '').replace(/\\s+/g, ' ');
-        const secMatch = text.match(/\u0110\u1ED9 d\xE0i\\s*(\\d+)\\s*(?:s|sec|seconds?|gi\xE2y|giay)|Duration\\s*(\\d+)\\s*(?:s|sec|seconds?)/i);
-        const currentSec = secMatch ? Number(secMatch[1] || secMatch[2]) : NaN;
+        const secMatch = text.match(/(?:\u0110\u1ED9 d\xE0i|Duration|Length)\\s*(\\d+)\\s*(?:s|sec|seconds?|gi\xE2y|giay)/i);
+        const currentSec = secMatch ? Number(secMatch[1]) : NaN;
         const min = Number(inp.min || 0);
         const max = Number(inp.max || 0);
         const currentVal = Number(inp.value);

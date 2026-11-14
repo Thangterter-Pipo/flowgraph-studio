@@ -5,6 +5,7 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import { mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { generateCancellable } from './generateCancellable';
+import { isImageArtifact, imageArtifactUrl } from '../image/ImageArtifactStore';
 import { admitUpscaleMedia, checkUpscaleAbort, upscaleError, upscaleInput, upscaleMediaLease } from './upscaleBoundary';
 
 export interface ImageUpscaleExecutorOptions {
@@ -34,8 +35,8 @@ export class ImageUpscaleExecutor implements NodeExecutor {
       }
     }
 
-    if (targetResolution !== '2K' && targetResolution !== '4K' && targetResolution !== 'UPSAMPLE_IMAGE_RESOLUTION_2K' && targetResolution !== 'UPSAMPLE_IMAGE_RESOLUTION_4K') {
-      errors.push(`Invalid targetResolution "${targetResolution}". Must be "2K" or "4K".`);
+    if (targetResolution !== '1K' && targetResolution !== '2K' && targetResolution !== '4K' && targetResolution !== 'UPSAMPLE_IMAGE_RESOLUTION_2K' && targetResolution !== 'UPSAMPLE_IMAGE_RESOLUTION_4K') {
+      errors.push(`Invalid targetResolution "${targetResolution}". Must be "1K", "2K" or "4K".`);
     }
 
     if (!context.context.activeProject.projectId) {
@@ -51,6 +52,16 @@ export class ImageUpscaleExecutor implements NodeExecutor {
     const validation = this.validate(context);
     if (!validation.valid) throw new RuntimeError('INVALID_INPUT', validation.errors.join(' '), { nodeId: context.nodeId });
     const projectId = context.context.activeProject.projectId;
+    // 1K is Flow's original image, not an AI upscale operation.
+    // Preserve the verified incoming media identity without generating another image.
+    if (String(context.config.targetResolution ?? context.config.resolution ?? '2K') === '1K') {
+      const source = { ...refImage, projectId, type: 'IMAGE' as const };
+      return {
+        outputs: { image: mediaRefFromPayload(source) },
+        result: { type: 'image', mediaId: refImage.mediaId, projectId,
+          previewUrl: refImage.previewUrl ?? '', mimeType: refImage.mimeType, fileName: refImage.fileName },
+      };
+    }
 
     let targetResolution = String(context.config.targetResolution ?? context.config.resolution ?? '2K');
     if (targetResolution === '2K') targetResolution = 'UPSAMPLE_IMAGE_RESOLUTION_2K';
@@ -70,7 +81,9 @@ export class ImageUpscaleExecutor implements NodeExecutor {
 
       checkUpscaleAbort(context, abortSignal ?? context.context.abortSignal);
       admitUpscaleMedia(result, 'IMAGE', projectId, context.nodeId);
-      const previewUrl = result.previewUrl;
+      const previewUrl = isImageArtifact(result.mediaId)
+        ? await imageArtifactUrl(result.mediaId, projectId)
+        : result.previewUrl;
       return {
         outputs: {
           image: mediaRefFromPayload({

@@ -29,7 +29,6 @@ export const NODE_PORTS: Record<NodeKind, { accepts: readonly EdgeKind[]; emits:
   likenessCheck: { accepts: [], emits: null },
   likenessList: { accepts: [], emits: null },
   characterAssign: { accepts: ['IMAGE'], emits: null },
-  characterCreate: { accepts: ['IMAGE', 'PROMPT'], emits: 'IMAGE' },
   creationAgent: { accepts: ['PROMPT'], emits: null },
   download: { accepts: ['VIDEO', 'IMAGE'], emits: null },
   mediaInput: { accepts: [], emits: 'VIDEO' },

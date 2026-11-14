@@ -1,0 +1,1 @@
+export default "Separate identity from temporal continuity. For actual continuation use videoLastFrame -> i2v.image (never disabled lastFrame port); extend only if output semantics verified. Preserve camera trajectory and action state; inspect joins.";

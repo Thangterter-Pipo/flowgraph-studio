@@ -151,6 +151,7 @@ export class ExtendVideoExecutor implements NodeExecutor {
         result: {
           type: 'video',
           mediaId: ref.mediaId,
+          projectId,
           previewUrl: ref.previewUrl ?? '',
           mimeType: 'video/mp4',
         },
@@ -176,6 +177,7 @@ export class ExtendVideoExecutor implements NodeExecutor {
         result: {
           type: 'video',
           mediaId: ref.mediaId,
+          projectId,
           previewUrl: pollMedia?.previewUrl ?? '',
           mimeType: 'video/mp4',
         },

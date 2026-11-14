@@ -1,0 +1,1 @@
+export default "Inspect exact node status and error. Differentiate prompt mismatch, provider failure, missing media, capture and Stitch errors. NO_CAPTURE_BLOB requires source capture, not regeneration.";

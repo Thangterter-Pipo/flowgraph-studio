@@ -12,9 +12,10 @@ const src = readFileSync(resolve(__dirname, '../../src/ui/studio/runWorkflowExec
 const body = src.slice(src.indexOf('export async function retryFailedNodeRun'));
 
 describe('node "Thử lại" never silently does nothing', () => {
-  it('falls back to a continue run when the runtime cannot retry in place', () => {
+  it('falls back to a scoped node-only run when the runtime cannot retry in place', () => {
     expect(body).toMatch(/No run session to retry\|has no retryable failure/);
-    expect(body).toContain("new CustomEvent('flowgraph:run-workflow'");
-    expect(body).toContain("mode: 'continue'");
+    expect(body).toContain('retryNodeScope(nodes, edges, nodeId)');
+    expect(body).toContain('getRuntime(runtimeRef).run(buildSpecs(scope.nodes, scope.edges)');
+    expect(body).not.toContain("new CustomEvent('flowgraph:run-workflow'");
   });
 });

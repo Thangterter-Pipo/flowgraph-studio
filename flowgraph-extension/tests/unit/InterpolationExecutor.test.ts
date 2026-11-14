@@ -212,6 +212,7 @@ describe('InterpolationExecutor', () => {
     expect(output.result).toEqual({
       type: 'video',
       mediaId: 'vid-interp-123',
+      projectId: 'proj-1',
       previewUrl: 'https://cdn.example.com/interp.mp4',
       mimeType: 'video/mp4',
     });

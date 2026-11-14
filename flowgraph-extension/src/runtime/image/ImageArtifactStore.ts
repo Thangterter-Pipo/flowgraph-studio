@@ -61,3 +61,51 @@ export async function imageArtifactUrl(id: string, projectId: string): Promise<s
   if (!url) { url = URL.createObjectURL(blob); blobUrls.set(key, url); }
   return url;
 }
+
+
+const FLOW_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A provider identity is attached only after DOM upload returns a verified
+ * project-scoped IMAGE. This prevents repeated uploads on downstream retries. */
+export async function linkedFlowImageArtifact(id: string, projectId: string): Promise<string | undefined> {
+  if (!isImageArtifact(id) || !projectId) return undefined;
+  const db = await database();
+  try {
+    const value = await new Promise<{ projectId?: string; flowMediaId?: string } | undefined>((resolve, reject) => {
+      const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(id);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(new RuntimeError('MEDIA_FAILED', 'Cannot read image upload identity.'));
+    });
+    if (value?.projectId !== projectId) throw new RuntimeError('PROJECT_ISOLATION', 'Image belongs to another project.');
+    return value.flowMediaId && FLOW_ID_RE.test(value.flowMediaId) ? value.flowMediaId : undefined;
+  } finally { db.close(); }
+}
+
+export async function linkFlowImageArtifact(id: string, projectId: string, flowMediaId: string): Promise<void> {
+  if (!isImageArtifact(id) || !projectId || !FLOW_ID_RE.test(flowMediaId)) {
+    throw new RuntimeError('INVALID_INPUT', 'Cannot bind an unverified Flow IMAGE id.');
+  }
+  const db = await database();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const get = store.get(id);
+      get.onsuccess = () => {
+        const current = get.result as { blob?: Blob; projectId?: string; flowMediaId?: string } | undefined;
+        if (!current || current.projectId !== projectId || !(current.blob instanceof Blob)) {
+          tx.abort();
+          return;
+        }
+        if (current.flowMediaId && current.flowMediaId !== flowMediaId) {
+          tx.abort(); // Never replace a previously approved provider identity.
+          return;
+        }
+        store.put({ ...current, flowMediaId }, id);
+      };
+      get.onerror = () => tx.abort();
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(new RuntimeError('MEDIA_FAILED', 'Cannot persist Flow image identity.'));
+    });
+  } finally { db.close(); }
+}

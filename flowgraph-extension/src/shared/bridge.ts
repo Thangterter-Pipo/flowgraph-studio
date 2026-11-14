@@ -14,6 +14,7 @@ export type RequestType =
   | 'FLOWGRAPH_ACCOUNT_STATUS'
   | 'FLOWGRAPH_FLOW_STATUS'
   | 'FLOWGRAPH_PROJECT_LIST'
+  | 'FLOWGRAPH_PROJECT_MEDIA_LIST'
   | 'FLOWGRAPH_PROJECT_CREATE'
   | 'FLOWGRAPH_PROJECT_SELECT'
   | 'FLOWGRAPH_MEDIA_UPLOAD'
@@ -230,6 +231,9 @@ export interface MediaUploadPayload {
   imageBytesBase64: string;
   mimeType: string;
   fileName: string;
+  /** Only for a locally verified FlowGraph-generated upscale image.
+   * User explicitly authorized this single, exact Google Flow image-rights dialog. */
+  autoConfirmGeneratedImageRights?: boolean;
 }
 
 export interface GeneratePayload {

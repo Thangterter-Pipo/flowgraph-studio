@@ -267,7 +267,11 @@ describe('FlowGraph Agent System — Real Toolset & Architecture', () => {
     expect(statusBefore.feedback).toBe('Đang tiến hành chuẩn bị tài nguyên...');
     expect(statusBefore.stats.total).toBe(1);
 
-    // 2. Kích hoạt render
+    // 2. Phải có phê duyệt riêng cho chế độ restart trước khi render
+    const approval = await runner.executeTool('request_render_approval', {
+      title: 'Test render', summary: 'Kịch bản thử nghiệm', scenes: [], mode: 'restart',
+    });
+    expect(approval.approved).toBe(true);
     const renderRes = await runner.executeTool('trigger_render', { mode: 'restart' });
     expect(renderRes.success).toBe(true);
     expect(onRunWorkflow).toHaveBeenCalledWith('restart');
@@ -277,15 +281,44 @@ describe('FlowGraph Agent System — Real Toolset & Architecture', () => {
     expect(cancelRes.success).toBe(true);
     expect(onCancelRun).toHaveBeenCalledTimes(1);
   });
-  it('does not report success when the LLM stops without validating the graph', async () => {
-    const agent = new FlowGraphAgent(createTestContext());
+  it('answers normal chat without validate_graph or modifying an empty canvas', async () => {
+    const ctx = createTestContext();
+    const agent = new FlowGraphAgent(ctx);
+    const onStep = vi.fn();
     const chat = vi.spyOn((agent as any).client, 'chat').mockResolvedValue({
-      message: { role: 'assistant', content: 'Here is the plan.' },
+      message: { role: 'assistant', content: 'Chào bố! Con có thể giúp gì với FlowGraph?' },
     });
-    const result = await agent.runPrompt('Lập kế hoạch quay phim');
+    const result = await agent.runPrompt('chào');
+    expect(result).toMatchObject({ success: true, summary: 'Chào bố! Con có thể giúp gì với FlowGraph?' });
+    expect(agent.getStatus()).toBe('success');
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(mockNodes).toHaveLength(1);
+    expect(mockNodes[0].id).toBe('1');
+    chat.mockRestore();
+  });
+
+  it('accepts conversational planning without claiming graph validation', async () => {
+    const onStep = vi.fn();
+    const agent = new FlowGraphAgent(createTestContext(), { onStep });
+    const chat = vi.spyOn((agent as any).client, 'chat').mockResolvedValue({
+      message: { role: 'assistant', content: 'Tôi đề xuất ba cảnh phim. Chưa chỉnh sửa canvas.' },
+    });
+    const result = await agent.runPrompt('Gợi ý ba ý tưởng cảnh quay');
+    expect(result.success).toBe(true);
+    expect(onStep).toHaveBeenCalledWith(expect.objectContaining({ type: 'success', title: 'Đã trả lời' }));
+    chat.mockRestore();
+  });
+
+  it('rejects a graph mutation that was not subsequently validated', async () => {
+    const agent = new FlowGraphAgent(createTestContext());
+    const chat = vi.spyOn((agent as any).client, 'chat')
+      .mockResolvedValueOnce({ message: { role: 'assistant', tool_calls: [
+        { id: 'add-1', type: 'function', function: { name: 'add_node', arguments: '{"kind":"prompt"}' } },
+      ] } })
+      .mockResolvedValueOnce({ message: { role: 'assistant', content: 'Đã thêm node.' } });
+    const result = await agent.runPrompt('Thêm node Prompt lên canvas');
     expect(result.success).toBe(false);
     expect(result.error).toContain('validate_graph');
-    expect(agent.getStatus()).toBe('error');
     chat.mockRestore();
   });
 
@@ -300,6 +333,33 @@ describe('FlowGraph Agent System — Real Toolset & Architecture', () => {
     expect(result.success).toBe(true);
     expect(agent.getStatus()).toBe('success');
     chat.mockRestore();
+  });
+
+  it('continues a truncated text answer and preserves all parts', async () => {
+    const agent = new FlowGraphAgent(createTestContext(), { maxTurns: 4 });
+    const chat = vi.spyOn((agent as any).client, 'chat')
+      .mockResolvedValueOnce({ finishReason: 'length', message: { role: 'assistant', content: 'Phần một.' } })
+      .mockResolvedValueOnce({ finishReason: 'stop', message: { role: 'assistant', content: 'Phần hai.' } });
+    const result = await agent.runPrompt('Giải thích công thức sản xuất video dài');
+    expect(result.success).toBe(true);
+    expect(result.summary).toContain('Phần một.');
+    expect(result.summary).toContain('Phần hai.');
+    expect(chat).toHaveBeenCalledTimes(2);
+  });
+
+  it('never executes truncated tool calls before a complete retry', async () => {
+    const ctx = createTestContext();
+    const onMutation = vi.fn();
+    const agent = new FlowGraphAgent({ ...ctx, onBeforeGraphMutation:onMutation }, { maxTurns: 4 });
+    const chat = vi.spyOn((agent as any).client, 'chat')
+      .mockResolvedValueOnce({ finishReason: 'length', message: { role: 'assistant', tool_calls: [
+        { id:'bad-1', type:'function', function:{name:'add_node', arguments:'{"kind":"t2v"'} },
+      ] } })
+      .mockResolvedValueOnce({ finishReason: 'stop', message: { role: 'assistant', content: 'Cần chỉnh kế hoạch để phù hợp.' } });
+    const result = await agent.runPrompt('Phác thảo quy trình video');
+    expect(result.success).toBe(true);
+    expect(onMutation).not.toHaveBeenCalled();
+    expect(mockNodes).toHaveLength(1);
   });
 
   it('marks max-turn exhaustion as incomplete, even after a successful tool call', async () => {
@@ -325,6 +385,19 @@ describe('FlowGraph Agent System — Real Toolset & Architecture', () => {
     const result = await agent.runPrompt('Tạo node cho phim');
     expect(result.success).toBe(false);
     expect(result.error).toContain('không tồn tại');
+    chat.mockRestore();
+  });
+
+  it('does not inherit a prior master completion requirement into the current read-only request', async () => {
+    const agent = new FlowGraphAgent(createTestContext(), {maxTurns:2});
+    const chat=vi.spyOn((agent as any).client,'chat').mockResolvedValue({
+      message:{role:'assistant',content:'Canvas có một node. Không sửa.'}
+    });
+    const current='Kiểm tra canvas hiện tại. Chỉ đọc, không sửa canvas.';
+    const result=await agent.runPrompt('Lịch sử: Kiểm tra chất lượng toàn bộ scene và xuất bản master hoàn chỉnh.\\nYêu cầu hiện tại: '+current,[],current);
+    expect(result.success).toBe(true);
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(mockNodes).toHaveLength(1);
     chat.mockRestore();
   });
 

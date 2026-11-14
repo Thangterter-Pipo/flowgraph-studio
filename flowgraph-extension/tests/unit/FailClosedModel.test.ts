@@ -76,7 +76,7 @@ describe('fail-closed model selection', () => {
     expect(shouldToleratePreflightFailure({ field: 'model' }, { code: 'NO_UI_COUNTERPART' })).toBe(false);
     expect(shouldToleratePreflightFailure({ field: 'model' }, { code: 'UI_NOT_READY' })).toBe(false);
     expect(preflightFailureCode({ field: 'model' })).toBe('INVALID_MODEL');
-    expect(shouldToleratePreflightFailure({ field: 'prompt' }, { code: 'NO_UI_COUNTERPART' })).toBe(true);
+    expect(shouldToleratePreflightFailure({ field: 'prompt' }, { code: 'NO_UI_COUNTERPART' })).toBe(false);
     expect(shouldToleratePreflightFailure({ field: 'batchCount', optional: true })).toBe(false);
     expect(shouldToleratePreflightFailure({ field: 'batchCount', optional: true }, { code: 'NO_UI_COUNTERPART' })).toBe(true);
   });

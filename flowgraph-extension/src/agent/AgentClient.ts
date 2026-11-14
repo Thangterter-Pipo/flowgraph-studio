@@ -1,7 +1,7 @@
 import {fetchDirectorStream} from './directorStreaming';
 import type {AgentStreamSnapshot} from './streamTypes';
 import { loadSettings } from '../ui/studio/SettingsModal';
-import type { AgentMessage, AgentTool, ToolCall } from './types';
+import type { AgentMessage, AgentChatMessage, AgentTool, ToolCall } from './types';
 
 export interface AgentClientConfig {
   baseUrl?: string;
@@ -27,6 +27,10 @@ function sanitizeLogUrl(rawUrl: string): string {
     return rawUrl;
   }
 }
+
+// AUTO: omit max_tokens so each model/gateway selects its supported output budget.
+// Fallback budgets are only used if a provider explicitly REQUIRES this parameter.
+export const DIRECTOR_REQUIRED_TOKEN_BUDGETS = [32768, 16384, 8192, 4096] as const;
 
 export class AgentClient {
   private baseUrl: string;
@@ -65,7 +69,8 @@ export class AgentClient {
       const first = clean.indexOf('{');
       const last = clean.lastIndexOf('}');
       if (first !== -1 && last !== -1 && last > first) {
-        return JSON.parse(clean.slice(first, last + 1));
+        try { return JSON.parse(clean.slice(first, last + 1)); }
+        catch { throw new Error('AI Gateway trả về phản hồi JSON không hợp lệ hoặc chứa nhiều sự kiện. Chưa xác nhận model đã nhận được media; hãy chọn model/gateway có hỗ trợ multimodal.'); }
       }
       throw new Error(`Invalid JSON returned from AI Gateway: ${clean.slice(0, 150)}...`);
     }
@@ -82,7 +87,9 @@ export class AgentClient {
         if (signal?.aborted) {
           return reject(new Error('Aborted'));
         }
-        const onAbort = () => reject(new Error('Aborted'));
+        const cleanup=()=>{clearTimeout(timer);signal?.removeEventListener('abort',onAbort);};
+        const onAbort = () => {cleanup();reject(new Error('Aborted'));};
+        const timer=setTimeout(()=>{cleanup();reject(new Error('AI_GATEWAY_TIMEOUT'));},180000);
         signal?.addEventListener('abort', onAbort, { once: true });
 
         chrome.runtime.sendMessage(
@@ -91,7 +98,9 @@ export class AgentClient {
             payload: { url, method: 'POST', headers, body: bodyStr },
           },
           (reply) => {
-            signal?.removeEventListener('abort', onAbort);
+            cleanup();
+            const error=chrome.runtime.lastError;
+            if(error){reject(new Error('AI_GATEWAY_BRIDGE_UNAVAILABLE'));return;}
             resolve(reply);
           }
         );
@@ -126,8 +135,39 @@ export class AgentClient {
     return await res.text();
   }
 
+  /**
+   * Vision-only gateway request using actual in-memory JPEG frames. No tools,
+   * no media generation and no persistent storage of image bytes.
+   */
+  public async analyzeImages(request: {
+    systemPrompt:string;userText:string;imageDataUrls:string[];signal?:AbortSignal;
+  }): Promise<{text:string;model:string}> {
+    if(!this.bearerToken)throw new Error('Chưa cấu hình AI Gateway token để đánh giá ảnh.');
+    if(request.imageDataUrls.length<1||request.imageDataUrls.length>4
+      ||request.imageDataUrls.some(src=>!src.startsWith('data:image/jpeg;base64,')||src.length>400000))
+      throw new Error('VISION_INVALID_FRAMES');
+    const body=JSON.stringify({
+      model:this.model,
+      messages:[
+        {role:'system',content:request.systemPrompt},
+        {role:'user',content:[
+          {type:'text',text:request.userText},
+          ...request.imageDataUrls.map(url=>({type:'image_url',image_url:{url,detail:'low'}})),
+        ]},
+      ],temperature:0.15,
+    });
+    const url=this.baseUrl+'/chat/completions';
+    const response=await this.executeFetch(url,{
+      'Content-Type':'application/json',Authorization:'Bearer '+this.bearerToken,
+    },body,request.signal);
+    const json=this.cleanJsonPayload(response);
+    const content=json?.choices?.[0]?.message?.content;
+    if(typeof content!=='string'||!content.trim())throw new Error('VISION_EMPTY_RESPONSE');
+    return {text:content,model:this.model};
+  }
+
   public async chat(
-    messages: AgentMessage[],
+    messages: AgentChatMessage[],
     tools: AgentTool[],
     signal?: AbortSignal,
     onStream?: (snapshot:AgentStreamSnapshot)=>void
@@ -136,39 +176,74 @@ export class AgentClient {
       throw new Error('Chưa thiết lập AI Token. Vui lòng mở Settings và kiểm tra cấu hình.');
     }
 
+    // Reject unsupported multimodal requests visibly. Never retry with a text-only
+    // payload because that would make AI pretend it inspected missing media.
+    const hasMedia = messages.some(message => Array.isArray(message.content)
+      && message.content.some(part => part.type === 'image_url' || part.type === 'input_audio'));
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${this.bearerToken}`,
     };
 
-    const makePayload = (modelName: string) => ({
+    const makePayload = (modelName: string, maxTokens?: number) => ({
       model: modelName,
       messages,
       tools: tools.length > 0 ? tools : undefined,
       tool_choice: tools.length > 0 ? 'auto' : undefined,
       temperature: 0.65,
-      max_tokens: 2000,
+      ...(maxTokens === undefined ? {} : { max_tokens: maxTokens }),
     });
 
     const url = `${this.baseUrl}/chat/completions`;
 
     let activeModel = this.model;
     let rawText: string;
-    const request=(modelName:string)=>onStream ? fetchDirectorStream(url,headers,makePayload(modelName),signal,onStream) : this.executeFetch(url,headers,JSON.stringify(makePayload(modelName)),signal);
 
+    const request = (modelName:string,budget?:number)=>onStream
+      ? fetchDirectorStream(url,headers,makePayload(modelName,budget),signal,onStream)
+      : this.executeFetch(url,headers,JSON.stringify(makePayload(modelName,budget)),signal);
+    const requestWithBudgetFallback = async (modelName: string): Promise<string> => {
+      try {
+        return await request(modelName);
+      } catch (error: any) {
+        const detail = String(error?.responseText || error?.message || '').slice(0, 1200);
+        const requiresBudget = [400, 422].includes(Number(error?.status))
+          && /max_tokens|max_completion_tokens/i.test(detail)
+          && /(required|missing|must.be.provided|field.required|is.required)/i.test(detail);
+        if (!requiresBudget || signal?.aborted) throw error;
+      }
+      // The gateway explicitly requires a numeric cap: negotiate a compatible
+      // one, without duplicating work on network errors or server timeouts.
+      for (const budget of DIRECTOR_REQUIRED_TOKEN_BUDGETS) {
+        try {
+          return await request(modelName,budget);
+        } catch (error: any) {
+          const detail = String(error?.responseText || error?.message || '').slice(0, 1200);
+          const rejected = [400, 413, 422].includes(Number(error?.status))
+            && /max_tokens|max_completion_tokens|token.limit|context.length|too.many.tokens/i.test(detail);
+          if (!rejected || signal?.aborted || budget === DIRECTOR_REQUIRED_TOKEN_BUDGETS.at(-1)) throw error;
+        }
+      }
+      throw new Error('AI Gateway không chấp nhận ngân sách token đã thương lượng.');
+    };
     try {
-      rawText = await request(activeModel);
+      rawText = await requestWithBudgetFallback(activeModel);
     } catch (err: any) {
       if (err?.status === 404 && activeModel.startsWith('cx/')) {
         const fallbackModel = activeModel.replace(/^cx\//, 'x/');
-        console.warn(`[AgentClient] Model ${activeModel} not found (404), trying fallback ${fallbackModel}`);
+        console.warn('[AgentClient] Model alias not found (404); trying fallback alias.');
         try {
-          rawText = await request(fallbackModel);
+          rawText = await requestWithBudgetFallback(fallbackModel);
           activeModel = fallbackModel;
         } catch {
           throw err;
         }
       } else {
+        if(hasMedia && [400, 415, 422].includes(Number(err?.status))
+          && /image|audio|multimodal|content.?type|input_audio|unsupported/i.test(
+            String(err?.responseText || err?.message || '').slice(0,1500))) {
+          throw new Error('Model/Gateway hiện tại không nhận được media đính kèm. Hãy chọn model có hỗ trợ Vision/Audio trong Cài đặt AI; chưa có nội dung media nào được phân tích.');
+        }
         throw err;
       }
     }

@@ -8,6 +8,7 @@ import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
 import { resolveExecutorModelKey, resolveVideoDurationSeconds } from './modelKeyPolicy';
+import { isImageArtifact, loadImageArtifact, linkedFlowImageArtifact, linkFlowImageArtifact } from '../image/ImageArtifactStore';
 
 export interface ImageToVideoExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -64,6 +65,14 @@ export class ImageToVideoExecutor implements NodeExecutor {
       throw new RuntimeError('PROJECT_ISOLATION', `Input image belongs to project ${image.projectId}, not the active project ${projectId}.`, { nodeId: context.nodeId });
     }
 
+    // Flow image upscales are stored in Studio IndexedDB, not in the provider
+    // gallery. Convert only when this I2V node actually executes, after prompt
+    // validation, to avoid unnecessary uploads/credits. The upload uses the
+    // existing Google Flow DOM bridge and must return a real project-scoped ID.
+    const flowStartImageId = isImageArtifact(image.mediaId)
+      ? await resolveFlowUpscaleInput(this.adapter, image.mediaId, projectId, context, abortSignal)
+      : image.mediaId;
+
     let ref;
     try {
       ref = await generateCancellable(this.adapter, {
@@ -77,7 +86,7 @@ export class ImageToVideoExecutor implements NodeExecutor {
         targetResolution,
         batchCount: context.config.batchCount !== undefined ? Number.parseInt(String(context.config.batchCount).replace(/^x/i, ''), 10) : undefined,
         seed: context.config.seed !== undefined ? Number(context.config.seed) : undefined,
-        startImage: { mediaId: image.mediaId },
+        startImage: { mediaId: flowStartImageId },
       }, context.context, abortSignal);
     } catch (error) {
       throw toRuntime(error, context.nodeId);
@@ -101,6 +110,7 @@ export class ImageToVideoExecutor implements NodeExecutor {
         result: {
           type: 'video',
           mediaId: ref.mediaId,
+          projectId,
           previewUrl: ref.previewUrl ?? '',
           mimeType: 'video/mp4',
         },
@@ -128,6 +138,7 @@ export class ImageToVideoExecutor implements NodeExecutor {
         result: {
           type: 'video',
           mediaId: ref.mediaId,
+          projectId,
           previewUrl: pollMedia?.previewUrl ?? '',
           mimeType: 'video/mp4',
         },
@@ -146,4 +157,64 @@ export class ImageToVideoExecutor implements NodeExecutor {
 
 function toRuntime(error: unknown, nodeId: string): RuntimeError {
   return toRuntimeError(error, nodeId);
+}
+
+
+const providerImageId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uploadFlights = new Map<string, Promise<string>>();
+
+export async function resolveFlowUpscaleInput(
+  adapter: Pick<GoogleFlowAdapter, 'uploadImage'>,
+  artifactId: string,
+  projectId: string,
+  context: NodeExecutionContext,
+  abortSignal?: AbortSignal,
+): Promise<string> {
+  if (!isImageArtifact(artifactId)) throw new RuntimeError('INVALID_INPUT', 'Expected local upscale IMAGE.', { nodeId: context.nodeId });
+  const key = projectId + '/' + artifactId;
+  const existing = uploadFlights.get(key);
+  if (existing) return existing;
+  const work = (async () => {
+    context.context.throwIfAborted();
+    if (abortSignal?.aborted) throw new RuntimeError('CANCELLED', 'Image upload was cancelled.', { nodeId: context.nodeId });
+    const linked = await linkedFlowImageArtifact(artifactId, projectId);
+    if (linked) return linked;
+    const blob = await loadImageArtifact(artifactId, projectId);
+    if (!['image/jpeg', 'image/png'].includes(blob.type)) {
+      throw new RuntimeError('INVALID_INPUT', 'Google Flow only accepts PNG/JPEG from this pipeline.', { nodeId: context.nodeId });
+    }
+    if (blob.size > 25 * 1024 * 1024) {
+      throw new RuntimeError('INVALID_INPUT', 'Upscale image exceeds the 25 MB upload safety limit.', { nodeId: context.nodeId });
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new RuntimeError('MEDIA_FAILED', 'Could not read upscale image.', { nodeId: context.nodeId }));
+      reader.readAsDataURL(blob);
+    });
+    const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) throw new RuntimeError('MEDIA_FAILED', 'Upscale blob could not be encoded as PNG/JPEG.', { nodeId: context.nodeId });
+    context.context.throwIfAborted();
+    if (abortSignal?.aborted) throw new RuntimeError('CANCELLED', 'Image upload was cancelled.', { nodeId: context.nodeId });
+
+    // The existing DOM upload bridge enforces Flow project ownership and
+    // requires any Google image-rights dialog to be approved by the user.
+    // No fallback/second submit if the provider response becomes uncertain.
+    const uploaded = await adapter.uploadImage({
+      projectId, imageBytesBase64: match[2], mimeType: blob.type,
+      fileName: 'flowgraph-upscale-' + artifactId.slice('image-idb:'.length) + (blob.type === 'image/png' ? '.png' : '.jpg'),
+      autoConfirmGeneratedImageRights: true,
+    });
+    if (uploaded?.projectId !== projectId || uploaded.type !== 'IMAGE' || !providerImageId.test(uploaded.mediaId || '')) {
+      throw new RuntimeError('MEDIA_FAILED', 'Google Flow did not confirm an IMAGE in the active project. Video generation was not submitted.', { nodeId: context.nodeId });
+    }
+    // Persist even if the user cancelled immediately *after* the verified
+    // upload: the next run can reuse the provider identity without duplication.
+    await linkFlowImageArtifact(artifactId, projectId, uploaded.mediaId);
+    context.context.throwIfAborted();
+    if (abortSignal?.aborted) throw new RuntimeError('CANCELLED', 'Image upload completed, but video generation was cancelled.', { nodeId: context.nodeId });
+    return uploaded.mediaId;
+  })();
+  uploadFlights.set(key, work);
+  try { return await work; } finally { if (uploadFlights.get(key) === work) uploadFlights.delete(key); }
 }

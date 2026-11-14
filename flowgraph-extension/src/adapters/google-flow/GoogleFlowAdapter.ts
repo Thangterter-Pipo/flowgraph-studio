@@ -47,12 +47,14 @@ export interface GoogleFlowAdapter {
   listProjects(): Promise<ProjectListData>;
   createProject(title: string): Promise<ProjectCreateData>;
   selectProject(projectId: string): Promise<{ projectId: string; selectedAt: string }>;
-  uploadImage(payload: { projectId: string; imageBytesBase64: string; mimeType: string; fileName: string }): Promise<NormalizedMediaRef>;
+  uploadImage(payload: { projectId: string; imageBytesBase64: string; mimeType: string; fileName: string; autoConfirmGeneratedImageRights?: boolean }): Promise<NormalizedMediaRef>;
   generate(payload: GeneratePayload, abortOrOptions?: GenerateAbort): Promise<NormalizedMediaRef>;
   generateBatch?(payload: GeneratePayload, abortOrOptions?: GenerateAbort): Promise<NormalizedMediaRef[]>;
   waitForMedia(payload: MediaStatusPayload): Promise<MediaStatusData>;
   resolvePreviewUrl(mediaId: string, projectId: string, mediaType?: 'IMAGE' | 'VIDEO'): Promise<string | undefined>;
   captureStitchVideo?(mediaId: string, projectId: string): Promise<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>;
+  captureUpscaledVideo?(mediaId: string, projectId: string, resolution: '270p' | '720p' | '1080p' | '4K'):
+    Promise<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>;
   downloadMedia(payload: { mediaId: string; projectId: string; fileName?: string; mediaType?: 'IMAGE' | 'VIDEO'; url?: string }): Promise<{ ok: boolean; downloadId?: number; filename?: string; error?: string }>;
   cancel(payload: { projectId: string; mediaId: string }): Promise<Record<string, unknown>>;
 }
@@ -150,7 +152,7 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
     return this.call<{ projectId: string; selectedAt: string }>('FLOWGRAPH_PROJECT_SELECT', { projectId });
   }
 
-  uploadImage(payload: { projectId: string; imageBytesBase64: string; mimeType: string; fileName: string }) {
+  uploadImage(payload: { projectId: string; imageBytesBase64: string; mimeType: string; fileName: string; autoConfirmGeneratedImageRights?: boolean }) {
     return this.call<NormalizedMediaRef>('FLOWGRAPH_MEDIA_UPLOAD', payload);
   }
 
@@ -215,6 +217,14 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
     return this.call<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>(
       'FLOWGRAPH_STITCH_CAPTURE',
       { mediaId, projectId },
+      this.downloadTimeoutMs,
+    );
+  }
+
+  captureUpscaledVideo(mediaId: string, projectId: string, targetResolution: '270p' | '720p' | '1080p' | '4K') {
+    return this.call<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>(
+      'FLOWGRAPH_STITCH_CAPTURE',
+      { mediaId, projectId, targetResolution },
       this.downloadTimeoutMs,
     );
   }

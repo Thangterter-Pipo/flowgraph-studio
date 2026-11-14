@@ -8,7 +8,7 @@ export type ModelFamily = 'omni' | 'veo' | 'banana' | 'unknown';
 export function modelFamilyOfKey(key: string | undefined): ModelFamily {
   const k = String(key ?? '').trim().toLowerCase();
   if (!k) return 'unknown';
-  if (k.startsWith('abra_') || k.startsWith('omni_')) return 'omni';
+  if (k.startsWith('abra_') || k.startsWith('omni_') || k.startsWith('veo_omni_flash_')) return 'omni';
   if (k.startsWith('veo_')) return 'veo';
   if (k.includes('banana') || k === 'narwhal') return 'banana';
   return 'unknown';
@@ -41,15 +41,27 @@ export function resolveExecutorModelKey(input: {
 }): string {
   const label = input.config.model !== undefined ? String(input.config.model) : undefined;
   const nodeKey = input.config.usageKey !== undefined ? String(input.config.usageKey) : undefined;
+  // Omni Length is user-selected (3..15 sec), including Draft mode.
+  if (nodeKey && modelFamilyOfLabel(label) === 'omni') {
+    const duration = resolveVideoDurationSeconds({ isDraft: input.isDraft, config: input.config });
+    if (duration && /^(?:abra_(?:t2v|i2v|r2v)|veo_omni_flash)_\d+s$/.test(nodeKey)) {
+      return nodeKey.replace(/_\d+s$/, '_' + duration + 's');
+    }
+  }
+  // A cross-family draft key must never override a selected Omni model even
+  // when the node has not yet been normalized to a registry usageKey.
+  if (modelFamilyOfLabel(label) === 'omni' && !nodeKey) {
+    const dur = resolveVideoDurationSeconds({ isDraft: input.isDraft, config: input.config });
+    if (/^abra_(?:t2v|i2v|r2v)_\d+s$/i.test(input.draftKey) && dur) {
+      return input.draftKey.replace(/_\d+s$/, '_' + dur + 's');
+    }
+    return label || 'Omni 1.2 Flash';
+  }
   if (input.isDraft && !modelKeyContradictsLabel(input.draftKey, label)) return input.draftKey;
   return String(nodeKey ?? label ?? input.draftKey);
 }
 
-/**
- * Real clip length to request. Flow's Veo 3.1 family is fixed at 8s (no duration
- * control; the registry lists only 8s), so Draft must not pretend it rendered 4s.
- * Variable-duration models (Omni) are clamped to 4s in Draft.
- */
+/** Selected Omni 1.2 Length is preserved in every quality mode. */
 export function resolveVideoDurationSeconds(input: {
   isDraft: boolean;
   config: Record<string, unknown>;
@@ -59,6 +71,7 @@ export function resolveVideoDurationSeconds(input: {
   const configured = parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined;
   const label = String(input.config.model ?? '');
   if (/veo\s*3\.1/i.test(label)) return input.isDraft ? 8 : configured;
+  if (/omni/i.test(label)) return configured ?? 3;
   if (!input.isDraft) return configured;
   return Math.min(configured ?? 4, 4);
 }

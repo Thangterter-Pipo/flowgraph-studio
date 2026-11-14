@@ -16,6 +16,11 @@ export interface ToolCall {
   };
 }
 
+export type AgentContentPart =
+  | {type:'text';text:string}
+  | {type:'image_url';image_url:{url:string;detail?:'low'|'auto'|'high'}}
+  | {type:'input_audio';input_audio:{data:string;format:'mp3'|'wav'}};
+
 export interface AgentMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content?: string | null;
@@ -23,6 +28,10 @@ export interface AgentMessage {
   tool_call_id?: string;
   tool_calls?: ToolCall[];
 }
+
+/** Only outgoing chat USER messages can contain direct user-uploaded media.
+ * All assistant/tool messages remain text, preserving legacy agent tool loops. */
+export type AgentChatMessage = AgentMessage | {role:'user';content:AgentContentPart[]};
 
 export interface AgentTool {
   type: 'function';
@@ -61,7 +70,7 @@ export interface SceneSummary {
 export interface AgentApprovalRequest {
   id: string;
   /** The kind of approval requested. Omitted for backwards-compatible render approvals. */
-  kind?: 'render' | 'destructive';
+  kind?: 'render' | 'destructive' | 'repair';
   title: string;
   summary: string;
   scenes: SceneSummary[];

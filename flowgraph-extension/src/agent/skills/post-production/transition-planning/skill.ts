@@ -1,0 +1,1 @@
+export default "Hard cuts for comedy, reactions, dialogue and beat drops. Match cut, cut-on-action and whip pan require shot design. Continuous zoom/tracking/morph need conditioning. Dissolve overlap reduces runtime length. Stitch global cut/crossfade only; no fictional node.";

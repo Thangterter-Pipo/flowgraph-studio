@@ -13,7 +13,6 @@ const STAGE_0 = new Set([
 
 const STAGE_1 = new Set([
   't2i',
-  'characterCreate',
   'characterAssign',
   'imageUpscale',
   'imageWatermarkRemove',

@@ -6,6 +6,7 @@ import {
   expectedSubmittedPrompt,
   shouldToleratePreflightFailure,
   truncateFlowPrompt,
+  FLOW_PROMPT_SAFE_LIMIT,
 } from '../../src/shared/generationPreflight';
 
 describe('fail-closed prompt commit', () => {
@@ -26,7 +27,7 @@ describe('fail-closed prompt commit', () => {
     const original = `${'word '.repeat(400)}END`;
     expect(original.length).toBeGreaterThan(1150);
     const safe = truncateFlowPrompt(original);
-    expect(safe.length).toBeLessThanOrEqual(1151);
+    expect(safe.length).toBeLessThanOrEqual(FLOW_PROMPT_SAFE_LIMIT);
     expect(safe).not.toBe(original);
     const expected = expectedSubmittedPrompt(original);
     expect(composerPromptMatchesExpected(original, expected)).toBe(false);
@@ -56,4 +57,17 @@ describe('fail-closed prompt commit', () => {
     const betweenClickAndEnter = flat.slice(clickIdx, enterIdx);
     expect(betweenClickAndEnter).toContain('await assertPromptReadyToSubmit()');
   });
+  it('canonical long prompt and clean state contract', () => {
+    const source = 'Bimo Naya sambal '.repeat(300);
+    expect(expectedSubmittedPrompt(source)).toBe(truncateFlowPrompt(source));
+    expect(expectedSubmittedPrompt(source).length).toBeLessThanOrEqual(FLOW_PROMPT_SAFE_LIMIT);
+    expect(shouldToleratePreflightFailure({field:'prompt'},{code:'UI_NOT_READY'})).toBe(false);
+    const sw = readFileSync(resolve(__dirname,'../../src/background/service-worker.ts'),'utf8');
+    const cs = readFileSync(resolve(__dirname,'../../public/content/flow-content-script.js'),'utf8');
+    expect(sw).toContain('ensureT2VComposerClean');
+    expect(sw).toContain("if (payload.kind === 't2v') await ensureT2VComposerClean(tab,payload.projectId,'verify')");
+    expect(cs).toContain('t2vCleanup');
+    expect(cs).toContain('t2vInspect');
+  });
+
 });

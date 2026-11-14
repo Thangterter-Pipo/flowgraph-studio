@@ -34,7 +34,6 @@ export type NodeKind =
   | 'likenessCheck'
   | 'likenessList'
   | 'characterAssign'
-  | 'characterCreate'
   | 'creationAgent'
   | 'download'
   | 'mediaInput'

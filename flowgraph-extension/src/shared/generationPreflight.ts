@@ -18,11 +18,11 @@ export function shouldToleratePreflightFailure(
   write: { field: string; optional?: boolean },
   reply?: { code?: string },
 ): boolean {
-  if (write.field === 'model' || write.field === 'seed') return false;
+  if (write.field === 'model' || write.field === 'seed' || write.field === 'prompt') return false;
   if (isCostScalarField(write.field)) return reply?.code === 'NO_UI_COUNTERPART';
   if (write.optional) return true;
   if (reply?.code === 'NO_UI_COUNTERPART') return true;
-  return write.field === 'mode' || write.field === 'prompt';
+  return write.field === 'mode';
 }
 
 export function preflightFailureCode(write: { field: string }, reply?: { code?: string }): string {
@@ -35,22 +35,21 @@ export function preflightFailureCode(write: { field: string }, reply?: { code?: 
 
 /** Google Flow disables Generate past ~1200 chars; we submit a word-bounded 1150 slice. */
 export const FLOW_PROMPT_SAFE_LIMIT = 1150;
-
-export function truncateFlowPrompt(prompt: string): string {
-  if (prompt.length <= FLOW_PROMPT_SAFE_LIMIT) return prompt;
-  return `${prompt.slice(0, FLOW_PROMPT_SAFE_LIMIT).replace(/\s+\S*$/, '')}.`;
-}
-
 export function normalizeComposerPrompt(text: string): string {
-  return text.replace(/\s+/g, ' ').trim();
+  return String(text ?? '').normalize('NFC').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 }
-
+export function truncateFlowPrompt(prompt: string): string {
+  const text = normalizeComposerPrompt(prompt);
+  if (text.length <= FLOW_PROMPT_SAFE_LIMIT) return text;
+  const part = text.slice(0, FLOW_PROMPT_SAFE_LIMIT);
+  const boundary = part.lastIndexOf(' ');
+  return (boundary > FLOW_PROMPT_SAFE_LIMIT / 2 ? part.slice(0, boundary) : part).trimEnd();
+}
 export function expectedSubmittedPrompt(prompt: string): string {
-  return normalizeComposerPrompt(truncateFlowPrompt(prompt));
+  return truncateFlowPrompt(prompt);
 }
-
 export function composerPromptMatchesExpected(liveText: string | undefined, expected: string): boolean {
-  return normalizeComposerPrompt(liveText ?? '') === expected;
+  return normalizeComposerPrompt(liveText ?? '') === normalizeComposerPrompt(expected);
 }
 
 export type MediaBindSlot = 'startImage' | 'endImage' | 'referenceMedia';

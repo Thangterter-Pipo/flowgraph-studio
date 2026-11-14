@@ -243,6 +243,7 @@ describe('ReferenceVideoExecutor', () => {
     expect(output.result).toEqual({
       type: 'video',
       mediaId: 'vid-ref-123',
+      projectId: 'proj-1',
       previewUrl: 'https://cdn.example.com/ref.mp4',
       mimeType: 'video/mp4',
     });

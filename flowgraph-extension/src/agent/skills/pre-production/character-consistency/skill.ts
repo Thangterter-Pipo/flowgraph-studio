@@ -1,0 +1,1 @@
+export default "Resolve recurring characters to stable IDs; STRICT for narrative, sitcom, presenter or mascot when recurring, OFF for unrelated B-roll. Reuse verified pinned references or prepare shared master images. Lock canonical identity and allow pose/expression. Fixed seed only if supported, never identity proof. No silent strict-to-T2V downgrade.";

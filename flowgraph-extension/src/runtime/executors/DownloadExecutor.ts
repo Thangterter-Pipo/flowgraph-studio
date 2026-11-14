@@ -143,7 +143,10 @@ export class DownloadExecutor implements NodeExecutor {
       result: {
         type: media.type === 'VIDEO' ? 'video' : 'image',
         mediaId: media.mediaId,
+        projectId: media.projectId,
         previewUrl: media.previewUrl ?? '',
+        mimeType: media.mimeType ?? (media.type === 'IMAGE' ? 'image/jpeg' : 'video/mp4'),
+        fileName: savedFilename,
       },
     };
   }

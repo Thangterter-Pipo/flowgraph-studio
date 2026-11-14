@@ -1,0 +1,1 @@
+export default "Inspect get_available_nodes. Use connectable compatible required ports. t2i batchCount=1; videoLastFrame node for frame extraction. Atomic build_workflow, append default; replace needs approval.";

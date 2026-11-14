@@ -1,9 +1,14 @@
 import { AgentClient } from './AgentClient';
+import { CompletionGate } from './CompletionGate';
+import {explicitMasterSignoff} from './MasterSignoff';
+import { composeDirectorContext } from './context/ContextComposer';
+import { readFilmBible, directorBibleContext } from './filmBible';
 import { AGENT_TOOLS, FlowGraphAgentToolRunner, type ToolExecutionContext } from './FlowGraphAgentTools';
 import type {
   AgentApprovalRequest,
   AgentExecutionOptions,
-  AgentMessage,
+  AgentChatMessage,
+  AgentContentPart,
   AgentStatus,
   AgentStep,
 } from './types';
@@ -52,10 +57,16 @@ export class FlowGraphAgent {
     });
   }
 
-  public async runPrompt(userPrompt: string): Promise<{ success: boolean; summary?: string; error?: string }> {
+  public async runPrompt(userPrompt: string, mediaParts: AgentContentPart[] = [], currentUserRequest: string = userPrompt): Promise<{ success: boolean; summary?: string; error?: string }> {
     const promptText = (userPrompt || '').trim();
-    if (!promptText) {
-      return { success: false, error: 'Prompt không được để trống.' };
+    if (!promptText && !mediaParts.length) {
+      return { success: false, error: 'Prompt hoặc media không được để trống.' };
+    }
+    if (mediaParts.some(part => part.type === 'image_url'
+      ? !/^data:image\/jpeg;base64,/.test(part.image_url.url) || part.image_url.url.length > 400000
+      : part.type === 'input_audio' ? !/^[a-zA-Z0-9+/=]+$/.test(part.input_audio.data)
+        : part.text.length > 1600)) {
+      return { success: false, error: 'Nội dung media không hợp lệ hoặc quá lớn.' };
     }
 
     this.abortController = new AbortController();
@@ -68,129 +79,68 @@ export class FlowGraphAgent {
       details: `Bắt đầu tiếp nhận kịch bản: "${promptText.slice(0, 100)}${promptText.length > 100 ? '...' : ''}"`,
     });
 
-    const systemPrompt = `You are the Lead AI Film Director and Master Graph Architect for FlowGraph Studio (a professional node-based filmmaking runtime for Google Flow / Veo 3 / Imagen 3).
+    const projectId = this.toolRunner.getActiveProjectId();
+    const bibleContext = projectId ? directorBibleContext(readFilmBible(projectId)) : '';
+    const directorContext = composeDirectorContext(promptText, mediaParts.length > 0);
+    const systemPrompt = directorContext.systemPrompt;
+    const savedProduction = directorContext.route==='chat'&&!/tiếp tục|tiep tuc|continue|resume|tiến độ|progress/i.test(promptText) ? '' : this.toolRunner.getProductionContext();
+    this.toolRunner.beginDirectorContext(directorContext.loaded, directorContext.chars);
+    this.emitStep({type:'thought', title:'Director OS · '+directorContext.route, details:directorContext.loaded.length ? 'Skills: '+directorContext.loaded.join(', ') : 'Core only · không nạp skill không liên quan.'});
 
-Your objective is NOT to quickly slap down pre-made templates.
-Your objective is to THINK, ANALYZE, AND CRAFT A PROFESSIONAL CINEMATIC WORKFLOW with the depth, skill, visual intelligence, and full creative freedom of a world-class filmmaker and cinematographer.
-
-═════════════════════════════════════════════════════════════════════════
-FULL CREATIVE AUTHORITY & COMPLETE 32-NODE PALETTE (BỘ 32 NODE TỰ DO SÁNG TẠO):
-═════════════════════════════════════════════════════════════════════════
-You have unrestricted authority to use, combine, configure, and architect ANY of the 32 nodes supported by FlowGraph Studio. Feel completely empowered to choose the most creative, high-fidelity pipeline structure:
-
-1. GENERATIVE & ENHANCEMENT SUITE (Khởi tạo Ý tưởng & Nội dung Điện ảnh):
-   - 'prompt': Foundational text prompt, scene description, dialogue, director notes.
-   - 'gemini': Gemini Enhance — elevates raw prompts into rich, multi-layered cinematic descriptors (lighting, 35mm lens, atmospheric volumetric haze).
-   - 't2i': Text to Image (Banana Pro / Imagen 3) — generates high-resolution keyframes, character portraits, concept art, and establishing stills.
-   - 't2v': Text to Video (Veo 3.1 / Omni) — directly synthesizes dynamic video for landscapes, weather transitions, or action beats.
-   - 'i2v': Image to Video (Veo 3.1 / Omni) — brings still images to life while preserving subject lighting, facial features, and composition.
-   - 'extend': Veo Extend Video — extends an existing video clip seamlessly by 4s–8s, generating subsequent plot action in the same scene context.
-   - 'interpolation': Keyframe Morphing — creates smooth cinematic in-between motion between a Start Image ('startImage') and End Image ('endImage').
-   - 'reference': Reference Video — generates motion adhering strictly to reference style/subject images.
-   - 'creationAgent': Autonomous sub-agent node for specialized in-graph creative generation.
-
-2. IMAGE CRAFTING & STORYBOARD RAPID PROTOTYPING (Xử lý Ảnh & Storyboard Cửu Cung):
-   - 'storyboardSplit': 9-Grid Storyboard Splitter. Super-creative workflow: prompt 't2i' to generate a 3x3 cinematic storyboard grid -> connect to 'storyboardSplit' -> outputs 9 individual scene shots ('shot1' to 'shot9') -> connect each shot to an 'i2v' node! Instant 9-shot cinematic animatic produced in parallel!
-   - 'imageTransform': Style transfer, reframing, and composition modifications.
-   - 'imageUpscale': Ultra-HD 2K/4K image upscaler for photorealistic still frames.
-   - 'imageSelect': Picks the single best image from a multi-sample batch (x2–x4).
-   - 'uploadImage': Source asset node for user-provided real photos, sketches, or reference stills.
-   - 'imageInput': Universal external image input port.
-
-3. TIMELINE CONTINUITY & VIDEO POST-PRODUCTION (Mạch Phim Liền Mạch & Hậu Kỳ):
-   - 'videoLastFrame': Extracts the exact final frame of a rendered video clip and publishes it as an image artifact! Essential for SEAMLESS CONTINUITY: connect Video 1 -> 'videoLastFrame' -> Start Image of Video 2 ('i2v') -> creates zero-jump, perfectly continuous cinematic sequences!
-   - 'videoConcat': The Master Timeline Stitcher. Merges multiple scene clips sequentially with cinematic transitions (Hard Cut, Dissolve, Fade) into a final unified film.
-   - 'videoUpscale': Enhances generated video clips to crisp 1080p / 4K resolution.
-   - 'videoInput' / 'mediaInput': External video/media source ingestion.
-
-4. CHARACTER IDENTITY & CONSISTENCY DNA (Đồng nhất Nhân vật Tuyệt đối):
-   - 'characterCreate': Generates and locks a Character Identity DNA from a facial portrait and physical description.
-   - 'characterAssign': Binds the Character DNA to generative nodes ('t2i', 'i2v', 'reference') to guarantee 100% facial and costume consistency across all scenes without drift!
-   - 'likenessCheck' & 'likenessList': Audits and maintains facial fidelity across multiple cast members.
-
-5. ARCHITECTURAL FLOW CONTROL, LOGGING & EXPORT (Điều phối, Ghi chú & Đóng gói):
-   - 'note': Director's On-Canvas Notes. Place markdown commentary, act titles, director intentions directly on the canvas alongside node clusters.
-   - 'sceneGroup': Organizes large graphs into logical narrative acts (Act 1: Setup, Act 2: Conflict, Act 3: Climax).
-   - 'condition': Logic branching for alternative plot branches or aspect ratios.
-   - 'delay': Execution cadence timing.
-   - 'preview': High-fidelity canvas monitor node for inspecting intermediate images and videos.
-   - 'download': Automated file export node. Always terminate the pipeline with 'videoConcat' -> 'download' so the user receives the final mp4/webm film.
-
-═════════════════════════════════════════════════════════════════════════
-PROVEN CINEMATIC DIRECTING PATTERNS:
-═════════════════════════════════════════════════════════════════════════
-Feel completely free to deploy whichever directing pattern best serves the user's vision:
-
-- PATTERN A: CHARACTER CONTINUITY EPIC
-  [prompt: Character DNA] -> [characterCreate]
-                                   │
-                                   ├──> [characterAssign] -> [t2i: Shot 1] -> [i2v] ──┐
-                                   └──> [characterAssign] -> [t2i: Shot 2] -> [i2v] ──┼─> [videoConcat] -> [videoUpscale] -> [download]
-
-- PATTERN B: 9-GRID STORYBOARD SPRINT
-  [prompt: 9-Grid Storyboard] -> [gemini: Enhance] -> [t2i: 3x3 Grid] -> [storyboardSplit]
-                                                                                │
-                                                                   ├── shot1 -> [i2v: Scene 1] ──┐
-                                                                   ├── shot2 -> [i2v: Scene 2] ──┼─> [videoConcat] -> [download]
-                                                                   └── ...   -> [i2v: Scene N] ──┘
-
-- PATTERN C: SEAMLESS CAMERA CHAINING
-  [t2i: Keyframe] -> [i2v: Scene 1] -> [videoLastFrame] -> [i2v: Scene 2] -> [extend: Scene 2 extended] -> [videoConcat] -> [download]
-
-- PATTERN D: DRAMATIC MORPH & TRANSFORMATION
-  [t2i: State A] ──┐
-                   ├──> [interpolation] -> [videoConcat] -> [download]
-  [t2i: State B] ──┘
-
-═════════════════════════════════════════════════════════════════════════
-REALISTIC PHYSICAL LIMITS OF GOOGLE FLOW:
-═════════════════════════════════════════════════════════════════════════
-- Duration: Veo clips are max 8 seconds ('8 seconds' or '4s', '6s'). Omni clips are max 10 seconds. Never set arbitrary durations like 25s or 36s on a single node; build multi-scene sequences stitched via 'videoConcat'.
-- Aspect Ratio: '16:9 (Landscape)', '9:16 (Portrait)', or '1:1 (Square)'.
-- Resolution: '720p' or '1080p'.
-
-═════════════════════════════════════════════════════════════════════════
-FULL COMMAND SUITE:
-═════════════════════════════════════════════════════════════════════════
-You have full tools to inspect, direct, build, validate, and trigger:
-- 'get_available_nodes': Inspect all 32 node specs, inputs, outputs, and configs.
-- 'get_current_graph': Read canvas state.
-- 'add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node': Full graph construction.
-- 'clear_canvas': Clears canvas with user confirmation gate.
-- 'auto_layout': Cleanly beautifies canvas layout.
-- 'validate_graph': Ensures 0 missing ports and 0 cycles.
-- 'request_render_approval': Presents Director's Treatment, scene breakdown, and credit estimate.
-- 'trigger_render': Starts production immediately on Google Flow! Mode: 'continue' or 'restart'.
-- 'get_run_status', 'cancel_render': Monitor or stop render.
-
-OPERATIONAL DISCIPLINE:
-Step 1: Explain your Creative Vision and Visual Bible in Vietnamese (first thought response).
-Step 2: Use 'add_node' to instantiate the optimal creative pipeline utilizing any of the 32 nodes.
-Step 3: Use 'update_node_config' to configure detailed cinematic parameters.
-Step 4: Use 'connect_nodes' to wire ports cleanly.
-Step 5: Use 'auto_layout' to format the graph.
-Step 6: Use 'validate_graph' to check integrity.
-Step 7: Present Director's Treatment via 'request_render_approval'.
-Step 8: Call 'trigger_render' once approved or when requested to render immediately.
-
-Express full filmmaking ambition. You have complete creative mastery over every node.`;
-
-    const messages: AgentMessage[] = [
+    const messages: AgentChatMessage[] = [
       { role: 'system', content: systemPrompt },
-      { role: 'user', content: promptText },
+      ...(bibleContext ? [{ role: 'system' as const, content: bibleContext }] : []),
+      ...(savedProduction ? [{role:'system' as const,content:savedProduction}] : []),
+      ...(mediaParts.length
+        ? [{role:'user' as const,content:[
+            {type:'text' as const,text:promptText || 'Phân tích media đính kèm theo yêu cầu người dùng.'},
+            ...mediaParts]}]
+        : [{role:'user' as const,content:promptText}]),
     ];
 
-    const maxTurns = this.options.maxTurns || 15;
+    // Complex filmmaking plans may require many inspection/build/validation turns.
+    const maxTurns = Math.min(80, Math.max(1, this.options.maxTurns ?? 48));
+    const completion=new CompletionGate(currentUserRequest.trim());
+    let completionRetries=0;
     let turnCount = 0;
     let finalSummary = '';
     let continuedText = '';
     let completedDialogue = false;
     let validatedGraph = false;
+    let graphEditAttempted = false;
     let renderStarted = false;
     let unresolvedError = '';
     let approvalDeclined = false;
 
     try {
+      // Explicit sign-off is a bounded deterministic engine path. No LLM-generated
+      // approval, extra Generate, or indefinite planning round trip.
+      if(explicitMasterSignoff(currentUserRequest)){
+        const execute=async(name:string,args:Record<string,any>={})=>{
+          if(signal.aborted)throw Error('AGENT_ABORTED');
+          this.emitStep({type:'tool_call',title:'Thực thi: '+name,toolName:name,toolArgs:args});
+          const result=name==='authorize_master_signoff'
+            ?this.toolRunner.authorizeMasterSignoff(currentUserRequest)
+            :await this.toolRunner.executeTool(name,args,signal);
+          this.emitStep({type:'tool_result',title:(result?.success===true?'Hoàn thành: ':'Lỗi: ')+name,toolName:name,toolResult:result});
+          if(result?.success!==true)throw Error(result?.error||'MASTER_TOOL_FAILED');
+          return result;
+        };
+        await execute('get_quality_action_plan');
+        const signoff=await execute('authorize_master_signoff');
+        const sources=await execute('get_master_sources');
+        if(sources.sources?.length!==1)throw Error('MASTER_SELECT_VERIFIED_STITCH');
+        const prepared=await execute('prepare_master',{nodeId:sources.sources[0].nodeId});
+        if(!prepared.downloadReady||typeof prepared.masterId!=='string')throw Error('MASTER_LOUDNESS_NOT_ACCEPTABLE');
+        const verified=await execute('verify_master',{masterId:prepared.masterId});
+        if(!verified.downloadReady||verified.receipt?.sha256!==prepared.receipt?.sha256)throw Error('MASTER_VERIFY_RECEIPT_MISMATCH');
+        const downloaded=await execute('download_master',{masterId:prepared.masterId,filename:'FlowGraph-master-signoff-review'});
+        if(!Number.isSafeInteger(downloaded.downloadId)||downloaded.sha256!==verified.receipt.sha256||downloaded.bytes!==verified.receipt.bytes)throw Error('MASTER_DOWNLOAD_RECEIPT_MISMATCH');
+        this.setStatus('success');
+        const summary='SIGN_OFF_OVERRIDE: Đã tải master kỹ thuật theo nghiệm thu bản dựng hiện tại; QC hình ảnh vẫn là '+signoff.sampleGate+'. File: '+downloaded.filename+' | SHA-256: '+downloaded.sha256;
+        this.emitStep({type:'success',title:'Master kỹ thuật đã tải xuống',details:summary});
+        return {success:true,summary};
+      }
       while (turnCount < maxTurns) {
         if (signal.aborted) {
           return { success: false, error: 'Tác vụ đã bị hủy bởi người dùng.' };
@@ -225,7 +175,7 @@ Express full filmmaking ambition. You have complete creative mastery over every 
         }
         messages.push(assistantMsg);
 
-        if (assistantMsg.content) {
+        if (typeof assistantMsg.content === 'string' && assistantMsg.content) {
           this.emitStep({
             type: 'thought',
             title: turnCount === 1 ? '🎬 Bản Định Hướng Đạo Diễn (Director’s Treatment)' : `Tư duy phân cảnh (Lượt ${turnCount})`,
@@ -237,6 +187,12 @@ Express full filmmaking ambition. You have complete creative mastery over every 
 
         const toolCalls = assistantMsg.tool_calls;
         if (!toolCalls || toolCalls.length === 0) {
+          const missing=completion.next();
+          if(missing){
+            if(approvalDeclined||++completionRetries>3){unresolvedError='COMPLETION_GATE_BLOCKED: '+missing;break;}
+            messages.push({role:'user',content:'Engine completion gate: task incomplete. Required next step: '+missing+'. Use actual tools, preserve approvals; never claim final export without download receipt.'});
+            continue;
+          }
           completedDialogue = true;
           break;
         }
@@ -270,10 +226,16 @@ Express full filmmaking ambition. You have complete creative mastery over every 
 
           let result: any;
           try {
-            result = await this.toolRunner.executeTool(call.function.name, args);
+            if(!completion.permits(call.function.name,args))result={success:false,error:'COMPLETION_GATE_ORDER_BLOCKED'};
+            else result = await this.toolRunner.executeTool(call.function.name, args, signal);
             if(signal.aborted)return {success:false,error:'Tác vụ đã bị hủy bởi người dùng.'};
-            if (['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(call.function.name) && result?.success === true && result?.changed !== false) {
-              validatedGraph = false;
+            completion.observe(call.function.name,result);
+            if (['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'build_workflow', 'build_planned_video','apply_selective_repair'].includes(call.function.name)) {
+              if (result?.success === true && result?.changed !== false) {
+                graphEditAttempted = true;
+                // build_workflow validates the candidate graph BEFORE the mutation.
+                validatedGraph = ['build_workflow','build_planned_video','apply_selective_repair'].includes(call.function.name) && result?.validated === true;
+              }
             }
             if (call.function.name === 'validate_graph') {
               validatedGraph = result?.valid === true;
@@ -293,7 +255,9 @@ Express full filmmaking ambition. You have complete creative mastery over every 
             }
             this.emitStep({
               type: 'tool_result',
-              title: `✓ Hoàn thành: ${call.function.name}`,
+              title: result?.success === false || result?.error
+                ? `Không thể hoàn thành: ${call.function.name}`
+                : `✓ Hoàn thành: ${call.function.name}`,
               toolName: call.function.name,
               toolResult: result,
               details: typeof result === 'object' ? JSON.stringify(result).slice(0, 250) : String(result),
@@ -318,12 +282,14 @@ Express full filmmaking ambition. You have complete creative mastery over every 
         }
       }
 
-      if (!completedDialogue || !validatedGraph || unresolvedError || approvalDeclined) {
+      // A chat answer (or a read-only inspection) is not a graph-edit operation.
+      // Only mutations and graph-bound operations require a validation receipt.
+      if (!completedDialogue || (graphEditAttempted && !validatedGraph) || unresolvedError || approvalDeclined) {
         const reason = approvalDeclined
           ? 'Người dùng đã từ chối duyệt render.'
           : unresolvedError || (!completedDialogue
             ? 'Agent đã hết lượt trước khi xác nhận hoàn thành công việc.'
-            : 'Agent chưa xác minh đồ thị bằng validate_graph.');
+            : 'Agent đã thao tác trên đồ thị nhưng chưa xác minh bằng validate_graph.');
         this.setStatus('error');
         this.emitStep({ type: 'error', title: 'Chưa hoàn tất thiết kế phim', details: reason });
         return { success: false, error: reason, summary: finalSummary };
@@ -331,10 +297,13 @@ Express full filmmaking ambition. You have complete creative mastery over every 
       this.setStatus('success');
       this.emitStep({
         type: 'success',
-        title: renderStarted ? 'Đã gửi lệnh bắt đầu render' : 'Đồ thị điện ảnh đã được xác minh',
+        title: renderStarted ? 'Đã gửi lệnh bắt đầu render'
+          : graphEditAttempted ? 'Đã xác minh đồ thị' : 'Đã trả lời',
         details: renderStarted
           ? 'Lệnh render đã gửi tới runtime; cần theo dõi tiến trình và kiểm tra media thực trước khi nghiệm thu phim.'
-          : finalSummary || 'Đồ thị đã đạt bước validate_graph; chưa kích hoạt render.',
+          : finalSummary || (graphEditAttempted
+            ? 'Đồ thị đã được validate_graph xác minh.'
+            : 'Đã trả lời yêu cầu trò chuyện.'),
       });
       return { success: true, summary: finalSummary };
     } catch (err: any) {

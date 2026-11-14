@@ -5,24 +5,34 @@ import { toFlowBatchBridgeError } from '../../src/background/swBatchGenerate';
 import { FlowBatchPageTransportError } from '../../src/background/FlowBatchPageTransport';
 
 describe('FlowCapabilityRouter', () => {
-  it('prefers batch RPC for captured T2I and Omni modes', () => {
-    expect(resolveFlowCapabilityRoute({ kind: 't2i', modelKey: 'NARWHAL' }).primary).toBe('BATCH_RPC');
+  it('routes T2I via UI while retaining captured Omni video paths', () => {
+    expect(resolveFlowCapabilityRoute({ kind: 't2i', modelKey: 'NARWHAL' }).primary).toBe('FLOW_UI');
     expect(resolveFlowCapabilityRoute({ kind: 't2v', modelKey: 'abra_t2v_8s' }).primary).toBe('BATCH_RPC');
     expect(resolveFlowCapabilityRoute({ kind: 'i2v', modelKey: 'abra_i2v_8s' }).primary).toBe('BATCH_RPC');
     expect(resolveFlowCapabilityRoute({ kind: 'interpolation', modelKey: 'abra_i2v_8s' }).primary).toBe('BATCH_RPC');
     expect(resolveFlowCapabilityRoute({ kind: 'interpolation', modelKey: 'omni_flash_i2v_8s_first_last' }).primary).toBe('BATCH_RPC');
     expect(resolveFlowCapabilityRoute({ kind: 'reference', modelKey: 'abra_r2v_8s' }).primary).toBe('BATCH_RPC');
-    expect(resolveFlowCapabilityRoute({ kind: 'imageUpscale', modelKey: 'GEM_PIX_2_UPSAMPLE_4K' }).primary).toBe('BATCH_RPC');
+    expect(resolveFlowCapabilityRoute({ kind: 'imageUpscale', modelKey: 'GEM_PIX_2_UPSAMPLE_4K' }).primary).toBe('FLOW_UI');
   });
 
+  it('routes plain Banana 2 and image-conditioned T2I to UI without retry/fallback', () => {
+    for (const refs of [undefined, [], [{ mediaId: 'portrait-123' }]]) {
+      const route = resolveFlowCapabilityRoute({
+        kind: 't2i', modelKey: 'NARWHAL', modelLabel: 'Nano Banana 2', imageRefs: refs,
+      });
+      expect(route.primary).toBe('FLOW_UI');
+      expect(route.fallback).toBeUndefined();
+    }
+    expect(mayFallbackFromBatch('BATCH_HTTP_ERROR')).toBe(false);
+  });
   it('does not infer Veo positional payloads from Omni captures', () => {
     expect(resolveFlowCapabilityRoute({ kind: 'i2v', modelKey: 'veo_3_1_i2v_lite' }).primary).toBe('FLOW_UI');
     expect(resolveFlowCapabilityRoute({ kind: 'interpolation', modelKey: 'veo_3_1_fl_fast' }).primary).toBe('FLOW_UI');
     expect(resolveFlowCapabilityRoute({ kind: 'reference', modelKey: 'veo_3_1_r2v' }).primary).toBe('FLOW_UI');
   });
 
-  it('keeps video upscale on migration hold rather than claiming batch support', () => {
-    expect(resolveFlowCapabilityRoute({ kind: 'videoUpscale', modelKey: 'veo_3_1_upsampler_4k' }).primary).toBe('LEGACY_REST');
+  it('routes Video Upscale to the live Flow editor, not legacy labs REST', () => {
+    expect(resolveFlowCapabilityRoute({ kind: 'videoUpscale', modelKey: 'veo_3_1_upsampler_4k' }).primary).toBe('FLOW_UI');
   });
 
   it('only permits fallback for transport/protocol readiness failures', () => {
@@ -44,13 +54,13 @@ describe('FlowCapabilityRouter', () => {
     expect(mayFallbackFromBatch('NO_AT_TOKEN', 'BATCH_HTTP_ERROR')).toBe(false);
   });
 
-  it('keeps an image-upscale RPC error fail-closed after a request may have been accepted', () => {
+  it('uses the verified image upscale UI path without batch fallback', () => {
     const route = resolveFlowCapabilityRoute({
       kind: 'imageUpscale',
       modelKey: 'GEM_PIX_2_UPSAMPLE_2K',
     });
-    expect(route.primary).toBe('BATCH_RPC');
-    expect(route.fallback).toBe('FLOW_UI');
+    expect(route.primary).toBe('FLOW_UI');
+    expect(route.fallback).toBeUndefined();
     expect(mayFallbackFromBatch('PROVIDER_ERROR', 'BATCH_RPC_ERROR')).toBe(false);
     expect(mayFallbackFromBatch('PROVIDER_ERROR', 'BATCH_RPC_REJECTED')).toBe(false);
   });

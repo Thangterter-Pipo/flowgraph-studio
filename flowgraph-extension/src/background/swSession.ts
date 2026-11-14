@@ -221,7 +221,7 @@ export class FlowSessionBridge {
       if (chosenTab.autoDiscardable !== false) {
         void Promise.resolve(chrome.tabs.update?.(chosenTab.id, { autoDiscardable: false })).catch(() => undefined);
       }
-      void this.ensureFlowContentScript(chosenTab.id).catch(() => undefined);
+      await this.ensureFlowContentScript(chosenTab.id).catch(() => undefined);
     }
 
     return chosenTab;

@@ -50,6 +50,18 @@ describe('VideoUpscaleExecutor', () => {
     expect(result.valid).toBe(true);
   });
 
+  it.each(['720p', '1080p', '4K'])('accepts the Flow video resolution %s', (resolution) => {
+    const executor = new VideoUpscaleExecutor({ adapter: mockAdapter });
+    expect(executor.validate(createValidContext({ config: { targetResolution: resolution } })).valid).toBe(true);
+  });
+
+  it('does not mislabel Google Flow 270p Animated GIF as an MP4 upscale', () => {
+    const executor = new VideoUpscaleExecutor({ adapter: mockAdapter });
+    const result = executor.validate(createValidContext({ config: { targetResolution: '270p' } }));
+    expect(result.valid).toBe(false);
+    expect(result.errors.join(' ')).toMatch(/Animated GIF/);
+  });
+
   it('fails validation when video input is missing', () => {
     const executor = new VideoUpscaleExecutor({ adapter: mockAdapter });
     const ctx = createValidContext({ inputs: {} });

@@ -203,6 +203,7 @@ describe('ExtendVideoExecutor (Task 3)', () => {
     expect(output.result).toEqual({
       type: 'video',
       mediaId: 'vid-ext-123',
+      projectId: 'proj-1',
       previewUrl: 'https://cdn.example.com/ext.mp4',
       mimeType: 'video/mp4',
     });

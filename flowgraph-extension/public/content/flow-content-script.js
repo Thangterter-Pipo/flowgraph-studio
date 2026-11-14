@@ -652,7 +652,7 @@
   }
 
   function normalizeEditorText(value) {
-    return (value || '').replace(/\r\n/g, '\n').trim();
+    return String(value ?? '').normalize('NFC').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
   }
 
   // The composer placeholder must never be treated as real prompt text.
@@ -670,7 +670,7 @@
   }
 
   function findComposerEditor() {
-    return document.querySelector('div[contenteditable="true"]');
+    return document.querySelector('[data-slate-editor="true"][contenteditable="true"], .ProseMirror[contenteditable="true"], [role="textbox"][contenteditable="true"]');
   }
 
   function selectComposerText(editor) {
@@ -806,6 +806,95 @@
       referenceMedia,
       uiVerified: Boolean(projectId && editor && chip),
     };
+  }
+
+
+  // Fail-closed T2V media cleanup. Does not touch the Gallery or delete provider assets.
+  function t2vVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const r=el.getBoundingClientRect();
+    return r.width>0 && r.height>0 && getComputedStyle(el).visibility!=='hidden';
+  }
+  function t2vIcon(el,name) {
+    return [...el.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
+      .some(i=>(i.textContent||'').trim()===name);
+  }
+  function t2vPicker() {
+    return [...document.querySelectorAll('[role="dialog"], mat-dialog-container, .cdk-overlay-pane')]
+      .filter(t2vVisible)
+      .find(el=>el.querySelector('flow-tile-container, .asset-item, img, video')) || null;
+  }
+  async function t2vClosePicker() {
+    for(let i=0;i<7;i++) {
+      const picker=t2vPicker();
+      if(!picker) return true;
+      const close=[...picker.querySelectorAll('button')].find(b=>{
+        const name=((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')).toLowerCase();
+        return t2vVisible(b) && (/\bclose\b|đóng|dismiss|thoát/.test(name)||t2vIcon(b,'close'));
+      });
+      if(close) close.click();
+      else {
+        picker.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
+        document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
+      }
+      await syncSleep(180);
+    }
+    return !t2vPicker();
+  }
+  function t2vFrameRoots(editor) {
+    const top=editor.getBoundingClientRect().top;
+    const swap=[...document.querySelectorAll('button')].find(b=>
+      t2vIcon(b,'swap_horiz') && Math.abs(b.getBoundingClientRect().top-top)<180);
+    return [swap?.previousElementSibling,swap?.nextElementSibling].filter(Boolean);
+  }
+  function t2vChips(editor) {
+    const er=editor.getBoundingClientRect(),frames=t2vFrameRoots(editor);
+    return [...document.querySelectorAll('button')].filter(b=>{
+      if(!t2vVisible(b)||frames.some(f=>f.contains(b))) return false;
+      if(b.closest('[role="dialog"], .cdk-overlay-pane, flow-tile-container, flow-video-tile')) return false;
+      const r=b.getBoundingClientRect();
+      return r.width<=90 && r.height<=90 && r.bottom>=er.top-220 && r.top<=er.bottom+80
+        && t2vIcon(b,'cancel') && !!b.querySelector('img, video, [data-media-id]');
+    });
+  }
+  function t2vInspect(projectId) {
+    if(!projectId||getProjectId()!==projectId) return {ok:false,code:'PROJECT_MISMATCH',message:'Wrong Flow project'};
+    const editor=findComposerEditor();
+    if(!editor||!t2vVisible(editor)) return {ok:false,code:'UI_NOT_READY',message:'Composer not ready'};
+    const roots=t2vFrameRoots(editor), chips=t2vChips(editor), slots=mediaSlotsFromComposer(editor);
+    const refs=referenceMediaFromComposer(editor), er=editor.getBoundingClientRect();
+    const frameCount=roots.filter(r=>r.querySelector('img, video, [data-media-id]')).length
+      + Number(Boolean(slots.startImage && roots.length===0))
+      + Number(Boolean(slots.endImage && roots.length===0));
+    const unknownCount=[...document.querySelectorAll('button img,button video,button [data-media-id]')].filter(m=>{
+      if(!t2vVisible(m) || m.closest('[role="dialog"], .cdk-overlay-pane, flow-tile-container, flow-video-tile')) return false;
+      if(roots.some(r=>r.contains(m))||chips.some(c=>c.contains(m))) return false;
+      const r=m.getBoundingClientRect();
+      return r.width<=100&&r.height<=100&&r.bottom>=er.top-220&&r.top<=er.bottom+80;
+    }).length;
+    const pickerOpen=!!t2vPicker();
+    const clean=!pickerOpen&&!frameCount&&!chips.length&&!refs.length&&!unknownCount;
+    return {ok:clean,code:clean?undefined:'PREFLIGHT_FAILED',message:clean?undefined:'Lingering composer media',
+      pickerOpen,frameCount,chipCount:chips.length,referenceCount:refs.length,unknownCount};
+  }
+  async function t2vCleanup(projectId,phase='all') {
+    if(!projectId||getProjectId()!==projectId) return {ok:false,code:'PROJECT_MISMATCH'};
+    if(phase==='verify') return t2vInspect(projectId);
+    if(phase!=='all'&&phase!=='pickerOnly') return {ok:false,code:'INVALID_INPUT'};
+    if(!await t2vClosePicker()) return {ok:false,code:'UI_NOT_READY',message:'Picker failed to close'};
+    if(phase==='pickerOnly') return {ok:true,pickerOpen:false};
+    for(let attempt=0;attempt<32;attempt++) {
+      if(getProjectId()!==projectId) return {ok:false,code:'PROJECT_MISMATCH'};
+      const editor=findComposerEditor();
+      if(!editor||!t2vVisible(editor)) return {ok:false,code:'UI_NOT_READY'};
+      const chips=t2vChips(editor);if(!chips.length)break;
+      chips[0].click();await syncSleep(220);
+      if(!await t2vClosePicker())return {ok:false,code:'UI_NOT_READY'};
+      const next=findComposerEditor();
+      if(!next||t2vChips(next).length>=chips.length)
+        return {ok:false,code:'PREFLIGHT_FAILED',message:'Reference chip did not detach'};
+    }
+    return t2vInspect(projectId);
   }
 
   async function writePrompt(value, originEventId) {
@@ -1794,6 +1883,11 @@
       return true;
     }
     switch (message?.type) {
+      case 'FLOWGRAPH_INTERNAL_CLEAN_T2V_COMPOSER':
+        void t2vCleanup(message.projectId,message.phase||'all')
+          .then(sendResponse)
+          .catch(e=>sendResponse({ok:false,code:'PREFLIGHT_FAILED',message:String(e)}));
+        return true;
       case 'FLOWGRAPH_INTERNAL_SET_COMPONENT_MODE':
         void writeReferenceComponentMode(message?.originEventId)
           .then(sendResponse)
