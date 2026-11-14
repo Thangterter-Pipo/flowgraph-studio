@@ -1,0 +1,46 @@
+import React,{useEffect,useRef,useState} from 'react';
+import {Copy,Check} from 'lucide-react';
+import { normalizeDirectorOutput, parseDirectorText, directorTableCells } from './directorOutput';
+
+function inlineText(text: string): React.ReactNode[] {
+  return text.split(/(\*\*[^*\n]+\*\*|\x60[^\x60\n]+\x60|\*[^*\n]+\*)/g).filter(Boolean).map((part, index) => {
+    if (part.startsWith('**') && part.endsWith('**'))
+      return <strong key={index}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith('\x60') && part.endsWith('\x60'))
+      return <code key={index} className="director-chat-inline-code">{part.slice(1, -1)}</code>;
+    if(part.startsWith('*')&&part.endsWith('*'))return <em key={index}>{part.slice(1,-1)}</em>;
+    return <React.Fragment key={index}>{part}</React.Fragment>;
+  });
+}
+
+function DirectorCodeBlock({code,language}:{code:string;language?:string}){
+  const [status,setStatus]=useState<'idle'|'copied'|'error'>('idle');
+  const timer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const mounted=useRef(true);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(timer.current)clearTimeout(timer.current);};},[]);
+  const copy=async()=>{
+    if(timer.current)clearTimeout(timer.current);
+    try{await navigator.clipboard.writeText(code);if(!mounted.current)return;setStatus('copied');}
+    catch{if(!mounted.current)return;setStatus('error');}
+    timer.current=setTimeout(()=>setStatus('idle'),2300);
+  };
+  return <div className="director-code-card"><div className="director-code-toolbar"><span>{language||'Code'}</span><button type="button" aria-label="Copy code" onClick={()=>void copy()}>{status==='copied'?<Check size={13}/>:<Copy size={13}/>}<span>{status==='copied'?'Đã sao chép':status==='error'?'Sao chép thất bại':'Copy code'}</span></button></div><pre className="director-chat-code" tabIndex={0}><code>{code}</code></pre></div>;
+}
+
+export function DirectorChatContent({ text, error = false }: { text: string; error?: boolean }) {
+  const blocks = parseDirectorText(normalizeDirectorOutput(text, error));
+  return <div className="director-chat-formatted">
+    {blocks.map((block, index) => block.kind === 'heading'
+      ? <strong className="director-chat-heading" key={index}>{inlineText(block.lines.join(' '))}</strong>
+      : block.kind === 'table'
+        ? <div className="director-chat-table-wrap" key={index}><table className="director-chat-table"><thead><tr>{directorTableCells(block.lines[0]).map((c,i)=><th key={i} scope="col">{inlineText(c)}</th>)}</tr></thead><tbody>{block.lines.slice(1).map((row,i)=><tr key={i}>{directorTableCells(row).map((c,j)=><td key={j}>{inlineText(c)}</td>)}</tr>)}</tbody></table></div>
+      : block.kind === 'divider' ? <hr key={index} className="director-chat-divider"/>
+      : block.kind === 'quote' ? <blockquote key={index} className="director-chat-quote">{inlineText(block.lines.join('\n'))}</blockquote>
+      : block.kind === 'ordered' ? <ol className="director-chat-list director-chat-ordered" key={index}>{block.lines.map((line,i)=><li key={i}>{inlineText(line)}</li>)}</ol>
+      : block.kind === 'list'
+        ? <ul className="director-chat-list" key={index}>{block.lines.map((line, i) => <li key={i}>{inlineText(line)}</li>)}</ul>
+        : block.kind === 'code'
+          ? <DirectorCodeBlock key={index} code={block.lines.join('\n')} language={block.language}/>
+          : <p className="director-chat-paragraph" key={index}>{inlineText(block.lines.join('\n'))}</p>)}
+  </div>;
+}

@@ -1,13 +1,18 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import './copilotCompact.css';
 import './museComposerSkin.css';
+import './directorChatSurface.css';
+import {DirectorExecutionTrace,publicToolFields} from './DirectorExecutionTrace';
+import {useDirectorFollowScroll} from './useDirectorFollowScroll';
 import type { FlowEdge, FlowNode } from './model';
 import type { WorkflowTemplate } from './workflowTemplates';
 import type { RunStatus } from './model';
 import type { WorkflowRunMode } from './workflowRunMode';
 import { FlowGraphAgent } from '../../agent/FlowGraphAgent';
+import { classifyDirectorMedia, prepareDirectorMedia, DIRECTOR_MEDIA_LIMITS } from '../../agent/directorMedia';
+import { DirectorChatContent } from './DirectorChatContent';
+import { normalizeDirectorOutput } from './directorOutput';
 import { loadSettings, saveSettings } from './SettingsModal';
-import { useDockGesture } from './copilot/useDockGesture';
 import type {
   AgentApprovalRequest,
   AgentStatus,
@@ -17,11 +22,9 @@ import type {
 import { GENRE_SKILLS, genrePromptBlock } from './promptSkills/genres';
 
 // Persisted collapse state for the floating AI Director dock.
-const DOCK_COLLAPSED_KEY = 'flowgraph.copilotDock.collapsed';
 // Persisted genre selection so the user's chosen style sticks across sessions.
 const DOCK_GENRE_KEY = 'flowgraph.copilotDock.genre';
 import {
-  Bot,
   ArrowRight,
   Sparkles,
   X,
@@ -35,14 +38,27 @@ import {
   Wrench,
   RotateCcw,
   Plus,
-  Minus,
-  GripVertical,
   Trash2,
   FileText,
   Image as ImageIcon,
   Video as VideoIcon,
   Music,
+  MessageSquare,
+  EyeOff,
 } from 'lucide-react';
+
+type DirectorMessage = { id: string; role: 'user' | 'assistant'; text: string; error?: boolean };
+const chatStorageKey = (projectId?: string) => 'flowgraph.director.chat.v1.' + (projectId || 'default');
+function readDirectorHistory(projectId?: string): DirectorMessage[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(chatStorageKey(projectId)) || '[]');
+    if (!Array.isArray(value)) return [];
+    return value.filter((entry): entry is DirectorMessage =>
+      entry && typeof entry.id === 'string' && (entry.role === 'user' || entry.role === 'assistant')
+      && typeof entry.text === 'string'
+    ).slice(-40).map(entry => ({ ...entry, text: entry.text.slice(0, 100000) }));
+  } catch { return []; }
+}
 
 export interface AttachedFile {
   id: string;
@@ -51,7 +67,10 @@ export interface AttachedFile {
   type: 'image' | 'video' | 'audio' | 'document';
   supported: boolean;
   unsupportedReason?: string;
-  dataUrl?: string;
+  /** Original user-selected File stays in memory only until Send/Remove. */
+  file?: File;
+  /** Local blob: URL for small UI thumbnail; never sent as media identity. */
+  previewUrl?: string;
   textContent?: string;
 }
 
@@ -88,6 +107,8 @@ const DEFAULT_MODELS = [
 
 const TOOL_LABELS: Record<string, string> = {
   get_available_nodes: 'đọc thư viện node',
+  get_qc_repair_plan: 'lập kế hoạch sửa take',
+  get_visual_qc_report: 'xem báo cáo QC',
   get_current_graph: 'đọc trạng thái canvas',
   add_node: 'thêm node',
   update_node_config: 'cập nhật cấu hình node',
@@ -166,18 +187,6 @@ function publicStepDetails(step: AgentStep): string {
   return '';
 }
 
-function technicalStepDetails(step: AgentStep): string | null {
-  if (step.type !== 'tool_call' && step.type !== 'tool_result') return null;
-  const payload = step.type === 'tool_call'
-    ? { tool: step.toolName, arguments: step.toolArgs }
-    : { tool: step.toolName, result: step.toolResult };
-  try {
-    return JSON.stringify(payload, null, 2);
-  } catch {
-    return null;
-  }
-}
-
 export function FloatingCopilotDock({
   nodes = [],
   edges = [],
@@ -194,31 +203,22 @@ export function FloatingCopilotDock({
   runError,
   onBeforeGraphMutation,
 }: FloatingCopilotDockProps) {
-  const { panelRef, side, begin } = useDockGesture();
+  const panelRef = useRef<HTMLElement>(null);
+  // AI Director is permanently anchored at the center-bottom of the canvas.
+  useEffect(() => {
+    const host = panelRef.current?.parentElement;
+    if (host) {
+      host.dataset.copilotDock = 'bottom';
+      delete host.dataset.dockPreview;
+    }
+  }, []);
 
   const [prompt, setPrompt] = useState('');
   const [agentStatus, setAgentStatus] = useState<AgentStatus>('idle');
   const [steps, setSteps] = useState<AgentStep[]>([]);
-  const [showSteps, setShowSteps] = useState(false);
+  const [turnTraces,setTurnTraces]=useState<Record<string,AgentStep[]>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
   const [approvalRequest, setApprovalRequest] = useState<AgentApprovalRequest | null>(null);
-  // Collapsed by default (audit C1: the dock was opening over ~25% of the canvas).
-  // Persist the user's choice so it is remembered across sessions.
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(DOCK_COLLAPSED_KEY) !== 'false';
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem(DOCK_COLLAPSED_KEY, String(isCollapsed));
-    } catch {
-      /* storage unavailable; collapse state is best-effort */
-    }
-  }, [isCollapsed]);
-
   // Selected genre skill ('' = none). Fed into the AI Director prompt so it
   // generates genre-appropriate scenes (audit B1).
   const [genreId, setGenreId] = useState<string>(() => {
@@ -247,15 +247,48 @@ export function FloatingCopilotDock({
   });
   const [showModelDropdown, setShowModelDropdown] = useState(false);
   const [showChatOptions, setShowChatOptions] = useState(false);
+  const [chatVisible, setChatVisible] = useState(true);
+  const [chatHistory, setChatHistory] = useState<DirectorMessage[]>(() =>
+    readDirectorHistory(activeProject?.projectId));
+  const historyProjectRef = useRef(activeProject?.projectId ?? '');
+  const lastSentMessageRef = useRef<string | null>(null);
+
 
   // Quản lý tệp đính kèm
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  // This Set is the sole owner of temporary UI blob URLs. Revoke on removal,
+  // successful send, project change and unmount. Never persist an object URL.
+  const attachmentObjectUrlsRef = useRef<Set<string>>(new Set());
+  const mediaPreparationAbortRef=useRef<AbortController|null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const modelDropdownRef = useRef<HTMLDivElement>(null);
-  const conversationEndRef = useRef<HTMLDivElement>(null);
+  const chatScroll=useDirectorFollowScroll(chatVisible,activeProject?.projectId);
+  useEffect(() => {
+    const key = activeProject?.projectId ?? '';
+    if (historyProjectRef.current === key) return;
+    historyProjectRef.current = key;
+    mediaPreparationAbortRef.current?.abort();
+    for(const url of attachmentObjectUrlsRef.current)URL.revokeObjectURL(url);
+    attachmentObjectUrlsRef.current.clear();
+    setAttachedFiles([]);
+    setPrompt('');
+    setChatHistory(readDirectorHistory(key));
+    setTurnTraces({});
+    setSteps([]);
+    setChatVisible(true);
+  }, [activeProject?.projectId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(chatStorageKey(historyProjectRef.current),
+        JSON.stringify(chatHistory.slice(-40)));
+    } catch { /* History is best-effort, never required to send messages. */ }
+  }, [chatHistory]);
+
+
 
   const agentRef = useRef<FlowGraphAgent | null>(null);
   const approvalResolverRef = useRef<((approved: boolean) => void) | null>(null);
@@ -264,6 +297,8 @@ export function FloatingCopilotDock({
   const nodesRef = useRef<FlowNode[]>(nodes);
   const edgesRef = useRef<FlowEdge[]>(edges);
   const activeProjectRef = useRef(activeProject);
+  const runStatusRef=useRef(runStatus);runStatusRef.current=runStatus;
+  const runFeedbackRef=useRef(runFeedback);runFeedbackRef.current=runFeedback;
 
   useEffect(() => {
     nodesRef.current = nodes;
@@ -306,62 +341,67 @@ export function FloatingCopilotDock({
     }
   }, [prompt]);
 
+  const releaseFilePreviews = (files: AttachedFile[]) => {
+    for (const file of files) if(file.previewUrl && attachmentObjectUrlsRef.current.delete(file.previewUrl))
+      URL.revokeObjectURL(file.previewUrl);
+  };
+
+  useEffect(() => () => {
+    mediaPreparationAbortRef.current?.abort();
+    for(const url of attachmentObjectUrlsRef.current) URL.revokeObjectURL(url);
+    attachmentObjectUrlsRef.current.clear();
+  }, []);
+
   const processFiles = useCallback((files: FileList | File[]) => {
-    const fileList = Array.from(files);
-    fileList.forEach((file) => {
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      let type: AttachedFile['type'] = 'document';
-      let supported = true;
-      let unsupportedReason: string | undefined;
-
-      if (file.type.startsWith('image/')) {
-        type = 'image';
-      } else if (file.type.startsWith('video/')) {
-        type = 'video';
-        supported = false;
-        unsupportedReason = 'Chưa hỗ trợ đọc nội dung video';
-      } else if (file.type.startsWith('audio/')) {
-        type = 'audio';
-        supported = false;
-        unsupportedReason = 'Chưa hỗ trợ đọc nội dung audio';
-      } else {
-        const ext = file.name.split('.').pop()?.toLowerCase();
-        if (ext === 'txt' || ext === 'md' || ext === 'json' || ext === 'csv') {
-          type = 'document';
-          supported = true;
-        } else {
-          type = 'document';
-          supported = false;
-          unsupportedReason = `Định dạng .${ext || 'file'} chưa hỗ trợ đọc nội dung`;
-        }
-      }
-
-      const fileItem: AttachedFile = {
-        id,
-        name: file.name,
-        size: file.size,
-        type,
-        supported,
-        unsupportedReason,
+    const incoming = Array.from(files);
+    if (!incoming.length) return;
+    const accepted: AttachedFile[] = [];
+    for (const file of incoming) {
+      const id = crypto.randomUUID();
+      const classified = classifyDirectorMedia(file);
+      const ext = file.name.split('.').pop()?.toLowerCase();
+      const isText = ['txt','md','json','csv'].includes(ext || '');
+      const type:AttachedFile['type'] = classified?.kind || 'document';
+      const tooLarge = isText && file.size > 512 * 1024;
+      const unsupportedReason = classified?.error
+        || (tooLarge ? 'Tài liệu quá 512 KB.' : !classified && !isText
+          ? 'Định dạng không hỗ trợ. Chọn ảnh, video, audio hoặc TXT/MD/JSON/CSV.'
+          : undefined);
+      const item:AttachedFile = {
+        id,name:file.name,size:file.size,type,
+        supported:!unsupportedReason,unsupportedReason,
+        ...(classified && !unsupportedReason ? {file} : {}),
+        ...(['image','video','audio'].includes(classified?.kind||'') && !unsupportedReason
+          ? {previewUrl:URL.createObjectURL(file)} : {}),
       };
-
-      if (type === 'image') {
-        const reader = new FileReader();
-        reader.onload = () => {
-          fileItem.dataUrl = reader.result as string;
-          setAttachedFiles((prev) => [...prev, fileItem]);
+      if(item.previewUrl)attachmentObjectUrlsRef.current.add(item.previewUrl);
+      accepted.push(item);
+      if(isText && item.supported) {
+        const reader=new FileReader();
+        reader.onload=()=>{
+          if(typeof reader.result!=='string')return;
+          setAttachedFiles(prev=>prev.map(f=>f.id===id?{...f,textContent:reader.result as string}:f));
         };
-        reader.readAsDataURL(file);
-      } else if (supported && type === 'document') {
-        const reader = new FileReader();
-        reader.onload = () => {
-          fileItem.textContent = reader.result as string;
-          setAttachedFiles((prev) => [...prev, fileItem]);
+        reader.onerror=()=>{
+          setAttachedFiles(prev=>prev.map(f=>f.id===id
+            ? {...f,supported:false,unsupportedReason:'Không thể đọc tài liệu.'}:f));
         };
         reader.readAsText(file);
-      } else {
-        setAttachedFiles((prev) => [...prev, fileItem]);
       }
+    }
+    setAttachedFiles(prev=>{
+      const mediaCount=prev.filter(f=>f.supported&&f.file).length;
+      let nextMedia=mediaCount;
+      const merged=accepted.map(file=>{
+        if(!file.file)return file;
+        nextMedia++;
+        if(nextMedia<=DIRECTOR_MEDIA_LIMITS.maxFiles)return file;
+        if(file.previewUrl && attachmentObjectUrlsRef.current.delete(file.previewUrl))
+          URL.revokeObjectURL(file.previewUrl);
+        return {...file,file:undefined,previewUrl:undefined,supported:false,
+          unsupportedReason:'Tối đa 4 tệp media mỗi lần gửi.'};
+      });
+      return [...prev,...merged];
     });
   }, []);
 
@@ -387,19 +427,50 @@ export function FloatingCopilotDock({
   };
 
   const handleRemoveFile = (fileId: string) => {
-    setAttachedFiles((prev) => prev.filter((f) => f.id !== fileId));
+    releaseFilePreviews(attachedFiles.filter(f=>f.id===fileId));
+    setAttachedFiles(prev=>prev.filter(f=>f.id!==fileId));
   };
 
   const handleClearChat = () => {
     if (agentStatus === 'running') return;
+    mediaPreparationAbortRef.current?.abort();
     setSteps([]);
     setFeedback(null);
     setApprovalRequest(null);
+    releaseFilePreviews(attachedFiles);
     setAttachedFiles([]);
     setPrompt('');
+    setChatHistory([]);
+    setTurnTraces({});
+    lastSentMessageRef.current = null;
   };
 
   const handleSend = async () => {
+    // Media is decoded only after explicit Send. Blobs and base64 never enter
+    // persisted chat history, logs, a node config, or Film Bible.
+    if(isCanvasLocked || agentStatus==='running' || agentStatus==='awaiting_approval')return;
+    const mediaInputs=attachedFiles.filter(f=>f.supported&&f.file)
+      .map(f=>({file:f.file!,kind:f.type as 'image'|'video'|'audio'}));
+    const pendingDocs=attachedFiles.some(f=>f.supported&&f.type==='document'&&f.textContent===undefined);
+    if(pendingDocs){setFeedback('Tài liệu đang được đọc, hãy gửi lại sau khi đọc xong.');return;}
+    let mediaParts:Awaited<ReturnType<typeof prepareDirectorMedia>>=[];
+    if(mediaInputs.length) {
+      const controller=new AbortController();
+      mediaPreparationAbortRef.current=controller;
+      setAgentStatus('running');
+      setFeedback('Đang trích dữ liệu ảnh/video/audio thật để gửi AI…');
+      try {
+        mediaParts=await prepareDirectorMedia(mediaInputs,controller.signal);
+        if(controller.signal.aborted)return;
+      } catch(error) {
+        if(controller.signal.aborted)return;
+        setAgentStatus('error');
+        setFeedback(error instanceof Error?error.message:'Không thể chuẩn bị media để gửi AI.');
+        return;
+      } finally {
+        if(mediaPreparationAbortRef.current===controller)mediaPreparationAbortRef.current=null;
+      }
+    }
     let fullPrompt = prompt.trim();
     const docTexts = attachedFiles
       .filter((f) => f.supported && f.textContent)
@@ -417,19 +488,47 @@ export function FloatingCopilotDock({
       fullPrompt = `[GENRE SKILL — apply to every scene]\n${genreBlock}\n\n${fullPrompt}`;
     }
 
-    const hasContent = Boolean(fullPrompt || attachedFiles.some((f) => f.supported));
-    if (!hasContent || isCanvasLocked || agentStatus === 'running' || agentStatus === 'awaiting_approval') {
+    if(!fullPrompt && mediaParts.length) fullPrompt='Hãy phân tích media người dùng vừa đính kèm; mô tả rõ những gì có thể quan sát/nghe được, giới hạn bằng chứng và hỏi mục tiêu nếu chưa rõ. Không tự ý chỉnh workflow.';
+    const hasContent = Boolean(fullPrompt || mediaParts.length);
+    if (!hasContent || isCanvasLocked) {
+      if(mediaInputs.length)setAgentStatus('idle');
       return;
     }
 
+    // Supply bounded multi-turn context. Display/history storage never includes
+    // attachment data or raw tool traces. The agent still sees the newest
+    // request last so follow-up instructions override older conversation.
+    const precedingDialogue = chatHistory.filter(message => !message.error).slice(-8)
+      .map(message => `${message.role === 'user' ? 'Người dùng' : 'AI Director'}: ${message.text.slice(0, 700)}`)
+      .join('\n');
+    if (precedingDialogue && fullPrompt) {
+      fullPrompt = `[Ngữ cảnh hội thoại trước, chỉ để tham khảo]
+${precedingDialogue}
+[Hết ngữ cảnh]
+
+[Yêu cầu hiện tại]
+${fullPrompt}`;
+    }
+
+    const messageId = crypto.randomUUID();
+    lastSentMessageRef.current = messageId;
+    chatScroll.resume();
+    const requestProject=historyProjectRef.current;
+    const fileLabels=attachedFiles.filter(f=>f.supported)
+      .map(f=>'📎 '+f.name.replace(/[\r\n]/g,' ').slice(0,90)).join(', ');
+    const displayedPrompt = [prompt.trim(),fileLabels].filter(Boolean).join(' ') || 'Yêu cầu mới';
+    setChatHistory(previous => [...previous,
+      { id: messageId, role: 'user' as const, text: displayedPrompt.length>30000?displayedPrompt.slice(0,30000)+'\n[Nội dung dài hơn giới hạn hiển thị]':displayedPrompt }].slice(-40));
+    setChatVisible(true);
     setApprovalRequest(null);
     setSteps([]);
-    setShowSteps(true);
-    setFeedback('Đạo diễn AI bắt đầu phân tích kịch bản & thiết kế quy trình...');
+
+    setFeedback('Đang xử lý yêu cầu…');
     agentMutationSnapshotTakenRef.current = false;
 
     const agent = new FlowGraphAgent(
       {
+        getAudioAttachments:()=>attachedFiles.filter(f=>f.supported&&f.type==='audio'&&f.file).map(f=>({id:f.id,file:f.file!})),
         getNodes: () => nodesRef.current,
         setNodes: (updater) => {
           if (setNodes) {
@@ -452,18 +551,18 @@ export function FloatingCopilotDock({
         onRequestApproval: (request: AgentApprovalRequest) => {
           setApprovalRequest(request);
           setAgentStatus('awaiting_approval');
-          setShowSteps(false);
+
           return new Promise<boolean>((resolve) => {
             approvalResolverRef.current = resolve;
           });
         },
         onRunWorkflow: (mode) => {
           if (onRunWorkflow) {
-            onRunWorkflow(mode || 'continue');
+            return onRunWorkflow(mode || 'continue');
           }
         },
-        getRunStatus: () => runStatus || 'idle',
-        getRunFeedback: () => runFeedback || '',
+        getRunStatus: () => runStatusRef.current || 'idle',
+        getRunFeedback: () => runFeedbackRef.current || '',
         onCancelRun: () => {
           if (onCancelRun) {
             onCancelRun();
@@ -471,10 +570,15 @@ export function FloatingCopilotDock({
         },
       },
       {
-        maxTurns: 12,
+        maxTurns: 20,
         onStatusChange: (status) => setAgentStatus(status),
         onStep: (step) => {
+          if(historyProjectRef.current!==requestProject)return;
           setSteps((prev) => [...prev, step]);
+          if(step.type!=='thought')setTurnTraces(prev=>{
+            const next={...prev,[messageId]:[...(prev[messageId]||[]),{id:step.id,timestamp:step.timestamp,type:step.type,title:'',toolName:step.toolName,toolArgs:publicToolFields(step.toolArgs),toolResult:publicToolFields(step.toolResult)}].slice(-100)};
+            return Object.fromEntries(Object.entries(next).slice(-8));
+          });
           const visibleTitle = publicStepTitle(step);
           const visibleDetails = publicStepDetails(step);
           if (step.type === 'tool_call') {
@@ -489,20 +593,29 @@ export function FloatingCopilotDock({
     agentRef.current = agent;
 
     try {
-      const res = await agent.runPrompt(fullPrompt);
+      const res = await agent.runPrompt(fullPrompt, mediaParts, prompt.trim());
+      const responseText = res.success
+        ? String(res.summary || 'Đã xử lý yêu cầu.').trim()
+        : String(res.error || 'Không thể hoàn thành yêu cầu.').trim();
+      setChatHistory(previous => [...previous,
+        { id: messageId + '-reply', role: 'assistant' as const, text: normalizeDirectorOutput(responseText, !res.success), error: !res.success }].slice(-40));
+      setFeedback(null);
       if (res.success) {
-        setFeedback(compactText(res.summary) || 'Đã dựng xong quy trình theo kịch bản.');
+        releaseFilePreviews(attachedFiles);
         setAttachedFiles([]);
         setPrompt('');
-      } else {
-        setFeedback(compactText(res.error) || 'Agent kết thúc với lỗi.');
       }
-    } catch (err: any) {
-      setFeedback(`Lỗi: ${compactText(err?.message) || 'Không thể thực thi Agent'}`);
+    } catch (err: unknown) {
+      const text = err instanceof Error ? err.message : 'Không thể thực thi Agent';
+      setChatHistory(previous => [...previous,
+        { id: messageId + '-error', role: 'assistant' as const, text: normalizeDirectorOutput(text.slice(0, 800), true), error: true }].slice(-40));
+      setFeedback(null);
     }
   };
 
   const handleStop = () => {
+    mediaPreparationAbortRef.current?.abort();
+    mediaPreparationAbortRef.current=null;
     if (agentRef.current) {
       agentRef.current.abort();
       agentRef.current = null;
@@ -513,7 +626,13 @@ export function FloatingCopilotDock({
     }
     setApprovalRequest(null);
     setAgentStatus('aborted');
-    setFeedback('Đã dừng tác vụ Agent.');
+    setFeedback(null);
+    if (lastSentMessageRef.current) {
+      const id = lastSentMessageRef.current;
+      setChatHistory(previous => [...previous,
+        { id: id + '-stopped', role: 'assistant' as const, text: 'Đã dừng yêu cầu.' }].slice(-40));
+      lastSentMessageRef.current = null;
+    }
   };
 
   const handleApproveApproval = async () => {
@@ -525,22 +644,14 @@ export function FloatingCopilotDock({
     }
     setApprovalRequest(null);
 
-    if (request.kind === 'destructive') {
-      setAgentStatus('running');
-      setFeedback('Đã xác nhận. Đang cập nhật canvas và lưu mốc hoàn tác...');
-      return;
-    }
-
-    setAgentStatus('rendering');
-    setFeedback('Đã duyệt! Bắt đầu chạy render quy trình video...');
-
-    try {
-      if (onRunWorkflow) {
-        await onRunWorkflow('restart');
-      }
-    } catch (err: any) {
-      setFeedback(`Lỗi khởi chạy render: ${compactText(err?.message) || 'Không thể bắt đầu'}`);
-    }
+    // Approval is a decision receipt, not execution. The awaiting tool owns
+    // graph mutation or one-time dispatch after revalidating its bound plan/mode.
+    setAgentStatus('running');
+    setFeedback(request.kind === 'destructive'
+      ? 'Đã xác nhận. Đang cập nhật canvas và lưu mốc hoàn tác...'
+      : request.kind === 'repair'
+        ? 'Đã duyệt sửa prompt. Chưa render.'
+        : 'Đã duyệt render. AI Director sẽ thực thi đúng chế độ đã xác nhận.');
   };
 
   const handleRejectApproval = () => {
@@ -575,7 +686,8 @@ export function FloatingCopilotDock({
         title: latestStep ? publicStepTitle(latestStep)
           : runStatus === 'running' ? 'Workflow đang chạy'
           : statusLabel(agentStatus),
-        detail: feedback || (latestStep ? publicStepDetails(latestStep) : ''),
+        detail: agentStatus === 'error' ? normalizeDirectorOutput(feedback || latestStep?.details || '', true)
+          : feedback || (latestStep ? publicStepDetails(latestStep) : ''),
         runStatus,
         error: runError?.message || runError?.code || '',
         awaitingApproval: Boolean(approvalRequest),
@@ -583,106 +695,14 @@ export function FloatingCopilotDock({
     }));
   }, [agentStatus, latestStep, feedback, runStatus, runError, approvalRequest]);
 
-  if (isCollapsed) {
-    return (
-      <aside
-        className={`copilot-dock-panel dock-${side} copilot-dock-collapsed nodrag nopan`}
-        ref={panelRef}
-        onClick={() => setIsCollapsed(false)}
-        title="Mở AI Director"
-      >
-        <button
-          type="button"
-          className="copilot-collapsed-trigger"
-          onClick={() => setIsCollapsed(false)}
-          aria-label="Mở AI Director"
-        >
-          <span className="fg-symbol copilot-ai-logo" aria-hidden="true">
-            <i className="stem" />
-            <i className="branch top" />
-            <i className="branch mid" />
-            <i className="point a" />
-            <i className="point b" />
-            <i className="point c" />
-            <i className="point d" />
-          </span>
-        </button>
-      </aside>
-    );
-  }
-
   return (
     <aside
-      className={`copilot-dock-panel copilot-director-compact ${approvalRequest ? 'has-approval' : ''} ${showChatOptions ? 'show-options' : ''} dock-${side} nodrag nopan`}
+      className={`copilot-dock-panel copilot-director-compact director-fixed ${approvalRequest ? 'has-approval' : ''} ${chatVisible ? 'director-chat-visible' : 'director-chat-hidden'} ${showChatOptions ? 'show-options' : ''} dock-bottom nodrag nopan`}
       ref={panelRef}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {/* Divider chỉnh kích thước */}
-      {side === 'right' && (
-        <div
-          className="copilot-resize-divider divider-left"
-          onPointerDown={(e) => begin(e, true)}
-        />
-      )}
-      {side === 'left' && (
-        <div
-          className="copilot-resize-divider divider-right"
-          onPointerDown={(e) => begin(e, true)}
-        />
-      )}
-      {side === 'bottom' && (
-        <div
-          className="copilot-resize-divider divider-top"
-          onPointerDown={(e) => begin(e, true)}
-        />
-      )}
-
-      {/* Header kéo thả: Bố kéo thanh này sang mép trái/phải/đáy để neo */}
-      <header
-        className="copilot-panel-header"
-        onPointerDown={(e) => begin(e, false)}
-      >
-        <div className="copilot-header-drag-zone">
-          <GripVertical size={13} className="copilot-drag-icon" />
-          <div className="copilot-title-group">
-            <span className="copilot-title-text">AI Director</span>
-            <span className={`copilot-status-dot status-${agentStatus}`} />
-          </div>
-        </div>
-
-        <div className="copilot-header-actions" onPointerDown={(e) => e.stopPropagation()}>
-          {steps.length > 0 && (
-            <button
-              type="button"
-              className="copilot-ghost-icon-btn"
-              onClick={() => setShowSteps(!showSteps)}
-              title="Nhật ký"
-            >
-              <Film size={13} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="copilot-ghost-icon-btn"
-            onClick={handleClearChat}
-            disabled={agentStatus === 'running'}
-            title="Làm mới"
-          >
-            <RotateCcw size={13} />
-          </button>
-          <button
-            type="button"
-            className="copilot-ghost-icon-btn"
-            onClick={() => setIsCollapsed(true)}
-            title="Thu gọn"
-          >
-            <Minus size={13} />
-          </button>
-        </div>
-      </header>
-
       {/* Overlay khi Drag & Drop tệp */}
       {isDraggingOver && (
         <div className="copilot-drop-target-overlay">
@@ -696,22 +716,41 @@ export function FloatingCopilotDock({
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".txt,.md,.json,.csv,image/*,video/*,audio/*"
+        accept=".txt,.md,.json,.csv,image/*,video/*,audio/*,.mov,.m4a,.webm"
         style={{ display: 'none' }}
         onChange={(e) => {
           if (e.target.files) processFiles(e.target.files);
+          e.target.value='';
         }}
       />
 
-      {/* Vùng nội dung cuộn độc lập */}
-      <div className="copilot-panel-content">
-        {!feedback && steps.length === 0 && (
-          <div className="copilot-empty-hint" role="note">
-            Mô tả ý tưởng hoặc yêu cầu AI Director tạo workflow.
-          </div>
-        )}
+      {/* Keep the conversation mounted so hiding it preserves interactive details. */}
+      <div className="copilot-panel-content" aria-label="Hội thoại AI Director">
+          <section key={activeProject?.projectId ?? ''} className="director-chat-shell" hidden={!chatVisible} aria-label="AI Director Workspace">
+            <header className="director-chat-header">
+              <div className="director-chat-avatar"><Sparkles size={17}/></div>
+              <div className="director-chat-heading-group"><strong>AI Director</strong><small>{activeModelLabel}</small></div>
+              <span className={'director-chat-status is-'+agentStatus} aria-label="Trạng thái AI">{statusLabel(agentStatus)}</span>
+            </header>
+            <div className="director-chat-stream" ref={chatScroll.streamRef} onScroll={chatScroll.onScroll} onWheel={chatScroll.onWheel} role="log" aria-live="polite" aria-relevant="additions text">
+              <div className="director-chat-flow" ref={chatScroll.flowRef}>
+              {chatHistory.length===0&&<div className="director-chat-empty"><Sparkles size={20}/><strong>AI Director</strong><p>Giao mục tiêu, tạo workflow hoặc kiểm tra chất lượng dự án.</p></div>}
+              {chatHistory.map(message => (
+                <React.Fragment key={message.id}>
+                  <div className={'director-chat-message director-chat-'+message.role+(message.error?' is-error':'')}>
+                    <span className="director-chat-speaker">{message.role === 'user' ? 'Bạn' : <><Sparkles size={12}/>AI Director</>}</span>
+                    <div className="director-chat-text"><DirectorChatContent text={message.text} error={message.error || (message.role === 'assistant' && /Agent chưa xác minh đồ thị bằng validate_graph/i.test(message.text))} /></div>
+                  </div>
+                  {message.role==='user'&&turnTraces[message.id]?.length>0&&<DirectorExecutionTrace steps={turnTraces[message.id]} status={agentStatus} active={lastSentMessageRef.current===message.id}/>}
+                </React.Fragment>
+              ))}
+              {(agentStatus==='running'||agentStatus==='rendering'||agentStatus==='error')&&feedback&&<div className="director-chat-progress" role="status">{agentStatus==='running'?<Sparkles size={12}/>:agentStatus==='error'?<AlertCircle size={12}/>:<Film size={12}/>}<span>{feedback}</span></div>}
+              </div>
+            </div>
+            {!chatScroll.following&&<div className="director-follow-bar"><button type="button" className="director-follow-latest" onClick={chatScroll.resume}><ChevronDown size={13}/>Về tin nhắn mới nhất</button></div>}
+          </section>
         {/* Phản hồi trạng thái / Toast */}
-        {feedback && (
+        {feedback && !chatVisible && approvalRequest && (
           <div className="copilot-inline-status" role="status">
             <Sparkles size={12} className="copilot-sparkle-glyph" />
             <span className="copilot-status-message">{feedback}</span>
@@ -751,21 +790,14 @@ export function FloatingCopilotDock({
               )}
             </div>
 
-            <p className="approval-card-summary">{approvalRequest.summary}</p>
-
             {approvalRequest.kind === 'destructive' ? (
-              <div className="approval-impact-box">
-                <div className="approval-scenes-header">
-                  <Trash2 size={12} />
-                  <span>Phạm vi thay đổi</span>
-                </div>
-                <div className="approval-impact-counts">
-                  <strong>{approvalRequest.nodeCount}</strong><span>node</span>
-                  <strong>{approvalRequest.edgeCount}</strong><span>đường nối</span>
-                </div>
-                <p>FlowGraph sẽ lưu một mốc để bạn có thể hoàn tác bằng Ctrl+Z.</p>
-              </div>
-            ) : (
+              <p className="approval-card-summary approval-destructive-summary">
+                Thao tác này sẽ xóa <strong>{approvalRequest.nodeCount} node</strong> và <strong>{approvalRequest.edgeCount} dây nối</strong>.
+                <span className="approval-undo-hint"> Có thể hoàn tác bằng Ctrl+Z.</span>
+              </p>
+            ) : <p className="approval-card-summary">{approvalRequest.summary}</p>}
+
+            {approvalRequest.kind !== 'destructive' && (
               <div className="approval-card-scenes-box">
                 <div className="approval-scenes-header">
                   <Layers size={12} />
@@ -785,12 +817,14 @@ export function FloatingCopilotDock({
               </div>
             )}
 
-            <div className="approval-meta-row">
-              <span>{approvalRequest.nodeCount} node</span>
-              <span>·</span>
-              <span>{approvalRequest.edgeCount} đường nối</span>
-              {approvalRequest.kind !== 'destructive' && <><span>·</span><span>Đồ thị hợp lệ</span></>}
-            </div>
+            {approvalRequest.kind !== 'destructive' && (
+              <div className="approval-meta-row">
+                <span>{approvalRequest.nodeCount} node</span>
+                <span>·</span>
+                <span>{approvalRequest.edgeCount} đường nối</span>
+                <span>·</span><span>Đồ thị hợp lệ</span>
+              </div>
+            )}
 
             <div className="approval-card-actions">
               <button
@@ -798,7 +832,7 @@ export function FloatingCopilotDock({
                 className="fg-btn fg-btn-secondary"
                 onClick={handleRejectApproval}
               >
-                {approvalRequest.kind === 'destructive' ? 'Giữ nguyên' : 'Chỉnh sửa'}
+                {approvalRequest.kind === 'destructive' || approvalRequest.kind === 'repair' ? 'Giữ nguyên' : 'Chỉnh sửa'}
               </button>
               <button
                 type="button"
@@ -806,70 +840,17 @@ export function FloatingCopilotDock({
                 onClick={() => void handleApproveApproval()}
               >
                 {approvalRequest.kind === 'destructive' ? <Trash2 size={12} /> : <Play size={12} />}
-                <span>{approvalRequest.kind === 'destructive' ? 'Xóa canvas' : 'Duyệt & Chạy'}</span>
+                <span>{approvalRequest.kind === 'destructive' ? 'Xóa canvas' : approvalRequest.kind === 'repair' ? 'Duyệt sửa prompt' : 'Duyệt & Chạy'}</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* Nhật ký hoạt động người dùng; chi tiết kỹ thuật chỉ hiển thị khi mở */}
-        {showSteps && steps.length > 0 && (
-          <div className="copilot-steps-container">
-            <div className="copilot-steps-heading">
-              <div className="copilot-steps-title">
-                <span>Hoạt động của AI</span>
-                <span className="copilot-steps-count">{steps.length} bước</span>
-              </div>
-              <button
-                type="button"
-                className="copilot-steps-hide-btn"
-                onClick={() => setShowSteps(false)}
-              >
-                Ẩn
-              </button>
-            </div>
-            <div className="copilot-steps-list">
-              {steps.map((st) => (
-                <div key={st.id} className={`copilot-step-entry type-${st.type}`}>
-                  <div className="step-entry-header">
-                    {st.type === 'tool_call' && <Wrench size={11} />}
-                    {st.type === 'tool_result' && <CheckCircle size={11} />}
-                    {st.type === 'thought' && <Bot size={11} />}
-                    {st.type === 'error' && <AlertCircle size={11} />}
-                    {st.type === 'success' && <Film size={11} />}
-                    {st.type === 'approval_required' && <AlertCircle size={11} />}
-                    {st.type === 'render_started' && <Play size={11} />}
-                    <span>{publicStepTitle(st)}</span>
-                  </div>
-                  {publicStepDetails(st) && (
-                    <div className="step-entry-details">
-                      {publicStepDetails(st)}
-                    </div>
-                  )}
-                  {technicalStepDetails(st) && (
-                    <details className="copilot-step-technical">
-                      <summary>Chi tiết kỹ thuật</summary>
-                      <pre>{technicalStepDetails(st)}</pre>
-                    </details>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        <div ref={conversationEndRef} />
       </div>
 
       {/* Composer cố định ở đáy panel */}
       <footer className="copilot-panel-composer">
-        <div className="copilot-compact-toolbar" onPointerDown={(e) => begin(e, false)}>
-          <span className="copilot-compact-drag" title="Kéo AI Director"><GripVertical size={12} /></span>
-          <span className="copilot-compact-label">AI Director</span>
-          <button type="button" className="copilot-compact-collapse" title="Thu gọn AI Director"
-            aria-label="Thu gọn AI Director" onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => setIsCollapsed(true)}><Minus size={13} /></button>
-        </div>
+
         {/* Khay tệp đính kèm */}
         {attachedFiles.length > 0 && (
           <div className="copilot-attachment-tray">
@@ -879,18 +860,29 @@ export function FloatingCopilotDock({
                 className={`copilot-tray-chip ${file.supported ? 'supported' : 'unsupported'}`}
                 title={file.unsupportedReason || `${file.name} (${Math.round(file.size / 1024)} KB)`}
               >
-                {file.type === 'image' && file.dataUrl ? (
-                  <img src={file.dataUrl} alt={file.name} className="chip-preview-img" />
+                {file.type === 'image' && file.previewUrl ? (
+                  <img src={file.previewUrl} alt={file.name} className="chip-preview-img" />
                 ) : file.type === 'image' ? (
                   <ImageIcon size={12} className="chip-type-icon" />
+                ) : file.type === 'video' && file.previewUrl ? (
+                  <video src={file.previewUrl} preload="metadata" controls playsInline muted
+                    aria-label={'Xem trước video '+file.name} className="chip-preview-video" />
                 ) : file.type === 'video' ? (
                   <VideoIcon size={12} className="chip-type-icon" />
+                ) : file.type === 'audio' && file.previewUrl ? (
+                  <audio src={file.previewUrl} preload="metadata" controls
+                    aria-label={'Nghe thử audio '+file.name} className="chip-preview-audio" />
                 ) : file.type === 'audio' ? (
                   <Music size={12} className="chip-type-icon" />
                 ) : (
                   <FileText size={12} className="chip-type-icon" />
                 )}
-                <span className="chip-filename">{file.name}</span>
+                <span className="chip-filename" title={file.unsupportedReason
+                  || (file.type==='video' ? 'AI nhận 3 frame mẫu; âm thanh video không được gửi.'
+                    : file.type==='audio' ? 'Chỉ model/gateway hỗ trợ input_audio mới nghe được.'
+                      : file.name)}>
+                  {file.supported ? file.name : 'Không hỗ trợ: '+file.name}
+                </span>
                 <button
                   type="button"
                   className="chip-remove-btn"
@@ -903,6 +895,12 @@ export function FloatingCopilotDock({
             ))}
           </div>
         )}
+        {attachedFiles.some(file=>!file.supported) && (
+          <div role="alert" className="copilot-attachment-error">
+            {attachedFiles.filter(file=>!file.supported).map(file=>
+              file.name+': '+(file.unsupportedReason||'Không hỗ trợ')).join(' · ')}
+          </div>
+        )}
 
         {/* Ô nhập kịch bản */}
         <div className="copilot-textarea-wrapper">
@@ -912,8 +910,20 @@ export function FloatingCopilotDock({
             aria-label="Nhập yêu cầu cho AI Director"
             rows={1}
             value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
+            onChange={(e) => {
+              setPrompt(e.target.value);
+              const field = e.currentTarget;
+              field.style.height = 'auto';
+              field.style.height = `${Math.min(field.scrollHeight, 104)}px`;
+            }}
             onKeyDown={handleKeyDown}
+            onPaste={(event)=>{
+              const files=Array.from(event.clipboardData.files);
+              if(files.some(f=>classifyDirectorMedia(f))) {
+                event.preventDefault();
+                processFiles(files);
+              }
+            }}
             placeholder="Hỏi AI Director..."
             disabled={isCanvasLocked || agentStatus === 'running' || agentStatus === 'awaiting_approval'}
           />
@@ -983,6 +993,13 @@ export function FloatingCopilotDock({
           </div>
 
           <div className="composer-right-tools">
+            <button type="button" className="director-chat-toggle composer-ghost-btn"
+              aria-label={chatVisible ? 'Ẩn hội thoại AI Director' : 'Hiện hội thoại AI Director'}
+              aria-pressed={chatVisible}
+              title={chatVisible ? 'Ẩn hội thoại' : 'Hiện hội thoại'}
+              onClick={() => setChatVisible(visible => !visible)}>
+              {chatVisible ? <EyeOff size={16} /> : <MessageSquare size={16} />}
+            </button>
             {agentStatus === 'running' ? (
               <button
                 type="button"
@@ -1000,7 +1017,7 @@ export function FloatingCopilotDock({
                 disabled={(!prompt.trim() && !attachedFiles.some((f) => f.supported)) || isCanvasLocked || agentStatus === 'awaiting_approval'}
                 title="Gửi"
               >
-                <ArrowRight size={13} strokeWidth={2} />
+                <ArrowRight size={15} strokeWidth={2.4} />
               </button>
             )}
           </div>
