@@ -61,9 +61,9 @@ describe('Film media recovery regressions', () => {
     const result = await executor.execute({nodeId:'stitch',runId:'run',
       inputs:{videos:[media('exact-a'),media('exact-b')]},config:{transition:'cut'},
       context:{activeProject:{projectId:'project-123'}}} as any);
-    expect(status.mock.calls.map(([x])=>[x.mediaId,x.playbackRefresh===true])).toEqual([
-      ['exact-a',false],['exact-b',false],
-    ]);
+    // Exact original bytes take precedence over a provider batch/status URL
+    // that may alias a different clip. No passive status call is trusted here.
+    expect(status).not.toHaveBeenCalled();
     expect(captureStitchVideo.mock.calls.map(([id,proj])=>[id,proj])).toEqual([
       ['exact-a','project-123'],['exact-b','project-123'],
     ]);
@@ -72,6 +72,24 @@ describe('Film media recovery regressions', () => {
       'data:video/mp4;base64,exact-b',
     ]);
     expect((result.outputs.video.value as any).mediaId).toBe('stitch-idb:fixture');
+  });
+
+  it('refuses two distinct media IDs whose legacy provider status resolves to the same CDN object', async () => {
+    const shared = 'https://flow-content.google/video/shared-asset?Expires=123';
+    const waitForMedia = vi.fn(async ({ mediaId, projectId }: any) => ({
+      status: 'SUCCESSFUL',
+      media: { mediaId, projectId, type: 'VIDEO', previewUrl: shared },
+    }));
+    const stitch = vi.spyOn(engine, 'stitchInBrowser');
+    const executor = new VideoConcatExecutor({ adapter: { waitForMedia } as any });
+    const media = (id:string)=>mediaValue({
+      mediaId:id,type:'VIDEO',provider:'GOOGLE_FLOW',projectId:'project-123',
+    });
+    await expect(executor.execute({
+      nodeId:'stitch', runId:'run', inputs:{videos:[media('shot-1'),media('shot-2')]},
+      config:{},context:{activeProject:{projectId:'project-123'}},
+    } as any)).rejects.toMatchObject({code:'MEDIA_FAILED'});
+    expect(stitch).not.toHaveBeenCalled();
   });
 
   it('does not treat a provider poster URL as playable Stitch video', async () => {

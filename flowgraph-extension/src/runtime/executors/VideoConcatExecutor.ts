@@ -41,20 +41,72 @@ export class VideoConcatExecutor implements NodeExecutor {
     }
     // Single input is an unchanged upstream reference, not a rendered artifact.
     if (videos.length === 1) return { outputs: { video: mediaValue(videos[0]) } };
+    let phase = 'prepare';
     try {
       const sources: string[] = [];
-      for (const video of videos) {
+      const sourceOwners = new Map<string, string>();
+      const addSource = (mediaId: string, url: string): void => {
+        // Two distinct provider media IDs must not silently share one CDN object.
+        // Live 2026-11-12: as29s returned the same /video/<cdn-id> URL for
+        // two separately generated clips with different original Flow downloads.
+        const key = url.startsWith('data:')
+          ? url
+          : (() => { const parsed = new URL(url); return parsed.origin + parsed.pathname; })();
+        const owner = sourceOwners.get(key);
+        if (owner && owner !== mediaId) {
+          throw new RuntimeError('MEDIA_FAILED', 'Different video media IDs resolved to identical source bytes or CDN object. Stitch stopped to prevent repeated or wrong footage.', { nodeId: context.nodeId });
+        }
+        sourceOwners.set(key, mediaId);
+        sources.push(url);
+      };
+      const captureExactWithRetry = async (mediaId: string) => {
+        if (!this.options.adapter?.captureStitchVideo) {
+          throw new RuntimeError('MEDIA_FAILED', 'Stitch adapter cannot capture the exact provider clip.', { nodeId: context.nodeId });
+        }
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
+          try {
+            return await stitchWait(this.options.adapter.captureStitchVideo(mediaId, projectId), signal, 330_000);
+          } catch (error) {
+            if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
+            const text = error instanceof Error ? error.message : '';
+            // The Flow editor sometimes revokes a just-downloaded Blob before
+            // its CDP receipt can be consumed. Retry only this read operation,
+            // never the upstream Generate or a node with unknown submission.
+            if (attempt !== 0 || !/Exact clip capture did not get an accessible Flow blob|Provider blob capture: Failed to fetch/i.test(text)) throw error;
+            await new Promise<void>((resolve) => setTimeout(resolve, 800));
+          }
+        }
+        throw new RuntimeError('MEDIA_FAILED', 'Exact-video capture retries exhausted.', { nodeId: context.nodeId });
+      };
+      for (const [index, video] of videos.entries()) {
+        phase = 'exact-source-' + (index + 1);
         if (isStitchArtifact(video.mediaId)) {
-          sources.push(await stitchWait(stitchArtifactUrl(video.mediaId, projectId), signal));
+          addSource(video.mediaId, await stitchWait(stitchArtifactUrl(video.mediaId, projectId), signal));
           continue;
         }
+        if (this.options.adapter?.captureStitchVideo) {
+          // Provider preview/status can alias another completed clip. Capture
+          // original MP4 bytes from this exact /edit/<mediaId> Flow UI, without
+          // requesting a new generation or trusting the shared CDN URL.
+          const captured = await captureExactWithRetry(video.mediaId);
+          if (captured.mediaId !== video.mediaId || captured.projectId !== projectId
+            || captured.mimeType !== 'video/mp4'
+            || !captured.dataUrl.startsWith('data:video/mp4;base64,')) {
+            throw new RuntimeError('MEDIA_FAILED', 'Exact Stitch capture did not match the requested provider clip.', { nodeId: context.nodeId });
+          }
+          addSource(video.mediaId, captured.dataUrl);
+          continue;
+        }
+        // Legacy adapters without exact capture are allowed only when every
+        // resolved CDN object stays unique across distinct media IDs.
         // Provider video refs can carry a poster/image URL while the exact
         // video is still being hydrated. Never send /asb/ or JPEG to the Stitch
         // video decoder merely because the URL is HTTPS.
         const candidate = typeof video.previewUrl === 'string' ? video.previewUrl : '';
         const isPoster = /\/asb\/|\/image\/|\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(candidate);
         if (candidate.startsWith('https://') && !isPoster) {
-          sources.push(candidate);
+          addSource(video.mediaId, candidate);
           continue;
         }
         if (!this.options.adapter) throw new RuntimeError('MEDIA_FAILED', 'Stitch requires the exact provider source resolver.');
@@ -76,10 +128,7 @@ export class VideoConcatExecutor implements NodeExecutor {
           // as soon as its editor is closed. Capture the bytes inside that exact
           // editor session and send a self-contained data:video/mp4 URI to this
           // browser compositor. No new generation is submitted.
-          const captured = await stitchWait(
-            this.options.adapter.captureStitchVideo(video.mediaId, projectId),
-            signal, 330_000,
-          );
+          const captured = await captureExactWithRetry(video.mediaId);
           if (captured.mediaId === video.mediaId && captured.projectId === projectId
             && captured.mimeType === 'video/mp4'
             && captured.dataUrl.startsWith('data:video/mp4;base64,')) {
@@ -89,21 +138,43 @@ export class VideoConcatExecutor implements NodeExecutor {
         if (!sourceUrl || !(/^(?:https:\/\/|data:video\/mp4;base64,)/i.test(sourceUrl))) {
           throw new RuntimeError('MEDIA_FAILED', 'Cannot resolve exact VIDEO for Stitch. The clip may exist in Flow but its playable source is not accessible; no regeneration attempted.');
         }
-        sources.push(sourceUrl);
+        addSource(video.mediaId, sourceUrl);
       }
+      phase = 'offline-render';
       const artifact = await stitchInBrowser(sources, context.config, signal);
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
+      phase = 'save-artifact';
       const mediaId = await saveStitchArtifact(projectId, artifact, signal);
+      phase = 'open-artifact';
       const previewUrl = await stitchWait(stitchArtifactUrl(mediaId, projectId), signal);
       const media = { provider: 'GOOGLE_FLOW' as const, type: 'VIDEO' as const, mediaId, projectId,
         previewUrl, mimeType: artifact.blob.type, fileName: `stitch-${mediaId.slice(11)}.webm` };
       return { outputs: { video: mediaValue(media) }, result: { ...media, type: 'video' } };
     } catch (error) {
       if (error instanceof RuntimeError) throw error;
+      // Classify well-known provider bridge failures without exposing URLs,
+      // tokens, raw provider response bodies, or downloaded filenames.
+      const detail = error instanceof Error ? error.message : '';
+      const safeReason = /Could not attach debugger|Another debugger is already attached/i.test(detail) ? 'CDP_ATTACH'
+        : /Exact clip capture did not get an accessible Flow blob/i.test(detail) ? 'NO_CAPTURE_BLOB'
+        : /Provider blob capture/i.test(detail) ? 'BLOB_UNREADABLE'
+        : /Could not find.*video|Download.*menu|original.*720p/i.test(detail) ? 'DOWNLOAD_UI'
+        : /chrome\.runtime\.lastError|Extension context invalidated|Receiving end does not exist/i.test(detail) ? 'BRIDGE_CONTEXT'
+        : /timed out|timeout/i.test(detail) ? 'TIMEOUT'
+        : /No response|Service worker not reachable/i.test(detail) ? 'BRIDGE_NO_REPLY'
+        : 'UNCLASSIFIED';
+      const safeBridgeCode = typeof error === 'object' && error !== null && 'code' in error
+        && typeof error.code === 'string' && /^[A-Z_]{2,40}$/.test(error.code) ? error.code : 'UNKNOWN';
       // Preserve only the exception class; raw provider error strings may
       // contain signed media URLs and must never leak into workflow logs.
       const failureClass = error instanceof Error ? error.name : 'UnknownError';
-      throw new RuntimeError('MEDIA_FAILED', 'Stitch failed (' + failureClass + '); no completed output was published.', { nodeId: context.nodeId });
+      const knownCode = typeof error === 'object' && error !== null
+        && typeof (error as { code?: unknown }).code === 'string'
+        && /^[A-Z_]{2,40}$/.test(String((error as { code?: unknown }).code))
+        ? String((error as { code?: string }).code) : 'UNKNOWN';
+      // Expose only a fixed stage and safe error class/code. Raw errors can
+      // contain provider URLs, credentials, or internal browser details.
+      throw new RuntimeError('MEDIA_FAILED', 'Stitch failed at ' + phase + ' (' + failureClass + '/' + knownCode + '/' + safeBridgeCode + '/' + safeReason + '); no completed output was published.', { nodeId: context.nodeId });
     }
   }
 }

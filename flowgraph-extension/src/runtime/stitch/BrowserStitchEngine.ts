@@ -1,6 +1,6 @@
 import { RuntimeError } from '../RuntimeError';
 import type { StitchArtifact } from './StitchArtifactStore';
-import { renderOfflineStitch } from './OfflineStitchEngine';
+import { renderOfflineStitch, type OfflinePostMix } from './OfflineStitchEngine';
 import { stitchWait } from './StitchAsync';
 import { assertWebmCoverage, readWebmBytes } from './WebmCoverage';
 
@@ -10,7 +10,7 @@ export { stitchWait } from './StitchAsync';
 /** Final acceptance boundary: validate exactly the bytes returned for storage.
  * Rendering is offline; there is no realtime recorder fallback or post-gate edit.
  */
-export async function stitchInBrowser(sources: string[], config: Record<string, unknown>, signal?: AbortSignal): Promise<StitchArtifact> {
+export async function stitchInBrowser(sources: string[], config: Record<string, unknown>, signal?: AbortSignal,postMix?:OfflinePostMix): Promise<StitchArtifact> {
   const check = () => {
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.');
   };
@@ -18,7 +18,7 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
   const cancelRead = () => readerController.abort();
   try {
     check();
-    const artifact = await renderOfflineStitch(sources, config, signal);
+    const artifact = await (postMix?renderOfflineStitch(sources,config,signal,postMix):renderOfflineStitch(sources,config,signal));
     check();
     if (!Number.isFinite(artifact.duration) || artifact.duration <= 0
       || ![artifact.width, artifact.height].every(value => Number.isInteger(value) && value > 0)

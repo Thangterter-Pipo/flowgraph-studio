@@ -5,6 +5,8 @@ import type { StitchArtifact } from './StitchArtifactStore';
 import { selectStitchClipDurations, planStitchTimeline, stitchFrames } from './StitchTimeline';
 import { stitchWait, stitchYield } from './StitchAsync';
 import { MAX_AUDIO_BYTES, STITCH_SAMPLE_RATE, mixStitchPcm } from './StitchAudio';
+import { mixMasterAudio, type MasterMixOptions, type MixMetrics } from '../post/MasterAudioMixer';
+export type OfflinePostMix={options:MasterMixOptions;onMetrics?:(metrics:MixMetrics)=>void};
 
 const INPUT_CAP = 128 * 1024 * 1024;
 const OUTPUT_CAP = 256 * 1024 * 1024;
@@ -54,7 +56,7 @@ export function createStitchOutputCollector(cap = OUTPUT_CAP, signal?: AbortSign
 }
 
 /** Offline sample-clock compositor. No artifact escapes before finalization. */
-export async function renderOfflineStitch(sources: string[], config: Record<string, unknown>, signal?: AbortSignal): Promise<StitchArtifact> {
+export async function renderOfflineStitch(sources: string[], config: Record<string, unknown>, signal?: AbortSignal,postMix?:OfflinePostMix): Promise<StitchArtifact> {
   const controller = new AbortController();
   const cancel = () => controller.abort();
   const check = () => { if (controller.signal.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.'); };
@@ -196,6 +198,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
         && available < Math.ceil(track.audioEnd * track.rate - SAMPLE_EPSILON)) fail();
       await mixStitchPcm(pcm, sourcePcm.map(channel => channel.subarray(0, available)), track.rate, timeline.starts[i], durations[i], timeline.overlap, i > 0, i < tracks.length - 1, controller.signal);
     }
+    if(postMix)postMix.onMetrics?.(await mixMasterAudio(mixed,postMix.options,controller.signal));
     const { width, height } = tracks[0];
     const canvas = new OffscreenCanvas(width, height);
     const ctx = canvas.getContext('2d', { alpha: false });
