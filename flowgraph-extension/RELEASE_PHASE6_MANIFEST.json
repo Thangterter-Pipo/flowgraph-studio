@@ -1,0 +1,88 @@
+{
+  "phase": "Phase 6 - Production Media Pipeline",
+  "version": "0.1.4",
+  "status": "RELEASE_PACKAGE_VERIFIED_LIVE_ACCEPTANCE_PENDING",
+  "requestedFinalStatus": "PRODUCTION_READY_SIGNED_OFF",
+  "timestamp": "2026-11-14T17:19:44.405833+00:00",
+  "commits": {
+    "6.0": "e0ebfcf",
+    "6.1": "f8abf70",
+    "6.2": "c7316dd (test: 1531c0a)",
+    "6.3": "64e3a2f (fix: 7c00275)",
+    "6.4": "0e2e44c",
+    "6.5": "0e2e44c62e2e6cc136c85164c31b84c2b8ce4922"
+  },
+  "commitNote": "6.5 refers to the tested source HEAD before this manifest-only release commit; the containing commit cannot contain its own hash.",
+  "testResults": {
+    "totalSuites": 255,
+    "passedSuites": 255,
+    "totalTests": 2638,
+    "passed": 2638,
+    "failed": 0,
+    "skipped": 0,
+    "unhandledErrorsReported": 0,
+    "exitCode": 0,
+    "durationSeconds": 165.79,
+    "regressionReport": "evidence/PHASE6_FULL_REGRESSION.json",
+    "regressionReportSha256": "2a6b7a82dcda62830e6b73cb23d0cac77a781b0fd3d1310991ed8c47d21f2216"
+  },
+  "bundleMetrics": {
+    "studioEntryKb": 472.29,
+    "studioEntryGzipKb": 129.97,
+    "mediabunnyLazyKb": 774.57,
+    "extensionZipBytes": 15070777,
+    "extensionZipSha256": "775422642d7287d6c252d60f49cb5d2aed04c24721a506ddd83b7c79c2ff35d0",
+    "chunks": {
+      "studioEntry": {
+        "file": "studio-DZr6FyKw.js",
+        "bytes": 472289,
+        "sha256": "cac6966c223b8492b95c7080c7a730f98655e9338e02dad30182c0b3f1c55537"
+      },
+      "mediabunnyLazy": {
+        "file": "index-DPuwu93h.js",
+        "bytes": 774565,
+        "sha256": "a7659d4591625110f467e9dc91cfa984a28380474f4d8820ff7f442cad58879d"
+      },
+      "aiDirector": {
+        "file": "FloatingCopilotDock-Bytc_qcT.js",
+        "bytes": 204048,
+        "sha256": "0ea770a29bb4fb61f5048230e8e477af0856524ea5b3e528721d62e1fdfa1591"
+      },
+      "offlineStitch": {
+        "file": "OfflineStitchEngine-c7O2QIk_.js",
+        "bytes": 11522,
+        "sha256": "f2ea562f52b69ed8f6b47f736977bd64ebf5ff25bfe0aab6105d3b889b35b4ad"
+      },
+      "masterAudioMixer": {
+        "file": "MasterAudioMixer-D7HL8fOH.js",
+        "bytes": 2869,
+        "sha256": "6a8fdce1994fe2eae57b24039179e6a8607f49c1a966ecaa8f8c92391e37c160"
+      },
+      "masterLoudness": {
+        "file": "MasterLoudness-z5pmXBQs.js",
+        "bytes": 3374,
+        "sha256": "da044b82d9212d98a2b81888442b711c5278b591d3e6fc922a65663ceadf8f5e"
+      },
+      "mp4Coverage": {
+        "file": "Mp4Coverage-D1SkCHiI.js",
+        "bytes": 1746,
+        "sha256": "0bf4299bb78e29a56bee60b887069d40facf8bc7390949de8e7ae3b613598067"
+      }
+    },
+    "serviceWorkerSha256": "d7b26354a9ce4d3df0fb9bec613f3b61ec74a8f5bffd2ec0596dbce84fd613a4"
+  },
+  "verification": {
+    "productionBuild": "PASS",
+    "tscNoEmit": "PASS",
+    "typecheck": "PASS",
+    "zipCrc": "PASS",
+    "zipMatchesDist": "PASS",
+    "zipFilesVerified": 44,
+    "manifestVersion": 3,
+    "liveChromeExport": "PENDING",
+    "nativeMemoryProfiling": "PENDING",
+    "legacyUrlMigration": "PARTIAL",
+    "releaseArtifact": "packages/flowgraph-extension-v0.1.4.zip",
+    "notes": "Unit/regression and package integrity verified. Native codec, GPU/context-loss and full live browser acceptance are not signed off."
+  }
+}
