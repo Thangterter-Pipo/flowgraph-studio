@@ -1,3 +1,4 @@
+import { assertMp4Coverage } from '../post/Mp4Coverage';
 import { RuntimeError } from '../RuntimeError';
 import type { StitchArtifact } from './StitchArtifactStore';
 import { renderOfflineStitch, type OfflinePostMix } from './OfflineStitchEngine';
@@ -22,14 +23,18 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
     check();
     if (!Number.isFinite(artifact.duration) || artifact.duration <= 0
       || ![artifact.width, artifact.height].every(value => Number.isInteger(value) && value > 0)
-      || !/^video\/webm(?:;|$)/i.test(artifact.blob.type)) {
+      || !/^video\/(?:webm|mp4)(?:;|$)/i.test(artifact.blob.type)) {
       throw new RuntimeError('MEDIA_FAILED', 'Stitch produced invalid offline output metadata.');
     }
     signal?.addEventListener('abort', cancelRead, { once: true });
     // A timed-out read is cancelled in finally, not merely abandoned.
-    const bytes = await stitchWait(readWebmBytes(artifact.blob, readerController.signal), signal);
-    check();
-    assertWebmCoverage(bytes, artifact.duration, Number(config.fps ?? 30));
+    if(artifact.blob.type==='video/mp4'){
+      await assertMp4Coverage(artifact.blob,artifact.duration,Number(config.fps??30),artifact.width,artifact.height,signal);
+    }else{
+      const bytes = await stitchWait(readWebmBytes(artifact.blob, readerController.signal), signal);
+      check();
+      assertWebmCoverage(bytes, artifact.duration, Number(config.fps ?? 30));
+    }
     check();
     return artifact;
   } catch (error) {

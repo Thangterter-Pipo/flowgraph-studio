@@ -1,3 +1,4 @@
+import type {DeliveryReceipt} from '../post/DeliveryReceipt';
 import { RuntimeError } from '../RuntimeError';
 import { AssetIndexedDb } from '../assets/AssetIndexedDb';
 import { AssetLifecycleManager } from '../assets/AssetLifecycleManager';
@@ -15,6 +16,8 @@ export async function loadStitchArtifact(id:string,projectId:string):Promise<Sti
   const value=await store.read(id,projectId);
   return {blob:value.blob,duration:value.duration!,width:value.width!,height:value.height!};
 }
+export const saveDeliveryReceipt=(receipt:DeliveryReceipt,signal?:AbortSignal)=>store.attachDelivery(receipt,signal);
+export const listDeliveryReceipts=(projectId:string)=>store.listDeliveries(projectId);
 export function stitchArtifactUrl(id:string,projectId:string):Promise<string>{
   return stitchAssetLifecycle.legacyUrl(id,projectId);
 }

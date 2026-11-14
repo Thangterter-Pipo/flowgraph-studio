@@ -1,5 +1,6 @@
-import { Input, BlobSource, MP4, WEBM, VideoSampleSink, AudioBufferSink, Output, WebMOutputFormat, StreamTarget, CanvasSource, AudioBufferSource, Quality } from 'mediabunny';
+import { Input, BlobSource, MP4, WEBM, VideoSampleSink, AudioBufferSink, Output, WebMOutputFormat, Mp4OutputFormat, canEncodeVideo, canEncodeAudio, StreamTarget, CanvasSource, AudioBufferSource, Quality } from 'mediabunny';
 import type { InputVideoTrack, InputAudioTrack, StreamTargetChunk } from 'mediabunny';
+import { chooseDeliveryFormat } from '../post/DeliveryFormat';
 import { RuntimeError } from '../RuntimeError';
 import type { StitchArtifact } from './StitchArtifactStore';
 import { selectStitchClipDurations, planStitchTimeline, stitchFrames } from './StitchTimeline';
@@ -47,9 +48,9 @@ export function createStitchOutputCollector(cap = OUTPUT_CAP, signal?: AbortSign
     },
     abort: discard,
   });
-  return { writable, range, discard, blob() {
+  return { writable, range, discard, blob(mimeType = 'video/webm') {
     range(0, size);
-    const blob = new Blob(pages.map((page, i) => page.subarray(0, Math.min(page.length, size - i * pageSize))), { type: 'video/webm' });
+    const blob = new Blob(pages.map((page, i) => page.subarray(0, Math.min(page.length, size - i * pageSize))), { type: mimeType });
     if (blob.size !== size || blob.size > cap) { discard(); fail(); }
     return blob;
   } };
@@ -207,7 +208,11 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     const target = new StreamTarget(collector.writable, { chunked: false });
     // Public event is after library staging, before flush: caps extent, not staging allocation peak.
     target.on('write', ({ start, end }) => collector!.range(start, end));
-    output = new Output({ format: new WebMOutputFormat(), target });
+    const format=await chooseDeliveryFormat(config.outputFormat==='mp4'?'mp4':'webm',async()=>
+      await wait(canEncodeVideo('avc',{width,height,frameRate:fps,bitrate:8_000_000})) &&
+      await wait(canEncodeAudio('aac',{numberOfChannels:2,sampleRate:48000,bitrate:192_000})));
+    check();
+    output = new Output({ format: format==='mp4'?new Mp4OutputFormat({fastStart:false}):new WebMOutputFormat(), target });
     let encodedBytes = 0;
     let videoPackets = 0;
     let audioPackets = 0;
@@ -217,8 +222,8 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       if (!Number.isSafeInteger(size) || size < 0 || encodedBytes + size + 128 > OUTPUT_CAP - 16 * 1024 * 1024) fail();
       encodedBytes += size + 128;
     };
-    const videoSource = new CanvasSource(canvas, { codec: 'vp9', quality: new Quality({ bitrate: 8_000_000 }), alpha: 'discard', onEncodedPacket: packet => { budget(packet.data.byteLength); videoPackets++; } });
-    const audioSource = new AudioBufferSource({ codec: 'opus', quality: new Quality({ bitrate: 192_000 }), onEncodedPacket: packet => { budget(packet.data.byteLength); audioPackets++; } });
+    const videoSource = new CanvasSource(canvas, { codec: format==='mp4'?'avc':'vp9', quality: new Quality({ bitrate: 8_000_000 }), alpha: 'discard', onEncodedPacket: packet => { budget(packet.data.byteLength); videoPackets++; } });
+    const audioSource = new AudioBufferSource({ codec: format==='mp4'?'aac':'opus', quality: new Quality({ bitrate: 192_000 }), onEncodedPacket: packet => { budget(packet.data.byteLength); audioPackets++; } });
     output.addVideoTrack(videoSource);
     output.addAudioTrack(audioSource);
     await wait(output.start());
@@ -258,10 +263,12 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     videoSource.close();
     await wait(output.finalize());
     check();
-    const blob = collector.blob();
+    const blob = collector.blob('video/'+format);
     if (!blob.size || blob.size > OUTPUT_CAP || !audioPackets || videoPackets !== frameCount) fail();
-    const header = new Uint8Array(await wait(blob.slice(0, 4).arrayBuffer()));
-    if (header.length !== 4 || header[0] !== 0x1a || header[1] !== 0x45 || header[2] !== 0xdf || header[3] !== 0xa3) fail();
+    const header = new Uint8Array(await wait(blob.slice(0, format==='mp4'?8:4).arrayBuffer()));
+    if(format==='mp4'){
+      if(header.length!==8||String.fromCharCode(...header.slice(4))!=='ftyp')fail();
+    }else if (header.length !== 4 || header[0] !== 0x1a || header[1] !== 0x45 || header[2] !== 0xdf || header[3] !== 0xa3) fail();
     artifact = { blob, duration: timeline.duration, width, height };
     check();
     finished = true;

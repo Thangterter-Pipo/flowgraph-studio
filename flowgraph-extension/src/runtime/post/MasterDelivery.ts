@@ -1,23 +1,27 @@
-import { loadStitchArtifact, saveStitchArtifact, isStitchArtifact } from '../stitch/StitchArtifactStore';
+import { loadStitchArtifact, saveStitchArtifact, isStitchArtifact, saveDeliveryReceipt, listDeliveryReceipts } from '../stitch/StitchArtifactStore';
+import {makeDeliveryReceipt,type DeliveryReceipt} from './DeliveryReceipt';
+import type {DeliveryFormat} from './DeliveryFormat';
+import {assertMp4Coverage} from './Mp4Coverage';
+import {sha256Asset} from '../assets/AssetManifest';
 import { stitchInBrowser } from '../stitch/BrowserStitchEngine';
 import { assertWebmCoverage,readWebmBytes } from '../stitch/WebmCoverage';
 import { stitchWait } from '../stitch/StitchAsync';
 import { measureMasterLoudness, type LoudnessReading, MASTER_TARGET_LUFS, MASTER_MAX_DBTP } from './MasterLoudness';
 import type { AudioRole, MasterMixOptions, MixMetrics } from './MasterAudioMixer';
 export type LocalStem={role:AudioRole;file:File;gainDb:number;loop:boolean;offsetSeconds:number};
-export type MasterReceipt={projectId:string;sourceMediaId:string;mediaId:string;duration:number;width:number;height:number;fps:number;bytes:number;sha256:string;mimeType:string;mix?:MixMetrics;encodedLoudness?:LoudnessReading;loudnessTargetMet?:boolean};
+export type MasterReceipt={projectId:string;sourceMediaId:string;mediaId:string;duration:number;width:number;height:number;fps:number;bytes:number;sha256:string;mimeType:string;mix?:MixMetrics;encodedLoudness?:LoudnessReading;loudnessTargetMet?:boolean;delivery?:DeliveryReceipt};
 const MAX_BYTES=24*1024*1024;
 const check=(signal?:AbortSignal)=>{if(signal?.aborted)throw Error('MASTER_CANCELLED');};
-export async function prepareMaster(input:{projectId:string;sourceMediaId:string;fps:number;stems:LocalStem[];nativeGainDb:number;duckMusicDb:number;normalizeLoudness?:boolean;signal?:AbortSignal}):Promise<MasterReceipt>{
+export async function prepareMaster(input:{projectId:string;sourceMediaId:string;fps:number;stems:LocalStem[];nativeGainDb:number;duckMusicDb:number;normalizeLoudness?:boolean;format?:DeliveryFormat;signal?:AbortSignal}):Promise<MasterReceipt>{
  const {projectId,sourceMediaId,fps,stems,signal}=input;
+ const requestedFormat=input.format??'webm';if(requestedFormat!=='mp4'&&requestedFormat!=='webm')throw Error('MASTER_INVALID_FORMAT');
  check(signal);
  if(!projectId||!isStitchArtifact(sourceMediaId)||![24,25,30,60].includes(fps)||stems.length>4||stems.reduce((n,s)=>n+s.file.size,0)>MAX_BYTES)throw Error('MASTER_INVALID_INPUT');
  const source=await loadStitchArtifact(sourceMediaId,projectId);check(signal);
- if(source.blob.type!=='video/webm'||source.duration>180)throw Error('MASTER_WEBM_REQUIRED');
- const sourceBytes=await stitchWait(readWebmBytes(source.blob,signal),signal);
- assertWebmCoverage(sourceBytes,source.duration,fps);check(signal);
+ if(!['video/webm','video/mp4'].includes(source.blob.type)||source.duration>180)throw Error('MASTER_SOURCE_FORMAT');
+ await verifyCoverage(source,fps,signal);check(signal);
  let output=source,mediaId=sourceMediaId,metrics:MixMetrics|undefined,encodedLoudness:LoudnessReading|undefined;
- if(stems.length||input.nativeGainDb!==0||input.normalizeLoudness){
+ if(stems.length||input.nativeGainDb!==0||input.normalizeLoudness||source.blob.type!=='video/'+requestedFormat){
    const ctx=new AudioContext({sampleRate:48000});
    let decodedBytes=0;
    const mix:MasterMixOptions={nativeGainDb:input.nativeGainDb,duckMusicDb:input.duckMusicDb,stems:[],normalizeLoudness:input.normalizeLoudness};
@@ -33,7 +37,7 @@ export async function prepareMaster(input:{projectId:string;sourceMediaId:string
    }finally{void ctx.close().catch(()=>undefined);}
    const url=URL.createObjectURL(source.blob);
    try{
-     output=await stitchInBrowser([url],{transition:'cut',fps,clipDurationsSeconds:JSON.stringify([source.duration]),expectedDurationSeconds:source.duration},signal,{options:mix,onMetrics:m=>{metrics=m;}});
+     output=await stitchInBrowser([url],{transition:'cut',fps,outputFormat:requestedFormat,clipDurationsSeconds:JSON.stringify([source.duration]),expectedDurationSeconds:source.duration},signal,{options:mix,onMetrics:m=>{metrics=m;}});
      if(!metrics||output.width!==source.width||output.height!==source.height||Math.abs(output.duration-source.duration)>.001)throw Error('MASTER_OUTPUT_MISMATCH');
      if(input.normalizeLoudness){
        // Verify decoded final Opus, not only pre-encode PCM. Chrome decoder may reject unsupported media.
@@ -45,7 +49,7 @@ export async function prepareMaster(input:{projectId:string;sourceMediaId:string
        encodedLoudness=await inspect(output.blob);
        if(encodedLoudness.truePeakDbtp!==null&&encodedLoudness.truePeakDbtp>MASTER_MAX_DBTP){
          mix.pcmCeiling=-2.5;
-         output=await stitchInBrowser([url],{transition:'cut',fps,clipDurationsSeconds:JSON.stringify([source.duration]),expectedDurationSeconds:source.duration},signal,{options:mix,onMetrics:m=>{metrics=m;}});
+         output=await stitchInBrowser([url],{transition:'cut',fps,outputFormat:requestedFormat,clipDurationsSeconds:JSON.stringify([source.duration]),expectedDurationSeconds:source.duration},signal,{options:mix,onMetrics:m=>{metrics=m;}});
          encodedLoudness=await inspect(output.blob);
        }
        if(encodedLoudness.integratedLufs===null||encodedLoudness.truePeakDbtp===null||encodedLoudness.truePeakDbtp>MASTER_MAX_DBTP)throw Error('MASTER_ENCODED_TRUE_PEAK_UNVERIFIED');
@@ -55,19 +59,33 @@ export async function prepareMaster(input:{projectId:string;sourceMediaId:string
    }finally{URL.revokeObjectURL(url);}
  }
  check(signal);
- const bytes=await stitchWait(readWebmBytes(output.blob,signal),signal);
- assertWebmCoverage(bytes,output.duration,fps);
- const digest=await crypto.subtle.digest('SHA-256',new Uint8Array(bytes));check(signal);
- return {projectId,sourceMediaId,mediaId,duration:output.duration,width:output.width,height:output.height,fps,bytes:output.blob.size,
-  sha256:Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join(''),mimeType:output.blob.type,...(metrics?{mix:metrics}:{}),...(encodedLoudness?{encodedLoudness,loudnessTargetMet:encodedLoudness.integratedLufs!==null&&Math.abs(encodedLoudness.integratedLufs-MASTER_TARGET_LUFS)<=.5&&encodedLoudness.truePeakDbtp!==null&&encodedLoudness.truePeakDbtp<=MASTER_MAX_DBTP}:{})};
+ await verifyCoverage(output,fps,signal);
+ const sha256=await sha256Asset(output.blob);check(signal);
+ const format:DeliveryFormat=output.blob.type==='video/mp4'?'mp4':'webm';
+ const loudnessTargetMet=encodedLoudness?encodedLoudness.integratedLufs!==null&&Math.abs(encodedLoudness.integratedLufs-MASTER_TARGET_LUFS)<=.5&&encodedLoudness.truePeakDbtp!==null&&encodedLoudness.truePeakDbtp<=MASTER_MAX_DBTP:undefined;
+ const delivery=makeDeliveryReceipt({projectId,format,requestedFormat,duration:output.duration,resolution:{width:output.width,height:output.height},fps,bytes:output.blob.size,sha256,blobStorageKey:mediaId,audioProfile:{codec:format==='mp4'?'aac':'opus',channels:2,sampleRate:48000,normalization:encodedLoudness,targetMet:loudnessTargetMet}});
+ await saveDeliveryReceipt(delivery,signal);
+ return {projectId,sourceMediaId,mediaId,duration:output.duration,width:output.width,height:output.height,fps,bytes:output.blob.size,sha256,mimeType:output.blob.type,delivery,...(metrics?{mix:metrics}:{}),...(encodedLoudness?{encodedLoudness,loudnessTargetMet}:{})};
+}
+async function verifyCoverage(artifact:Awaited<ReturnType<typeof loadStitchArtifact>>,fps:number,signal?:AbortSignal){
+ if(artifact.blob.type==='video/mp4')await assertMp4Coverage(artifact.blob,artifact.duration,fps,artifact.width,artifact.height,signal);
+ else if(artifact.blob.type==='video/webm')assertWebmCoverage(await stitchWait(readWebmBytes(artifact.blob,signal),signal),artifact.duration,fps);
+ else throw Error('DELIVERY_FORMAT');
+}
+export async function redownloadDelivery(projectId:string,deliveryId:string,signal?:AbortSignal){
+ const r=(await listDeliveryReceipts(projectId)).find(x=>x.deliveryId===deliveryId);
+ if(!r||r.audioProfile.targetMet===false)throw Error('DELIVERY_NOT_READY');
+ return downloadMaster({projectId,sourceMediaId:r.blobStorageKey,mediaId:r.blobStorageKey,duration:r.duration,width:r.resolution.width,height:r.resolution.height,fps:r.fps,bytes:r.bytes,sha256:r.sha256,mimeType:'video/'+r.format,delivery:r},projectId,r.filename,signal);
 }
 export async function downloadMaster(receipt:MasterReceipt,projectId:string,name:string,signal?:AbortSignal){
  if(receipt.projectId!==projectId)throw Error('MASTER_PROJECT_CHANGED');
  const artifact=await loadStitchArtifact(receipt.mediaId,projectId);check(signal);
- const bytes=await stitchWait(readWebmBytes(artifact.blob,signal),signal);assertWebmCoverage(bytes,receipt.duration,receipt.fps);
- const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new Uint8Array(bytes))),n=>n.toString(16).padStart(2,'0')).join('');
+ if(receipt.loudnessTargetMet===false||receipt.delivery?.audioProfile.targetMet===false)throw Error('MASTER_LOUDNESS_NOT_READY');
+ if(artifact.duration!==receipt.duration||artifact.width!==receipt.width||artifact.height!==receipt.height||artifact.blob.type!==receipt.mimeType)throw Error('MASTER_METADATA_MISMATCH');
+ await verifyCoverage(artifact,receipt.fps,signal);
+ const hash=await sha256Asset(artifact.blob);
  if(hash!==receipt.sha256||artifact.blob.size!==receipt.bytes)throw Error('MASTER_HASH_MISMATCH');
- const filename=(name.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/\.webm$/i,'').slice(0,100)||'FlowGraph-master')+'.webm';
+ const filename=(name.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/\.(webm|mp4)$/i,'').slice(0,100)||'FlowGraph-master')+(artifact.blob.type==='video/mp4'?'.mp4':'.webm');
  if(!chrome.downloads?.download)throw Error('MASTER_DOWNLOAD_UNAVAILABLE');
  const url=URL.createObjectURL(artifact.blob);
  try{

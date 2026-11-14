@@ -1,9 +1,10 @@
+import type {DeliveryReceipt} from '../post/DeliveryReceipt';
 import { RuntimeError } from '../RuntimeError';
 import { createAssetManifest, verifyAssetIntegrity, type AssetManifest, type AssetMetadata, type AssetType } from './AssetManifest';
 
 export interface AssetRecord {
   blob: Blob; projectId: string; manifest?: AssetManifest;
-  flowMediaId?: string; width?: number; height?: number; duration?: number;
+  flowMediaId?: string; width?: number; height?: number; duration?: number; deliveries?: DeliveryReceipt[];
 }
 export interface AssetInventoryEntry { id: string; projectId: string; manifest?: AssetManifest; }
 const cancelled = () => new RuntimeError('CANCELLED','Asset storage operation cancelled.');
@@ -102,10 +103,32 @@ export class AssetIndexedDb {
     return this.tx('readwrite',(s,finish)=>{
       const q=s.get(entry.id);q.onsuccess=()=>{
         const v=q.result as AssetRecord|undefined;
-        if(!eligible()||!v?.manifest||!entry.manifest||v.projectId!==entry.projectId||
+        if(!eligible()||!v?.manifest||v.deliveries?.length||!entry.manifest||v.projectId!==entry.projectId||
           v.manifest.sha256!==entry.manifest.sha256||v.manifest.lastAccessedAt!==entry.manifest.lastAccessedAt||
           v.manifest.createdAt!==entry.manifest.createdAt){finish(false);return;}
         s.delete(entry.id).onsuccess=()=>finish(true);
+      };
+    });
+  }
+  async attachDelivery(receipt:DeliveryReceipt,signal?:AbortSignal):Promise<void>{
+    const id=receipt.blobStorageKey,projectId=receipt.projectId;this.validate(id,projectId);
+    await this.tx<void>('readwrite',(s,finish,abort)=>{
+      const q=s.get(id);q.onsuccess=()=>{
+        const v=q.result as AssetRecord|undefined;
+        if(!v||v.projectId!==projectId||v.manifest?.sha256!==receipt.sha256||v.blob.size!==receipt.bytes||
+          v.blob.type!=='video/'+receipt.format||v.deliveries?.some(x=>x.deliveryId===receipt.deliveryId)){abort();return;}
+        s.put({...v,deliveries:[...(v.deliveries??[]),receipt]},id).onsuccess=()=>finish(undefined);
+      };
+    },signal);
+  }
+  async listDeliveries(projectId:string):Promise<DeliveryReceipt[]>{
+    if(!projectId)return [];
+    return this.tx('readonly',(s,finish)=>{
+      const out:DeliveryReceipt[]=[];const q=s.openCursor();q.onsuccess=()=>{
+        const c=q.result;if(!c){finish(out.sort((a,b)=>b.exportedAt-a.exportedAt));return;}
+        const v=c.value as AssetRecord;
+        if(v.projectId===projectId)for(const r of v.deliveries??[])if(r.projectId===projectId&&r.blobStorageKey===c.key)out.push(r);
+        c.continue();
       };
     });
   }
