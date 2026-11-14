@@ -244,6 +244,8 @@ export class AgentClient {
             String(err?.responseText || err?.message || '').slice(0,1500))) {
           throw new Error('Model/Gateway hiện tại không nhận được media đính kèm. Hãy chọn model có hỗ trợ Vision/Audio trong Cài đặt AI; chưa có nội dung media nào được phân tích.');
         }
+        const detail=String(err?.responseText||err?.message||'');
+        if(err?.status===413||([400,422].includes(Number(err?.status))&&/context.length|context.window|maximum.context|too.many.tokens|input.too.long|prompt.too.long/i.test(detail)))throw new Error('AI Gateway từ chối do yêu cầu vượt dung lượng hoặc context window của model. Nội dung đã gửi vẫn trong lịch sử; hãy chọn model context lớn hơn hoặc chia yêu cầu theo nhiệm vụ. Không tự động gửi lại.');
         throw err;
       }
     }

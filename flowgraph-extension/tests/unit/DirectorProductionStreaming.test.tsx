@@ -8,7 +8,7 @@ import {node} from '../../src/ui/studio/model';
 vi.mock('../../src/ui/studio/SettingsModal',()=>({loadSettings:()=>({aiGatewayUrl:'http://127.0.0.1:10100/v1',aiApiKey:'fixture-local-key',aiModel:'fixture'}),saveSettings:vi.fn()}));
 const enc=new TextEncoder();
 const event=(delta:unknown,finish_reason:unknown=null)=>enc.encode('data: '+JSON.stringify({choices:[{index:0,delta,finish_reason}]})+'\r\n\r\n');
-type Connection={controller:ReadableStreamDefaultController<Uint8Array>;signal:AbortSignal;closed:boolean};
+type Connection={controller:ReadableStreamDefaultController<Uint8Array>;signal:AbortSignal;closed:boolean;body:any};
 const connections:Connection[]=[];
 const dispatch=vi.fn();
 const wait=()=>new Promise(r=>setTimeout(r,35));
@@ -18,7 +18,7 @@ function renderDock(){return render(<FloatingCopilotDock nodes={[node('p','promp
 async function send(text:string){const before=connections.length;fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'),{target:{value:text}});fireEvent.click(screen.getByTitle('Gửi'));await waitFor(()=>expect(connections.length).toBe(before+1));expect((screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement).value).toBe('');return connections.at(-1)!;}
 beforeEach(()=>{localStorage.clear();connections.length=0;dispatch.mockClear();vi.stubGlobal('fetch',vi.fn(async(_url,options)=>{
  const signal=options.signal as AbortSignal;const body=JSON.parse(options.body as string);expect(body.stream).toBe(true);
- let c:Connection;const stream=new ReadableStream<Uint8Array>({start(controller){c={controller,signal,closed:false};connections.push(c);signal.addEventListener('abort',()=>{if(!c.closed){c.closed=true;try{controller.error(Error('aborted'));}catch{}}},{once:true});}});
+ let c:Connection;const stream=new ReadableStream<Uint8Array>({start(controller){c={controller,signal,closed:false,body};connections.push(c);signal.addEventListener('abort',()=>{if(!c.closed){c.closed=true;try{controller.error(Error('aborted'));}catch{}}},{once:true});}});
  return new Response(stream,{headers:{'Content-Type':'text/event-stream'}});
 }));});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
@@ -49,6 +49,16 @@ describe('Production Director SSE lifecycle',()=>{
   expect(screen.queryByRole('dialog')).toBeNull();await act(async()=>{append(c,{tool_calls:[{index:0,function:{arguments:JSON.stringify(payload).slice(30)}}]});finish(c,'tool_calls');});
   const reject=await screen.findByRole('button',{name:'Chỉnh sửa'});expect(screen.getByRole('dialog')).toBeTruthy();fireEvent.click(reject);
   await waitFor(()=>expect(connections.length).toBe(2));const next=connections[1];await act(async()=>{append(next,{content:'Không render.'});finish(next);});await waitFor(()=>expect(screen.getByTitle('Gửi')).toBeTruthy());expect(dispatch).not.toHaveBeenCalled();
+ });
+ it('transmits the entire long prompt and preserves its history',async()=>{
+  const v=renderDock();const text='Chỉ đọc, không render. '+ 'Nội dung kỹ thuật kiểm thử. '.repeat(1800)+' END_LONG_PROMPT_123';
+  expect(text.length).toBeGreaterThan(30000);const c=await send(text);expect(c.body.messages.find((m:any)=>m.role==='user').content).toBe(text);
+  await act(async()=>{append(c,{content:'Đã nhận.'});finish(c);});await screen.findByText('Đã nhận.');
+  const stored=JSON.parse(localStorage.getItem('flowgraph.director.chat.v1.sse-isolated')||'[]');expect(stored[0].text).toBe(text);
+  v.unmount();renderDock();expect(document.body.textContent).toContain('END_LONG_PROMPT_123');expect(connections).toHaveLength(1);
+ });
+ it('rejects oversized input before dispatch without losing the draft',async()=>{
+  renderDock();const text='x'.repeat(512*1024+1);const field=screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement;fireEvent.change(field,{target:{value:text}});fireEvent.click(screen.getByTitle('Gửi'));await wait();expect(connections).toHaveLength(0);expect(field.value).toBe(text);
  });
  it('partial argument previews never reveal prompt or token values',async()=>{
   const bytes=['data: '+JSON.stringify({choices:[{index:0,delta:{tool_calls:[{index:0,id:'a',function:{name:'add_node',arguments:JSON.stringify({kind:'prompt',config:{prompt:'PRIVATE PROMPT',token:'PRIVATE TOKEN'}})}}]},finish_reason:'tool_calls'}]})+'\n\n','data: [DONE]\n\n'];const seen:any[]=[];

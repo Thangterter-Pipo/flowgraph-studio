@@ -49,6 +49,17 @@ import {
 } from 'lucide-react';
 
 type DirectorMessage = { id: string; role: 'user' | 'assistant'; text: string; error?: boolean };
+const MAX_DIRECTOR_TEXT_BYTES=512*1024;
+const directorTextBytes=(text:string)=>new TextEncoder().encode(text).byteLength;
+function boundedDirectorHistory(messages:DirectorMessage[]):DirectorMessage[]{
+  const kept:DirectorMessage[]=[];let bytes=0;
+  for(const message of messages.slice(-40).reverse()){
+    const cost=directorTextBytes(JSON.stringify(message));
+    if(bytes+cost>2*1024*1024)break;
+    kept.unshift(message);bytes+=cost;
+  }
+  return kept;
+}
 const chatStorageKey = (projectId?: string) => 'flowgraph.director.chat.v1.' + (projectId || 'default');
 function readDirectorHistory(projectId?: string): DirectorMessage[] {
   try {
@@ -57,7 +68,7 @@ function readDirectorHistory(projectId?: string): DirectorMessage[] {
     return value.filter((entry): entry is DirectorMessage =>
       entry && typeof entry.id === 'string' && (entry.role === 'user' || entry.role === 'assistant')
       && typeof entry.text === 'string'
-    ).slice(-40).map(entry => ({ ...entry, text: entry.text.slice(0, 100000) }));
+    ).slice(-40);
   } catch { return []; }
 }
 
@@ -295,7 +306,7 @@ export function FloatingCopilotDock({
     if(skipHistoryWriteRef.current){skipHistoryWriteRef.current=false;return;}
     try {
       localStorage.setItem(chatStorageKey(historyProjectRef.current),
-        JSON.stringify(chatHistory.slice(-40)));
+        JSON.stringify(boundedDirectorHistory(chatHistory)));
     } catch { /* History is best-effort, never required to send messages. */ }
   }, [chatHistory]);
 
@@ -473,6 +484,7 @@ export function FloatingCopilotDock({
       .map(f=>({file:f.file!,kind:f.type as 'image'|'video'|'audio'}));
     const pendingDocs=attachedFiles.some(f=>f.supported&&f.type==='document'&&f.textContent===undefined);
     if(pendingDocs){setFeedback('Tài liệu đang được đọc, hãy gửi lại sau khi đọc xong.');return;}
+    if(directorTextBytes(prompt)+attachedFiles.filter(f=>f.supported&&f.type==='document').reduce((sum,f)=>sum+directorTextBytes(f.textContent??''),0)>MAX_DIRECTOR_TEXT_BYTES){setFeedback('Tổng văn bản vượt giới hạn cục bộ 512 KiB. Hãy rút gọn hoặc chia thành các phần theo nhiệm vụ. Nội dung chưa được gửi và vẫn nằm trong ô nhập.');return;}
     let mediaParts:Awaited<ReturnType<typeof prepareDirectorMedia>>=[];
     if(mediaInputs.length) {
       const controller=new AbortController();
@@ -538,7 +550,7 @@ ${fullPrompt}`;
       .map(f=>'📎 '+f.name.replace(/[\r\n]/g,' ').slice(0,90)).join(', ');
     const displayedPrompt = [prompt.trim(),fileLabels].filter(Boolean).join(' ') || 'Yêu cầu mới';
     setChatHistory(previous => [...previous,
-      { id: messageId, role: 'user' as const, text: displayedPrompt.length>30000?displayedPrompt.slice(0,30000)+'\n[Nội dung dài hơn giới hạn hiển thị]':displayedPrompt }].slice(-40));
+      { id: messageId, role: 'user' as const, text: displayedPrompt }].slice(-40));
     setChatVisible(true);
     setApprovalRequest(null);
     setSteps([]);stream.clear();
@@ -697,7 +709,7 @@ ${fullPrompt}`;
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void handleSend();
     }
@@ -951,6 +963,8 @@ ${fullPrompt}`;
               const files=Array.from(event.clipboardData.files);
               if(files.some(f=>classifyDirectorMedia(f))) {
                 event.preventDefault();
+                const text=event.clipboardData.getData('text/plain');
+                if(text){const field=event.currentTarget;const start=field.selectionStart??prompt.length;const end=field.selectionEnd??start;setPrompt(previous=>previous.slice(0,start)+text+previous.slice(end));}
                 processFiles(files);
               }
             }}
@@ -959,6 +973,7 @@ ${fullPrompt}`;
           />
         </div>
 
+        {prompt.length>=10000&&<div className="director-chat-input-size" role="status">{prompt.length.toLocaleString('vi-VN')} ký tự · {Math.ceil(directorTextBytes(prompt)/1024)} KiB · giới hạn văn bản cục bộ 512 KiB; giới hạn model có thể thấp hơn.</div>}
         {/* Thanh công cụ dưới cùng của composer */}
         <div className="copilot-composer-controls">
           <div className="composer-left-tools">
