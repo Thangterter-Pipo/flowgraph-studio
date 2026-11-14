@@ -16,6 +16,7 @@
     "format:check": "prettier --check \"src/**/*.{ts,tsx}\" \"tests/**/*.{ts,tsx}\"",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:ai-eval": "node ai-evaluation/runners/cli.mjs",
     "film:master": "python scripts/film_master.py",
     "film:production": "python scripts/film_production.py",
     "film:qc": "python scripts/film_editorial_qc.py",
