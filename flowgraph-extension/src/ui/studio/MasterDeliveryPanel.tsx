@@ -49,22 +49,23 @@ export function MasterDeliveryPanel({projectId,nodes,locked=false}:{projectId:st
    clearPreview();releasePreview.current=lease.release;
    setReceipt(out);setPreview(lease.url);if(out.delivery){const delivery=out.delivery;setDeliveries(prev=>[delivery,...prev.filter(r=>r.deliveryId!==delivery.deliveryId)]);}setMessage(out.loudnessTargetMet?'Master đã xác minh loudness, coverage và SHA-256. Chưa tải xuống.':'Master đã kiểm tra coverage và SHA-256; loudness chưa đạt mục tiêu.');
   }catch(e){if(!c.signal.aborted&&mounted.current)setMessage(e instanceof Error?e.message:'MASTER_FAILED');}
-  finally{if(abort.current===c){abort.current=null;if(mounted.current)setBusy(false);}}
+  finally{if(abort.current===c){abort.current=null;if(mounted.current){setBusy(false);if(c.signal.aborted&&latest.current.projectId===projectId)setMessage('Đã hủy tác vụ.');}}}
  };
  const download=async()=>{
   if(!receipt||locked||busy)return;
   const c=new AbortController();abort.current=c;setBusy(true);
   try{const r=await downloadMaster(receipt,projectId,name,c.signal);if(!c.signal.aborted&&mounted.current)setMessage('Đã tải xuống · '+r.filename+' · '+r.bytes.toLocaleString()+' bytes');}
   catch(e){if(!c.signal.aborted&&mounted.current)setMessage(e instanceof Error?e.message:'MASTER_DOWNLOAD_FAILED');}
-  finally{if(abort.current===c){abort.current=null;if(mounted.current)setBusy(false);}}
+  finally{if(abort.current===c){abort.current=null;if(mounted.current){setBusy(false);if(c.signal.aborted&&latest.current.projectId===projectId)setMessage('Đã hủy tác vụ.');}}}
  };
  const redownload=async(deliveryId:string)=>{
   if(busy||locked)return;
   const c=new AbortController();abort.current=c;setBusy(true);
   try{const r=await redownloadDelivery(projectId,deliveryId,c.signal);if(!c.signal.aborted&&mounted.current&&latest.current.projectId===projectId)setMessage('Đã tải lại · '+r.filename);}
   catch(e){if(!c.signal.aborted&&mounted.current&&latest.current.projectId===projectId)setMessage(e instanceof Error?e.message:'DELIVERY_FAILED');}
-  finally{if(abort.current===c){abort.current=null;if(mounted.current)setBusy(false);}}
+  finally{if(abort.current===c){abort.current=null;if(mounted.current){setBusy(false);if(c.signal.aborted&&latest.current.projectId===projectId)setMessage('Đã hủy tác vụ.');}}}
  };
+ const cancelExport=()=>{const c=abort.current;if(!c)return;c.abort();clearPreview();setPreview('');setReceipt(undefined);setMessage('Đang hủy tác vụ và giải phóng tài nguyên…');};
  const disabled=busy||locked||!source;
  const [open,setOpen]=useState(false);
  return <details className="director-master-panel" open={open} onToggle={e=>setOpen(e.currentTarget.open)}>
@@ -80,18 +81,19 @@ export function MasterDeliveryPanel({projectId,nodes,locked=false}:{projectId:st
    </div>)}
    <label>Giảm nhạc theo hoạt động âm thanh ({duck} dB)<input aria-label="Giảm nhạc" type="range" min="-24" max="0" step="1" value={duck} disabled={disabled} onChange={e=>{setDuck(Number(e.target.value));reset();}}/></label>
    <button type="button" className="director-master-render" disabled={disabled} onClick={()=>void renderMaster()}>{busy?'Đang xử lý…':'Kiểm tra / tạo bản master '+format.toUpperCase()}</button>
-   {busy&&<button type="button" onClick={()=>abort.current?.abort()}>Dừng xử lý master</button>}
+
    {receipt&&<div className="director-master-receipt" data-master-receipt={receipt.mediaId}>
      <video src={preview} controls preload="metadata" />
      <p>{receipt.width} × {receipt.height} · {receipt.fps} fps · {receipt.duration.toFixed(3)}s · {receipt.bytes.toLocaleString()} bytes</p>
      {receipt.mix&&<p>Peak PCM sau mix: {Math.round(20*Math.log10(Math.max(receipt.mix.peakAfter,1e-10))*10)/10} dBFS · {receipt.mix.stems} stem bổ sung</p>}
-     {receipt.delivery&&<p>Định dạng: {receipt.delivery.format.toUpperCase()}{receipt.delivery.requestedFormat!==receipt.delivery.format?' · Fallback WebM (MP4 không được hỗ trợ)':''}</p>}
+     {receipt.delivery&&<p>Định dạng: {receipt.delivery.format.toUpperCase()}{receipt.delivery.requestedFormat!==receipt.delivery.format?' · Fallback WebM (MP4 không khả dụng hoặc bộ mã hóa đã được phục hồi)':''}</p>}
      {receipt.encodedLoudness&&<p>Decoded audio: {receipt.encodedLoudness.integratedLufs?.toFixed(2)} LUFS · {receipt.encodedLoudness.truePeakDbtp?.toFixed(2)} dBTP · {receipt.loudnessTargetMet?'Đạt mục tiêu':'Chưa đạt mục tiêu'}</p>}
      <code title={receipt.sha256}>SHA-256: {receipt.sha256}</code>
      <label>Tên file<input aria-label="Tên file master" value={name} onChange={e=>setName(e.target.value)} disabled={busy}/></label>
      <button type="button" className="director-master-download" disabled={busy||locked||receipt.loudnessTargetMet===false} onClick={()=>void download()}>Tải master đã xác minh</button>
    </div>}
   </>}
+  {busy&&<button type="button" onClick={cancelExport}>Hủy xuất video / Cancel Export</button>}
   {deliveries.length>0&&<section aria-label="Lịch sử xuất video"><h4>Lịch sử xuất video</h4>{deliveries.map(r=><div key={r.deliveryId}><p>{r.filename} · {r.resolution.width} × {r.resolution.height} · {r.fps} fps · {r.duration.toFixed(2)}s · {r.audioProfile.targetMet===true?'Loudness đạt':r.audioProfile.targetMet===false?'Loudness chưa đạt':'Loudness chưa đo'}</p><button type="button" disabled={busy||locked||r.audioProfile.targetMet===false} onClick={()=>void redownload(r.deliveryId)}>Tải lại {r.format.toUpperCase()}</button></div>)}</section>}
   {message&&<p role="status" className="director-master-status">{message}</p>}
  </details>;

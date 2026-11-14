@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stitchWait } from '../../src/runtime/stitch/StitchAsync';
 import { createStitchOutputCollector, renderOfflineStitch } from '../../src/runtime/stitch/OfflineStitchEngine';
 
-const state = vi.hoisted(() => ({ disposed: false, cancelled: false, frames: [] as number[][], close: vi.fn(), phase: '', controller: undefined as AbortController | undefined, videoOptions: undefined as any, audioOptions: undefined as any, target: undefined as any }));
+const state = vi.hoisted(() => ({ disposed: false, cancelled: false, frames: [] as number[][], close: vi.fn(), phase: '', controller: undefined as AbortController | undefined, videoOptions: undefined as any, audioOptions: undefined as any, target: undefined as any,canvas:undefined as any,contextListener:undefined as undefined|(()=>void) }));
 const media = vi.hoisted(() => ({ videoEnd: 1, audioEnd: 1, videoStart: 0, audioStart: 0, decodedStart: 0, rate: 48000, codec: 'opus', missing: '', cleanupAbort: false, chunks: undefined as { timestamp: number; samples: number }[] | undefined, mixed: undefined as AudioBuffer | undefined }));
 vi.mock('mediabunny', () => {
   const track = { canDecode: async () => true, computeDuration: async () => 1, getFirstTimestamp: async () => 0, getDisplayWidth: async () => 64, getDisplayHeight: async () => 32, getCodedWidth: async () => 64, getCodedHeight: async () => 32, getSampleRate: async () => media.rate, getNumberOfChannels: async () => 1 };
@@ -22,7 +22,7 @@ vi.mock('mediabunny', () => {
       } else yield { timestamp: media.decodedStart, duration: media.audioEnd, buffer: new AudioBuffer({ numberOfChannels: 1, length: Math.round(media.audioEnd * media.rate), sampleRate: media.rate }) };
     } },
     VideoSampleSink: class { async *samplesAtTimestamps(times: Iterable<number>) { for (const timestamp of times) { phase('decode'); yield { timestamp, duration: 1 / 24, displayWidth: 64, displayHeight: 32, draw() { expect(state.disposed).toBe(false); }, close: state.close }; } } },
-    CanvasSource: class { constructor(_canvas: unknown, options: unknown) { state.videoOptions = options; } async add(t: number, d: number) { phase('encode'); state.frames.push([t, d]); state.videoOptions.onEncodedPacket({ data: new Uint8Array(2) }); } close() {} },
+    CanvasSource: class { constructor(_canvas: unknown, options: unknown) { state.videoOptions = options; } async add(t: number, d: number) { if(state.phase==='contextlost')state.contextListener?.();if(state.phase==='codecerror')throw new DOMException('codec error','EncodingError');phase('encode'); state.frames.push([t, d]); state.videoOptions.onEncodedPacket({ data: new Uint8Array(2) }); } close() {} },
     AudioBufferSource: class { constructor(options: unknown) { state.audioOptions = options; } async add(buffer: AudioBuffer) { media.mixed = buffer; state.audioOptions.onEncodedPacket({ data: new Uint8Array(2) }); } close() {} },
   };
 });
@@ -30,7 +30,7 @@ beforeEach(() => {
   Object.assign(media, { videoEnd: 1, audioEnd: 1, videoStart: 0, audioStart: 0, decodedStart: 0, rate: 48000, codec: 'opus', missing: '', cleanupAbort: false, chunks: undefined, mixed: undefined });
   state.disposed = false; state.cancelled = false; state.frames = []; state.close.mockClear(); state.phase = ''; state.controller = undefined;
   vi.stubGlobal('AudioBuffer', class { sampleRate: number; length: number; numberOfChannels: number; data: Float32Array[]; constructor(o: any) { this.sampleRate = o.sampleRate; this.length = o.length; this.numberOfChannels = o.numberOfChannels; this.data = Array.from({ length: o.numberOfChannels }, () => new Float32Array(o.length)); } getChannelData(i: number) { return this.data[i]; } });
-  vi.stubGlobal('OffscreenCanvas', class { getContext() { return { fillRect() {} }; } });
+  vi.stubGlobal('OffscreenCanvas', class { width:number;height:number;constructor(w:number,h:number){this.width=w;this.height=h;state.canvas=this;}addEventListener(_event:string,listener:()=>void){state.contextListener=listener;}removeEventListener(){state.contextListener=undefined;}getContext() { return { fillRect() {} }; } });
   for (const name of ['VideoEncoder', 'AudioEncoder', 'VideoDecoder', 'AudioDecoder']) vi.stubGlobal(name, class {});
   vi.stubGlobal('fetch', vi.fn(async () => new Response(Uint8Array.of(1, 2))));
 });
@@ -142,12 +142,18 @@ describe('offline engine mocked browser boundaries (not encoded fixture evidence
     expect(state.frames).toHaveLength(24); expect(state.frames[23][0]).toBe(23 / 24);
     expect(state.close).toHaveBeenCalledTimes(24); expect(state.disposed).toBe(true);
     expect(state.videoOptions.codec).toBe('vp9'); expect(state.audioOptions.codec).toBe('opus');
+    expect(state.canvas.width).toBe(0);expect(state.canvas.height).toBe(0);
   });
   it.each(['decode', 'encode', 'finalize'])('never publishes after abort during %s (decode includes late sample reclamation)', async phase => {
     state.phase = phase; state.controller = new AbortController();
     await expect(renderOfflineStitch(['test'], { fps: 24 }, state.controller.signal)).rejects.toMatchObject({ code: 'CANCELLED' });
     expect(state.cancelled).toBe(true); expect(state.disposed).toBe(true);
     if (phase === 'decode') expect(state.close).toHaveBeenCalledOnce();
+  });
+  it.each(['contextlost','codecerror'])('cleans frame, muxer, decoder and canvas on %s',async phase=>{
+    state.phase=phase;
+    await expect(renderOfflineStitch(['test'],{fps:24})).rejects.toMatchObject({code:'MEDIA_FAILED',reason:'RENDER_CONTEXT_OR_CODEC_LOST'});
+    expect(state.close).toHaveBeenCalledOnce();expect(state.cancelled).toBe(true);expect(state.disposed).toBe(true);expect(state.canvas.width).toBe(0);expect(state.canvas.height).toBe(0);expect(state.contextListener).toBeUndefined();
   });
   it('preabort never fetches', async () => {
     const c = new AbortController(); c.abort();

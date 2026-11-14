@@ -60,6 +60,9 @@ export function createStitchOutputCollector(cap = OUTPUT_CAP, signal?: AbortSign
 export async function renderOfflineStitch(sources: string[], config: Record<string, unknown>, signal?: AbortSignal,postMix?:OfflinePostMix): Promise<StitchArtifact> {
   const controller = new AbortController();
   const cancel = () => controller.abort();
+  let contextLost=false;
+  let codecPhase=false;
+  const loseContext=()=>{contextLost=true;controller.abort();};
   const check = () => { if (controller.signal.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.'); };
   signal?.addEventListener('abort', cancel, { once: true });
   if (signal?.aborted) cancel();
@@ -72,7 +75,10 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
   let artifact: StitchArtifact | undefined;
   let failure: RuntimeError | undefined;
   let collector: ReturnType<typeof createStitchOutputCollector> | undefined;
+  const pendingOperations=new Set<Promise<unknown>>();
   const wait = async <T>(promise: Promise<T>, late?: (value: T) => void): Promise<T> => {
+    pendingOperations.add(promise);
+    void promise.then(()=>pendingOperations.delete(promise),()=>pendingOperations.delete(promise));
     const value = await stitchWait(promise, controller.signal, 15_000, late);
     if (controller.signal.aborted) { try { late?.(value); } catch { /* reclaim resource */ } }
     check();
@@ -205,8 +211,10 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     if(postMix){const {mixMasterAudio}=await import('../post/MasterAudioMixer');check();const metrics=await mixMasterAudio(mixed,postMix.options,controller.signal);postMix.onMetrics?.(metrics);}
     const { width, height } = tracks[0];
     canvas = new OffscreenCanvas(width, height);
+    canvas.addEventListener?.('contextlost',loseContext);
     const ctx = canvas.getContext('2d', { alpha: false });
-    if (!ctx) fail();
+    if (!ctx) {contextLost=true;throw new RuntimeError('MEDIA_FAILED','Canvas context is unavailable.');}
+    codecPhase=true;
     collector = createStitchOutputCollector(OUTPUT_CAP, controller.signal);
     const target = new StreamTarget(collector.writable, { chunked: false });
     // Public event is after library staging, before flush: caps extent, not staging allocation peak.
@@ -225,7 +233,8 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       if (!Number.isSafeInteger(size) || size < 0 || encodedBytes + size + 128 > OUTPUT_CAP - 16 * 1024 * 1024) fail();
       encodedBytes += size + 128;
     };
-    const videoSource = new CanvasSource(canvas, { codec: format==='mp4'?'avc':'vp9', quality: new Quality({ bitrate: 8_000_000 }), alpha: 'discard', onEncodedPacket: packet => { budget(packet.data.byteLength); videoPackets++; } });
+    const hardwareAcceleration=config.preferSoftware===true?'prefer-software' as const:'no-preference' as const;
+    const videoSource = new CanvasSource(canvas, { hardwareAcceleration, codec: format==='mp4'?'avc':'vp9', quality: new Quality({ bitrate: 8_000_000 }), alpha: 'discard', onEncodedPacket: packet => { budget(packet.data.byteLength); videoPackets++; } });
     const audioSource = new AudioBufferSource({ codec: format==='mp4'?'aac':'opus', quality: new Quality({ bitrate: 192_000 }), onEncodedPacket: packet => { budget(packet.data.byteLength); audioPackets++; } });
     output.addVideoTrack(videoSource);
     output.addAudioTrack(audioSource);
@@ -238,13 +247,14 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
           for (const layer of frame.layers) if (layer.index === index) yield layer.sourceTime;
         }
       }
-      const iterator = new VideoSampleSink(track.video).samplesAtTimestamps(requests());
+      const iterator = new VideoSampleSink(track.video,{hardwareAcceleration}).samplesAtTimestamps(requests());
       iterators.push(iterator);
       return iterator;
     });
     let frameCount = 0;
     for (const frame of stitchFrames(durations, config)) {
       check();
+      if(ctx!.isContextLost?.()){loseContext();check();}
       ctx!.globalAlpha = 1; ctx!.fillStyle = 'black'; ctx!.fillRect(0, 0, width, height);
       for (const layer of frame.layers) {
         const next = await wait(videoIterators[layer.index].next(), result => { if (!result.done) result.value?.close(); });
@@ -266,6 +276,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     videoSource.close();
     await wait(output.finalize());
     check();
+    codecPhase=false;
     const blob = collector.blob('video/'+format);
     if (!blob.size || blob.size > OUTPUT_CAP || !audioPackets || videoPackets !== frameCount) fail();
     const header = new Uint8Array(await wait(blob.slice(0, format==='mp4'?8:4).arrayBuffer()));
@@ -276,8 +287,13 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     check();
     finished = true;
   } catch (error) {
-    failure = signal?.aborted || error instanceof RuntimeError && error.code === 'CANCELLED'
+    const codecFailure=codecPhase && error instanceof Error && ['EncodingError','OperationError','NotSupportedError','InvalidStateError'].includes(error.name);
+    failure = signal?.aborted
       ? new RuntimeError('CANCELLED', 'Stitch was cancelled.')
+      : contextLost || codecFailure
+        ? new RuntimeError('MEDIA_FAILED','Render context or codec is unavailable; local recovery may be attempted.',{reason:'RENDER_CONTEXT_OR_CODEC_LOST'})
+      : error instanceof RuntimeError && error.code === 'CANCELLED'
+        ? new RuntimeError('CANCELLED','Stitch was cancelled.')
       : error instanceof RuntimeError && error.code === 'INVALID_INPUT'
         ? new RuntimeError('INVALID_INPUT', 'Invalid Offline Stitch configuration or source coverage.')
         : new RuntimeError('MEDIA_FAILED', 'Offline Stitch could not finalize validated WebM media.');
@@ -287,18 +303,20 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     // this contains publication, but does not prove underlying library tasks have stopped.
     collector?.discard();
     const cleanup: Promise<unknown>[] = [];
+    let cleanupStarted=true;
     if (reader) {
       const ownedReader = reader;
       try { cleanup.push(ownedReader.cancel()); } catch { /* closed */ }
       // cancel settles pending reads synchronously, even if the source cancel promise hangs.
       try { ownedReader.releaseLock(); } catch { /* already released */ }
     }
-    if (output && !finished) { try { cleanup.push(output.cancel()); } catch { /* closed */ } }
+    if (output && !finished) { try { cleanup.push(output.cancel()); } catch { cleanupStarted=false; } }
     // Disposing first interrupts pending decoder work; return() must not wait on it indefinitely.
-    for (const input of inputs) { try { input.dispose(); } catch { /* already disposed */ } }
-    for (const iterator of iterators) { try { cleanup.push(iterator.return(undefined)); } catch { /* closed */ } }
-    await stitchWait(Promise.allSettled(cleanup), undefined, 1000).catch(() => undefined);
-    if(canvas){canvas.width=0;canvas.height=0;}
+    for (const input of inputs) { try { input.dispose(); } catch { cleanupStarted=false; } }
+    for (const iterator of iterators) { try { cleanup.push(iterator.return(undefined)); } catch { cleanupStarted=false; } }
+    const cleanupOk=await stitchWait(Promise.allSettled(cleanup), undefined, 1000).then(results=>results.every(r=>r.status==='fulfilled'),()=>false);
+    if(canvas){canvas.removeEventListener?.('contextlost',loseContext);canvas.width=0;canvas.height=0;}
+    if(failure?.reason==='RENDER_CONTEXT_OR_CODEC_LOST'&&(!cleanupStarted||!cleanupOk||pendingOperations.size))failure=new RuntimeError('MEDIA_FAILED','Render interrupted; previous codec cleanup could not be confirmed. Retry manually after closing the preview.',{reason:'RENDER_CLEANUP_UNCONFIRMED'});
     signal?.removeEventListener('abort', cancel);
   }
   if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.');

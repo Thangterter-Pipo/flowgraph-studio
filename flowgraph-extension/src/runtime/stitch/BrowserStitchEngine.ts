@@ -21,7 +21,16 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
     check();
     const {renderOfflineStitch}=await import('./OfflineStitchEngine');
     check();
-    const artifact = await (postMix?renderOfflineStitch(sources,config,signal,postMix):renderOfflineStitch(sources,config,signal));
+    const render=(options:Record<string,unknown>)=>postMix?renderOfflineStitch(sources,options,signal,postMix):renderOfflineStitch(sources,options,signal);
+    let artifact:StitchArtifact;
+    try{artifact=await render(config);}catch(error){
+      check();
+      if(!(error instanceof RuntimeError)||error.reason!=='RENDER_CONTEXT_OR_CODEC_LOST')throw error;
+      // Only retry a local render after its previous attempt has settled cleanup.
+      // Never retry a provider generation, aborted operation, or validation error.
+      try{artifact=await render({...config,outputFormat:'webm',preferSoftware:true});}
+      catch(recoveryError){check();if(recoveryError instanceof RuntimeError&&recoveryError.reason==='RENDER_CLEANUP_UNCONFIRMED')throw recoveryError;throw new RuntimeError('MEDIA_FAILED','Không thể khôi phục bộ mã hóa video cục bộ. Hãy thử lại sau khi đóng các tab media khác.',{reason:'RENDER_RECOVERY_FAILED'});}
+    }
     check();
     if (!Number.isFinite(artifact.duration) || artifact.duration <= 0
       || ![artifact.width, artifact.height].every(value => Number.isInteger(value) && value > 0)

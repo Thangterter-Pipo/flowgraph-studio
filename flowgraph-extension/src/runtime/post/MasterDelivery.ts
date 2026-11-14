@@ -32,7 +32,8 @@ export async function prepareMaster(input:{projectId:string;sourceMediaId:string
     for(const s of stems){
       check(signal);
       if(!s.file.size||s.file.size>MAX_BYTES||!/\.(wav|mp3|m4a|aac|ogg|flac|webm)$/i.test(s.file.name))throw Error('MASTER_UNSUPPORTED_AUDIO_FILE');
-      const buf=await stitchWait(ctx.decodeAudioData(await s.file.arrayBuffer()),signal,30000);
+      const raw=await stitchWait(s.file.arrayBuffer(),signal,30000);check(signal);
+      const buf=await stitchWait(ctx.decodeAudioData(raw),signal,30000);
       if(buf.duration>180||buf.numberOfChannels>2||buf.numberOfChannels<1)throw Error('MASTER_AUDIO_DURATION_OR_CHANNELS');
       decodedBytes+=buf.length*buf.numberOfChannels*4;if(decodedBytes>96*1024*1024)throw Error('MASTER_PCM_LIMIT');
       mix.stems.push({role:s.role,buffer:buf,gainDb:s.gainDb,loop:s.loop,offsetSeconds:s.offsetSeconds});
@@ -46,7 +47,7 @@ export async function prepareMaster(input:{projectId:string;sourceMediaId:string
        // Verify decoded final Opus, not only pre-encode PCM. Chrome decoder may reject unsupported media.
        const inspect=async(blob:Blob)=>{
          const decoder=new AudioContext({sampleRate:48000});
-         try{return await measureMasterLoudness(await stitchWait(decoder.decodeAudioData(await blob.arrayBuffer()),signal,30000),signal);}
+         try{const raw=await stitchWait(blob.arrayBuffer(),signal,30000);check(signal);return await measureMasterLoudness(await stitchWait(decoder.decodeAudioData(raw),signal,30000),signal);}
          finally{await decoder.close().catch(()=>undefined);}
        };
        encodedLoudness=await inspect(output.blob);
@@ -67,7 +68,7 @@ export async function prepareMaster(input:{projectId:string;sourceMediaId:string
  const format:DeliveryFormat=output.blob.type==='video/mp4'?'mp4':'webm';
  const loudnessTargetMet=encodedLoudness?encodedLoudness.integratedLufs!==null&&Math.abs(encodedLoudness.integratedLufs-MASTER_TARGET_LUFS)<=.5&&encodedLoudness.truePeakDbtp!==null&&encodedLoudness.truePeakDbtp<=MASTER_MAX_DBTP:undefined;
  const delivery=makeDeliveryReceipt({projectId,format,requestedFormat,duration:output.duration,resolution:{width:output.width,height:output.height},fps,bytes:output.blob.size,sha256,blobStorageKey:mediaId,audioProfile:{codec:format==='mp4'?'aac':'opus',channels:2,sampleRate:48000,normalization:encodedLoudness,targetMet:loudnessTargetMet}});
- await saveDeliveryReceipt(delivery,signal);
+ await saveDeliveryReceipt(delivery,signal);check(signal);
  return {projectId,sourceMediaId,mediaId,duration:output.duration,width:output.width,height:output.height,fps,bytes:output.blob.size,sha256,mimeType:output.blob.type,delivery,...(metrics?{mix:metrics}:{}),...(encodedLoudness?{encodedLoudness,loudnessTargetMet}:{})};
 }
 async function verifyCoverage(artifact:Awaited<ReturnType<typeof loadStitchArtifact>>,fps:number,signal?:AbortSignal){
