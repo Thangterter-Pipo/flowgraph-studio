@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import type { FlowNode } from './model';
 import { prepareMaster, downloadMaster, type LocalStem, type MasterReceipt } from '../../runtime/post/MasterDelivery';
 import type { AudioRole } from '../../runtime/post/MasterAudioMixer';
-import { stitchArtifactUrl,isStitchArtifact } from '../../runtime/stitch/StitchArtifactStore';
+import { acquireStitchArtifactUrl,isStitchArtifact } from '../../runtime/stitch/StitchArtifactStore';
 
 const roles: {role:AudioRole;label:string;gainDb:number;loop:boolean}[]=[
  {role:'voice',label:'Giọng đọc / lời thoại bổ sung',gainDb:0,loop:false},
@@ -27,9 +27,11 @@ export function MasterDeliveryPanel({projectId,nodes,locked=false}:{projectId:st
  const latest=useRef({projectId,identity,locked});
  latest.current={projectId,identity,locked};
  const mounted=useRef(true);
- useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;abort.current?.abort();};},[]);
- useEffect(()=>{abort.current?.abort();setReceipt(undefined);setPreview('');setMessage('');setFiles({});},[projectId,identity]);
- const reset=()=>{setReceipt(undefined);setPreview('');setMessage('');};
+ const releasePreview=useRef<(()=>void)|undefined>(undefined);
+ const clearPreview=()=>{releasePreview.current?.();releasePreview.current=undefined;};
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;abort.current?.abort();clearPreview();};},[]);
+ useEffect(()=>{abort.current?.abort();clearPreview();setReceipt(undefined);setPreview('');setMessage('');setFiles({});},[projectId,identity]);
+ const reset=()=>{clearPreview();setReceipt(undefined);setPreview('');setMessage('');};
  const renderMaster=async()=>{
   if(!source||!identity||busy||locked)return;
   const c=new AbortController();abort.current=c;setBusy(true);reset();setMessage('Đang kiểm tra và xử lý master cục bộ…');
@@ -37,9 +39,10 @@ export function MasterDeliveryPanel({projectId,nodes,locked=false}:{projectId:st
    const stems:LocalStem[]=roles.flatMap(r=>files[r.role]?[{role:r.role,file:files[r.role]!,gainDb:gains[r.role],loop:r.loop,offsetSeconds:0}]:[]);
    const out=await prepareMaster({projectId,sourceMediaId:identity,fps:Number(source.data.config.fps??30),stems,nativeGainDb:native,duckMusicDb:duck,normalizeLoudness:true,signal:c.signal});
    if(c.signal.aborted||!mounted.current||latest.current.projectId!==projectId||latest.current.identity!==identity)return;
-   const url=await stitchArtifactUrl(out.mediaId,projectId);
-   if(c.signal.aborted||!mounted.current||latest.current.projectId!==projectId||latest.current.identity!==identity)return;
-   setReceipt(out);setPreview(url);setMessage(out.loudnessTargetMet?'Master đã xác minh loudness, coverage và SHA-256. Chưa tải xuống.':'Master đã kiểm tra coverage và SHA-256; loudness chưa đạt mục tiêu.');
+   const lease=await acquireStitchArtifactUrl(out.mediaId,projectId,'master-preview');
+   if(c.signal.aborted||!mounted.current||latest.current.projectId!==projectId||latest.current.identity!==identity){lease.release();return;}
+   clearPreview();releasePreview.current=lease.release;
+   setReceipt(out);setPreview(lease.url);setMessage(out.loudnessTargetMet?'Master đã xác minh loudness, coverage và SHA-256. Chưa tải xuống.':'Master đã kiểm tra coverage và SHA-256; loudness chưa đạt mục tiêu.');
   }catch(e){if(!c.signal.aborted&&mounted.current)setMessage(e instanceof Error?e.message:'MASTER_FAILED');}
   finally{if(abort.current===c){abort.current=null;if(mounted.current)setBusy(false);}}
  };

@@ -1,7 +1,7 @@
 import type { FlowNode, FlowEdge } from '../../ui/studio/model';
 import { runNodeSignatures, type RunReceipt } from '../../ui/studio/workflowRunMode';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
-import { isStitchArtifact, stitchArtifactUrl } from '../../runtime/stitch/StitchArtifactStore';
+import { isStitchArtifact, acquireStitchArtifactUrl } from '../../runtime/stitch/StitchArtifactStore';
 import { captureVisualFrames, type VisualFrame } from '../qcFrameCapture';
 import { inspectMediaWithVision, type VisionReview } from '../visionQcReview';
 import { readVisionReviews, saveVisionReview } from '../visionQcEvidence';
@@ -53,7 +53,8 @@ export async function captureExactQcFrames(mediaId:string,projectId:string,type:
  abortCheck(signal);
  if(isStitchArtifact(mediaId)){
   if(type!=='video')throw Error('QC_MEDIA_TYPE_MISMATCH');
-  return captureVisualFrames(await stitchArtifactUrl(mediaId,projectId),type,signal);
+  const lease=await acquireStitchArtifactUrl(mediaId,projectId,'visual-qc');
+  try{return await captureVisualFrames(lease.url,type,signal);}finally{lease.release();}
  }
  const adapter=new RealGoogleFlowAdapter();
  if(type==='video'){

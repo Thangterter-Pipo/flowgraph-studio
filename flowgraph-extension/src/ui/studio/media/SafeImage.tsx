@@ -7,6 +7,7 @@ export function SafeImage({ src, alt, mediaId }: { src: string; alt: string; med
 
   React.useEffect(() => {
     let active = true;
+    let ownedBlobUrl: string | undefined;
     setIsLoading(true);
     if (!src && !mediaId) {
       setBlobUrl(null);
@@ -57,7 +58,8 @@ export function SafeImage({ src, alt, mediaId }: { src: string; alt: string; med
               const res = await fetch(domSrc);
               const blob = await res.blob();
               if (active) {
-                setBlobUrl(URL.createObjectURL(blob));
+                ownedBlobUrl = URL.createObjectURL(blob);
+                setBlobUrl(ownedBlobUrl);
                 setIsLoading(false);
               }
               return;
@@ -72,7 +74,8 @@ export function SafeImage({ src, alt, mediaId }: { src: string; alt: string; med
           .then((res) => res.blob())
           .then((blob) => {
             if (active) {
-              setBlobUrl(URL.createObjectURL(blob));
+              ownedBlobUrl = URL.createObjectURL(blob);
+                setBlobUrl(ownedBlobUrl);
               setIsLoading(false);
             }
           })
@@ -91,6 +94,7 @@ export function SafeImage({ src, alt, mediaId }: { src: string; alt: string; med
 
     return () => {
       active = false;
+      if (ownedBlobUrl) URL.revokeObjectURL(ownedBlobUrl);
     };
   }, [src, mediaId]);
 

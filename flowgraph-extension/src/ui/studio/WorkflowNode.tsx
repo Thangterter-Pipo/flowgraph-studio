@@ -55,7 +55,7 @@ import {
   type VerifiedGraphMedia,
 } from './mediaInputUi';
 import { isLocalMediaKey } from '../../runtime/mediaProvenance';
-import { isImageArtifact, imageArtifactUrl } from '../../runtime/image/ImageArtifactStore';
+import { isImageArtifact, imageArtifactUrl, acquireImageArtifactUrl } from '../../runtime/image/ImageArtifactStore';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { playVerified, recoverExactVideoShared, shouldRecoverVideoSource } from './videoPlaybackRecovery';
 import { friendlyError } from './errorCopy';
@@ -507,18 +507,21 @@ function SafeImage({
       return;
     }
 
+    // Durable local identity takes precedence over an expired raw Blob URL.
+    if (mediaId && projectId && isImageArtifact(mediaId)) {
+      let release: (() => void) | undefined;
+      void acquireImageArtifactUrl(mediaId, projectId, 'workflow-image-preview').then(lease => {
+        if (!active) { lease.release(); return; }
+        release = lease.release;
+        setBlobUrl(lease.url);setIsLoading(false);
+      }).catch(() => { if (active) setIsLoading(false); });
+      return () => { active = false; release?.(); };
+    }
+
     // 1. Nếu là Blob hoặc Data URL cục bộ thật sự (không phải dummy)
     if (src && (src.startsWith('blob:') || (src.startsWith('data:') && !src.includes('ZHVtbXk=')))) {
       setBlobUrl(src);
       setIsLoading(false);
-      return;
-    }
-
-    // Cleaned PNG media are kept in the project's durable local image store.
-    if (mediaId && projectId && isImageArtifact(mediaId)) {
-      void imageArtifactUrl(mediaId, projectId).then(url => {
-        if (active) { setBlobUrl(url); setIsLoading(false); }
-      }).catch(() => { if (active) setIsLoading(false); });
       return;
     }
 
@@ -560,8 +563,9 @@ function SafeImage({
                 if (!res.ok) throw new Error('Preview request failed');
                 const blob = await res.blob();
                 if (!blob.type.startsWith('image/')) throw new Error('Not an image');
+                if (!active) return;
                 ownedBlobUrl = URL.createObjectURL(blob);
-                if (active) setBlobUrl(ownedBlobUrl);
+                setBlobUrl(ownedBlobUrl);
               } catch {
                 if (active) setBlobUrl(domSrc);
               }
@@ -598,7 +602,8 @@ function SafeImage({
           .then((res) => res.blob())
           .then((blob) => {
             if (active) {
-              setBlobUrl(URL.createObjectURL(blob));
+              ownedBlobUrl = URL.createObjectURL(blob);
+              setBlobUrl(ownedBlobUrl);
               setIsLoading(false);
             }
           })
