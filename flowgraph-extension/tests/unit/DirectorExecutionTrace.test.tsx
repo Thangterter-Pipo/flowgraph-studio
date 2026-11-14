@@ -28,6 +28,15 @@ describe('Director execution conversation surface',()=>{
   expect(screen.queryByText('Internal data')).toBeNull();
   expect(publicToolFields({apiKey:'HIDDEN',nodeId:'6',error:'https://example.invalid/signed',receipt:{sha256:'abc',blob:'base64'}})).toEqual({nodeId:'6',receipt:{sha256:'abc'},error:'TOOL_ERROR'});
  });
+ it('displays bounded structured build diagnostics without exposing raw messages',()=>{
+  expect(publicToolFields({success:false,error:'WORKFLOW_VALIDATION_FAILED',errors:[{code:'MISSING_REQUIRED_INPUT',message:'PRIVATE_PROMPT'},{code:'https://example.invalid/token'}]})).toEqual({success:false,errorCount:2,errorCodes:['MISSING_REQUIRED_INPUT'],error:'WORKFLOW_VALIDATION_FAILED'});
+  expect(publicToolFields({intent:{entities:[{description:'PRIVATE_PROMPT'}],shots:[{}]}})).toEqual({entityCount:1,shotCount:1});
+ });
+ it('retains safe coded errors and error codes across trace sanitization',()=>{
+  const output=publicToolFields({success:false,error:'UNVERIFIED_REFERENCE:cat',errors:[{code:'MISSING_REQUIRED_INPUT',message:'PRIVATE_PROMPT'}]});
+  expect(output.error).toBe('UNVERIFIED_REFERENCE');
+  expect(publicToolFields(output)).toEqual(output);
+ });
  it('renders tables, quotes, ordered lists and dividers as typed blocks',()=>{
   const {container}=render(<DirectorChatContent text={'# Kết quả\n\n| Cảnh | Trạng thái |\n|---|---|\n| 3 | **PASS** |\n\n> Chỉ kiểm tra\n\n1. Đọc canvas\n2. Xác minh\n\n---\n\n*Ghi chú*'}/>);
   expect(screen.getByRole('table')).toBeTruthy();expect(screen.getByRole('columnheader',{name:'Cảnh'})).toBeTruthy();

@@ -7,23 +7,25 @@ export const requireOk=(ok:unknown,reason:string)=>{if(!ok)throw new Error(reaso
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const string=(v:unknown,max=800):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
+const absent=(v:unknown):boolean=>v===undefined||v===null||typeof v==='string'&&!v.trim();
+const optionalText=(v:unknown,max:number):boolean=>v===undefined||v===null||typeof v==='string'&&v.length<=max;
 export function parseVideoIntent(input:unknown):Intent{
  requireOk(record(input),'INVALID_INTENT');
  const v=input as Intent;
  requireOk(Object.keys(v).every(k=>['genre','durationSeconds','aspectRatio','fps','style','serviceTier','entities','shots','crossfadeSeconds'].includes(k)),'UNKNOWN_INTENT_FIELD');
  requireOk(string(v.genre,100)&&finite(v.durationSeconds)&&v.durationSeconds>=1&&v.durationSeconds<=180,'INVALID_DELIVERY');
  requireOk(['9:16','16:9','1:1'].includes(v.aspectRatio)&&[24,25,30,60].includes(v.fps??24),'INVALID_FORMAT');
- requireOk(v.style===undefined||string(v.style,500),'INVALID_STYLE');
+ requireOk(optionalText(v.style,500),'INVALID_STYLE');
  requireOk(v.serviceTier===undefined||['SERVICE_TIER_ENTRY','SERVICE_TIER_INTERMEDIATE','SERVICE_TIER_ADVANCED'].includes(v.serviceTier),'INVALID_SERVICE_TIER');
  requireOk(Array.isArray(v.entities)&&v.entities.length<=12&&Array.isArray(v.shots)&&v.shots.length>0&&v.shots.length<=24,'INVALID_ENTITIES_OR_SHOTS');
  const ids=new Set<string>(), shotIds=new Set<string>();
- for(const e of v.entities){requireOk(record(e)&&Object.keys(e).every(k=>['id','description','consistency','referenceNodeId'].includes(k)),'UNKNOWN_ENTITY_FIELD');requireOk(record(e)&&string(e.id,40)&&idPattern.test(e.id)&&!ids.has(e.id)&&string(e.description,650)&&['strict','flexible','off'].includes(e.consistency),'INVALID_OR_DUPLICATE_ENTITY');requireOk(e.referenceNodeId===undefined||string(e.referenceNodeId,128),'INVALID_REFERENCE_NODE');ids.add(e.id);}
+ for(const e of v.entities){requireOk(record(e)&&Object.keys(e).every(k=>['id','description','consistency','referenceNodeId'].includes(k)),'UNKNOWN_ENTITY_FIELD');requireOk(record(e)&&string(e.id,40)&&idPattern.test(e.id)&&!ids.has(e.id)&&string(e.description,650)&&['strict','flexible','off'].includes(e.consistency),'INVALID_OR_DUPLICATE_ENTITY');requireOk(e.referenceNodeId===undefined||e.referenceNodeId===null||typeof e.referenceNodeId==='string'&&e.referenceNodeId.length<=128&&(!e.referenceNodeId.trim()||string(e.referenceNodeId,128)),'INVALID_REFERENCE_NODE');ids.add(e.id);}
  for(const [i,s] of v.shots.entries()){
   requireOk(record(s)&&Object.keys(s).every(k=>['id','action','camera','audio','durationSeconds','entityIds','boundary','startFrame','endFrame'].includes(k)),'UNKNOWN_SHOT_FIELD');
   requireOk(record(s)&&string(s.id,40)&&idPattern.test(s.id)&&!shotIds.has(s.id)&&string(s.action,850)&&finite(s.durationSeconds)&&s.durationSeconds>=1&&s.durationSeconds<=15,'INVALID_OR_DUPLICATE_SHOT');
   requireOk(Array.isArray(s.entityIds)&&s.entityIds.every(x=>typeof x==='string'&&ids.has(x))&&new Set(s.entityIds).size===s.entityIds.length,'UNKNOWN_OR_DUPLICATE_ENTITY');
   requireOk(allowedBoundary.has(s.boundary)&&(i===0?s.boundary==='initial'||s.boundary==='morph':s.boundary!=='initial'),'INVALID_BOUNDARY');
-  for(const k of ['camera','audio','startFrame','endFrame'] as const)requireOk(s[k]===undefined||string(s[k],800),'INVALID_SHOT_FIELD_'+k);
+  for(const k of ['camera','audio','startFrame','endFrame'] as const)requireOk(optionalText(s[k],800),'INVALID_SHOT_FIELD_'+k.toUpperCase());
   if(s.boundary==='morph')requireOk(string(s.startFrame)&&string(s.endFrame),'MORPH_ENDPOINTS_REQUIRED');
   shotIds.add(s.id);
  }
@@ -32,5 +34,9 @@ export function parseVideoIntent(input:unknown):Intent{
  const overlap=cross?v.crossfadeSeconds??0.5:0;
  requireOk(finite(overlap)&&overlap>=0&&overlap<=2&&(!cross||overlap>0&&v.shots.every(s=>s.durationSeconds>overlap)),'INVALID_CROSSFADE');
  requireOk(Math.abs(v.shots.reduce((a,s)=>a+s.durationSeconds,0)-cross*overlap-v.durationSeconds)<0.01,'TIMELINE_DURATION_MISMATCH');
- return v;
+ // Null/blank means no attached reference; never coerce an actual ID or bypass receipt validation.
+ const {style,...base}=v;
+ return {...base,...(!absent(style)?{style}:{}),
+  entities:v.entities.map(e=>{const {referenceNodeId,...rest}=e;return absent(referenceNodeId)?rest:e;}),
+  shots:v.shots.map(s=>{const {camera,audio,startFrame,endFrame,...rest}=s;return {...rest,...(!absent(camera)?{camera}:{}),...(!absent(audio)?{audio}:{}),...(!absent(startFrame)?{startFrame}:{}),...(!absent(endFrame)?{endFrame}:{})};})};
 }

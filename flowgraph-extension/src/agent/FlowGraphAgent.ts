@@ -108,8 +108,19 @@ export class FlowGraphAgent {
     let completedDialogue = false;
     let validatedGraph = false;
     let graphEditAttempted = false;
+    let builtGraphIdentity: string | undefined;
     let renderStarted = false;
     let unresolvedError = '';
+    let plannerError = '';
+    let buildError = '';
+    let failedBuildKey:string|undefined;
+    const buildKey=(name:string,args:Record<string,any>)=>name==='build_planned_video'?(typeof args?.planId==='string'?'plan:'+args.planId:undefined):Array.isArray(args?.nodes)&&args.nodes.length&&args.nodes.every((n:any)=>typeof n?.alias==='string'&&typeof n?.kind==='string')?JSON.stringify([args.mode??'append',args.nodes.map((n:any)=>[n.alias,n.kind]).sort()]):undefined;
+    const isBuildTool=(name:string)=>name==='build_workflow'||name==='build_planned_video';
+    const recordToolFailure=(name:string,message:string,args:Record<string,any>={})=>{
+      if(name==='plan_video_workflow')plannerError=message;
+      else if(isBuildTool(name)){buildError=message;failedBuildKey=buildKey(name,args);}
+      else unresolvedError=message;
+    };
     let approvalDeclined = false;
 
     try {
@@ -161,7 +172,7 @@ export class FlowGraphAgent {
           if (assistantMsg.tool_calls?.length) {
             messages.push({role:'user',content:
               'Your previous response was truncated before a complete tool call. Retry with a COMPLETE valid tool call. ' +
-              'If the plan is too long, split into smaller build_workflow chunks. No tools were executed.'});
+              'For video, use plan_video_workflow then build_planned_video with planId. Never split dependent reference nodes and shots into unlinked chunks. No tools were executed.'});
           } else if (typeof assistantMsg.content === 'string' && assistantMsg.content.trim()) {
             continuedText += (continuedText ? '\n' : '') + assistantMsg.content.trim();
             messages.push({role:'assistant',content:assistantMsg.content});
@@ -208,7 +219,7 @@ export class FlowGraphAgent {
           } catch {
             const result = { success: false, error: 'INVALID_TOOL_ARGUMENTS',
               message: 'Công cụ trả tham số JSON không hợp lệ. Không thực thi thao tác; hãy gửi lại đúng định dạng.' };
-            unresolvedError = result.message;
+            recordToolFailure(call.function.name,result.message);
             messages.push({ role: 'tool', name: call.function.name, tool_call_id: call.id,
               content: JSON.stringify(result) });
             this.emitStep({ type: 'error', title: 'Tham số công cụ không hợp lệ',
@@ -226,20 +237,31 @@ export class FlowGraphAgent {
 
           let result: any;
           try {
-            if(!completion.permits(call.function.name,args))result={success:false,error:'COMPLETION_GATE_ORDER_BLOCKED'};
+            if(call.function.name==='trigger_render'&&(buildError||plannerError||(graphEditAttempted&&!validatedGraph)))result={success:false,error:'WORKFLOW_BUILD_NOT_VERIFIED'};
+            else if(!completion.permits(call.function.name,args))result={success:false,error:'COMPLETION_GATE_ORDER_BLOCKED'};
             else result = await this.toolRunner.executeTool(call.function.name, args, signal);
             if(signal.aborted)return {success:false,error:'Tác vụ đã bị hủy bởi người dùng.'};
             completion.observe(call.function.name,result);
+            if(result?.success===true&&!result?.error){
+              if(call.function.name==='plan_video_workflow')plannerError='';
+              if(isBuildTool(call.function.name)&&result.changed===true&&result.validated===true){
+                const compiled=call.function.name==='build_planned_video'||result.recovery==='COMPILED_PLAN_APPLIED';
+                if(compiled){plannerError='';buildError='';failedBuildKey=undefined;}
+                else if(failedBuildKey!==undefined&&failedBuildKey===buildKey(call.function.name,args)){buildError='';failedBuildKey=undefined;}
+              }
+            }
             if (['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'build_workflow', 'build_planned_video','apply_selective_repair'].includes(call.function.name)) {
               if (result?.success === true && result?.changed !== false) {
                 graphEditAttempted = true;
-                // build_workflow validates the candidate graph BEFORE the mutation.
-                validatedGraph = ['build_workflow','build_planned_video','apply_selective_repair'].includes(call.function.name) && result?.validated === true;
+                builtGraphIdentity=this.toolRunner.getGraphIdentity();
+                // A candidate pass is not a receipt for the committed graph.
+                validatedGraph = call.function.name==='apply_selective_repair' && result?.validated === true;
               }
             }
             if (call.function.name === 'validate_graph') {
-              validatedGraph = result?.valid === true;
-              unresolvedError = validatedGraph ? '' : 'Đồ thị chưa hợp lệ: ' + (result?.errors?.map((issue: { message: string }) => issue.message).join('; ') || 'Không có xác nhận hợp lệ.');
+              validatedGraph = result?.valid === true&&(!builtGraphIdentity||builtGraphIdentity===this.toolRunner.getGraphIdentity());
+              if(!validatedGraph)unresolvedError='Đồ thị chưa hợp lệ: '+(result?.errors?.map((issue:{message:string})=>issue.message).join('; ')||'Không có xác nhận hợp lệ.');
+              else if(unresolvedError.startsWith('Đồ thị chưa hợp lệ: '))unresolvedError='';
             }
             if (call.function.name === 'request_render_approval') {
               approvalDeclined = result?.approved !== true;
@@ -251,7 +273,7 @@ export class FlowGraphAgent {
               renderStarted = true;
             }
             if (result?.success === false || result?.error) {
-              unresolvedError = String(result?.message || result?.error || 'Công cụ không thành công.');
+              recordToolFailure(call.function.name,String(result?.message || result?.error || 'Công cụ không thành công.'),args);
             }
             this.emitStep({
               type: 'tool_result',
@@ -264,7 +286,7 @@ export class FlowGraphAgent {
             });
           } catch (toolErr: any) {
             result = { error: toolErr?.message || 'Lỗi thực thi công cụ' };
-            unresolvedError = result.error;
+            recordToolFailure(call.function.name,result.error,args);
             this.emitStep({
               type: 'error',
               title: `✗ Lỗi công cụ: ${call.function.name}`,
@@ -284,10 +306,11 @@ export class FlowGraphAgent {
 
       // A chat answer (or a read-only inspection) is not a graph-edit operation.
       // Only mutations and graph-bound operations require a validation receipt.
-      if (!completedDialogue || (graphEditAttempted && !validatedGraph) || unresolvedError || approvalDeclined) {
+      if(graphEditAttempted&&builtGraphIdentity!==this.toolRunner.getGraphIdentity()){validatedGraph=false;buildError=buildError||'WORKFLOW_GRAPH_CHANGED_AFTER_BUILD';}
+      if (!completedDialogue || (graphEditAttempted && !validatedGraph) || unresolvedError || plannerError || buildError || approvalDeclined) {
         const reason = approvalDeclined
           ? 'Người dùng đã từ chối duyệt render.'
-          : unresolvedError || (!completedDialogue
+          : buildError || plannerError || unresolvedError || (!completedDialogue
             ? 'Agent đã hết lượt trước khi xác nhận hoàn thành công việc.'
             : 'Agent đã thao tác trên đồ thị nhưng chưa xác minh bằng validate_graph.');
         this.setStatus('error');

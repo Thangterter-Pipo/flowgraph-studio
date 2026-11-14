@@ -10,7 +10,7 @@ export default defineConfig({
     // Both .ts (logic) and .tsx (UI component) suites. Logic tests default to
     // the fast `node` environment; UI tests opt into happy-dom per file via a
     // `// @vitest-environment happy-dom` docblock comment.
-    include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx'],
+    include: ['tests/unit/**/*.test.ts', 'tests/unit/**/*.test.tsx', 'tests/unit/**/*.spec.ts'],
     environment: 'node',
     setupFiles: ['tests/setup.ts'],
     testTimeout: 15_000,

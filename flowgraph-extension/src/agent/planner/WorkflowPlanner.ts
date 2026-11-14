@@ -6,10 +6,11 @@ import { buildRunModePlan, type RunReceipt } from '../../ui/studio/workflowRunMo
 import { parseVideoIntent, requireOk } from './workflowIntentParser';
 import { chooseConfig, type Config } from './CapabilityResolver';
 import { canonical } from './PromptCompiler';
+import { validateCompiledDag } from '../DirectorWorkflowArchitect';
 export { parseVideoIntent } from './workflowIntentParser';
 type PlanNode={alias:string;kind:string;title:string;config:Config;x:number;y:number};
 type PlanEdge={source:string;sourceHandle:string;target:string;targetHandle:string};
-export function compileVideoIntent(input:unknown,projectId:string,existing:FlowNode[]=[],existingEdges:FlowEdge[]=[]){
+export function compileVideoIntent(input:unknown,projectId:string,existing:FlowNode[]=[],existingEdges:FlowEdge[]=[],options:{allowMissingReferenceFallback?:boolean;allowPendingReferenceSource?:boolean}={}){
  requireOk(projectId,'PROJECT_REQUIRED');
  const intent=parseVideoIntent(input),tier=intent.serviceTier??'SERVICE_TIER_INTERMEDIATE';
  const nodes:PlanNode[]=[],edges:PlanEdge[]=[],warnings:string[]=['Model registry is local; actual provider entitlement and visual identity require live verification.'];
@@ -22,7 +23,9 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
  };
  const connect=(source:string,sourceHandle:string,target:string,targetHandle:string)=>{
   const a=nodes.find(n=>n.alias===source),b=nodes.find(n=>n.alias===target);
-  const o=a&&nodePortCatalog[a.kind]?.outputs.find(p=>p.id===sourceHandle&&p.connectable!==false);
+  const existingSource=source.startsWith('existing:')?existing.find(n=>n.id===source.slice(9)):undefined;
+  const sourceKind=a?.kind??existingSource?.data.kind;
+  const o=sourceKind&&nodePortCatalog[sourceKind]?.outputs.find(p=>p.id===sourceHandle&&p.connectable!==false);
   const i=b&&nodePortCatalog[b.kind]?.inputs.find(p=>p.id===targetHandle&&p.connectable!==false);
   requireOk(o&&i&&portTypesCompatible(o.type,i.type),'INVALID_PORT:'+source+'>'+target);
   edges.push({source,sourceHandle,target,targetHandle});
@@ -36,8 +39,25 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
  const used=new Set(intent.shots.flatMap(s=>s.entityIds));
  for(const e of intent.entities.filter(e=>e.consistency==='strict'&&used.has(e.id))){
   const alias='anchor'+refs.size;
-  if(e.referenceNodeId){
-   const n=existing.find(n=>n.id===e.referenceNodeId),r=n?.data.result;
+  const reference=e.referenceNodeId?existing.find(n=>n.id===e.referenceNodeId):undefined;
+  // An explicit existing idle T2I can be a dependency, not a verified media receipt.
+  // Require a connected real prompt or a nonempty Custom prompt and single-image output.
+  if(options.allowPendingReferenceSource&&reference?.data.kind==='t2i'&&reference.data.status==='idle'&&!reference.data.result&&!reference.data.runReceipt){
+   const cfg=reference.data.config;
+   const promptEdges=existingEdges.filter(x=>x.target===reference.id&&x.targetHandle==='prompt');
+   const connected=promptEdges.length===1&&existing.some(n=>n.id===promptEdges[0].source&&n.data.kind==='prompt'&&promptEdges[0].sourceHandle==='prompt'&&!!n.data.config.prompt?.trim());
+   const custom=promptEdges.length===0&&cfg.promptSource==='Custom'&&!!cfg.customPrompt?.trim();
+   if(Number(String(cfg.batchCount??'1').replace(/^x/i,''))===1&&(connected||custom)){
+    refs.set(e.id,'existing:'+reference.id);
+    warnings.push('PENDING_REFERENCE_SOURCE:'+e.id+' — existing T2I dependency; image must be generated and reviewed before identity claims.');
+    continue;
+   }
+  }
+  if(e.referenceNodeId&&!reference&&options.allowMissingReferenceFallback){
+   warnings.push('REFERENCE_FALLBACK_GENERATED:'+e.id+' — requested reference node is absent; review the new identity anchor before rendering.');
+  }
+  if(e.referenceNodeId&&(reference||!options.allowMissingReferenceFallback)){
+   const n=reference,r=n?.data.result;
    const receipt=n?.data.runReceipt as RunReceipt|undefined;
    const output=receipt?.outputs.image;
    const media=!Array.isArray(output)&&output?.type==='image'?output.value as {mediaId?:string;projectId?:string;provider?:string;type?:string}:undefined;
@@ -55,7 +75,7 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
  for(const [index,s] of intent.shots.entries()){
   const a='shot'+index,y=(refs.size+index)*340,x=1140+index*40;
   const entities=s.entityIds.map(id=>intent.entities.find(e=>e.id===id)!);
-  const anchors=s.entityIds.flatMap(id=>refs.has(id)?[refs.get(id)!]:[]);
+  const anchors=[...new Set(s.entityIds.flatMap(id=>refs.has(id)?[refs.get(id)!]:[]))];
   requireOk(anchors.length<=3,'REFERENCE_LIMIT_UNVERIFIED: more than 3 required anchors');
   let method='t2v',c:Config|undefined, start:string|undefined,end:string|undefined;
   const text=canonical([s.action,s.camera,s.audio,intent.style,...entities.filter(e=>e.consistency!=='off').map(e=>e.id+': '+e.description),s.boundary==='continuous'?'Continue the previous shot action and camera trajectory from its actual last frame.':undefined]);
@@ -95,7 +115,9 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
  add('preview','preview','Final Preview',{},2450,refs.size*340);connect(target,'video','preview','media');
  add('download','download','Final Download',{},2770,refs.size*340);connect('preview','media','download','media');
  requireOk(nodes.length<=100&&edges.length<=300,'PLAN_GRAPH_LIMIT');
+ const issues=validateCompiledDag(nodes,edges,existing);
+ requireOk(!issues.length,'COMPILED_DAG_INVALID:'+(issues[0]?.code??''));
  const descriptor={genre:intent.genre,targetDurationSeconds:intent.durationSeconds,aspectRatio:intent.aspectRatio,fps:intent.fps??24,
   shots:intent.shots.map((s,i)=>({id:s.id,alias:clips[i],method:methods[i],durationSeconds:s.durationSeconds,boundary:s.boundary}))};
- return {nodes,edges,methods,warnings,targetDurationSeconds:intent.durationSeconds,shotCount:intent.shots.length,descriptor};
+ return {nodes,edges,methods,warnings,targetDurationSeconds:intent.durationSeconds,shotCount:intent.shots.length,descriptor,atomic:true as const};
 }

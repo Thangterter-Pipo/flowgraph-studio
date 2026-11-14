@@ -5,7 +5,7 @@ import type {AgentStatus,AgentStep} from '../../agent/types';
 
 const labels:Record<string,string>={
  get_available_nodes:'Đọc danh mục node',get_canvas:'Đọc canvas',get_graph_state:'Đọc đồ thị',get_current_graph:'Đọc canvas hiện tại',
- validate_graph:'Kiểm tra workflow',build_workflow:'Dựng workflow',add_node:'Thêm node',
+ validate_graph:'Kiểm tra workflow',build_workflow:'Dựng workflow',build_planned_video:'Dựng workflow theo kế hoạch',plan_video_workflow:'Lập kế hoạch video',load_director_skills:'Nạp kỹ năng đạo diễn',add_node:'Thêm node',
  update_node_config:'Cập nhật node',connect_nodes:'Nối node',clear_canvas:'Làm trống canvas',
  get_production_state:'Kiểm tra trạng thái sản xuất',get_film_bible:'Đọc Film Bible',
  run_autonomous_qc:'Visual QC',get_visual_qc_report:'Đọc kết quả QC',
@@ -17,7 +17,7 @@ const labels:Record<string,string>={
 };
 const safeIdentifier=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,96}$/.test(v)?v:undefined;
 const object=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
-const fields=['nodeId','projectId','mediaId','masterId','downloadId','reviewedCount','totalShots','currentReviews','nodeCount','edgeCount','errorCount','warningCount','bytes','duration','width','height','fps','sampleGate','qualityDisposition','status','verdict','success','valid','downloadReady','loudnessTargetMet','fresh','limit','mode','cancelled','sha256','integratedLufs','truePeakDbtp'] as const;
+const fields=['nodeId','projectId','mediaId','masterId','downloadId','reviewedCount','totalShots','currentReviews','nodeCount','edgeCount','shotCount','entityCount','targetDurationSeconds','addedNodes','addedEdges','autoWiredRefCount','atomic','errorCount','warningCount','bytes','duration','width','height','fps','sampleGate','qualityDisposition','status','verdict','success','valid','downloadReady','loudnessTargetMet','fresh','limit','mode','cancelled','recovery','alreadyApplied','changed','validated','planId','sha256','integratedLufs','truePeakDbtp'] as const;
 /** Keep only structured, bounded public execution metadata. Never display raw
  * arguments/results, URLs, prompts, blobs, credentials or hidden reasoning. */
 export function publicToolFields(value:unknown,depth=0):Record<string,unknown>{
@@ -29,13 +29,17 @@ export function publicToolFields(value:unknown,depth=0):Record<string,unknown>{
  }
  if(Array.isArray(p.nodes))out.nodeCount=p.nodes.length;
  if(Array.isArray(p.edges))out.edgeCount=p.edges.length;
- if(Array.isArray(p.errors))out.errorCount=p.errors.length;
+ if(Array.isArray(p.errors)){out.errorCount=p.errors.length;const codes=p.errors.slice(0,20).map(e=>object(e).code).filter(v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{1,95}$/.test(v));if(codes.length)out.errorCodes=codes;}
+ const intent=object(p.intent);
+ if(Array.isArray(intent.entities))out.entityCount=intent.entities.length;
+ if(Array.isArray(intent.shots))out.shotCount=intent.shots.length;
  if(Array.isArray(p.warnings))out.warningCount=p.warnings.length;
  const nodes=p.nodeIds;
  if(Array.isArray(nodes))out.nodeIds=nodes.slice(0,20).map(safeIdentifier).filter(Boolean);
  const r=object(p.receipt);
  if(depth<2&&Object.keys(r).length)out.receipt=publicToolFields({...r,receipt:undefined,...object(r.encodedLoudness)},depth+1);
- if(p.error)out.error=safeIdentifier(p.error)&&/^[A-Z][A-Z0-9_]{1,95}$/.test(String(p.error))?p.error:'TOOL_ERROR';
+ if(p.error)out.error=typeof p.error==='string'?(p.error.match(/^[A-Z][A-Z0-9_]{1,95}(?=:|$)/)?.[0]??'TOOL_ERROR'):'TOOL_ERROR';
+ if(Array.isArray(p.errorCodes)){const codes=p.errorCodes.slice(0,20).filter(v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{1,95}$/.test(v));if(codes.length)out.errorCodes=codes;}
  if(depth<2&&Array.isArray(p.items))out.items=p.items.slice(0,20).map(x=>publicToolFields(x,depth+1));
  return out;
 }
@@ -64,6 +68,7 @@ function rowState(row:Row,busy:boolean,status:AgentStatus){
  if(!row.result)return busy?(status==='awaiting_approval'?['review','Chờ duyệt']:['running','Đang chạy']):['neutral',status==='aborted'?'Đã dừng':'Chưa có kết quả'];
  const v=object(row.result.toolResult);
  if(v.cancelled===true)return ['neutral','Đã hủy'];
+ if(v.alreadyApplied===true)return ['neutral','Đã áp dụng trước đó'];
  if(v.success===false||v.valid===false||v.error)return ['error','Có lỗi'];
  if(v.sampleGate==='NOT_CLEARED'||v.downloadReady===false||v.qualityDisposition==='SIGN_OFF_OVERRIDE')return ['review','Cần xem xét'];
  return v.success===true||v.valid===true?['done','Hoàn thành']:['neutral','Đã trả kết quả'];

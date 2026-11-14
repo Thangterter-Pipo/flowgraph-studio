@@ -17,6 +17,7 @@ import { collectDownstreamNodeIds, resetRuntimeStateForNodes } from '../ui/studi
 import { loadDirectorSkills, MAX_SKILL_CHARS } from './context/ContextComposer';
 import { skillRegistry, type SkillId } from './skills/registry';
 import { compileVideoIntent } from './planner/WorkflowPlanner';
+import { validateWorkflowDefinitions, validateNewRequiredInputs, isLegacyPlanChunk, autoWireReferenceInputs } from './DirectorWorkflowArchitect';
 import { videoIntentSchema } from './planner/videoIntentSchema';
 import { inspectProductionState, productionContext, saveProductionCheckpoint, type ProductionDescriptor } from './memory/ProductionStateStore';
 import { evaluateContinueSafety } from './policies/RecoveryPolicy';
@@ -112,7 +113,7 @@ export const AGENT_TOOLS: AgentTool[] = [
     type: 'function',
     function: {
       name: 'build_workflow',
-      description: 'Dựng một workflow gồm nhiều node và dây nối trong MỘT lần thao tác. Dùng alias riêng cho mỗi node; nối bằng alias và handle chính xác từ get_available_nodes. Kiểm tra toàn bộ trước khi áp dụng; không render hoặc tiêu credit. mode=replace yêu cầu xác nhận khi canvas có dữ liệu.',
+      description: 'Dựng một workflow gồm nhiều node và dây nối trong MỘT lần thao tác. Dùng alias riêng cho mỗi node; nối bằng alias và handle chính xác từ get_available_nodes. Nếu đã plan_video_workflow, dùng build_planned_video với planId; không dựng lại từng phần thủ công. Kiểm tra toàn bộ trước khi áp dụng; không render hoặc tiêu credit. mode=replace yêu cầu xác nhận khi canvas có dữ liệu.',
       parameters: {
         type: 'object',
         properties: {
@@ -124,7 +125,7 @@ export const AGENT_TOOLS: AgentTool[] = [
               x: { type: 'number' }, y: { type: 'number' },
             }, required: ['alias', 'kind'],
           }},
-          edges: { type: 'array', description: 'Các dây nối tham chiếu alias nguồn/đích và handle hợp lệ.', items: {
+          edges: { type: 'array', description: 'Các dây nối tham chiếu alias nguồn/đích và handle hợp lệ. Append có thể dùng source=existing:<nodeId> từ get_current_graph; target vẫn là alias node mới.', items: {
             type: 'object', properties: {
               source: { type: 'string' }, sourceHandle: { type: 'string' },
               target: { type: 'string' }, targetHandle: { type: 'string' },
@@ -395,6 +396,8 @@ export interface ToolExecutionContext {
   setNodes: (updater: (prev: FlowNode[]) => FlowNode[]) => void;
   getEdges: () => FlowEdge[];
   setEdges: (updater: (prev: FlowEdge[]) => FlowEdge[]) => void;
+  /** Single synchronous graph publication boundary for a validated candidate. */
+  commitGraph?: (nodes:FlowNode[],edges:FlowEdge[])=>boolean;
   getActiveProject: () => { projectId: string } | null;
   onRequestApproval: (request: AgentApprovalRequest) => Promise<boolean>;
   /** Called once by the UI before the first graph mutation in an Agent run. */
@@ -417,6 +420,10 @@ export class FlowGraphAgentToolRunner {
   private directorSkillChars = 0;
   private directorPlan?: {id:string;graph:string;plan:ReturnType<typeof compileVideoIntent>};
   private directorPlanSequence = 0;
+  private workflowBuildInFlight=false;
+  private planAttempted=false;
+  private planFailure?:string;
+  private appliedPlan?:{id:string;graph:string;mode:'append'|'replace';plan:ReturnType<typeof compileVideoIntent>};
   private selectiveRepair?: {id:string;graph:string;plan:ReturnType<typeof planSelectiveRepair>};
   private qcInFlight=false;
   private qcRequested=0;
@@ -452,6 +459,9 @@ export class FlowGraphAgentToolRunner {
     this.directorSkills = new Set(ids);
     this.directorSkillChars = chars;
     this.directorPlan = undefined;
+    this.appliedPlan = undefined;
+    this.planAttempted=false;
+    this.planFailure=undefined;
     this.selectiveRepair=undefined;
     this.qcRequested=0;
     this.masterSignoff=undefined;
@@ -464,6 +474,8 @@ export class FlowGraphAgentToolRunner {
       mediaType:n.data.result?.type,receipt:n.data.runReceipt,
     }))});
   }
+
+  public getGraphIdentity():string {return this.graphIdentity();}
 
   private graphIdentity(): string {
     const projectId = this.ctx.getActiveProject()?.projectId ?? '';
@@ -503,6 +515,9 @@ export class FlowGraphAgentToolRunner {
 
   public async executeTool(name: string, args: Record<string, any>, signal?:AbortSignal): Promise<any> {
     if(signal?.aborted)return {success:false,error:'AGENT_ABORTED'};
+    if(this.workflowBuildInFlight&&['plan_video_workflow','build_planned_video','build_workflow','add_node','update_node_config','connect_nodes','disconnect_edge','remove_node','clear_canvas','auto_layout','apply_selective_repair','trigger_render'].includes(name))return {success:false,error:'WORKFLOW_BUILD_IN_FLIGHT'};
+    if(this.planAttempted&&['add_node','update_node_config','connect_nodes','disconnect_edge','remove_node','clear_canvas'].includes(name))return {success:false,error:'ATOMIC_PLAN_EDIT_BLOCKED',message:'Apply or replan the complete DAG; use a separate turn for manual edits.'};
+    if(this.planAttempted&&!this.directorPlan&&!this.appliedPlan&&name==='build_workflow')return {success:false,error:'COMPILED_PLAN_REQUIRED',message:'Repair the failed video plan before applying any workflow. '+(this.planFailure??'')};
     if (['build_workflow','build_planned_video','add_node','update_node_config','connect_nodes','disconnect_edge',
       'remove_node','clear_canvas','auto_layout'].includes(name)) this.approvedRender = null;
     switch (name) {
@@ -598,26 +613,34 @@ export class FlowGraphAgentToolRunner {
         } catch(error) { return {success:false,error:String(error)}; }
       }
       case 'plan_video_workflow': {
+        this.planAttempted=true;
+        this.planFailure=undefined;
         this.directorPlan=undefined;
+        this.appliedPlan=undefined;
         const projectId=this.getActiveProjectId();
         if(!projectId||projectId!==this.initialProjectId)return {success:false,error:'PROJECT_REQUIRED_OR_CHANGED'};
         try {
-          const plan=compileVideoIntent(args.intent,projectId,this.ctx.getNodes(),this.ctx.getEdges());
+          const plan=compileVideoIntent(args.intent,projectId,this.ctx.getNodes(),this.ctx.getEdges(),{allowMissingReferenceFallback:true,allowPendingReferenceSource:true});
           const id='director-plan-'+(++this.directorPlanSequence);
           this.directorPlan={id,graph:this.planEvidenceIdentity(),plan};
-          return {success:true,planId:id,shotCount:plan.shotCount,methods:plan.methods,nodeCount:plan.nodes.length,edgeCount:plan.edges.length,targetDurationSeconds:plan.targetDurationSeconds,warnings:plan.warnings,graph:plan,note:'PLANNED only; apply via build_planned_video after explicit user intent.'};
-        } catch(error) {return {success:false,error:error instanceof Error?error.message:'PLANNER_FAILED'};}
+          return {success:true,planId:id,shotCount:plan.shotCount,methods:plan.methods,nodeCount:plan.nodes.length,edgeCount:plan.edges.length,targetDurationSeconds:plan.targetDurationSeconds,warnings:plan.warnings,graph:plan,atomic:plan.atomic,note:'PLANNED only; apply the entire DAG in one build_planned_video call after explicit user intent. Never split it.'};
+        } catch(error) {this.planFailure=error instanceof Error?error.message:'PLANNER_FAILED';return {success:false,error:this.planFailure};}
       }
       case 'build_planned_video': {
         const saved=this.directorPlan;
         if(!saved||saved.id!==args.planId||saved.graph!==this.planEvidenceIdentity()||this.getActiveProjectId()!==this.initialProjectId)
           return {success:false,error:'STALE_OR_MISSING_DIRECTOR_PLAN'};
         if(args.mode!==undefined&&args.mode!=='append'&&args.mode!=='replace')return {success:false,error:'INVALID_BUILD_MODE'};
-        this.directorPlan=undefined;
         const mode=args.mode??'append';
+        if(mode==='replace'&&saved.plan.edges.some(e=>e.source.startsWith('existing:')))return {success:false,error:'REPLACE_REQUIRES_SELF_CONTAINED_PLAN',message:'Plan uses existing sources; use append or replan without those references.'};
         const old=this.ctx.getNodes();
         const offsetY=mode==='append'&&old.length?Math.max(...old.map(n=>n.position.y))+600:0;
-        return this.toolBuildWorkflow({mode,nodes:saved.plan.nodes.map(n=>({...n,y:n.y+offsetY})),edges:saved.plan.edges},saved.graph,saved.plan.descriptor);
+        this.workflowBuildInFlight=true;
+        try{
+          const result=await this.toolBuildWorkflow({mode,nodes:saved.plan.nodes.map(n=>({...n,y:n.y+offsetY})),edges:saved.plan.edges},saved.graph,saved.plan.descriptor,signal);
+          if(result.success===true&&result.changed===true){this.directorPlan=undefined;this.appliedPlan={id:saved.id,graph:this.planEvidenceIdentity(),mode,plan:saved.plan};}
+          return {...result,planId:saved.id,atomic:result.success===true};
+        }finally{this.workflowBuildInFlight=false;}
       }
       case 'get_qc_repair_plan': {
         const projectId=this.getActiveProjectId();
@@ -674,8 +697,28 @@ export class FlowGraphAgentToolRunner {
       }
       case 'get_available_nodes':
         return this.toolGetAvailableNodes();
-      case 'build_workflow':
-        return this.toolBuildWorkflow(args as any);
+      case 'build_workflow': {
+        // A pending compiled video plan is authoritative for this build. Do not
+        // let legacy manual chunks silently omit the planner's reference edges.
+        if(this.directorPlan){
+          if(!Array.isArray(args?.nodes)||!args.nodes.length||!Array.isArray(args?.edges))return {success:false,error:'INVALID_WORKFLOW_SIZE'};
+          const saved=this.directorPlan;
+          if(!isLegacyPlanChunk(args,saved.plan,true))return {success:false,error:'PLAN_APPLICATION_REQUIRED',planId:saved.id,message:'Apply the compiled plan via build_planned_video; do not rebuild unrelated manual chunks.'};
+          const result=await this.executeTool('build_planned_video',{planId:saved.id,mode:args?.mode??'append'},signal);
+          return {...result,...(result.success===true?{recovery:'COMPILED_PLAN_APPLIED',planId:saved.id}:{} )};
+        }
+        // A repeated legacy chunk after applying a plan is not another build.
+        // The graph must still match the commit receipt. Replan for new work.
+        if(this.appliedPlan){
+          const applied=this.appliedPlan;
+          if(applied.graph!==this.planEvidenceIdentity())return {success:false,error:'STALE_APPLIED_PLAN',message:'Canvas changed; create a new plan before building.'};
+          if((args?.mode??'append')!==applied.mode)return {success:false,error:'PLAN_MODE_CHANGED',message:'Create a new plan before changing build mode.'};
+          if(!isLegacyPlanChunk(args,applied.plan,false))return {success:false,error:'PLAN_ALREADY_APPLIED_REPLAN_REQUIRED',message:'Additional work needs a new plan.'};
+          return {success:true,changed:false,validated:true,atomic:true,alreadyApplied:true,planId:applied.id,recovery:'PLAN_ALREADY_APPLIED',message:'Compiled plan already committed; this manual chunk was not applied. Replan for additional work.'};
+        }
+        this.workflowBuildInFlight=true;
+        try{return await this.toolBuildWorkflow(args as any,undefined,undefined,signal);}finally{this.workflowBuildInFlight=false;}
+      }
       case 'get_current_graph':
         return this.toolGetCurrentGraph();
       case 'add_node':
@@ -763,13 +806,18 @@ export class FlowGraphAgentToolRunner {
     mode?: 'append' | 'replace';
     nodes?: Array<{alias: string; kind: string; title?: string; config?: Record<string, unknown>; x?: number; y?: number}>;
     edges?: Array<{source: string; sourceHandle: string; target: string; targetHandle: string}>;
-  }, expectedPlanEvidence?:string, productionDescriptor?:ProductionDescriptor): Promise<any> {
+  }, expectedPlanEvidence?:string, productionDescriptor?:ProductionDescriptor, signal?:AbortSignal): Promise<any> {
+    if(this.getActiveProjectId()!==this.initialProjectId)return {success:false,error:'PROJECT_CHANGED'};
+    if(this.ctx.getRunStatus?.()==='running'||this.ctx.getNodes().some(n=>n.data.status==='running'||n.data.status==='queued'))return {success:false,error:'WORKFLOW_RUNTIME_BUSY'};
     const inputNodes = args?.nodes;
     const inputEdges = args?.edges;
     if (!Array.isArray(inputNodes) || !inputNodes.length || inputNodes.length > 100
       || !Array.isArray(inputEdges) || inputEdges.length > 300) {
-      return { success: false, message: 'Kế hoạch phải có 1–100 node và 0–300 dây nối.' };
+      return { success: false, error:'INVALID_WORKFLOW_SIZE', message: 'Kế hoạch phải có 1–100 node và 0–300 dây nối.' };
     }
+    if(args.mode!==undefined&&args.mode!=='append'&&args.mode!=='replace')return {success:false,error:'INVALID_BUILD_MODE'};
+    const definitions=validateWorkflowDefinitions(inputNodes,inputEdges);
+    if(definitions.length)return {success:false,validated:false,error:'INVALID_WORKFLOW_DEFINITION',errors:definitions,message:'Kế hoạch có node/edge không hợp lệ; canvas được giữ nguyên.'};
     const mode = args.mode === 'replace' ? 'replace' : 'append';
     const previousNodes = this.ctx.getNodes();
     const previousEdges = this.ctx.getEdges();
@@ -785,18 +833,18 @@ export class FlowGraphAgentToolRunner {
       const entry=inputNodes[i];
       if (!entry || typeof entry.alias !== 'string' || !/^[a-zA-Z][\w-]{0,63}$/.test(entry.alias)
         || aliases.has(entry.alias)) {
-        return { success:false, message:'Alias node trùng hoặc không hợp lệ ở vị trí '+(i+1) };
+        return { success:false, error:'INVALID_NODE_ALIAS', message:'Alias node trùng hoặc không hợp lệ ở vị trí '+(i+1) };
       }
       if (!runnable.has(entry.kind)) return {
-        success:false, message:'Node '+String(entry.kind)+' chưa có executor hoạt động hoặc đã ẩn. Hãy chọn node từ get_available_nodes.',
+        success:false, error:'UNSUPPORTED_NODE_KIND', message:'Node '+String(entry.kind)+' chưa có executor hoạt động hoặc đã ẩn. Hãy chọn node từ get_available_nodes.',
       };
       if (entry.config && (typeof entry.config !== 'object' || Array.isArray(entry.config))) {
-        return { success:false,message:'config phải là object ở '+entry.alias };
+        return { success:false,error:'INVALID_NODE_CONFIG',message:'config phải là object ở '+entry.alias };
       }
       const config:Record<string,string>={};
       for(const [key,value] of Object.entries(entry.config || {})) {
         if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
-          return { success:false,message:'config.'+key+' không phải giá trị đơn giản ở '+entry.alias };
+          return { success:false,error:'INVALID_CONFIG_VALUE',message:'config.'+key+' không phải giá trị đơn giản ở '+entry.alias };
         }
         config[key]=String(value);
       }
@@ -808,38 +856,50 @@ export class FlowGraphAgentToolRunner {
       const newNode=node(id,entry.kind,x,y,{title:entry.title?.slice(0,120)||paletteSpecForKind(entry.kind)?.title,config});
       planned.push(newNode);
     }
-    const newEdges:FlowEdge[]=[];
+    let newEdges:FlowEdge[]=[];
     const edgeKeys=new Set<string>();
     for(const edge of inputEdges) {
-      const src=aliases.get(edge.source);
+      const existingSource=mode==='append'&&edge.source.startsWith('existing:')?previousNodes.find(n=>n.id===edge.source.slice(9)):undefined;
+      const src=aliases.get(edge.source)??existingSource?.id;
       const dst=aliases.get(edge.target);
-      if(!src || !dst) return {success:false,message:'Dây nối tham chiếu alias không tồn tại: '+edge.source+' → '+edge.target};
-      const sourceKind=planned.find(n=>n.id===src)!.data.kind;
+      if(!src || !dst) return {success:false,error:'UNKNOWN_EDGE_ALIAS',message:'Dây nối tham chiếu alias không tồn tại: '+edge.source+' → '+edge.target};
+      const sourceKind=(existingSource??planned.find(n=>n.id===src))!.data.kind;
       const targetKind=planned.find(n=>n.id===dst)!.data.kind;
       const output=nodePortCatalog[sourceKind]?.outputs.find(p=>p.id===edge.sourceHandle && p.connectable!==false);
       const input=nodePortCatalog[targetKind]?.inputs.find(p=>p.id===edge.targetHandle && p.connectable!==false);
       if(!output || !input || !portTypesCompatible(output.type,input.type)) {
-        return {success:false,message:'Cổng nối không hợp lệ: '+edge.source+'.'+edge.sourceHandle+' → '+edge.target+'.'+edge.targetHandle};
+        return {success:false,error:'INVALID_EDGE_PORT',message:'Cổng nối không hợp lệ: '+edge.source+'.'+edge.sourceHandle+' → '+edge.target+'.'+edge.targetHandle};
       }
       const key=src+':'+edge.sourceHandle+'>'+dst+':'+edge.targetHandle;
-      if(edgeKeys.has(key)) return {success:false,message:'Dây nối trùng: '+key};
+      if(edgeKeys.has(key)) return {success:false,error:'DUPLICATE_EDGE',message:'Dây nối trùng: '+key};
       edgeKeys.add(key);
       newEdges.push({ id:'e_'+key.replace(/[^a-zA-Z0-9]/g,'_'),source:src,
         sourceHandle:edge.sourceHandle,target:dst,targetHandle:edge.targetHandle,type:'default' });
     }
+    // Compiled plans already contain their complete reference bindings. Legacy
+    // manual batches may recover uniquely named anchors, before validation.
+    const referenceRepair=expectedPlanEvidence===undefined?autoWireReferenceInputs({existingNodes:mode==='append'?previousNodes:[],existingEdges:mode==='append'?previousEdges:[],newNodes:planned,newEdges,projectId:this.getActiveProjectId()??''}):{edges:newEdges,repairs:[],issues:[]};
+    newEdges=referenceRepair.edges;
+    if(newEdges.length>300)return {success:false,error:'WORKFLOW_EDGE_LIMIT'};
     const candidateNodes=mode==='replace'?planned:[...previousNodes,...planned];
     const candidateEdges=mode==='replace'?newEdges:[...previousEdges,...newEdges];
     const nodeSpecs=candidateNodes.map(n=>({
       id:n.id,kind:n.data.kind,config:deriveRegistryConfig(n.data.kind,n.data.config||{}),
       inputs:nodePortCatalog[n.data.kind]?.inputs||[],outputs:nodePortCatalog[n.data.kind]?.outputs||[],
     }));
+    const inputErrors=validateNewRequiredInputs(nodeSpecs.filter(n=>planned.some(p=>p.id===n.id)),candidateEdges);
     const report=validateGraph(nodeSpecs,candidateEdges,{
       activeProject:this.ctx.getActiveProject()||{projectId:'preview-project'},
       supportedKinds:new Set(runtimeCapabilityMatrix.filter(row=>row.executor).map(row=>row.kind)),
       modelResolver:registryModelResolver,
     });
+    inputErrors.push(...referenceRepair.issues);
+    if(inputErrors.length){
+      for(const issue of inputErrors)if(!report.errors.some(e=>e.code===issue.code&&e.nodeIds.includes(issue.nodeIds[0])&&e.message===issue.message))report.errors.push(issue);
+      report.valid=false;
+    }
     if(!report.valid) return {
-      success:false, validated:false,
+      success:false, validated:false, error:'WORKFLOW_VALIDATION_FAILED',
       errors:report.errors.map(e=>({code:e.code,message:e.message,nodeIds:e.nodeIds})),
       warnings:report.warnings, message:'Kế hoạch chưa hợp lệ, canvas được giữ nguyên.',
     };
@@ -862,11 +922,18 @@ export class FlowGraphAgentToolRunner {
           message:'Canvas đã thay đổi khi chờ xác nhận; không ghi đè dữ liệu mới. Hãy kiểm tra lại workflow.'};
       }
     }
+    if(signal?.aborted)return {success:false,error:'AGENT_ABORTED'};
+    if(this.ctx.getRunStatus?.()==='running'||this.ctx.getNodes().some(n=>n.data.status==='running'||n.data.status==='queued'))return {success:false,error:'WORKFLOW_RUNTIME_BUSY'};
+    if(this.getActiveProjectId()!==this.initialProjectId||this.graphIdentity()!==originalIdentity)return {success:false,error:'STALE_GRAPH',message:'Canvas changed before commit; replan.'};
     if(expectedPlanEvidence!==undefined&&expectedPlanEvidence!==this.planEvidenceIdentity())
       return {success:false,reason:'STALE_PLAN_EVIDENCE',message:'Media or graph changed before commit; replan.'};
     this.ctx.onBeforeGraphMutation?.('build_workflow');
-    this.ctx.setNodes(()=>candidateNodes);
-    this.ctx.setEdges(()=>candidateEdges);
+    if(this.ctx.commitGraph){
+      if(!this.ctx.commitGraph(candidateNodes,candidateEdges))return {success:false,error:'WORKFLOW_COMMIT_REJECTED',message:'Canvas owner changed before commit.'};
+    }else{
+      this.ctx.setNodes(()=>candidateNodes);
+      this.ctx.setEdges(()=>candidateEdges);
+    }
     this.nextNodeIdCounter=next;
     let productionMemory:unknown=undefined;
     if(productionDescriptor){
@@ -880,7 +947,7 @@ export class FlowGraphAgentToolRunner {
       }
     }
     return {success:true,changed:true,validated:true,mode,productionMemory,
-      addedNodes:planned.length,addedEdges:newEdges.length,
+      addedNodes:planned.length,addedEdges:newEdges.length,autoWiredRefCount:referenceRepair.repairs.length,referenceRepairs:referenceRepair.repairs,
       aliases:Object.fromEntries(aliases),warnings:report.warnings,
       message:'Đã dựng và xác minh toàn bộ workflow; chưa kích hoạt render.'};
   }

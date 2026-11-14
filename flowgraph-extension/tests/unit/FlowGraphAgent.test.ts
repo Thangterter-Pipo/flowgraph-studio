@@ -388,6 +388,19 @@ describe('FlowGraph Agent System — Real Toolset & Architecture', () => {
     chat.mockRestore();
   });
 
+  it('does not clear a failed build when only the old canvas validates', async () => {
+    const agent = new FlowGraphAgent(createTestContext());
+    const chat=vi.spyOn((agent as any).client,'chat')
+      .mockResolvedValueOnce({message:{role:'assistant',tool_calls:[{id:'bad-build',type:'function',function:{name:'build_workflow',arguments:JSON.stringify({nodes:[{alias:'x',kind:'not_a_kind'}],edges:[]})}}]}})
+      .mockResolvedValueOnce({message:{role:'assistant',tool_calls:[{id:'check-old',type:'function',function:{name:'validate_graph',arguments:'{}'}}]}})
+      .mockResolvedValueOnce({message:{role:'assistant',content:'Done.'}});
+    const result=await agent.runPrompt('Tao workflow');
+    expect(result.success).toBe(false);
+    expect(agent.getStatus()).toBe('error');
+    expect(mockNodes).toHaveLength(1);
+    chat.mockRestore();
+  });
+
   it('does not inherit a prior master completion requirement into the current read-only request', async () => {
     const agent = new FlowGraphAgent(createTestContext(), {maxTurns:2});
     const chat=vi.spyOn((agent as any).client,'chat').mockResolvedValue({

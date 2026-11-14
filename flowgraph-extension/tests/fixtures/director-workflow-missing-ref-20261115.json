@@ -1,0 +1,327 @@
+{
+  "intent": {
+    "genre": "3d-animation; comedy; Đầu bếp mèo bất đắc dĩ",
+    "durationSeconds": 30,
+    "aspectRatio": "9:16",
+    "fps": 24,
+    "style": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Preserve exact model across every shot. Warm kitchen, character-driven comedy, no dialogue.",
+    "serviceTier": "SERVICE_TIER_INTERMEDIATE",
+    "entities": [
+      {
+        "id": "cat",
+        "description": "A chubby orange tabby chef cat with green eyes, white belly and cream apron; preserve exact model, markings, wardrobe and proportions.",
+        "consistency": "strict",
+        "referenceNodeId": ""
+      },
+      {
+        "id": "kitchen",
+        "description": "Cozy warm sunlit kitchen with wooden counter, stove, mixing bowl, frying pan and serving plate. Keep layout and lighting direction consistent.",
+        "consistency": "strict",
+        "referenceNodeId": ""
+      }
+    ],
+    "shots": [
+      {
+        "id": "s1",
+        "action": "Cat proudly ties apron and studies a bowl of pancake batter; confident smile.",
+        "camera": "Medium wide, gentle push-in, clear silhouette.",
+        "audio": "No dialogue; intended soft kitchen ambience.",
+        "durationSeconds": 5,
+        "entityIds": [
+          "cat",
+          "kitchen"
+        ],
+        "boundary": "initial",
+        "startFrame": "Cat behind counter beside bowl and whisk.",
+        "endFrame": "Cat grips whisk, eager expression."
+      },
+      {
+        "id": "s2",
+        "action": "Cat whisks batter too enthusiastically; small puff of flour lands on nose; freezes cross-eyed.",
+        "camera": "Medium close-up, locked camera, readable reaction.",
+        "audio": "No dialogue; intended whisking and comic puff.",
+        "durationSeconds": 5,
+        "entityIds": [
+          "cat",
+          "kitchen"
+        ],
+        "boundary": "hard_cut",
+        "startFrame": "Whisk in bowl, cat focused.",
+        "endFrame": "Flour on nose, surprised pause."
+      },
+      {
+        "id": "s3",
+        "action": "Cat carefully pours one small ladle of batter into frying pan on stove, regaining confidence.",
+        "camera": "Three-quarter medium shot, gentle lateral slide.",
+        "audio": "No dialogue; intended gentle sizzle.",
+        "durationSeconds": 5,
+        "entityIds": [
+          "cat",
+          "kitchen"
+        ],
+        "boundary": "hard_cut",
+        "startFrame": "Cat holds ladle over pan; flour remains on nose.",
+        "endFrame": "Single pancake cooks; cat pleased."
+      },
+      {
+        "id": "s4",
+        "action": "Cat flicks pan; single pancake rises a short distance, cat widens eyes as it falls back toward pan.",
+        "camera": "Medium shot with headroom, static camera, all action visible.",
+        "audio": "No dialogue; intended light whoosh.",
+        "durationSeconds": 5,
+        "entityIds": [
+          "cat",
+          "kitchen"
+        ],
+        "boundary": "hard_cut",
+        "startFrame": "Cat prepares to flip one cooked pancake.",
+        "endFrame": "Pancake lands awkwardly folded in pan; cat startled."
+      },
+      {
+        "id": "s5",
+        "action": "Cat gently slides the imperfect folded pancake onto plate and decorates with one berry, smiling proudly.",
+        "camera": "Medium close shot angled toward plate and face.",
+        "audio": "No dialogue; intended plate tap.",
+        "durationSeconds": 5,
+        "entityIds": [
+          "cat",
+          "kitchen"
+        ],
+        "boundary": "hard_cut",
+        "startFrame": "Folded pancake in pan, empty plate on counter.",
+        "endFrame": "Pancake plated with berry, proud smile."
+      },
+      {
+        "id": "s6",
+        "action": "Cat tastes a small bite with fork, eyes close in delight, then presents imperfect pancake proudly to camera.",
+        "camera": "Medium close-up, slow push-in, hold final expression.",
+        "audio": "No dialogue; intended warm ending.",
+        "durationSeconds": 5,
+        "entityIds": [
+          "cat",
+          "kitchen"
+        ],
+        "boundary": "hard_cut",
+        "startFrame": "Cat holds fork beside plated pancake.",
+        "endFrame": "Satisfied smile and plate presentation, warm closing pose."
+      }
+    ],
+    "crossfadeSeconds": 0
+  },
+  "anchorBatch": {
+    "mode": "append",
+    "nodes": [
+      {
+        "alias": "cp",
+        "kind": "prompt",
+        "title": "Khóa mẫu mèo đầu bếp",
+        "config": {
+          "prompt": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Full body reference of a chubby orange tabby cat, green eyes, white belly, cream apron. Neutral standing pose, clear paws and silhouette, plain warm background. Preserve exact model, proportions, fur markings and costume for all subsequent shots."
+        }
+      },
+      {
+        "alias": "ci",
+        "kind": "t2i",
+        "title": "Ảnh tham chiếu mèo",
+        "config": {
+          "aspectRatio": "9:16",
+          "batchCount": "1"
+        }
+      },
+      {
+        "alias": "kp",
+        "kind": "prompt",
+        "title": "Khóa bối cảnh bếp",
+        "config": {
+          "prompt": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Cozy sunlit kitchen, wooden countertop, stove, mixing bowl, whisk, frying pan and white serving plate. Warm sunlight from left window, stable readable layout, uncluttered composition. No characters or text."
+        }
+      },
+      {
+        "alias": "ki",
+        "kind": "t2i",
+        "title": "Ảnh tham chiếu căn bếp",
+        "config": {
+          "aspectRatio": "9:16",
+          "batchCount": "1"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "cp",
+        "sourceHandle": "prompt",
+        "target": "ci",
+        "targetHandle": "prompt"
+      },
+      {
+        "source": "kp",
+        "sourceHandle": "prompt",
+        "target": "ki",
+        "targetHandle": "prompt"
+      }
+    ]
+  },
+  "failedBatch": {
+    "mode": "append",
+    "nodes": [
+      {
+        "alias": "s1",
+        "kind": "reference",
+        "title": "01 — Tự tin vào bếp",
+        "config": {
+          "model": "Omni 1.2 Flash",
+          "duration": "5 seconds",
+          "aspectRatio": "9:16",
+          "prompt": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Preserve exact model from cat reference: chubby orange tabby, green eyes, white belly, cream apron. Match kitchen reference and warm left sunlight. Medium wide gentle push-in. Cat proudly adjusts apron beside batter bowl, then grips whisk with eager smile. Clear paws, stable anatomy. No dialogue or text."
+        }
+      },
+      {
+        "alias": "s2",
+        "kind": "reference",
+        "title": "02 — Bột bay lên mũi",
+        "config": {
+          "model": "Omni 1.2 Flash",
+          "duration": "5 seconds",
+          "aspectRatio": "9:16",
+          "prompt": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Preserve exact model from cat reference: chubby orange tabby, green eyes, white belly, cream apron. Match kitchen reference and warm left sunlight. Locked medium close-up. Cat whisks batter enthusiastically; small flour puff lands on nose. Cat freezes and looks cross-eyed at nose, comic pause. Stable anatomy and props. No dialogue or text."
+        }
+      },
+      {
+        "alias": "s3",
+        "kind": "reference",
+        "title": "03 — Đổ bánh cẩn thận",
+        "config": {
+          "model": "Omni 1.2 Flash",
+          "duration": "5 seconds",
+          "aspectRatio": "9:16",
+          "prompt": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Preserve exact model from cat reference: chubby orange tabby, green eyes, white belly, cream apron, small flour spot on nose. Match kitchen reference and warm left sunlight. Three-quarter medium shot, gentle slide. Cat carefully pours one ladle of batter into frying pan on stove. One round pancake forms; cat smiles with renewed confidence. No dialogue or text."
+        }
+      },
+      {
+        "alias": "s4",
+        "kind": "reference",
+        "title": "04 — Cú lật bất ngờ",
+        "config": {
+          "model": "Omni 1.2 Flash",
+          "duration": "5 seconds",
+          "aspectRatio": "9:16",
+          "prompt": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Preserve exact model from cat reference: chubby orange tabby, green eyes, white belly, cream apron, small flour spot on nose. Match kitchen reference and warm left sunlight. Static medium shot with headroom. Cat flips one cooked pancake a short distance upward from pan; eyes widen; pancake falls back folded into same pan. Simple readable physics, no duplicated objects. No dialogue or text."
+        }
+      },
+      {
+        "alias": "s5",
+        "kind": "reference",
+        "title": "05 — Thành quả không hoàn hảo",
+        "config": {
+          "model": "Omni 1.2 Flash",
+          "duration": "5 seconds",
+          "aspectRatio": "9:16",
+          "prompt": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Preserve exact model from cat reference: chubby orange tabby, green eyes, white belly, cream apron, flour spot on nose. Match kitchen reference and warm left sunlight. Medium close shot includes face and counter. Cat slides one folded golden pancake from pan onto white plate, adds one berry, smiles proudly at imperfect result. Stable paws and props. No dialogue or text."
+        }
+      },
+      {
+        "alias": "s6",
+        "kind": "reference",
+        "title": "06 — Ngon là được",
+        "config": {
+          "model": "Omni 1.2 Flash",
+          "duration": "5 seconds",
+          "aspectRatio": "9:16",
+          "prompt": "Stylized 3D animation render: clean shading, consistent character model and proportions, appealing silhouettes, controlled studio-style lighting. Not photoreal, not 2D-flat. Preserve exact model from cat reference: chubby orange tabby, green eyes, white belly, cream apron, flour spot on nose. Match kitchen reference and warm left sunlight. Medium close-up slow push-in. Cat tastes a small forkful of folded golden pancake from white plate with one berry, closes eyes in delight, then proudly presents plate. Hold satisfied final smile. No dialogue or text."
+        }
+      },
+      {
+        "alias": "stitch",
+        "kind": "videoConcat",
+        "title": "Phim 30 giây — Đầu bếp mèo",
+        "config": {
+          "transition": "cut",
+          "transitionDuration": "0s",
+          "fps": "24"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "source": "s1",
+        "sourceHandle": "video",
+        "target": "stitch",
+        "targetHandle": "videos"
+      },
+      {
+        "source": "s2",
+        "sourceHandle": "video",
+        "target": "stitch",
+        "targetHandle": "videos"
+      },
+      {
+        "source": "s3",
+        "sourceHandle": "video",
+        "target": "stitch",
+        "targetHandle": "videos"
+      },
+      {
+        "source": "s4",
+        "sourceHandle": "video",
+        "target": "stitch",
+        "targetHandle": "videos"
+      },
+      {
+        "source": "s5",
+        "sourceHandle": "video",
+        "target": "stitch",
+        "targetHandle": "videos"
+      },
+      {
+        "source": "s6",
+        "sourceHandle": "video",
+        "target": "stitch",
+        "targetHandle": "videos"
+      }
+    ]
+  },
+  "originalErrors": [
+    {
+      "code": "MISSING_REQUIRED_INPUT",
+      "message": "Node requires \"Ref\" input but nothing is connected.",
+      "nodeIds": [
+        "5"
+      ]
+    },
+    {
+      "code": "MISSING_REQUIRED_INPUT",
+      "message": "Node requires \"Ref\" input but nothing is connected.",
+      "nodeIds": [
+        "6"
+      ]
+    },
+    {
+      "code": "MISSING_REQUIRED_INPUT",
+      "message": "Node requires \"Ref\" input but nothing is connected.",
+      "nodeIds": [
+        "7"
+      ]
+    },
+    {
+      "code": "MISSING_REQUIRED_INPUT",
+      "message": "Node requires \"Ref\" input but nothing is connected.",
+      "nodeIds": [
+        "8"
+      ]
+    },
+    {
+      "code": "MISSING_REQUIRED_INPUT",
+      "message": "Node requires \"Ref\" input but nothing is connected.",
+      "nodeIds": [
+        "9"
+      ]
+    },
+    {
+      "code": "MISSING_REQUIRED_INPUT",
+      "message": "Node requires \"Ref\" input but nothing is connected.",
+      "nodeIds": [
+        "10"
+      ]
+    }
+  ]
+}

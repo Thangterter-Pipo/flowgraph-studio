@@ -67,6 +67,14 @@ describe('Director OS modular routing and graph planner',()=>{
   expect(()=>compileVideoIntent({...baseline,durationSeconds:12,shots:[...baseline.shots,{...baseline.shots[0],id:'S3',boundary:'crossfade'}]},'project-a')).toThrow('MIXED_CROSSFADE_UNSUPPORTED');
   expect(()=>compileVideoIntent({...comedy,entities:[{...comedy.entities[0],referenceNodeId:'bad'}]},'project-a')).toThrow('UNVERIFIED_REFERENCE');
  });
+ it('normalizes absent optional references but rejects non-string and unverified IDs',()=>{
+  for(const referenceNodeId of [null,'','   ']){
+   const p=compileVideoIntent({...comedy,entities:[{...comedy.entities[0],referenceNodeId}]},'project-a');
+   expect(p.nodes.find(n=>n.alias==='anchor0')?.kind).toBe('t2i');
+  }
+  expect(()=>compileVideoIntent({...comedy,entities:[{...comedy.entities[0],referenceNodeId:123}]},'project-a')).toThrow('INVALID_REFERENCE_NODE');
+  expect(()=>compileVideoIntent({...comedy,entities:[{...comedy.entities[0],referenceNodeId:'invented-node'}]},'project-a')).toThrow('UNVERIFIED_REFERENCE');
+ });
  it('plans without mutations then applies through real graph validator',async()=>{
   const s=setup();
   const p=await s.runner.executeTool('plan_video_workflow',{intent:baseline});

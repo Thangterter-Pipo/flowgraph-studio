@@ -567,15 +567,26 @@ ${fullPrompt}`;
         getNodes: () => nodesRef.current,
         setNodes: (updater) => {
           if (owns()&&setNodes) {
-            setNodes(updater);
+            const next=updater(nodesRef.current);
+            nodesRef.current=next;
+            setNodes(()=>next);
             setTimeout(() => onFitView?.(), 100);
           }
         },
         getEdges: () => edgesRef.current,
         setEdges: (updater) => {
           if (owns()&&setEdges) {
-            setEdges(updater);
+            const next=updater(edgesRef.current);
+            edgesRef.current=next;
+            setEdges(()=>next);
           }
+        },
+        commitGraph:(nextNodes,nextEdges)=>{
+          if(!owns()||!setNodes||!setEdges)return false;
+          nodesRef.current=nextNodes;edgesRef.current=nextEdges;
+          setNodes(()=>nextNodes);setEdges(()=>nextEdges);
+          setTimeout(()=>onFitView?.(),100);
+          return true;
         },
         getActiveProject: () => activeProjectRef.current || null,
         onBeforeGraphMutation: () => {
@@ -611,6 +622,11 @@ ${fullPrompt}`;
         onStream:update=>{if(owns())stream.push(messageId,update);},
         onStep: (step) => {
           if(!owns())return;
+          if(step.type==='tool_result'&&['plan_video_workflow','build_workflow','build_planned_video','validate_graph'].includes(step.toolName||'')){
+            const diagnostic=publicToolFields(step.toolResult);
+            const failed=diagnostic.success===false||diagnostic.valid===false||!!diagnostic.error;
+            (failed?console.warn:console.info)('[FlowGraph][Director][Workflow]',{tool:step.toolName,...diagnostic});
+          }
           setSteps((prev) => [...prev, step]);
           if(step.type!=='thought')setTurnTraces(prev=>{
             const next={...prev,[messageId]:[...(prev[messageId]||[]),{id:step.id,timestamp:step.timestamp,type:step.type,title:'',toolName:step.toolName,toolArgs:publicToolFields(step.toolArgs),toolResult:publicToolFields(step.toolResult)}].slice(-100)};
