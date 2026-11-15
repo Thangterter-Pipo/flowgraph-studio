@@ -5462,6 +5462,11 @@ async function bindRealtimeReferenceMedia(
   if (mediaIds.length === 0) {
     throw bridgeError('INVALID_VALUE', 'Reference Media requires at least one exact mediaId.', false);
   }
+  // A media editor is not the project gallery composer, even when it exposes
+  // a contenteditable and an add button. Restore and await the project root.
+  const readyTab = await ensureFlowProjectComposerReady(tab, expectedProjectId);
+  if (readyTab.id !== tab.id) throw bridgeError('PROJECT_MISMATCH','Flow tab changed during reference binding.',false);
+  tab.url = readyTab.url;
   // Giữ nguyên tab hiện tại, không cướp active: true
   await timeoutable(chrome.tabs.sendMessage(tab.id, {
     type: 'FLOWGRAPH_SYNC_SUPPRESS_ECHO',
@@ -5493,27 +5498,21 @@ async function bindRealtimeReferenceMedia(
   };
   const clickAt = (point: { x: number; y: number }): Promise<void> => cdpClickAt(target, point.x, point.y, 70);
   const referenceIdsExpression = `(() => {
-    // In live Google Flow a committed reference is button.chip-container
-    // aria-label="Thành phần", with img.src = /image/<exact-media-uuid>.
-    // The asset chooser's virtualized list does NOT expose data-media-id.
-    // Never mistake the open picker or a Start/End Frame for a committed chip.
-    const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
-      || document.querySelector('.ProseMirror[contenteditable="true"]')
-      || document.querySelector('[role="textbox"][contenteditable="true"]');
-    if (!editor) return [];
-    const top = editor.getBoundingClientRect().top;
-    const uuid = /\\/image\\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[/?#]|$)/i;
-    return [...document.querySelectorAll('button.chip-container[aria-label="Thành phần"], button.chip-container[aria-label="Ingredient"]')]
-      .filter(button => {
-        const r = button.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && r.bottom >= top - 200 && r.top <= top + 70;
-      })
-      .map(button => {
-        const img = button.querySelector('img.chip-image, img');
-        return img?.getAttribute('src')?.match(uuid)?.[1]?.toLowerCase()
-          || button.getAttribute('data-media-id') || null;
-      })
-      .filter(Boolean);
+    if(location.pathname.includes('/edit/'))return [];
+    const editor=document.querySelector('flow-base-prompt-box .ProseMirror[contenteditable="true"],flow-base-prompt-box [data-slate-editor="true"][contenteditable="true"],flow-base-prompt-box [role="textbox"][contenteditable="true"]');
+    const composer=editor?.closest('flow-base-prompt-box');
+    if(!composer)return [];
+    const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const pathId=/\\/image\\/([0-9a-f-]{36})(?:[/?#]|$)/i;
+    const chips=[...composer.querySelectorAll('flow-image-ingredient-chip button.chip-container,button.chip-container[aria-label="Ingredient"],button.chip-container[aria-label="Thành phần"]')].filter(b=>{const r=b.getBoundingClientRect();return r.width&&r.height});
+    return chips.map(b=>{
+      if(b.getAttribute('aria-busy')==='true')return '__pending__';
+      const i=b.querySelector('img');
+      const ids=[b,i,b.closest('flow-ingredient-chip')].filter(Boolean).flatMap(e=>['data-media-id','data-asset-id','data-id'].map(k=>e.getAttribute(k))).filter(v=>v&&uuid.test(v));
+      for(const u of [i?.currentSrc,i?.getAttribute('src'),i?.getAttribute('data-src')]){const id=u?.match(pathId)?.[1];if(id&&uuid.test(id))ids.push(id);}
+      const exact=[...new Set(ids.map(id=>id.toLowerCase()))];
+      return exact.length===1?exact[0]:'__unverified__';
+    });
   })()`;
 
   try {
@@ -5593,9 +5592,19 @@ async function bindRealtimeReferenceMedia(
       return { found: true, title: String(title || '').trim(), thumbnail };
     })(${JSON.stringify(id)})`);
 
+    const waitGalleryTile = async (id:string) => {
+      for(let i=0;i<48;i++){
+        const root=await evaluate<boolean>(`location.pathname.includes('/project/'+${JSON.stringify(expectedProjectId)})&&!location.pathname.includes('/edit/')`).catch(()=>false);
+        if(!root)throw bridgeError('UI_NOT_READY','Reference binding requires project gallery, not media editor.',true);
+        const tile=await readGalleryTile(id).catch(()=>null);
+        if(tile?.found&&tile.title&&tile.thumbnail)return tile;
+        await new Promise(resolve=>setTimeout(resolve,280));
+      }
+      return null;
+    };
     let needsGalleryReload = false;
     for (const id of mediaIds) {
-      const tile = await readGalleryTile(id);
+      const tile = await waitGalleryTile(id);
       if (tile?.found && (!tile.title || !asbFingerprint(tile.thumbnail))) {
         needsGalleryReload = true;
         break;
@@ -5616,59 +5625,78 @@ async function bindRealtimeReferenceMedia(
         if (readyNow) break;
       }
     }
-
-    // Current Flow exposes Reference/Ingredients directly from the composer add-menu.
-    // Fail closed if that live surface is not present; never fall back to a stale
-    // Settings -> Components path because Components is no longer a Settings mode.
-    const referenceAddReady = await evaluate<boolean>(`(() => {
-      const button = document.querySelector('button.add-menu-trigger')
-        || document.querySelector('button[aria-label="Thêm thành phần vào ô nhập câu lệnh"]')
-        || Array.from(document.querySelectorAll('button')).find((candidate) => {
-          const aria = candidate.getAttribute('aria-label') || '';
-          const rect = candidate.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0 && aria.includes('Thêm thành phần vào ô nhập câu lệnh');
-        });
-      if (!button) return false;
-      const rect = button.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
-    })()`);
-    if (!referenceAddReady) {
-      // Live Google Flow exposes the component picker after choosing the
-      // "Thành phần" sub-mode in Settings. It remains available without a
-      // Generate click and must be selected via the real provider UI.
-      const settings = await evaluate<{ x: number; y: number } | null>(`(() => {
-        const b = document.querySelector('button.settings-trigger-button');
-        if (!b) return null;
-        const r = b.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 ? { x:r.x+r.width/2, y:r.y+r.height/2 } : null;
-      })()`);
-      if (!settings) throw bridgeError('UI_NOT_READY', 'Flow Settings cannot enable Components mode.', true);
-      await clickAt(settings);
-      await new Promise(resolve => setTimeout(resolve, 280));
-      const components = await evaluate<{ x: number; y: number } | null>(`(() => {
-        const panes = [...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')]
-          .filter(x => x.getBoundingClientRect().width > 0);
-        const b = panes.flatMap(p => [...p.querySelectorAll('button')])
-          .find(x => /Thành phần|Components/i.test(x.innerText || ''));
-        if (!b) return null;
-        const r = b.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 ? { x:r.x+r.width/2, y:r.y+r.height/2 } : null;
-      })()`);
-      if (!components) throw bridgeError('UI_NOT_READY', 'Flow Components mode option was not visible.', true);
-      await clickAt(components);
-      await new Promise(resolve => setTimeout(resolve, 350));
-      // Close Settings popover so it never blocks clicks on button.add-menu-trigger.
-      for (let esc = 0; esc < 4; esc += 1) {
-        const hasPane = await evaluate<boolean>(`Boolean([...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')].some(p => p.getBoundingClientRect().width > 0))`).catch(() => false);
-        if (!hasPane) break;
-        await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
-        await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
-        await new Promise(resolve => setTimeout(resolve, 180));
+    // Wait for hydrated composer controls after project navigation. Prefer the
+    // actual Ingredients entry point; Settings is only a fallback for Frames.
+    const referenceAddExpression = `(() => {
+      const buttons = [...document.querySelectorAll('button')].filter(b => {
+        const r=b.getBoundingClientRect(); const style=getComputedStyle(b);
+        return r.width>0 && r.height>0 && style.visibility!=='hidden' && !b.disabled;
+      });
+      const matches=buttons.filter(b=>b.matches('.add-menu-trigger,[data-testid="add-ingredients"]') ||
+        /^(Add ingredients to the prompt box|Thêm thành phần vào ô nhập câu lệnh)$/i.test(b.getAttribute('aria-label')||''));
+      if(matches.length!==1)return null;
+      const r=matches[0].getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`;
+    const waitControl = async <T>(expression:string, attempts=40):Promise<T|null>=>{
+      for(let i=0;i<attempts;i++){
+        const onProject=await evaluate<boolean>(`location.pathname.includes('/project/'+${JSON.stringify(expectedProjectId)})`).catch(()=>false);
+        if(!onProject)throw bridgeError('PROJECT_MISMATCH','Flow project changed during reference binding.',false);
+        const value=await evaluate<T|null>(expression).catch(()=>null);
+        if(value)return value;
+        await new Promise(resolve=>setTimeout(resolve,280));
       }
-      const activated = await evaluate<boolean>('Boolean(document.querySelector(\'button.add-menu-trigger\'))');
-      if (!activated) throw bridgeError('UI_NOT_READY', 'Flow did not activate Components picker.', true);
-      // Switching from Frames ("Khung hình") to Components ("Thành phần") can
-      // cause Flow to auto-promote the active Start Frame into an ingredient chip.
+      return null;
+    };
+    let referenceAddReady=await waitControl<{x:number;y:number}>(referenceAddExpression);
+    if (!referenceAddReady) {
+      const settingsExpression=`(() => {
+        const ed=document.querySelector('[data-slate-editor="true"][contenteditable="true"],.ProseMirror[contenteditable="true"],[role="textbox"][contenteditable="true"]');
+        if(!ed)return null;
+        const buttons=[...document.querySelectorAll('button')].filter(b=>{
+          const r=b.getBoundingClientRect();
+          return r.width&&r.height&&!b.disabled&&getComputedStyle(b).visibility!=='hidden'&&
+            (b.matches('.settings-trigger-button,[data-testid="flow-settings"]')||/^(Settings trigger|Settings|Cài đặt)$/i.test(b.getAttribute('aria-label')||''));
+        });
+        if(buttons.length!==1)return null;
+        const b=buttons[0],r=b.getBoundingClientRect();
+        return {x:r.x+r.width/2,y:r.y+r.height/2,expanded:b.getAttribute('aria-expanded')==='true'};
+      })()`;
+      const settings=await waitControl<{x:number;y:number;expanded:boolean}>(settingsExpression);
+      if(!settings)throw bridgeError('UI_NOT_READY','Flow Settings cannot enable Components mode: composer controls did not hydrate.',true);
+      const componentsExpression=`(() => {
+        const panes=[...document.querySelectorAll('.cdk-overlay-pane,[role="dialog"],[role="menu"],.mobile-overlay')].filter(p=>p.getBoundingClientRect().width>0);
+        const controls=[...new Set(panes.flatMap(p=>[...p.querySelectorAll('button,[role="switch"],[role="radio"],[role="tab"],[role="checkbox"]')]))];
+        const matches=controls.filter(b=>{
+          const r=b.getBoundingClientRect(), label=(b.getAttribute('aria-label')||b.innerText||'').trim();
+          return r.width&&r.height&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&
+            (/^(Thành phần|Components|Ingredients)$/i.test(label)||b.matches('[data-testid="components-mode"]'));
+        });
+        if(matches.length!==1)return null;
+        const b=matches[0],r=b.getBoundingClientRect();
+        return {x:r.x+r.width/2,y:r.y+r.height/2,active:b.getAttribute('aria-checked')==='true'||b.getAttribute('aria-selected')==='true'||b.getAttribute('aria-pressed')==='true'||b.matches('.active,.selected,:checked')||Boolean(b.querySelector('input:checked'))};
+      })()`;
+      // Avoid toggling an already open popover or active mode.
+      let components=await evaluate<{x:number;y:number;active:boolean}|null>(componentsExpression);
+      if(!components&&!settings.expanded){
+        await evaluate(`(() => {document.querySelector('[data-slate-editor="true"][contenteditable="true"],.ProseMirror[contenteditable="true"],[role="textbox"][contenteditable="true"]')?.focus({preventScroll:true});return true})()`);
+        await clickAt(settings);
+      }
+      components=components??await waitControl<{x:number;y:number;active:boolean}>(componentsExpression,24);
+      if(!components)throw bridgeError('UI_NOT_READY','Flow Components mode option was not visible.',true);
+      if(!components.active)await clickAt(components);
+      for(let esc=0;esc<4;esc++){
+        const hasPane=await evaluate<boolean>(`Boolean([...document.querySelectorAll('.cdk-overlay-pane,.mobile-overlay')].some(p=>p.getBoundingClientRect().width>0))`).catch(()=>false);
+        if(!hasPane)break;
+        await debuggerSendCommand(target,'Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await debuggerSendCommand(target,'Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+        await new Promise(resolve=>setTimeout(resolve,180));
+      }
+      referenceAddReady=await waitControl<{x:number;y:number}>(referenceAddExpression);
+      if(!referenceAddReady)throw bridgeError('UI_NOT_READY','Flow did not activate Components picker.',true);
+      // Switching from Frames may promote the existing Start Frame into a chip.
+      // Reconcile it below instead of silently accepting a different reference.
+
       const promotedRefs = await evaluate<string[]>(referenceIdsExpression);
       if (JSON.stringify(promotedRefs) === JSON.stringify(mediaIds)) {
         return { ok: true, mediaIds };
@@ -5680,101 +5708,122 @@ async function bindRealtimeReferenceMedia(
 
     for (const [index, mediaId] of mediaIds.entries()) {
       // Find exact identity in the project gallery before searching the virtualized picker.
-      const galleryTile = await readGalleryTile(mediaId);
+      const galleryTile = await waitGalleryTile(mediaId);
       const gallery = galleryTile && galleryTile.title && galleryTile.thumbnail
         ? { title: galleryTile.title, thumbnail: galleryTile.thumbnail }
         : null;
       if (!gallery?.title || !asbFingerprint(gallery.thumbnail))
         throw bridgeError('MEDIA_FAILED', 'Exact Reference Media was not found in the project gallery.', false);
 
-      // Recover a stale Components popup left open by an earlier failed bind.
-      const stalePicker = await evaluate<boolean>(`[...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')]
-        .some(p => p.getBoundingClientRect().width > 0
-          && p.querySelector('flow-add-menu-popover-content input[aria-label="Search assets"], flow-add-menu-popover-content input[placeholder="Search assets"], flow-add-menu-popover-content input[placeholder="Tìm kiếm thành phần"], flow-add-menu-popover-content input.search-input, flow-mobile-add-menu-header input[aria-label="Search assets"]'))`);
-      if (stalePicker) {
-        await debuggerSendCommand(target, 'Input.dispatchKeyEvent', {
-          type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+      const pickerRootSelector = '.cdk-overlay-pane flow-add-menu-popover-content, .mobile-overlay[aria-label="Add assets to the project"]';
+      const searchSelector = 'input.search-input,input[aria-label*="Search" i],input[placeholder*="Search" i],input[placeholder*="assets" i],input[placeholder*="Tìm kiếm" i],input[type="search"],input[role="searchbox"],.search-input input';
+      const pickerProbe = `(() => {
+        const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'};
+        const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(visible);
+        const root=roots.find(p=>!roots.some(other=>other!==p&&p.contains(other)));
+        if(!root)return null;
+        const inputs=[...root.querySelectorAll(${JSON.stringify(searchSelector)})].filter(visible);
+        const rows=[...root.querySelectorAll('flow-add-menu-asset-item')].map(row=>{
+          const imgs=[...row.querySelectorAll('img')];
+          const urls=imgs.flatMap(i=>[i.currentSrc,i.src,i.getAttribute('data-src')]).filter(Boolean);
+          const ids=[row.getAttribute('data-media-id'),...imgs.map(i=>i.getAttribute('data-media-id'))].filter(Boolean);
+          return {urls,ids};
         });
-        await debuggerSendCommand(target, 'Input.dispatchKeyEvent', {
-          type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
-        });
-        await new Promise(resolve => setTimeout(resolve, 180));
-      }
-      const trigger = await evaluate<{ x:number; y:number } | null>(`(() => {
-        const b=document.querySelector('button.add-menu-trigger'); if(!b) return null;
-        const r=b.getBoundingClientRect(); return r.width && r.height ? {x:r.x+r.width/2,y:r.y+r.height/2} : null;
-      })()`);
-      if (!trigger) throw bridgeError('UI_NOT_READY', 'Flow Components add button is missing.', true);
-      await clickAt(trigger);
-      let search: {x:number; y:number} | null = null;
-      for (let ready=0; ready<18; ready+=1) {
-        await new Promise(resolve=>setTimeout(resolve,200));
-        search = await evaluate<{ x:number; y:number } | null>(`(() => {
-        const pane=[...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')]
-          .find(p=>p.getBoundingClientRect().width>0&&p.querySelector('flow-add-menu-popover-content input[aria-label="Search assets"], flow-add-menu-popover-content input[placeholder="Search assets"], flow-add-menu-popover-content input[placeholder="Tìm kiếm thành phần"], flow-add-menu-popover-content input.search-input, flow-mobile-add-menu-header input[aria-label="Search assets"]'));
-        const input=pane?.querySelector('flow-add-menu-popover-content input[aria-label="Search assets"], flow-add-menu-popover-content input[placeholder="Search assets"], flow-add-menu-popover-content input[placeholder="Tìm kiếm thành phần"], flow-add-menu-popover-content input.search-input, flow-mobile-add-menu-header input[aria-label="Search assets"]');
-        if(!input) return null;
-        const r=input.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null;
-      })()`);
-        if(search) break;
-      }
-      if(!search) throw bridgeError('UI_NOT_READY','Flow Components picker failed to expose one visible Search assets input.',false);
-      await clickAt(search);
-      await debuggerSendCommand(target,'Input.dispatchKeyEvent',
-        {type:'keyDown',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65});
-      await debuggerSendCommand(target,'Input.dispatchKeyEvent',
-        {type:'keyUp',key:'a',code:'KeyA',modifiers:2,windowsVirtualKeyCode:65});
-      await debuggerSendCommand(target,'Input.insertText',{text:gallery.title});
-      await new Promise(resolve=>setTimeout(resolve,380));
-
-      let matched: {x:number;y:number}|undefined;
-      for(let attempt=0;attempt<12;attempt++){
-        const candidates=await evaluate<Array<{x:number;y:number;thumbnail:string;title:string}>>(`(() => {
-          const pane=[...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')]
-            .find(p=>p.getBoundingClientRect().width>0&&p.querySelector('flow-add-menu-popover-content input[aria-label="Search assets"], flow-add-menu-popover-content input[placeholder="Search assets"], flow-add-menu-popover-content input[placeholder="Tìm kiếm thành phần"], flow-add-menu-popover-content input.search-input, flow-mobile-add-menu-header input[aria-label="Search assets"]'));
-          return [...(pane?.querySelectorAll('flow-add-menu-asset-item')||[])].map(row=>{
-            const img=row.querySelector('img[src*="/asb/"]');
-            const r=(row.querySelector('.asset-thumbnail') || img || row).getBoundingClientRect();
-            return img&&r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2,thumbnail:img.src,title:row.innerText||''}:null;
-          }).filter(Boolean);
+        return {search:inputs.length===1,rows};
+      })()`;
+      type PickerState={search:boolean;rows:Array<{urls:string[];ids:string[]}>};
+      let picker=await evaluate<PickerState|null>(pickerProbe);
+      if(!picker){
+        const trigger=await waitControl<{x:number;y:number}>(referenceAddExpression);
+        if(!trigger)throw bridgeError('UI_NOT_READY','Flow Components add button is missing.',true);
+        const opened=await evaluate<boolean>(`(() => {
+          const buttons=[...document.querySelectorAll('button.add-menu-trigger,button[aria-label="Add ingredients to the prompt box"],button[aria-label="Thêm thành phần vào ô nhập câu lệnh"]')].filter(b=>{const r=b.getBoundingClientRect();return r.width&&r.height&&!b.disabled});
+          if(buttons.length!==1||location.pathname.includes('/edit/'))return false;
+          const b=buttons[0];if(b.getAttribute('aria-expanded')!=='true')b.click();return true;
         })()`);
-        const exact=candidates.filter(c=>sameReferenceThumbnail(gallery.thumbnail,c.thumbnail)&&c.title.includes(gallery.title));
-        if(exact.length>1)throw bridgeError('MEDIA_FAILED','Multiple identical assets in Flow picker.',false);
-        if(exact.length===1){matched={x:exact[0].x,y:exact[0].y};break}
+        if(!opened)throw bridgeError('UI_NOT_READY','Flow Components add button is not uniquely available.',true);
+        for(let ready=0;ready<24;ready++){
+          await new Promise(resolve=>setTimeout(resolve,200));
+          picker=await evaluate<PickerState|null>(pickerProbe);
+          if(picker&&(picker.rows.length||picker.search))break;
+        }
+      }
+      if(!picker)throw bridgeError('UI_NOT_READY','Flow Components picker did not mount.',true);
+      let matched=false, searched=false;
+      for(let attempt=0;attempt<48;attempt++){
+        const onProject=await evaluate<boolean>(`location.pathname.includes('/project/'+${JSON.stringify(expectedProjectId)})&&!location.pathname.includes('/edit/')`);
+        if(!onProject)throw bridgeError('PROJECT_MISMATCH','Project changed during picker selection.',false);
+        // Resolve and click the exact asset in a single DOM transaction.
+        // Custom-element hosts may have zero geometry; inspect the thumbnail instead.
+        const selection=await evaluate<{state:'selected'|'missing'|'ambiguous';search:boolean}>(`((id,fp,projectId)=>{
+          if(!location.pathname.includes('/project/'+projectId)||location.pathname.includes('/edit/'))return {state:'missing',search:false};
+          const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'};
+          const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(visible);
+          const root=roots.find(p=>!roots.some(other=>other!==p&&p.contains(other)));
+          if(!root)return {state:'missing',search:false};
+          const search=[...root.querySelectorAll(${JSON.stringify(searchSelector)})].filter(visible).length===1;
+          const fingerprint=u=>u?.match(/\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/)?.[1];
+          const uuid=u=>u?.match(/\\/image\\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1]?.toLowerCase();
+          const exact=[...root.querySelectorAll('flow-add-menu-asset-item')].filter(row=>{
+            const imgs=[...row.querySelectorAll('img')];
+            const ids=[row,...imgs].map(e=>e.getAttribute('data-media-id')?.toLowerCase()).filter(Boolean);
+            const urls=imgs.flatMap(i=>[i.currentSrc,i.src,i.getAttribute('data-src')]).filter(Boolean);
+            return ids.includes(id)||urls.some(u=>uuid(u)===id||(fp&&fingerprint(u)===fp));
+          });
+          if(exact.length>1)return {state:'ambiguous',search};
+          if(exact.length!==1)return {state:'missing',search};
+          const row=exact[0],thumb=row.querySelector('.asset-thumbnail,img');
+          if(!row.isConnected||!thumb||!visible(thumb))return {state:'missing',search};
+          row.click();return {state:'selected',search};
+        })(${JSON.stringify(mediaId)},${JSON.stringify(asbFingerprint(gallery.thumbnail))},${JSON.stringify(expectedProjectId)})`);
+        if(selection.state==='ambiguous')throw bridgeError('MEDIA_FAILED','Multiple identical assets in Flow picker.',false);
+        if(selection.state==='selected'){matched=true;break;}
+        picker=await evaluate<PickerState|null>(pickerProbe);
+        if(!searched&&attempt>=3&&picker?.search){
+          searched=await evaluate<boolean>(`((title)=>{
+            const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(p=>p.getBoundingClientRect().width);
+            const inputs=[...new Set(roots.flatMap(p=>[...p.querySelectorAll(${JSON.stringify(searchSelector)})]))].filter(x=>x instanceof HTMLInputElement&&x.getBoundingClientRect().width);
+            if(inputs.length!==1)return false;
+            const input=inputs[0];input.focus();
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,title);
+            input.dispatchEvent(new Event('input',{bubbles:true}));
+            input.dispatchEvent(new Event('change',{bubbles:true}));return true;
+          })(${JSON.stringify(gallery.title)})`);
+        }
         await new Promise(resolve=>setTimeout(resolve,280));
       }
       if(!matched)throw bridgeError('MEDIA_FAILED','Exact Reference Media thumbnail missing from picker.',true);
-      await clickAt(matched);
+      // The unique exact asset was already clicked atomically above.
       // Flow may direct-commit the chip while its <img src> hydrates asynchronously (aria-busy="true").
       // Poll briefly for either the hydrated exact chip or an explicit "Add to prompt" button.
       const expected = JSON.stringify(mediaIds.slice(0, index + 1));
       let directCommit = false;
-      let confirm: { x: number; y: number } | null = null;
-      for (let settle = 0; settle < 20; settle += 1) {
-        await new Promise(resolve => setTimeout(resolve, 250));
-        if (JSON.stringify(await evaluate<string[]>(referenceIdsExpression)) === expected) {
-          directCommit = true;
-          break;
-        }
-        confirm = await evaluate<{ x: number; y: number } | null>(`(() => {
-          const panes = [...document.querySelectorAll('.cdk-overlay-pane, .mobile-overlay[aria-label="Add assets to the project"]')].filter(x => x.getBoundingClientRect().width > 0);
-          const b = panes.flatMap(p => [...p.querySelectorAll('button')])
-            .find(b => /Thêm vào câu lệnh|Add to prompt/i.test(b.innerText || '') && !b.disabled);
-          if (!b) return null; const r = b.getBoundingClientRect();
-          return r.width && r.height ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+      let confirm = false;
+      const confirmExpression = `(() => {
+        const roots=[...document.querySelectorAll('.cdk-overlay-pane flow-add-menu-popover-content,.mobile-overlay[aria-label="Add assets to the project"]')];
+        const buttons=[...new Set(roots.flatMap(p=>[...p.querySelectorAll('button')]))].filter(b=>/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim())&&!b.disabled&&b.getBoundingClientRect().width);
+        return buttons.length===1;
+      })()`;
+      for(let settle=0;settle<24;settle++){
+        if(JSON.stringify(await evaluate<string[]>(referenceIdsExpression))===expected){directCommit=true;break;}
+        confirm=await evaluate<boolean>(confirmExpression);
+        if(confirm)break;
+        await new Promise(resolve=>setTimeout(resolve,200));
+      }
+      if(!directCommit){
+        if(!confirm)throw bridgeError('UI_NOT_READY','Flow Add to prompt unavailable and no exact media chip was committed.',true);
+        const clicked=await evaluate<boolean>(`(() => {
+          const roots=[...document.querySelectorAll('.cdk-overlay-pane flow-add-menu-popover-content,.mobile-overlay[aria-label="Add assets to the project"]')];
+          const buttons=[...new Set(roots.flatMap(p=>[...p.querySelectorAll('button')]))].filter(b=>/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim())&&!b.disabled&&b.getBoundingClientRect().width);
+          if(buttons.length!==1)return false;buttons[0].click();return true;
         })()`);
-        if (confirm) break;
+        if(!clicked)throw bridgeError('UI_NOT_READY','Exact Add to prompt control changed before commit.',true);
       }
-      if (!directCommit) {
-        if (!confirm) throw bridgeError('UI_NOT_READY', 'Flow Add to prompt unavailable and no exact media chip was committed.', true);
-        await clickAt(confirm);
-      }
-
       let confirmed=false;
-      for(let attempt=0;attempt<12;attempt++){
+      for(let attempt=0;attempt<30;attempt++){
         const applied=await evaluate<string[]>(referenceIdsExpression);
-        if(JSON.stringify(applied)===JSON.stringify(mediaIds.slice(0,index+1))){confirmed=true;break}
-        await new Promise(resolve=>setTimeout(resolve,280));
+        if(JSON.stringify(applied)===expected){confirmed=true;break;}
+        await new Promise(resolve=>setTimeout(resolve,200));
       }
       if(!confirmed)throw bridgeError('MEDIA_FAILED','Flow did not commit the exact media ID in its reference chip.',true);
     }
