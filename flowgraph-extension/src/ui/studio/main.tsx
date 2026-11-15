@@ -278,9 +278,8 @@ function Studio() {
 
   const fitWorkflowView = useCallback((duration = 300) => {
     if (!reactFlow) return;
-    // maxZoom 1.0 (was 0.88): never shrink a small/medium workflow below 100%,
-    // so node text stays at its real size (>=12px) instead of ~10px at 0.77.
-    void reactFlow.fitView({ padding: 0.18, maxZoom: 1.0, duration });
+    // Overview must be allowed to shrink large graphs below the previous 40% floor.
+    void reactFlow.fitView({ padding: 0.18, minZoom: 0.02, maxZoom: 1.0, duration });
   }, [reactFlow]);
 
   useEffect(() => {
@@ -2378,7 +2377,7 @@ function Studio() {
           <ProjectGateOverlay connection={connection}>
             <div className="canvas-wrap copilot-workspace" data-copilot-dock="bottom">
               <div className="copilot-canvas-stage" onDrop={onDrop} onDragOver={onDragOver}>
-                <CanvasDirectorActivity />
+                <CanvasDirectorActivity nodes={nodes} runStatus={runStatus} />
                 <div className="copilot-canvas-actions" aria-label="Công cụ canvas">
                   <button className="fg-btn" onClick={handleUndo} disabled={history.length === 0 || runStatus === 'running'} title="Hoàn tác" aria-label="Hoàn tác"><Undo2 size={15} /></button>
                   <button className="fg-btn" onClick={handleRedo} disabled={redoStack.length === 0 || runStatus === 'running'} title="Làm lại" aria-label="Làm lại"><Redo2 size={15} /></button>
@@ -2452,8 +2451,8 @@ function Studio() {
                     onEdgeMouseLeave={() => setHoveredEdgeId('')}
                     onPaneClick={() => { setSelectedNodeId(''); setEdgeDisconnectMenu(null); }}
                     fitView
-                    fitViewOptions={{ padding: .15, maxZoom: 1.0, minZoom: .4 }}
-                    minZoom={.4}
+                    fitViewOptions={{ padding: .18, maxZoom: 1.0, minZoom: .02 }}
+                    minZoom={.02}
                     maxZoom={1.8}
                     snapToGrid={settings.gridSnap}
                     snapGrid={[settings.gridSize, settings.gridSize]}

@@ -53,7 +53,7 @@ export async function stitchInBrowser(sources: string[], config: Record<string, 
   } catch (error) {
     check();
     if (error instanceof RuntimeError) throw error;
-    throw new RuntimeError('MEDIA_FAILED', 'Stitch failed to render or validate its offline output.');
+    throw new RuntimeError('MEDIA_FAILED', 'Stitch failed to render or validate its offline output.', {reason:error instanceof RangeError?'OUT_OF_MEMORY':'OUTPUT_VALIDATION'});
   } finally {
     readerController.abort();
     signal?.removeEventListener('abort', cancelRead);

@@ -3,11 +3,13 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import { asMediaList, mediaValue } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { stitchInBrowser, stitchWait } from '../stitch/BrowserStitchEngine';
+import { NativeStitchBridge, nativeCompatible } from '../stitch/NativeStitchBridge';
+import type { StitchArtifact } from '../stitch/StitchArtifactStore';
 import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
 
 export class VideoConcatExecutor implements NodeExecutor {
   readonly kind = 'videoConcat';
-  constructor(private readonly options: { adapter?: GoogleFlowAdapter } = {}) {}
+  constructor(private readonly options: { adapter?: GoogleFlowAdapter; nativeBridge?: Pick<NativeStitchBridge, 'executeConcat'>; browserStitch?: typeof stitchInBrowser } = {}) {}
 
   private inputs(context: NodeExecutionContext) {
     const values = [context.inputs.videos, context.inputs.video].flatMap((value) => value === undefined ? [] : Array.isArray(value) ? value : [value]);
@@ -46,6 +48,7 @@ export class VideoConcatExecutor implements NodeExecutor {
     try {
       const sources: string[] = [];
       const sourceOwners = new Map<string, string>();
+      const sourceIds: string[] = [];
       const addSource = (mediaId: string, url: string): void => {
         // Two distinct provider media IDs must not silently share one CDN object.
         // Live 2026-11-12: as29s returned the same /video/<cdn-id> URL for
@@ -59,6 +62,7 @@ export class VideoConcatExecutor implements NodeExecutor {
         }
         sourceOwners.set(key, mediaId);
         sources.push(url);
+        sourceIds.push(mediaId);
       };
       const captureExactWithRetry = async (mediaId: string) => {
         if (!this.options.adapter?.captureStitchVideo) {
@@ -144,14 +148,38 @@ export class VideoConcatExecutor implements NodeExecutor {
         addSource(video.mediaId, sourceUrl);
       }
       phase = 'offline-render';
-      const artifact = await stitchInBrowser(sources, context.config, signal);
+      let artifact: StitchArtifact;
+      const browserAbort = new AbortController();
+      const cancelBrowser = () => browserAbort.abort();
+      signal?.addEventListener('abort', cancelBrowser, {once:true});
+      if(signal?.aborted) cancelBrowser();
+      const requestedTimeout = Number(context.config.browserStitchTimeoutMs ?? 180000);
+      const timeout = Number.isFinite(requestedTimeout) ? Math.max(1000,Math.min(600000,requestedTimeout)) : 180000;
+      let deadlineReached = false;
+      const timer = setTimeout(()=>{deadlineReached=true;browserAbort.abort();},timeout);
+      try {
+        // Await compositor cleanup before starting a different render engine.
+        artifact = await (this.options.browserStitch ?? stitchInBrowser)(sources,context.config,browserAbort.signal);
+        if(deadlineReached) throw new RuntimeError('TIMEOUT','Browser Stitch exceeded its deadline.');
+      } catch(error) {
+        if(signal?.aborted) throw new RuntimeError('CANCELLED','Stitch was cancelled.');
+        const recoverable = error instanceof RuntimeError && (
+          error.code==='TIMEOUT'||error.code==='MEDIA_FAILED'||(deadlineReached&&error.code==='CANCELLED'));
+        if(!recoverable || (error instanceof RuntimeError&&error.reason==='RENDER_CLEANUP_UNCONFIRMED')
+          || !nativeCompatible(context.config) || sources.some(s=>!s.startsWith('data:video/mp4;base64,'))) throw error;
+        phase='native-fallback';
+        console.warn('[FlowGraph] FALLBACK_TRIGGERED', {nodeId:context.nodeId,reason:deadlineReached?'TIMEOUT':error instanceof RuntimeError?error.reason??error.code:'UNKNOWN'});
+        artifact = await (this.options.nativeBridge ?? new NativeStitchBridge()).executeConcat(
+          sources.map((source,index)=>({source,mediaId:sourceIds[index]})),context.config,signal);
+      } finally {clearTimeout(timer);signal?.removeEventListener('abort',cancelBrowser);}
+      sources.length=0;sourceOwners.clear();
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
       phase = 'save-artifact';
       const mediaId = await saveStitchArtifact(projectId, artifact, signal);
       phase = 'open-artifact';
       const previewUrl = await stitchWait(stitchArtifactUrl(mediaId, projectId), signal);
       const media = { provider: 'GOOGLE_FLOW' as const, type: 'VIDEO' as const, mediaId, projectId,
-        previewUrl, mimeType: artifact.blob.type, fileName: `stitch-${mediaId.slice(11)}.webm` };
+        previewUrl, mimeType: artifact.blob.type, fileName: `stitch-${mediaId.slice(11)}.${artifact.blob.type==='video/mp4'?'mp4':'webm'}` };
       return { outputs: { video: mediaValue(media) }, result: { ...media, type: 'video' } };
     } catch (error) {
       if (error instanceof RuntimeError) throw error;

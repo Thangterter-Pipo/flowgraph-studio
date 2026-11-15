@@ -200,3 +200,13 @@
     max-width: calc(100% - 24px);
   }
 }
+/* Runtime-driven progress: count confirmed successful nodes, never timers. */
+.canvas-director-activity.has-workflow-progress { width: 360px; max-width: min(360px, calc(100% - 24px)); }
+.has-workflow-progress .canvas-director-activity-copy { flex: 1; gap: 6px; }
+.workflow-activity-heading,.workflow-activity-counts { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.workflow-activity-heading b { color: #7dd3fc; font-size: 12px; font-variant-numeric: tabular-nums; }
+.canvas-director-activity-copy .workflow-activity-current { color: #dbeafe; font-size: 12px; font-weight: 500; }
+.workflow-activity-track { height: 5px; background: rgba(148,163,184,.22); border-radius: 999px; overflow: hidden; }
+.workflow-activity-fill { height: 100%; background: #38bdf8; border-radius: inherit; transition: width 180ms ease; }
+.workflow-activity-counts { font-size: 10px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .workflow-activity-fill { transition: none; } }

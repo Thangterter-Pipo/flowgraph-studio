@@ -9,7 +9,8 @@
     "windows",
     "scripting",
     "downloads",
-    "debugger"
+    "debugger",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://labs.google/*",

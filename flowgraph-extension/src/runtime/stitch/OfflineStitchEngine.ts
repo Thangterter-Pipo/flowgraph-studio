@@ -62,6 +62,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
   const cancel = () => controller.abort();
   let contextLost=false;
   let codecPhase=false;
+  let stage='SOURCE_PROBE';
   const loseContext=()=>{contextLost=true;controller.abort();};
   const check = () => { if (controller.signal.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.'); };
   signal?.addEventListener('abort', cancel, { once: true });
@@ -143,6 +144,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       dimensions(await wait(video!.getCodedWidth()), await wait(video!.getCodedHeight()));
       tracks.push({ video: video!, audio: audio!, duration: Math.min(videoEnd, audioEnd), audioEnd, rate, channels, width, height, priming: audioStart < 0 && (codec === 'opus' || codec === 'aac') });
     }
+    stage='TIMELINE_VALIDATION';
     const durations = selectStitchClipDurations(tracks.map(t => t.duration), config);
     if (durations.some((d, i) => d > tracks[i].duration + 1e-6)) throw new RuntimeError('INVALID_INPUT', 'Stitch cannot pad beyond decoded source coverage.');
     const timeline = planStitchTimeline(durations, config);
@@ -158,6 +160,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     const outputBytes = samples * 2 * 4;
     const sourceBytes = Math.max(...tracks.map((t, i) => (Math.ceil(durations[i] * t.rate) + 2) * t.channels * 4));
     if (outputBytes + sourceBytes + 8 * 1024 * 1024 > MAX_AUDIO_BYTES) fail();
+    stage='AUDIO_DECODE';
     const mixed = new AudioBuffer({ numberOfChannels: 2, length: samples, sampleRate: STITCH_SAMPLE_RATE });
     const pcm = [mixed.getChannelData(0), mixed.getChannelData(1)];
     for (let i = 0; i < tracks.length; i++) {
@@ -210,6 +213,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     }
     if(postMix){const {mixMasterAudio}=await import('../post/MasterAudioMixer');check();const metrics=await mixMasterAudio(mixed,postMix.options,controller.signal);postMix.onMetrics?.(metrics);}
     const { width, height } = tracks[0];
+    stage='CANVAS_SETUP';
     canvas = new OffscreenCanvas(width, height);
     canvas.addEventListener?.('contextlost',loseContext);
     const ctx = canvas.getContext('2d', { alpha: false });
@@ -238,6 +242,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     const audioSource = new AudioBufferSource({ codec: format==='mp4'?'aac':'opus', quality: new Quality({ bitrate: 192_000 }), onEncodedPacket: packet => { budget(packet.data.byteLength); audioPackets++; } });
     output.addVideoTrack(videoSource);
     output.addAudioTrack(audioSource);
+    stage='ENCODER_START';
     await wait(output.start());
     await wait(audioSource.add(mixed));
     audioSource.close();
@@ -251,6 +256,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       iterators.push(iterator);
       return iterator;
     });
+    stage='VIDEO_DECODE_ENCODE';
     let frameCount = 0;
     for (const frame of stitchFrames(durations, config)) {
       check();
@@ -274,9 +280,11 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       frameCount++;
     }
     videoSource.close();
+    stage='MUXER_FINALIZE';
     await wait(output.finalize());
     check();
     codecPhase=false;
+    stage='OUTPUT_VALIDATION';
     const blob = collector.blob('video/'+format);
     if (!blob.size || blob.size > OUTPUT_CAP || !audioPackets || videoPackets !== frameCount) fail();
     const header = new Uint8Array(await wait(blob.slice(0, format==='mp4'?8:4).arrayBuffer()));
@@ -296,7 +304,11 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
         ? new RuntimeError('CANCELLED','Stitch was cancelled.')
       : error instanceof RuntimeError && error.code === 'INVALID_INPUT'
         ? new RuntimeError('INVALID_INPUT', 'Invalid Offline Stitch configuration or source coverage.')
-        : new RuntimeError('MEDIA_FAILED', 'Offline Stitch could not finalize validated WebM media.');
+        : new RuntimeError(error instanceof RuntimeError && error.code==='TIMEOUT'?'TIMEOUT':'MEDIA_FAILED',
+          'Offline Stitch failed at '+stage+'.',
+          {reason:error instanceof RuntimeError&&error.code==='TIMEOUT'?'TIMEOUT':
+            error instanceof RangeError?'OUT_OF_MEMORY':stage==='MUXER_FINALIZE'?'MUXER_ERROR':
+            stage==='AUDIO_DECODE'||stage==='VIDEO_DECODE_ENCODE'?'DECODE_ERROR':stage});
   } finally {
     controller.abort();
     // finalize may outlive cancel in 1.65.0. Revoke its writes before bounded cleanup;
@@ -316,7 +328,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     for (const iterator of iterators) { try { cleanup.push(iterator.return(undefined)); } catch { cleanupStarted=false; } }
     const cleanupOk=await stitchWait(Promise.allSettled(cleanup), undefined, 1000).then(results=>results.every(r=>r.status==='fulfilled'),()=>false);
     if(canvas){canvas.removeEventListener?.('contextlost',loseContext);canvas.width=0;canvas.height=0;}
-    if(failure?.reason==='RENDER_CONTEXT_OR_CODEC_LOST'&&(!cleanupStarted||!cleanupOk||pendingOperations.size))failure=new RuntimeError('MEDIA_FAILED','Render interrupted; previous codec cleanup could not be confirmed. Retry manually after closing the preview.',{reason:'RENDER_CLEANUP_UNCONFIRMED'});
+    if(failure&&(!cleanupStarted||!cleanupOk||pendingOperations.size))failure=new RuntimeError('MEDIA_FAILED','Render interrupted; previous codec cleanup could not be confirmed. Retry manually after closing the preview.',{reason:'RENDER_CLEANUP_UNCONFIRMED'});
     signal?.removeEventListener('abort', cancel);
   }
   if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.');
