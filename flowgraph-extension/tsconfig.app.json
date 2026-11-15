@@ -21,6 +21,7 @@
     "src/ui/**/*.ts",
     "src/ui/**/*.tsx",
     "src/runtime/**/*.ts",
+    "src/qa/**/*.ts",
     "src/shared/**/*.ts",
     "src/background/**/*.ts",
     "src/content/**/*.ts",
