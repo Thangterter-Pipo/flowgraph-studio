@@ -6,11 +6,15 @@ describe('Live FlowGraph reference picker and media preview regression', () => {
   const worker = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
   const scope = worker.slice(worker.indexOf('async function bindRealtimeReferenceMedia('), worker.indexOf('async function bindRealtimeMode('));
   it('locates the current English Search assets input inside the exact asset picker', () => {
-    expect(scope).toContain('flow-add-menu-popover-content input[aria-label="Search assets"]');
+    expect(scope).toContain('.cdk-overlay-pane flow-add-menu-popover-content');
+    expect(scope).toContain('input[aria-label*="Search" i]');
+    expect(scope).toContain('input[placeholder*="Search" i]');
+    expect(scope).toContain('input[placeholder*="Tìm kiếm" i]');
     expect(scope).toContain('button.chip-container[aria-label="Ingredient"]');
-    expect(scope).toContain('flow-add-menu-popover-content input[placeholder="Search assets"]');
-    expect(scope).toContain('flow-add-menu-popover-content input[placeholder="Tìm kiếm thành phần"]');
-    expect(scope.match(/flow-add-menu-popover-content input\[aria-label="Search assets"\]/g)?.length).toBeGreaterThanOrEqual(3);
+    expect(scope).toContain('root.querySelectorAll');
+    expect(scope).toContain("selection.state==='selected'");
+    expect(scope).toContain("!searched&&attempt>=3&&picker?.search");
+    expect(scope.indexOf("selection.state==='selected'")).toBeLessThan(scope.indexOf("!searched&&attempt>=3&&picker?.search"));
   });
 
   it.each(['TextToVideoExecutor', 'ImageToVideoExecutor', 'InterpolationExecutor', 'ReferenceVideoExecutor', 'ExtendVideoExecutor'])(
