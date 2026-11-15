@@ -114,7 +114,7 @@ export class FlowGraphAgent {
     let plannerError = '';
     let buildError = '';
     let failedBuildKey:string|undefined;
-    const buildKey=(name:string,args:Record<string,any>)=>name==='build_planned_video'?(typeof args?.planId==='string'?'plan:'+args.planId:undefined):Array.isArray(args?.nodes)&&args.nodes.length&&args.nodes.every((n:any)=>typeof n?.alias==='string'&&typeof n?.kind==='string')?JSON.stringify([args.mode??'append',args.nodes.map((n:any)=>[n.alias,n.kind]).sort()]):undefined;
+    const buildKey=(name:string,args:Record<string,any>)=>name==='build_planned_video'?(typeof args?.planId==='string'?'plan:'+args.planId:undefined):Array.isArray(args?.nodes)&&args.nodes.length&&args.nodes.every((n:any)=>typeof n?.alias==='string'&&typeof n?.kind==='string')?JSON.stringify([args.mode??'reconcile',args.nodes.map((n:any)=>[n.alias,n.kind]).sort()]):undefined;
     const isBuildTool=(name:string)=>name==='build_workflow'||name==='build_planned_video';
     const recordToolFailure=(name:string,message:string,args:Record<string,any>={})=>{
       if(name==='plan_video_workflow')plannerError=message;

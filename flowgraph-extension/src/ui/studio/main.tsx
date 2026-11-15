@@ -1131,7 +1131,11 @@ function Studio() {
     }
   }, [activeProjectId]);
 
+  const preflightGraphRef=useRef({nodes,edges,projectId:connection.activeProject?.projectId});
+  preflightGraphRef.current={nodes,edges,projectId:connection.activeProject?.projectId};
   const runExecutionCtx = useCallback((): RunWorkflowExecutionContext => ({
+    currentGraph:()=>preflightGraphRef.current,
+    preflightProbe:async()=>{const h=await new RealGoogleFlowAdapter().healthCheck();return {accountState:h.account.state,flowState:h.flow.state,projectId:h.flow.projectId,credits:h.credits?.credits,serviceTier:h.credits?.serviceTier};},
     nodes,
     edges,
     setNodes,

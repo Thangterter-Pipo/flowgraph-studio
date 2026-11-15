@@ -23,6 +23,8 @@ import { RuntimeError } from '../../runtime/RuntimeError';
 import { validateGraph } from '../../runtime/GraphValidator';
 import { registryModelResolver } from '../../runtime/registryModelResolver';
 import { supportedKinds } from '../../runtime/executors';
+import { runPreflightCheck, type ProviderSnapshot } from '../../engine/WorkflowPreflightEngine';
+import { workflowRetrySnapshot } from '../../runtime/workflowSnapshot';
 import type { FlowSyncController } from '../../shared/sync/FlowSyncController';
 import type { SyncNodeKind } from '../../shared/sync/SyncCapabilityRegistry';
 
@@ -37,6 +39,8 @@ export interface NodeErrorInfo {
 export interface RunWorkflowExecutionContext {
   nodes: FlowNode[];
   edges: FlowEdge[];
+  preflightProbe?: () => Promise<ProviderSnapshot>;
+  currentGraph?: () => {nodes:FlowNode[];edges:FlowEdge[];projectId?:string};
   setNodes: Dispatch<SetStateAction<FlowNode[]>>;
   connection: StudioConnection;
   settings: FlowGraphSettings;
@@ -330,6 +334,26 @@ export async function executeRunWorkflow(
       return;
     }
 
+    const startEpoch=runEpochRef.current;
+    const specsBefore=buildSpecs(nodes,edges);
+    const identity=workflowRetrySnapshot(specsBefore,edges);
+    const preflight=await runPreflightCheck({nodes:specsBefore,edges},{
+      projectId:connection.activeProject?.projectId??'',
+      provider:{accountState:connection.account.state,flowState:connection.flow.state,projectId:connection.flow.projectId,credits:connection.credits?.credits,serviceTier:connection.credits?.serviceTier},
+      probeProvider:ctx.preflightProbe,completedNodeIds:runPlan.initialCompleted,
+    });
+    if(runEpochRef.current!==startEpoch)return;
+    const current=ctx.currentGraph?.();
+    if(current&&(current.projectId!==connection.activeProject?.projectId||workflowRetrySnapshot(buildSpecs(current.nodes,current.edges),current.edges)!==identity)){
+      setRunError({code:'STALE_PREFLIGHT',message:'Workflow changed during preflight. Run again.',retryable:true});setRunStatus('error');return;
+    }
+    console.info('[FlowGraph][Preflight]',{status:preflight.status,errorCodes:preflight.errors.map(x=>x.code),warningCodes:preflight.warnings.map(x=>x.code),knownCredits:preflight.credit.knownCredits,estimatedCredits:preflight.credit.estimatedCredits,availableCredits:preflight.availableCredits});
+    if(!preflight.valid){
+      setValidationIssues(preflight.errors.map(x=>x.code+': '+x.message));
+      setRunError({code:preflight.errors[0].code,message:preflight.errors[0].message,retryable:false});setRunStatus('error');return;
+    }
+    if(preflight.warnings.length)setRunFeedback(preflight.warnings.map(x=>x.code+': '+x.message).join(' '));
+
     const generationNode = nodes.find((node) => ['t2i', 'i2v', 't2v'].includes(node.data.kind));
     if (generationNode && syncControllerRef.current) {
       try {
@@ -347,6 +371,9 @@ export async function executeRunWorkflow(
       }
     }
 
+    if(runEpochRef.current!==startEpoch)return;
+    const latest=ctx.currentGraph?.();
+    if(latest&&(latest.projectId!==connection.activeProject?.projectId||workflowRetrySnapshot(buildSpecs(latest.nodes,latest.edges),latest.edges)!==identity)){setRunError({code:'STALE_PREFLIGHT',message:'Workflow changed before execution.',retryable:true});setRunStatus('error');return;}
     cancelRef.current = false;
     setElapsed(0);
     setRunStatus('running');

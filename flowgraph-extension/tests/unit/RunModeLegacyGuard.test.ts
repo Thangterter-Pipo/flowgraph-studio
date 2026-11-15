@@ -145,6 +145,31 @@ describe('main run-mode gate guard', () => {
     expect(h.runStartingRef.current).toBe(false);
   });
 
+  it('blocks the real run entry point when fresh provider health is offline', async () => {
+    const h = harness();
+    const ctx = { ...h, preflightProbe: vi.fn(async () => ({accountState:'CONNECTED',flowState:'DISCONNECTED',projectId:'p'})) };
+    await executeRunWorkflow(ctx, false, true, true, 'continue');
+    expect(ctx.preflightProbe).toHaveBeenCalledOnce();
+    expect(h.setRunError).toHaveBeenCalledWith(expect.objectContaining({code:'PROVIDER_OFFLINE'}));
+    expect(h.runtime.run).not.toHaveBeenCalled();
+  });
+
+  it('blocks a stale candidate when the canvas changes during async preflight', async () => {
+    const h=harness();
+    const ctx={...h,preflightProbe:vi.fn(async()=>({accountState:'CONNECTED',flowState:'READY',projectId:'p',credits:100})),currentGraph:()=>({nodes:h.nodes.slice(1),edges:h.edges,projectId:'p'})};
+    await executeRunWorkflow(ctx,false,true,true,'continue');
+    expect(h.setRunError).toHaveBeenCalledWith(expect.objectContaining({code:'STALE_PREFLIGHT'}));
+    expect(h.runtime.run).not.toHaveBeenCalled();
+  });
+
+  it('does not dispatch when Stop changes the run epoch during the provider probe',async()=>{
+    const h=harness();
+    const ctx={...h,preflightProbe:vi.fn(async()=>{h.runEpochRef.current++;return {accountState:'CONNECTED',flowState:'READY',projectId:'p',credits:100};})};
+    await executeRunWorkflow(ctx,false,true,true,'continue');
+    expect(h.runtime.run).not.toHaveBeenCalled();
+    expect(h.runStartingRef.current).toBe(false);
+  });
+
   it('allows Restart only after the existing credit confirmation', async () => {
     const h = harness();
     await h.run(false, true, false, 'restart');
