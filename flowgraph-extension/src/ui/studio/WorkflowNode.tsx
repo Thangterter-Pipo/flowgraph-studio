@@ -1,3 +1,4 @@
+import { readCachedProviderMediaUrl, saveCachedProviderMedia, cacheProviderMediaFromUrl } from '../../runtime/assets/ProviderMediaCache';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
@@ -541,6 +542,8 @@ function SafeImage({
 
     // 3. Nếu có mediaId thật trên Google Flow: Quét DOM của tab Google Flow để lấy link signed token proxy chuẩn xác
     const resolveFromDom = async () => {
+      const cachedImg = await readCachedProviderMediaUrl(projectId, mediaId);
+      if (cachedImg && active) { setBlobUrl(cachedImg); setIsLoading(false); return; }
       try {
         if (typeof chrome !== 'undefined' && chrome.tabs && mediaId) {
           const tabs = await chrome.tabs.query({ url: '*://flow.google.com/*' });
@@ -560,13 +563,14 @@ function SafeImage({
             // Hỗ trợ cả Google Flow CDN format:
             // 1) /asb/AB-n...
             // 2) flow-content.google/image/...
-            if (domSrc && (domSrc.includes('/asb/AB-n') || domSrc.includes('flow-content.google')) && active) {
+            if (domSrc && (domSrc.includes('/asb/') || domSrc.includes('flow-content.google')) && active) {
               try {
                 const res = await fetch(domSrc);
                 if (!res.ok) throw new Error('Preview request failed');
                 const blob = await res.blob();
                 if (!blob.type.startsWith('image/')) throw new Error('Not an image');
                 if (!active) return;
+                void saveCachedProviderMedia(projectId, mediaId, blob);
                 ownedBlobUrl = URL.createObjectURL(blob);
                 setBlobUrl(ownedBlobUrl);
               } catch {
@@ -589,6 +593,7 @@ function SafeImage({
             && image.projectId === projectId && image.type === 'IMAGE'
             && image.previewUrl && /^https:\/\//i.test(image.previewUrl)) {
             if (active) {
+              cacheProviderMediaFromUrl(projectId, mediaId, image.previewUrl);
               setBlobUrl(image.previewUrl);
               setIsLoading(false);
             }
@@ -915,6 +920,16 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
     setRecoveryStatus('recovering');
     setPlaybackMessage(refresh ? PLAYBACK_REFRESHING : PLAYBACK_RECOVERING);
     try {
+      const cachedVideo = await readCachedProviderMediaUrl(result.projectId, result.mediaId);
+      if (cachedVideo) {
+        if (recoveryGeneration.current !== gen || currentPlaybackIdentity.current !== identity) return;
+        setRecoveredVideoSource({ identity, url: cachedVideo, generation: gen });
+        recoveryStatusRef.current = 'recovered';
+        setRecoveryStatus('recovered');
+        setPlaybackMessage(PLAYBACK_READY);
+        setPlaybackVerified(false);
+        return;
+      }
       const adapter = new RealGoogleFlowAdapter();
       // Passive lookup can expire before Google's media-status bridge resolves a
       // newly generated clip. On initial mount, refresh this exact provider
@@ -930,6 +945,7 @@ export default function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>
       }
       if (recoveryGeneration.current !== gen || currentPlaybackIdentity.current !== identity) return;
       if (!refresh && url === currentSource) throw new Error('Unchanged source');
+      cacheProviderMediaFromUrl(result.projectId, result.mediaId, url);
       setRecoveredVideoSource({ identity, url, generation: gen });
       recoveryStatusRef.current = 'recovered';
       setRecoveryStatus('recovered');
