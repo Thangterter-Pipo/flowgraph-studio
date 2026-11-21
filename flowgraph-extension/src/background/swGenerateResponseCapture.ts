@@ -65,3 +65,31 @@ export function extractBatchexecuteUuids(body: string, exclude: string[]): strin
   }
   return found;
 }
+const ASB_TOKEN_RE = /\\?\/asb\\?\/([A-Za-z0-9_-]{20,})(?:[=?&#\\/"'\s]|$)/g;
+const VIDEO_URL_UUID_RE = /flow-content\.google\\?\/video\\?\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+
+export function extractVideoUrlMediaIds(body: string, exclude: string[]): string[] {
+  const skip = new Set(exclude.map((id) => id.toLowerCase()));
+  const found: string[] = [];
+  for (const m of String(body || '').matchAll(VIDEO_URL_UUID_RE)) {
+    const id = m[1].toLowerCase();
+    if (!skip.has(id) && !found.includes(id)) found.push(id);
+  }
+  return found;
+}
+
+export function extractAsbMediaPairs(body: string, exclude: string[]): Array<{ fp: string; mediaId: string }> {
+  const text = String(body || '');
+  if (!text.includes('/asb/')) return [];
+  const skip = new Set(exclude.map((id) => id.toLowerCase()));
+  const pairs: Array<{ fp: string; mediaId: string }> = [];
+  const uuidGlobal = new RegExp(UUID_RE.source, 'gi');
+  for (const m of text.matchAll(ASB_TOKEN_RE)) {
+    const fp = m[1];
+    const pos = m.index ?? 0;
+    const win = text.slice(Math.max(0, pos - 420), Math.min(text.length, pos + 420));
+    const uuids = [...new Set([...win.matchAll(uuidGlobal)].map((x) => x[0].toLowerCase()).filter((id) => !skip.has(id)))];
+    if (uuids.length === 1) pairs.push({ fp, mediaId: uuids[0] });
+  }
+  return pairs;
+}

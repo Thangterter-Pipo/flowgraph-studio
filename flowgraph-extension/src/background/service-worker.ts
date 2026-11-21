@@ -205,7 +205,7 @@ import {
 } from './flowStartFrameBind';
 
 const EXTEND_ENGAGE_ATTEMPTS = 3;
-import { extractBatchexecuteUuids, extractGeneratedMediaIds, isFlowGenerateRequest, isPromptCarryingBatchexecute } from './swGenerateResponseCapture';
+import { extractAsbMediaPairs, extractBatchexecuteUuids, extractGeneratedMediaIds, extractVideoUrlMediaIds, isFlowGenerateRequest, isPromptCarryingBatchexecute } from './swGenerateResponseCapture';
 import { FLOW_FRAME_BINDING_SRC } from './flowFrameBinding';
 import { classifyFlowFailure, extractFlowErrorCode, formatFlowFailureMessage, planFlowFailureResponse } from './flowFailureClassifier';
 
@@ -2636,6 +2636,16 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       // Capture the new media id from Flow's own Generate response so the video
       // wait does not have to open the clip editor just to learn it.
       const capturedMediaIds: string[] = [];
+      const observedAsbToMediaId = new Map<string, string>();
+      const recordObservedMedia = (body: string) => {
+        const excl = [...inputMediaIds, payload.projectId];
+        for (const id of extractVideoUrlMediaIds(body, excl)) if (!capturedMediaIds.includes(id)) capturedMediaIds.push(id);
+        for (const { fp, mediaId } of extractAsbMediaPairs(body, excl)) {
+          const prev = observedAsbToMediaId.get(fp);
+          if (!prev) observedAsbToMediaId.set(fp, mediaId);
+          else if (prev !== mediaId) observedAsbToMediaId.set(fp, '__ambiguous__');
+        }
+      };
       // Ids seen in the batchexecute Generate reply: hints only (the reply is
       // unkeyed protobuf-JSON), recorded in the trace when a candidate matches.
       const responseHintIds: string[] = [];
@@ -3297,6 +3307,26 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           }
         } else if (!onEditor && freshIds.length !== 1) {
           submitTrace.push(`no-open:${freshIds.length}`);
+        }
+        if (!matched && !onEditor && observedAsbToMediaId.size > 0 && verdict.candidates.length > 0) {
+          const tileFps = await evalOnPage<Array<{ index: number; fp: string }>>(`((indices) => {
+            const tiles = [...document.querySelectorAll('flow-video-tile')];
+            const re = /\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/;
+            return indices.map((index) => {
+              const img = tiles[index]?.querySelector('img');
+              const src = img?.currentSrc || img?.getAttribute('src') || '';
+              return { index, fp: src.match(re)?.[1] || '' };
+            }).filter((x) => x.fp);
+          })(${JSON.stringify(verdict.candidates)})`).catch(() => []);
+          for (const { fp } of tileFps ?? []) {
+            const mapped = observedAsbToMediaId.get(fp);
+            if (!mapped || mapped === '__ambiguous__') continue;
+            if (!isPostSubmitClipId(mapped, beforeIds)) continue;
+            if (await isVideoIdClaimed(payload.projectId, mapped)) continue;
+            matched = { mediaId: mapped, editorPrompt: '' };
+            submitTrace.push('fast-asb-id');
+            break;
+          }
         }
         let everyCandidateDisproved = !matched && onEditor && verdict.grew && verdict.candidates.length > 0;
         for (const index of (matched ? [] : verdict.candidates)) {
