@@ -5788,6 +5788,22 @@ async function bindRealtimeModel(
     if (!opened) {
       continue;
     }
+    const wantsImage = /banana|imagen/i.test(requested) || opts.kind === 't2i';
+    const wantsVideo = !wantsImage && (/veo|omni/i.test(requested) || ['t2v','i2v','reference','interpolation','extend'].includes(String(opts.kind || '')));
+    if (wantsImage || wantsVideo) {
+      const switched = await evaluate<boolean>(`(() => {
+        const panes = [...document.querySelectorAll('.cdk-overlay-pane')].filter(p => p.getBoundingClientRect().width > 0);
+        const radios = panes.flatMap(p => [...p.querySelectorAll('button[role="radio"],[role="tab"]')]);
+        const re = ${wantsVideo ? '/\\bVideo\\b/i' : '/\\b(Image|Hình ảnh|Ảnh)\\b/i'};
+        const targetBtn = radios.find(b => re.test((b.innerText || b.getAttribute('aria-label') || '').trim()) && b.getBoundingClientRect().width > 0 && !b.disabled);
+        if (!targetBtn) return false;
+        const active = targetBtn.getAttribute('aria-checked') === 'true' || targetBtn.getAttribute('aria-selected') === 'true' || targetBtn.classList.contains('active');
+        if (active) return false;
+        targetBtn.click();
+        return true;
+      })()`).catch(() => false);
+      if (switched) await new Promise((resolve) => setTimeout(resolve, 450));
+    }
     chip = await chipText();
     if (composerChipMatchesRequestedModel(chip, requested)) {
       await closeModelMenu();
