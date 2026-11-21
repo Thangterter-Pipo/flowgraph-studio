@@ -2392,6 +2392,19 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
               [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
                 .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
             const frameRoots = [swap?.previousElementSibling, swap?.nextElementSibling].filter(Boolean);
+            const asbRe = /\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/;
+            const asbToId = new Map();
+            for (const tileImg of document.querySelectorAll('flow-image-tile img[data-media-id]')) {
+              const mid = tileImg.getAttribute('data-media-id')?.match(uuid)?.[0]?.toLowerCase();
+              if (!mid) continue;
+              for (const u of [tileImg.currentSrc, tileImg.getAttribute('src'), tileImg.getAttribute('data-src')]) {
+                const fp = u?.match(asbRe)?.[1];
+                if (!fp) continue;
+                const prev = asbToId.get(fp);
+                if (!prev) asbToId.set(fp, mid);
+                else if (prev !== mid) asbToId.set(fp, '__ambiguous__');
+              }
+            }
             const ids = [...document.querySelectorAll('button')]
               .filter((button) => [...button.querySelectorAll('i.google-symbols, .google-symbols')]
                 .some((icon) => (icon.textContent || '').trim() === 'cancel'))
@@ -2406,7 +2419,13 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
                   element.getAttribute?.('data-media-id'), element.getAttribute?.('src'),
                   element.currentSrc, element.src,
                 ].filter(Boolean).map(String))
-                .map((value) => value.match(uuid)?.[0]).find(Boolean))
+                .map((value) => {
+                  const direct = value.match(uuid)?.[0];
+                  if (direct) return direct;
+                  const fp = value.match(asbRe)?.[1];
+                  const mapped = fp ? asbToId.get(fp) : undefined;
+                  return mapped && uuid.test(mapped) ? mapped : undefined;
+                }).find(Boolean))
               .filter(Boolean);
             return [...new Set(ids)];
           })()`) ?? [];
