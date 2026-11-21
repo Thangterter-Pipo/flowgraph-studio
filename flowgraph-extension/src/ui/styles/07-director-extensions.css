@@ -1780,21 +1780,6 @@
   margin-left: 4px;
 }
 
-/* ── Genre selector in the Copilot composer (B1) ───────────────────────────── */
-.composer-genre-select {
-  font-size: 12px;
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 7px;
-  border: 1px solid var(--mf-line, #2a3a4a);
-  background: var(--mf-surface-soft, rgba(255, 255, 255, 0.06));
-  color: var(--mf-text, #f1f5f9);
-  cursor: pointer;
-  max-width: 150px;
-}
-.composer-genre-select:hover {
-  border-color: var(--mf-accent, #4e9fff);
-}
 
 /* Retired monochrome overrides removed: FlowGraph Dark/Light now keep semantic color accents. */
 
@@ -2900,7 +2885,6 @@ html[data-theme="studio-light"] .studio-app .copilot-dock-panel.copilot-dock-col
   font-size:12px;line-height:1.5;color:var(--muted);
   text-align:center;border:1px dashed var(--line);border-radius:10px;
 }
-.studio-app .composer-genre-select,
 .studio-app .composer-model-trigger {
   height:32px;min-height:32px;border-radius:8px;
   border:1px solid var(--line) !important;

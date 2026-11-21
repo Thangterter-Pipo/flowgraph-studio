@@ -60,34 +60,3 @@ describe('FloatingCopilotDock compact composer conversation visibility', () => {
     expect(screen.getByLabelText('Ẩn hội thoại AI Director')).toBeInTheDocument();
   });
 });
-
-const GENRE_KEY = 'flowgraph.copilotDock.genre';
-
-describe('FloatingCopilotDock genre selector (B1)', () => {
-  beforeEach(() => { localStorage.clear(); localStorage.setItem(KEY, 'false'); });
-  afterEach(() => localStorage.clear());
-
-  it('renders the genre select with a free-form default and genre options', () => {
-    renderDock();
-    const select = screen.getByLabelText('Thể loại video') as HTMLSelectElement;
-    expect(select).toBeInTheDocument();
-    const optionLabels = Array.from(select.options).map((o) => o.textContent);
-    expect(optionLabels).toContain('Thể loại: Tự do');
-    expect(optionLabels).toContain('Quảng cáo / Sản phẩm');
-    expect(optionLabels).toContain('Phim điện ảnh');
-  });
-
-  it('persists the selected genre to localStorage', () => {
-    renderDock();
-    const select = screen.getByLabelText('Thể loại video') as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: 'ads' } });
-    expect(localStorage.getItem(GENRE_KEY)).toBe('ads');
-  });
-
-  it('restores a previously selected genre', () => {
-    localStorage.setItem(GENRE_KEY, 'cinema');
-    renderDock();
-    const select = screen.getByLabelText('Thể loại video') as HTMLSelectElement;
-    expect(select.value).toBe('cinema');
-  });
-});

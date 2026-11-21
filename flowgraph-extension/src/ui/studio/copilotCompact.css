@@ -107,7 +107,6 @@
 .copilot-director-compact .copilot-panel-composer .copilot-composer-controls {
   min-height: 32px;
 }
-.copilot-director-compact .composer-genre-select[hidden],
 .copilot-director-compact .composer-model-selector[hidden] {
   display: none !important;
 }

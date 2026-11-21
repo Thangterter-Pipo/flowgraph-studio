@@ -82,7 +82,7 @@ export class FlowGraphAgent {
 
     const projectId = this.toolRunner.getActiveProjectId();
     const bibleContext = projectId ? directorBibleContext(readFilmBible(projectId)) : '';
-    const directorContext = composeDirectorContext(promptText, mediaParts.length > 0);
+    const directorContext = composeDirectorContext((currentUserRequest || promptText).trim(), mediaParts.length > 0);
     const systemPrompt = directorContext.systemPrompt;
     const savedProduction = directorContext.route==='chat'&&!/tiếp tục|tiep tuc|continue|resume|tiến độ|progress/i.test(promptText) ? '' : this.toolRunner.getProductionContext();
     this.toolRunner.beginDirectorContext(directorContext.loaded, directorContext.chars);
