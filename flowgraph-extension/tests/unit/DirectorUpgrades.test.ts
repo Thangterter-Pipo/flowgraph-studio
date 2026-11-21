@@ -1,4 +1,4 @@
-import { saveStoryDna, createStoryVariation } from '../../src/agent/story/UniversalStoryEngine';
+import { STORY_DNA_COMPONENTS, saveStoryDna, createStoryVariation, createStoryVariationBatch, updateStoryDnaConfig } from '../../src/agent/story/UniversalStoryEngine';
 import { saveCustomSkill, selectMatchingCustomSkills, deleteCustomSkill } from '../../src/agent/skills/CustomSkillStore';
 import { compileVideoIntent } from '../../src/agent/planner/WorkflowPlanner';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -133,5 +133,152 @@ describe('UniversalStoryEngine (universal_story_v1)', () => {
     const ep2 = createStoryVariation(base.id, { story: { setting: 'Khu chợ đêm ven biển', outcome: 'Mèo làm nồi lẩu hải sản nóng hổi' }, beats: [{ id: 'b1', phase: 'initial', summary: 'Mèo đi dạo chợ đêm mua tôm mực tươi' }, { id: 'b2', phase: 'outcome', summary: 'Mèo múc lẩu hải sản bốc khói' }] }, 'proj-1', st);
     expect(ep2.dna.story.setting).toBe('Khu chợ đêm ven biển');
     expect(ep2.reviewDependentFields).toEqual(['actions']);
+  });
+
+  it('supports all 20 separated components, flexible enable/disable for ASMR, and UI config toggles', () => {
+    expect(STORY_DNA_COMPONENTS.length).toBe(20);
+    const keys = STORY_DNA_COMPONENTS.map((c) => c.key);
+    expect(keys).toEqual(expect.arrayContaining(['roles', 'traits', 'time', 'objects', 'obstacles', 'turning_points', 'climax']));
+    const mem = new Map<string, string>();
+    const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
+    const asmr = saveStoryDna({
+      id: 'dna:asmr-pha-tra',
+      story: {
+        theme: 'ASMR pha trà buổi sớm',
+        genre: 'process_asmr',
+        characters: [{ id: 'hand', name: 'Bàn tay nghệ nhân', role: 'protagonist', traits: 'Nhẹ nhàng, chậm rãi' }],
+        roles: { hand: 'người pha trà' },
+        traits: { hand: 'tỉ mỉ, điềm tĩnh' },
+        setting: 'Bàn gỗ bên hiên nhà',
+        time: '5 giờ sáng sương mờ',
+        initial_state: 'Ấm đất nung và lá trà khô đặt gọn trên khay',
+        actions: ['Tráng ấm nước sôi', 'Rót trà vào chén sứ'],
+        objects: ['ấm tử sa', 'lá trà ô long', 'chén sứ trắng'],
+        outcome: 'Chén trà vàng óng tỏa khói dịu nhẹ',
+      },
+      disabled_components: ['obstacles', 'turning_points', 'climax'],
+      structure: {
+        type: 'process_asmr',
+        beats: [
+          { id: 'b1', phase: 'initial', summary: 'Đặt lá trà vào ấm đất nung' },
+          { id: 'b2', phase: 'outcome', summary: 'Rót nước trà vàng óng bốc khói' },
+        ],
+      },
+    }, 'proj-asmr', st);
+    expect(asmr.enabled_components).not.toContain('obstacles');
+    expect(asmr.enabled_components).not.toContain('turning_points');
+    expect(asmr.enabled_components).not.toContain('climax');
+    expect(asmr.story.time).toBe('5 giờ sáng sương mờ');
+    expect(asmr.story.objects).toEqual(['ấm tử sa', 'lá trà ô long', 'chén sứ trắng']);
+    const toggled = updateStoryDnaConfig(asmr.id, { locked_fields: ['characters', 'roles'], variable_fields: ['setting', 'objects'] }, st);
+    expect(toggled.variation.locked_fields).toEqual(['characters', 'roles']);
+  });
+
+  it('detects causal logic conflicts on character/setting mutation and blocks when strictCausalCheck is enabled', () => {
+    const mem = new Map<string, string>();
+    const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
+    const base = saveStoryDna({
+      id: 'dna:cau-be-va-rung',
+      story: {
+        theme: 'Khám phá thiên nhiên',
+        genre: 'adventure',
+        characters: [{ id: 'c1', name: 'Chú sóc nhỏ', role: 'protagonist', traits: 'Nhanh nhẹn' }],
+        world: 'Khu rừng xanh ôn đới',
+        setting: 'Cánh rừng thông',
+        initial_state: 'Nhân vật bắt đầu hành trình',
+        actions: ['Leo cây tìm hạt dẻ'],
+        interactions: ['Trò chuyện với chim rừng'],
+        outcome: 'Tìm thấy kho báu thiên nhiên',
+      },
+      structure: {
+        type: 'linear',
+        beats: [
+          { id: 'b1', phase: 'initial', summary: 'Xuất phát từ rừng thông' },
+          { id: 'b2', phase: 'outcome', summary: 'Hoàn thành chuyến phiêu lưu' },
+        ],
+      },
+      variation: {
+        locked_fields: ['theme'],
+        variable_fields: ['characters', 'setting'],
+        dependent_fields: ['world', 'actions', 'interactions'],
+        consistency_rules: ['Nhân vật và môi trường phải tương thích sinh học'],
+        causal_rules: [
+          { trigger_field: 'characters', match_keywords: ['cá'], dependent_fields: ['world', 'actions', 'interactions'], rule: 'Đổi sang nhân vật cá phải cập nhật thế giới nước và hành động bơi lội', severity: 'warning' },
+        ],
+      },
+    }, 'proj-causal', st);
+
+    const fishWarn = createStoryVariation(base.id, {
+      story: { characters: [{ id: 'c1', name: 'Chú cá chép vàng', role: 'protagonist', traits: 'Bơi uyển chuyển' }] },
+      beats: [{ id: 'b1', phase: 'initial', summary: 'Cá chép vàng xuất hiện tìm đường mới' }, { id: 'b2', phase: 'outcome', summary: 'Cá tìm thấy vùng đất kỳ diệu' }],
+    }, 'proj-causal', st);
+    expect(fishWarn.causalWarnings.length).toBeGreaterThan(0);
+    expect(fishWarn.requiredUpdates).toEqual(expect.arrayContaining(['world', 'actions', 'interactions']));
+
+    expect(() => createStoryVariation(base.id, {
+      story: { setting: 'Sa mạc nắng gắt không một giọt nước' },
+      beats: [{ id: 'b1', phase: 'initial', summary: 'Bước vào sa mạc mênh mông' }, { id: 'b2', phase: 'outcome', summary: 'Vượt qua cồn cát nóng bỏng' }],
+      strictCausalCheck: true,
+    }, 'proj-causal', st)).toThrow('CAUSAL_DEPENDENCY_REQUIRED');
+  });
+
+  it('generates batch variations across axes with cross-episode Jaccard deduplication', () => {
+    const mem = new Map<string, string>();
+    const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
+    const base = saveStoryDna({
+      id: 'dna:series-am-thuc',
+      story: {
+        theme: 'Hành trình ẩm thực đường phố',
+        genre: 'slice_of_life',
+        characters: [{ id: 'chef', name: 'Đầu bếp Mèo', role: 'protagonist', traits: 'Đeo tạp dề trắng' }],
+        setting: 'Quán nhỏ góc phố cũ',
+        time: 'Buổi chiều muộn',
+        initial_state: 'Chuẩn bị nguyên liệu địa phương',
+        actions: ['Nấu món đặc sản'],
+        objects: ['nồi đất'],
+        outcome: 'Món ăn nóng hổi hoàn thành',
+      },
+      disabled_components: ['obstacles', 'turning_points', 'climax'],
+      structure: {
+        type: 'slice_of_life',
+        beats: [
+          { id: 'b1', phase: 'initial', summary: 'Khởi động gian bếp nhỏ' },
+          { id: 'b2', phase: 'outcome', summary: 'Bày món ăn hoàn chỉnh lên bàn' },
+        ],
+      },
+      variation: {
+        locked_fields: ['characters'],
+        variable_fields: ['setting', 'objects', 'outcome'],
+        dependent_fields: [],
+        consistency_rules: [],
+      },
+    }, 'proj-batch', st);
+
+    const batch1 = createStoryVariationBatch(base.id, {
+      axes: {
+        setting: ['Chợ nổi miền Tây sông nước', 'Đỉnh đồi tuyết trắng mùa đông', 'Hẻm nhỏ Tokyo đèn lồng đỏ', 'Làng chài bình minh biển xanh'],
+        objects: [['tôm càng xanh', 'me chua'], ['phô mai tan chảy', 'bánh mì'], ['mì ramen', 'trứng lòng đào']],
+        outcome: ['Nồi canh chua tôm thơm lừng', 'Chảo bánh mì phô mai kéo sợi', 'Tô ramen nóng hổi bốc khói'],
+      },
+      count: 4,
+      similarityThreshold: 0.85,
+    }, 'proj-batch', st);
+
+    expect(batch1.theoreticalCombinations).toBe(36);
+    expect(batch1.created.length).toBe(4);
+    expect(new Set(batch1.created.map((c) => c.dna.id)).size).toBe(4);
+
+    // Repeating exact same axes with tight threshold should reject cross-episode duplicates against batch1
+    const batch2 = createStoryVariationBatch(base.id, {
+      axes: {
+        setting: [batch1.created[0].dna.story.setting],
+        objects: [batch1.created[0].dna.story.objects],
+        outcome: [batch1.created[0].dna.story.outcome],
+      },
+      count: 2,
+      similarityThreshold: 0.92,
+    }, 'proj-batch', st);
+    expect(batch2.created.length).toBe(0);
+    expect(batch2.skippedDuplicates).toBeGreaterThanOrEqual(1);
   });
 });

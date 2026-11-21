@@ -1,38 +1,453 @@
 export const STORY_DNA_KEY = 'flowgraph.storyDna.v1';
-export const MAX_STORY_DNAS = 40;
-export type StoryStructureType = 'linear' | 'three_act' | 'loop' | 'hero_journey' | 'slice_of_life' | 'twist' | 'process_asmr';
-export interface StoryCharacter { id: string; name: string; role: 'protagonist' | 'supporting' | 'antagonist' | 'helper' | 'object'; traits: string; }
-export interface StoryBeat { id: string; phase: 'initial' | 'trigger' | 'progression' | 'obstacle' | 'turning_point' | 'climax' | 'outcome' | 'final_state'; summary: string; characterIds?: string[]; transitionHint?: 'cut' | 'continuous' | 'morph' | 'crossfade'; }
+export const MAX_STORY_DNAS = 80;
+export const DEFAULT_SIMILARITY_THRESHOLD = 0.92;
+
+export type StoryStructureType =
+  | 'linear'
+  | 'three_act'
+  | 'loop'
+  | 'hero_journey'
+  | 'slice_of_life'
+  | 'twist'
+  | 'process_asmr';
+
+export type StoryComponentKey =
+  | 'theme'
+  | 'genre'
+  | 'characters'
+  | 'roles'
+  | 'traits'
+  | 'world'
+  | 'setting'
+  | 'time'
+  | 'initial_state'
+  | 'motivation'
+  | 'goal'
+  | 'trigger'
+  | 'actions'
+  | 'objects'
+  | 'interactions'
+  | 'obstacles'
+  | 'turning_points'
+  | 'climax'
+  | 'outcome'
+  | 'final_state';
+
+export interface StoryComponentMeta {
+  key: StoryComponentKey;
+  index: number;
+  label: string;
+  group: 'core' | 'entity' | 'context' | 'arc' | 'dynamics';
+  optionalForCalm?: boolean;
+}
+
+export const STORY_DNA_COMPONENTS: readonly StoryComponentMeta[] = [
+  { key: 'theme', index: 1, label: 'Chủ đề', group: 'core' },
+  { key: 'genre', index: 2, label: 'Thể loại', group: 'core' },
+  { key: 'characters', index: 3, label: 'Nhân vật', group: 'entity' },
+  { key: 'roles', index: 4, label: 'Vai trò', group: 'entity' },
+  { key: 'traits', index: 5, label: 'Đặc điểm', group: 'entity' },
+  { key: 'world', index: 6, label: 'Thế giới', group: 'context' },
+  { key: 'setting', index: 7, label: 'Bối cảnh', group: 'context' },
+  { key: 'time', index: 8, label: 'Thời gian', group: 'context' },
+  { key: 'initial_state', index: 9, label: 'Trạng thái ban đầu', group: 'arc' },
+  { key: 'motivation', index: 10, label: 'Động lực', group: 'arc', optionalForCalm: true },
+  { key: 'goal', index: 11, label: 'Mục tiêu', group: 'arc', optionalForCalm: true },
+  { key: 'trigger', index: 12, label: 'Sự kiện kích hoạt', group: 'arc', optionalForCalm: true },
+  { key: 'actions', index: 13, label: 'Hoạt động', group: 'dynamics' },
+  { key: 'objects', index: 14, label: 'Đối tượng', group: 'dynamics' },
+  { key: 'interactions', index: 15, label: 'Tương tác', group: 'dynamics' },
+  { key: 'obstacles', index: 16, label: 'Trở ngại', group: 'dynamics', optionalForCalm: true },
+  { key: 'turning_points', index: 17, label: 'Biến cố', group: 'dynamics', optionalForCalm: true },
+  { key: 'climax', index: 18, label: 'Cao trào', group: 'arc', optionalForCalm: true },
+  { key: 'outcome', index: 19, label: 'Kết quả', group: 'arc' },
+  { key: 'final_state', index: 20, label: 'Trạng thái cuối', group: 'arc' },
+] as const;
+
+export const ALL_STORY_COMPONENT_KEYS: StoryComponentKey[] = STORY_DNA_COMPONENTS.map((c) => c.key);
+
+export interface StoryCharacter {
+  id: string;
+  name: string;
+  role: 'protagonist' | 'supporting' | 'antagonist' | 'helper' | 'object' | string;
+  traits: string;
+}
+
+export interface StoryBeat {
+  id: string;
+  phase: 'initial' | 'trigger' | 'progression' | 'obstacle' | 'turning_point' | 'climax' | 'outcome' | 'final_state';
+  summary: string;
+  characterIds?: string[];
+  transitionHint?: 'cut' | 'continuous' | 'morph' | 'crossfade';
+}
+
+export interface CausalRule {
+  id?: string;
+  trigger_field: StoryComponentKey | string;
+  match_keywords?: string[];
+  dependent_fields: string[];
+  rule: string;
+  severity?: 'warning' | 'error';
+}
+
+export interface CausalViolation {
+  triggerField: string;
+  missingDependentFields: string[];
+  rule: string;
+  severity: 'warning' | 'error';
+}
+
+export interface UniversalStoryPayload {
+  theme: string;
+  genre: string;
+  characters: StoryCharacter[];
+  roles?: string[] | Record<string, string>;
+  traits?: string[] | Record<string, string>;
+  world?: string;
+  setting: string;
+  time?: string;
+  /** @deprecated Alias backward-compatible cho `time` */
+  timeframe?: string;
+  initial_state: string;
+  motivation?: string;
+  goal?: string;
+  trigger?: string;
+  actions: string[];
+  objects?: string[];
+  interactions?: string[];
+  obstacles?: string[];
+  turning_points?: string[];
+  climax?: string;
+  outcome: string;
+  final_state?: string;
+}
+
 export interface UniversalStoryDna {
   template_id: 'universal_story_v1';
   id: string;
+  parentId?: string;
   projectId?: string;
-  story: { theme: string; genre: string; world?: string; characters: StoryCharacter[]; setting: string; timeframe?: string; initial_state: string; motivation?: string; goal?: string; trigger?: string; actions: string[]; objects?: string[]; interactions?: string[]; obstacles?: string[]; turning_points?: string[]; climax?: string; outcome: string; final_state?: string; };
-  structure: { type: StoryStructureType; beats: StoryBeat[]; scene_count: 'auto'; shot_count: 'auto'; };
-  presentation: { visual_style?: string; camera_style?: string; audio_style?: string; duration?: number; aspect_ratio?: '16:9' | '9:16' | '1:1'; };
-  variation: { locked_fields: string[]; variable_fields: string[]; dependent_fields: string[]; consistency_rules: string[]; };
+  enabled_components: StoryComponentKey[];
+  story: UniversalStoryPayload;
+  structure: {
+    type: StoryStructureType;
+    beats: StoryBeat[];
+    scene_count: 'auto';
+    shot_count: 'auto';
+  };
+  presentation: {
+    visual_style?: string;
+    camera_style?: string;
+    audio_style?: string;
+    duration?: number;
+    aspect_ratio?: '16:9' | '9:16' | '1:1';
+  };
+  variation: {
+    locked_fields: string[];
+    variable_fields: string[];
+    dependent_fields: string[];
+    consistency_rules: string[];
+    causal_rules?: CausalRule[];
+  };
   updatedAt: string;
 }
-const ALLOWED_STRUCTURES = new Set<StoryStructureType>(['linear','three_act','loop','hero_journey','slice_of_life','twist','process_asmr']);
-function slugify(s: string): string { return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || ('story-' + Date.now()); }
-function tokens(s: string): Set<string> { return new Set(s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 1)); }
-function jaccard(a: Set<string>, b: Set<string>): number { if (!a.size && !b.size) return 1; let inter = 0; for (const x of a) if (b.has(x)) inter += 1; return inter / (a.size + b.size - inter); }
-function dnaSignature(d: UniversalStoryDna): Set<string> { return tokens([d.story.theme, d.story.setting, d.story.initial_state, d.story.outcome, ...d.structure.beats.map((b) => b.summary)].join(' ')); }
-export function loadStoryDnas(projectId?: string, storage?: Pick<Storage, 'getItem'>): UniversalStoryDna[] { try { const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined); if (!st) return []; const raw = st.getItem(STORY_DNA_KEY); const parsed = raw ? JSON.parse(raw) : []; if (!Array.isArray(parsed)) return []; const all = parsed.filter((x): x is UniversalStoryDna => Boolean(x && x.template_id === 'universal_story_v1' && typeof x.id === 'string')); return projectId ? all.filter((x) => !x.projectId || x.projectId === projectId) : all; } catch { return []; } }
-function persistStoryDnas(list: UniversalStoryDna[], storage?: Pick<Storage, 'setItem'>): void { const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined); if (st) st.setItem(STORY_DNA_KEY, JSON.stringify(list.slice(0, MAX_STORY_DNAS))); }
-export function saveStoryDna(input: Omit<Partial<UniversalStoryDna>, 'structure' | 'variation'> & { story: UniversalStoryDna['story']; structure: { type: StoryStructureType; beats: StoryBeat[] }; presentation?: UniversalStoryDna['presentation']; variation?: Partial<UniversalStoryDna['variation']> }, projectId?: string, storage?: Pick<Storage, 'getItem' | 'setItem'>): UniversalStoryDna {
-  if (!input?.story?.theme?.trim() || !input.story.genre?.trim() || !input.story.initial_state?.trim() || !input.story.outcome?.trim()) throw new Error('STORY_DNA_CORE_FIELDS_REQUIRED');
+
+export interface StoryVariationOptions {
+  id?: string;
+  story?: Partial<UniversalStoryPayload>;
+  beats?: StoryBeat[];
+  presentation?: Partial<UniversalStoryDna['presentation']>;
+  enabled_components?: StoryComponentKey[];
+  disabled_components?: StoryComponentKey[];
+  similarityThreshold?: number;
+  strictCausalCheck?: boolean;
+}
+
+export interface StoryVariationResult {
+  dna: UniversalStoryDna;
+  similarity: number;
+  comparedWithId: string;
+  reviewDependentFields: string[];
+  causalWarnings: CausalViolation[];
+  requiredUpdates: string[];
+}
+
+export interface BatchVariationRequest {
+  axes: Partial<Record<StoryComponentKey, any[]>>;
+  count?: number;
+  similarityThreshold?: number;
+  strictCausalCheck?: boolean;
+  presentation?: Partial<UniversalStoryDna['presentation']>;
+}
+
+export interface BatchVariationResult {
+  baseId: string;
+  created: StoryVariationResult[];
+  skippedDuplicates: number;
+  skippedCausalErrors: number;
+  theoreticalCombinations: number;
+  totalComparedPool: number;
+}
+
+const ALLOWED_STRUCTURES = new Set<StoryStructureType>([
+  'linear',
+  'three_act',
+  'loop',
+  'hero_journey',
+  'slice_of_life',
+  'twist',
+  'process_asmr',
+]);
+
+const VALID_COMPONENT_SET = new Set<string>(ALL_STORY_COMPONENT_KEYS);
+
+const DEFAULT_CAUSAL_MAP: Partial<Record<StoryComponentKey, StoryComponentKey[]>> = {
+  characters: ['roles', 'traits', 'world', 'actions', 'interactions'],
+  setting: ['world', 'time', 'objects', 'actions', 'interactions'],
+  world: ['setting', 'objects', 'actions', 'interactions'],
+  time: ['setting', 'actions', 'objects'],
+  goal: ['motivation', 'actions', 'obstacles', 'outcome'],
+  trigger: ['actions', 'turning_points', 'outcome'],
+  objects: ['actions', 'interactions'],
+};
+
+const AQUATIC_HINTS = ['cá', 'fish', 'cá heo', 'cá mập', 'bạch tuộc', 'san hô', 'sinh vật biển', 'nàng tiên cá'];
+const ARID_HINTS = ['sa mạc', 'desert', 'hoang mạc', 'cồn cát'];
+const INDOOR_LAND_HINTS = ['sa mạc', 'desert', 'rừng khô', 'đỉnh núi', 'phòng khách', 'nhà bếp', 'căn bếp', 'văn phòng'];
+const AQUATIC_WORLD_HINTS = ['biển', 'đại dương', 'nước', 'hồ', 'sông', 'thủy cung', 'bể cá', 'underwater', 'ocean', 'sea', 'aquarium'];
+
+function normalizeText(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+function slugify(s: string): string {
+  return (
+    normalizeText(s)
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'story-' + Date.now()
+  );
+}
+
+function tokens(s: string): Set<string> {
+  return new Set(
+    normalizeText(s)
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length > 1),
+  );
+}
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (!a.size && !b.size) return 1;
+  let inter = 0;
+  for (const x of a) if (b.has(x)) inter += 1;
+  return inter / (a.size + b.size - inter);
+}
+
+function stringifyFieldValue(val: unknown): string {
+  if (val === undefined || val === null) return '';
+  if (typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (Array.isArray(val)) return val.map((item) => stringifyFieldValue(item)).join(' ');
+  if (typeof val === 'object') {
+    return Object.entries(val as Record<string, unknown>)
+      .map(([k, v]) => `${k} ${stringifyFieldValue(v)}`)
+      .join(' ');
+  }
+  return '';
+}
+
+function resolveEnabledComponents(
+  enabled?: StoryComponentKey[],
+  disabled?: StoryComponentKey[],
+  fallback?: StoryComponentKey[],
+): StoryComponentKey[] {
+  let list: StoryComponentKey[] =
+    Array.isArray(enabled) && enabled.length > 0
+      ? enabled.filter((k): k is StoryComponentKey => VALID_COMPONENT_SET.has(k))
+      : fallback && fallback.length > 0
+        ? [...fallback]
+        : [...ALL_STORY_COMPONENT_KEYS];
+  if (Array.isArray(disabled) && disabled.length > 0) {
+    const dis = new Set<string>(disabled);
+    list = list.filter((k) => !dis.has(k));
+  }
+  return Array.from(new Set(list));
+}
+
+function normalizeStoryPayload(raw: UniversalStoryPayload): UniversalStoryPayload {
+  const characters = Array.isArray(raw.characters) ? raw.characters : [];
+  const actions = Array.isArray(raw.actions) ? raw.actions : [];
+  const resolvedTime = raw.time ?? raw.timeframe;
+  const roles =
+    raw.roles ??
+    (characters.length > 0
+      ? characters.reduce<Record<string, string>>((acc, c) => {
+          acc[c.id || c.name] = c.role;
+          return acc;
+        }, {})
+      : undefined);
+  const traits =
+    raw.traits ??
+    (characters.length > 0
+      ? characters.reduce<Record<string, string>>((acc, c) => {
+          acc[c.id || c.name] = c.traits;
+          return acc;
+        }, {})
+      : undefined);
+
+  return {
+    ...raw,
+    characters,
+    actions,
+    ...(roles !== undefined ? { roles } : {}),
+    ...(traits !== undefined ? { traits } : {}),
+    ...(resolvedTime !== undefined ? { time: resolvedTime, timeframe: resolvedTime } : {}),
+    ...(Array.isArray(raw.objects) ? { objects: raw.objects } : {}),
+    ...(Array.isArray(raw.interactions) ? { interactions: raw.interactions } : {}),
+    ...(Array.isArray(raw.obstacles) ? { obstacles: raw.obstacles } : {}),
+    ...(Array.isArray(raw.turning_points) ? { turning_points: raw.turning_points } : {}),
+  };
+}
+
+function dnaSignature(d: UniversalStoryDna): Set<string> {
+  const enabled = new Set<string>(d.enabled_components?.length ? d.enabled_components : ALL_STORY_COMPONENT_KEYS);
+  const parts: string[] = [];
+  for (const key of ALL_STORY_COMPONENT_KEYS) {
+    if (!enabled.has(key)) continue;
+    const val = (d.story as Record<string, unknown>)[key];
+    const str = stringifyFieldValue(val);
+    if (str) parts.push(str);
+  }
+  for (const b of d.structure.beats) parts.push(b.summary);
+  return tokens(parts.join(' '));
+}
+
+function notifyStoryDnaUpdated(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('flowgraph:story-dna-updated'));
+  }
+}
+
+export function loadStoryDnas(projectId?: string, storage?: Pick<Storage, 'getItem'>): UniversalStoryDna[] {
+  try {
+    const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+    if (!st) return [];
+    const raw = st.getItem(STORY_DNA_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    const all = parsed
+      .filter((x): x is UniversalStoryDna => Boolean(x && x.template_id === 'universal_story_v1' && typeof x.id === 'string'))
+      .map((x) => ({
+        ...x,
+        enabled_components: resolveEnabledComponents(x.enabled_components),
+        story: normalizeStoryPayload(x.story),
+        variation: {
+          locked_fields: x.variation?.locked_fields ?? [],
+          variable_fields: x.variation?.variable_fields ?? [],
+          dependent_fields: x.variation?.dependent_fields ?? [],
+          consistency_rules: x.variation?.consistency_rules ?? [],
+          causal_rules: x.variation?.causal_rules ?? [],
+        },
+      }));
+    return projectId ? all.filter((x) => !x.projectId || x.projectId === projectId) : all;
+  } catch {
+    return [];
+  }
+}
+
+function persistStoryDnas(list: UniversalStoryDna[], storage?: Pick<Storage, 'setItem'>): void {
+  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (st) st.setItem(STORY_DNA_KEY, JSON.stringify(list.slice(0, MAX_STORY_DNAS)));
+  notifyStoryDnaUpdated();
+}
+
+export function deleteStoryDna(id: string, storage?: Pick<Storage, 'getItem' | 'setItem'>): UniversalStoryDna[] {
+  const next = loadStoryDnas(undefined, storage).filter((x) => x.id !== id);
+  persistStoryDnas(next, storage);
+  return next;
+}
+
+export function updateStoryDnaConfig(
+  id: string,
+  patch: {
+    enabled_components?: StoryComponentKey[];
+    locked_fields?: string[];
+    variable_fields?: string[];
+    dependent_fields?: string[];
+    consistency_rules?: string[];
+    causal_rules?: CausalRule[];
+  },
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): UniversalStoryDna {
+  const all = loadStoryDnas(undefined, storage);
+  const idx = all.findIndex((x) => x.id === id);
+  if (idx < 0) throw new Error('STORY_DNA_NOT_FOUND');
+  const current = all[idx];
+  const updated: UniversalStoryDna = {
+    ...current,
+    enabled_components: patch.enabled_components ? resolveEnabledComponents(patch.enabled_components) : current.enabled_components,
+    variation: {
+      locked_fields: patch.locked_fields ?? current.variation.locked_fields,
+      variable_fields: patch.variable_fields ?? current.variation.variable_fields,
+      dependent_fields: patch.dependent_fields ?? current.variation.dependent_fields,
+      consistency_rules: patch.consistency_rules ?? current.variation.consistency_rules,
+      causal_rules: patch.causal_rules ?? current.variation.causal_rules ?? [],
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  const next = all.map((x, i) => (i === idx ? updated : x));
+  persistStoryDnas(next, storage);
+  return updated;
+}
+
+export function saveStoryDna(
+  input: Omit<Partial<UniversalStoryDna>, 'structure' | 'variation' | 'enabled_components'> & {
+    story: UniversalStoryPayload;
+    structure: { type: StoryStructureType; beats: StoryBeat[] };
+    presentation?: UniversalStoryDna['presentation'];
+    variation?: Partial<UniversalStoryDna['variation']>;
+    enabled_components?: StoryComponentKey[];
+    disabled_components?: StoryComponentKey[];
+  },
+  projectId?: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): UniversalStoryDna {
+  const enabledComponents = resolveEnabledComponents(input.enabled_components, input.disabled_components);
+  const enabledSet = new Set<string>(enabledComponents);
+
+  const missingCore =
+    (enabledSet.has('theme') && !input?.story?.theme?.trim()) ||
+    (enabledSet.has('genre') && !input?.story?.genre?.trim()) ||
+    (enabledSet.has('initial_state') && !input?.story?.initial_state?.trim()) ||
+    (enabledSet.has('outcome') && !input?.story?.outcome?.trim());
+  if (missingCore) throw new Error('STORY_DNA_CORE_FIELDS_REQUIRED');
   if (!ALLOWED_STRUCTURES.has(input.structure?.type)) throw new Error('INVALID_STORY_STRUCTURE');
-  if (!Array.isArray(input.structure.beats) || input.structure.beats.length < 2) throw new Error('STORY_DNA_MIN_TWO_BEATS_REQUIRED');
-  const id = input.id?.trim() || ('dna:' + slugify(input.story.theme));
+  if (!Array.isArray(input.structure.beats) || input.structure.beats.length < 2) {
+    throw new Error('STORY_DNA_MIN_TWO_BEATS_REQUIRED');
+  }
+
+  const id = input.id?.trim() || 'dna:' + slugify(input.story.theme || 'untitled');
   const dna: UniversalStoryDna = {
     template_id: 'universal_story_v1',
     id,
+    ...(input.parentId ? { parentId: input.parentId } : {}),
     ...(projectId ? { projectId } : {}),
-    story: { ...input.story, characters: Array.isArray(input.story.characters) ? input.story.characters : [], actions: Array.isArray(input.story.actions) ? input.story.actions : [] },
+    enabled_components: enabledComponents,
+    story: normalizeStoryPayload(input.story),
     structure: { type: input.structure.type, beats: input.structure.beats, scene_count: 'auto', shot_count: 'auto' },
     presentation: input.presentation ?? {},
-    variation: { locked_fields: input.variation?.locked_fields ?? [], variable_fields: input.variation?.variable_fields ?? [], dependent_fields: input.variation?.dependent_fields ?? [], consistency_rules: input.variation?.consistency_rules ?? [] },
+    variation: {
+      locked_fields: input.variation?.locked_fields ?? [],
+      variable_fields: input.variation?.variable_fields ?? [],
+      dependent_fields: input.variation?.dependent_fields ?? [],
+      consistency_rules: input.variation?.consistency_rules ?? [],
+      causal_rules: input.variation?.causal_rules ?? [],
+    },
     updatedAt: new Date().toISOString(),
   };
   const all = loadStoryDnas(undefined, storage);
@@ -41,18 +456,409 @@ export function saveStoryDna(input: Omit<Partial<UniversalStoryDna>, 'structure'
   persistStoryDnas(next, storage);
   return dna;
 }
-export function createStoryVariation(baseId: string, overrides: { id?: string; story?: Partial<UniversalStoryDna['story']>; beats?: StoryBeat[]; presentation?: Partial<UniversalStoryDna['presentation']> }, projectId?: string, storage?: Pick<Storage, 'getItem' | 'setItem'>): { dna: UniversalStoryDna; similarity: number; reviewDependentFields: string[] } {
+
+function includesAnyHint(text: string, hints: string[]): boolean {
+  const norm = normalizeText(text);
+  return hints.some((h) => norm.includes(normalizeText(h)));
+}
+
+export function evaluateCausalConsistency(
+  base: UniversalStoryDna,
+  overrides: Partial<UniversalStoryPayload>,
+  enabledComponents: StoryComponentKey[],
+): { causalWarnings: CausalViolation[]; requiredUpdates: string[]; reviewDependentFields: string[] } {
+  const enabledSet = new Set<string>(enabledComponents);
+  const updatedKeys = new Set<string>(
+    Object.keys(overrides).map((k) => (k === 'timeframe' ? 'time' : k)),
+  );
+  const mutatedKeys = new Set<string>();
+  for (const rawKey of Object.keys(overrides)) {
+    const key = rawKey === 'timeframe' ? 'time' : rawKey;
+    const prevStr = stringifyFieldValue((base.story as Record<string, unknown>)[key]);
+    const nextStr = stringifyFieldValue((overrides as Record<string, unknown>)[rawKey]);
+    if (normalizeText(prevStr) !== normalizeText(nextStr)) {
+      mutatedKeys.add(key);
+    }
+  }
+
+  const nextStory = normalizeStoryPayload({ ...base.story, ...overrides });
+  const causalWarnings: CausalViolation[] = [];
+  const requiredSet = new Set<string>();
+
+  // 1. Explicit causal_rules defined on the Story DNA
+  for (const rule of base.variation.causal_rules ?? []) {
+    const triggerKey = rule.trigger_field === 'timeframe' ? 'time' : rule.trigger_field;
+    if (!mutatedKeys.has(triggerKey)) continue;
+    const triggerVal = stringifyFieldValue((nextStory as Record<string, unknown>)[triggerKey]);
+    if (rule.match_keywords && rule.match_keywords.length > 0 && !includesAnyHint(triggerVal, rule.match_keywords)) {
+      continue;
+    }
+    const missing = rule.dependent_fields.filter((f) => enabledSet.has(f) && !updatedKeys.has(f));
+    if (missing.length > 0) {
+      missing.forEach((f) => requiredSet.add(f));
+      causalWarnings.push({
+        triggerField: triggerKey,
+        missingDependentFields: missing,
+        rule: rule.rule,
+        severity: rule.severity ?? 'warning',
+      });
+    }
+  }
+
+  // 2. Metadata dependent_fields declared on the Story DNA
+  const declaredMissing = (base.variation.dependent_fields ?? []).filter(
+    (f) => enabledSet.has(f) && !updatedKeys.has(f) && mutatedKeys.size > 0,
+  );
+  if (declaredMissing.length > 0) {
+    declaredMissing.forEach((f) => requiredSet.add(f));
+    causalWarnings.push({
+      triggerField: Array.from(mutatedKeys).join(', '),
+      missingDependentFields: declaredMissing,
+      rule: `Trường phụ thuộc (${declaredMissing.join(', ')}) cần được cập nhật đồng bộ khi đổi ${Array.from(mutatedKeys).join(', ')}.`,
+      severity: 'warning',
+    });
+  }
+
+  // 3. Built-in semantic logic conflict detection (e.g. aquatic character on dry land/desert, or desert setting with water actions)
+  const charText = stringifyFieldValue(nextStory.characters) + ' ' + stringifyFieldValue(nextStory.traits);
+  const envText = `${nextStory.world ?? ''} ${nextStory.setting ?? ''}`;
+  const actionsText = `${stringifyFieldValue(nextStory.actions)} ${stringifyFieldValue(nextStory.interactions)}`;
+
+  if (
+    mutatedKeys.has('characters') &&
+    includesAnyHint(charText, AQUATIC_HINTS) &&
+    !includesAnyHint(envText, AQUATIC_WORLD_HINTS)
+  ) {
+    const missing = (['world', 'setting', 'actions', 'interactions'] as StoryComponentKey[]).filter(
+      (f) => enabledSet.has(f) && !updatedKeys.has(f),
+    );
+    if (missing.length > 0) {
+      missing.forEach((f) => requiredSet.add(f));
+      causalWarnings.push({
+        triggerField: 'characters',
+        missingDependentFields: missing,
+        rule: 'Xung đột logic nhân quả: nhân vật thủy sinh nhưng thế giới/bối cảnh/hành động chưa được cập nhật sang môi trường nước.',
+        severity: 'warning',
+      });
+    }
+  }
+
+  if (
+    mutatedKeys.has('setting') &&
+    includesAnyHint(nextStory.setting ?? '', ARID_HINTS) &&
+    !updatedKeys.has('actions') &&
+    !updatedKeys.has('world')
+  ) {
+    const missing = (['world', 'actions', 'interactions'] as StoryComponentKey[]).filter(
+      (f) => enabledSet.has(f) && !updatedKeys.has(f),
+    );
+    if (missing.length > 0) {
+      missing.forEach((f) => requiredSet.add(f));
+      causalWarnings.push({
+        triggerField: 'setting',
+        missingDependentFields: missing,
+        rule: 'Xung đột logic nhân quả: bối cảnh đổi sang sa mạc/khô hạn, cần cập nhật thế giới, hành động và tương tác cho hợp lý.',
+        severity: 'warning',
+      });
+    }
+  }
+
+  if (
+    mutatedKeys.has('setting') &&
+    includesAnyHint(nextStory.setting ?? '', INDOOR_LAND_HINTS) &&
+    includesAnyHint(charText, AQUATIC_HINTS) &&
+    !includesAnyHint(envText, AQUATIC_WORLD_HINTS) &&
+    !updatedKeys.has('world')
+  ) {
+    const missing = (['world', 'actions'] as StoryComponentKey[]).filter((f) => enabledSet.has(f) && !updatedKeys.has(f));
+    if (missing.length > 0) {
+      missing.forEach((f) => requiredSet.add(f));
+      causalWarnings.push({
+        triggerField: 'setting',
+        missingDependentFields: missing,
+        rule: 'Xung đột logic nhân quả: bối cảnh trên cạn không tương thích với nhân vật thủy sinh hiện tại.',
+        severity: 'warning',
+      });
+    }
+  }
+
+  if (
+    mutatedKeys.has('setting') &&
+    includesAnyHint(nextStory.setting ?? '', ARID_HINTS) &&
+    includesAnyHint(actionsText, ['bơi', 'lặn', 'trượt tuyết', 'lướt sóng'])
+  ) {
+    const missing = (['actions', 'interactions'] as StoryComponentKey[]).filter((f) => enabledSet.has(f) && !updatedKeys.has(f));
+    if (missing.length > 0) {
+      missing.forEach((f) => requiredSet.add(f));
+      causalWarnings.push({
+        triggerField: 'setting',
+        missingDependentFields: missing,
+        rule: 'Xung đột logic nhân quả: hành động hiện tại không phù hợp với bối cảnh sa mạc.',
+        severity: 'warning',
+      });
+    }
+  }
+
+  // 4. Default structural dependency hints for any mutated core axis that hasn't triggered above
+  for (const key of mutatedKeys) {
+    const defaults = DEFAULT_CAUSAL_MAP[key as StoryComponentKey];
+    if (!defaults) continue;
+    const missing = defaults.filter((f) => enabledSet.has(f) && !updatedKeys.has(f) && !requiredSet.has(f));
+    if (missing.length > 0 && causalWarnings.length === 0) {
+      // Non-blocking advisory only if user didn't declare explicit dependent_fields
+      if ((base.variation.dependent_fields ?? []).length === 0) {
+        missing.forEach((f) => requiredSet.add(f));
+      }
+    }
+  }
+
+  const reviewDependentFields =
+    base.variation.dependent_fields.length > 0
+      ? base.variation.dependent_fields.filter((f) => enabledSet.has(f))
+      : Array.from(requiredSet);
+
+  return {
+    causalWarnings,
+    requiredUpdates: Array.from(requiredSet),
+    reviewDependentFields,
+  };
+}
+
+function getComparisonPool(base: UniversalStoryDna, all: UniversalStoryDna[]): UniversalStoryDna[] {
+  const familyRootId = base.parentId || base.id;
+  return all.filter(
+    (item) => item.id === base.id || item.id === familyRootId || item.parentId === base.id || item.parentId === familyRootId,
+  );
+}
+
+function findMaxSimilarity(
+  candidate: UniversalStoryDna,
+  pool: UniversalStoryDna[],
+): { similarity: number; comparedWithId: string } {
+  const candSig = dnaSignature(candidate);
+  let maxSim = 0;
+  let comparedWithId = pool[0]?.id ?? candidate.id;
+  for (const existing of pool) {
+    const sim = Number(jaccard(dnaSignature(existing), candSig).toFixed(2));
+    if (sim >= maxSim) {
+      maxSim = sim;
+      comparedWithId = existing.id;
+    }
+  }
+  return { similarity: maxSim, comparedWithId };
+}
+
+export function createStoryVariation(
+  baseId: string,
+  overrides: StoryVariationOptions,
+  projectId?: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): StoryVariationResult {
   const all = loadStoryDnas(undefined, storage);
   const base = all.find((x) => x.id === baseId);
   if (!base) throw new Error('STORY_DNA_NOT_FOUND');
+
   const locked = new Set(base.variation.locked_fields);
-  for (const key of Object.keys(overrides.story ?? {})) { if (locked.has(key) || locked.has('story.' + key)) throw new Error('LOCKED_FIELD_MUTATION:' + key); }
-  for (const key of Object.keys(overrides.presentation ?? {})) { if (locked.has(key) || locked.has('presentation.' + key)) throw new Error('LOCKED_FIELD_MUTATION:' + key); }
-  const nextStory = { ...base.story, ...(overrides.story ?? {}) };
+  for (const rawKey of Object.keys(overrides.story ?? {})) {
+    const key = rawKey === 'timeframe' ? 'time' : rawKey;
+    if (locked.has(rawKey) || locked.has(key) || locked.has('story.' + rawKey) || locked.has('story.' + key)) {
+      throw new Error('LOCKED_FIELD_MUTATION:' + rawKey);
+    }
+  }
+  for (const key of Object.keys(overrides.presentation ?? {})) {
+    if (locked.has(key) || locked.has('presentation.' + key)) {
+      throw new Error('LOCKED_FIELD_MUTATION:' + key);
+    }
+  }
+
+  const enabledComponents = resolveEnabledComponents(
+    overrides.enabled_components,
+    overrides.disabled_components,
+    base.enabled_components,
+  );
+  const causal = evaluateCausalConsistency(base, overrides.story ?? {}, enabledComponents);
+  const blockingViolations = causal.causalWarnings.filter(
+    (w) => w.severity === 'error' || (overrides.strictCausalCheck && w.missingDependentFields.length > 0),
+  );
+  if (blockingViolations.length > 0) {
+    const missing = Array.from(new Set(blockingViolations.flatMap((v) => v.missingDependentFields)));
+    throw new Error('CAUSAL_DEPENDENCY_REQUIRED:' + missing.join(','));
+  }
+
+  const nextStory = normalizeStoryPayload({ ...base.story, ...(overrides.story ?? {}) });
   const nextBeats = overrides.beats?.length ? overrides.beats : base.structure.beats;
-  const candidate: UniversalStoryDna = { ...base, id: overrides.id?.trim() || (base.id + '-var-' + Date.now().toString(36)), ...(projectId ? { projectId } : {}), story: nextStory, structure: { ...base.structure, beats: nextBeats }, presentation: { ...base.presentation, ...(overrides.presentation ?? {}) }, updatedAt: new Date().toISOString() };
-  const similarity = Number(jaccard(dnaSignature(base), dnaSignature(candidate)).toFixed(2));
-  if (similarity >= 0.92) throw new Error('VARIATION_TOO_SIMILAR');
+  const candidate: UniversalStoryDna = {
+    ...base,
+    id: overrides.id?.trim() || `${base.id}-var-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+    parentId: base.parentId || base.id,
+    ...(projectId ? { projectId } : {}),
+    enabled_components: enabledComponents,
+    story: nextStory,
+    structure: { ...base.structure, beats: nextBeats },
+    presentation: { ...base.presentation, ...(overrides.presentation ?? {}) },
+    updatedAt: new Date().toISOString(),
+  };
+
+  const threshold = overrides.similarityThreshold ?? DEFAULT_SIMILARITY_THRESHOLD;
+  const pool = getComparisonPool(base, all);
+  const { similarity, comparedWithId } = findMaxSimilarity(candidate, pool);
+  if (similarity >= threshold) throw new Error('VARIATION_TOO_SIMILAR');
+
   const saved = saveStoryDna(candidate, projectId, storage);
-  return { dna: saved, similarity, reviewDependentFields: base.variation.dependent_fields };
+  return {
+    dna: saved,
+    similarity,
+    comparedWithId,
+    reviewDependentFields: causal.reviewDependentFields,
+    causalWarnings: causal.causalWarnings,
+    requiredUpdates: causal.requiredUpdates,
+  };
+}
+
+export function calculateVariationSpace(axes: Partial<Record<StoryComponentKey, any[]>>): number {
+  const sizes = Object.values(axes)
+    .filter((arr): arr is any[] => Array.isArray(arr) && arr.length > 0)
+    .map((arr) => arr.length);
+  if (sizes.length === 0) return 0;
+  return sizes.reduce((prod, n) => prod * n, 1);
+}
+
+function adaptBeatsForVariation(baseBeats: StoryBeat[], story: UniversalStoryPayload, patch: Partial<UniversalStoryPayload>): StoryBeat[] {
+  const changedNotes: string[] = [];
+  if (patch.setting) changedNotes.push(`Bối cảnh: ${story.setting}`);
+  if (patch.time) changedNotes.push(`Thời gian: ${story.time}`);
+  if (patch.objects?.length) changedNotes.push(`Đối tượng: ${story.objects.join(', ')}`);
+  if (patch.actions?.length) changedNotes.push(`Hoạt động: ${story.actions.join(', ')}`);
+  if (patch.outcome) changedNotes.push(`Kết quả: ${story.outcome}`);
+  if (changedNotes.length === 0) return baseBeats;
+
+  return baseBeats.map((b, idx) => {
+    if (idx === 0 && (patch.setting || patch.time || patch.initial_state)) {
+      return { ...b, summary: `${b.summary} (${[patch.setting, patch.time, patch.initial_state].filter(Boolean).join(' · ')})` };
+    }
+    if (idx === baseBeats.length - 1 && (patch.outcome || patch.final_state)) {
+      return { ...b, summary: `${b.summary} — ${patch.outcome || patch.final_state}` };
+    }
+    if (patch.objects?.length || patch.actions?.length) {
+      return { ...b, summary: `${b.summary} [${[...(patch.objects ?? []), ...(patch.actions ?? [])].slice(0, 3).join(', ')}]` };
+    }
+    return b;
+  });
+}
+
+export function createStoryVariationBatch(
+  baseId: string,
+  request: BatchVariationRequest,
+  projectId?: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): BatchVariationResult {
+  const all = loadStoryDnas(undefined, storage);
+  const base = all.find((x) => x.id === baseId);
+  if (!base) throw new Error('STORY_DNA_NOT_FOUND');
+
+  const axisEntries = Object.entries(request.axes ?? {}).filter(
+    ([, values]) => Array.isArray(values) && values.length > 0,
+  ) as Array<[StoryComponentKey, any[]]>;
+  if (axisEntries.length === 0) throw new Error('BATCH_AXES_REQUIRED');
+
+  const locked = new Set(base.variation.locked_fields);
+  for (const [key] of axisEntries) {
+    if (locked.has(key) || locked.has('story.' + key)) {
+      throw new Error('LOCKED_FIELD_MUTATION:' + key);
+    }
+  }
+
+  const targetCount = Math.max(1, Math.min(10, Math.floor(request.count ?? 3)));
+  const threshold = request.similarityThreshold ?? DEFAULT_SIMILARITY_THRESHOLD;
+  const theoreticalCombinations = calculateVariationSpace(request.axes);
+
+  // Build Cartesian combinations up to a safe cap, then pick evenly strided diverse indices
+  const MAX_ENUM = 250;
+  let combos: Array<Partial<UniversalStoryPayload>> = [{}];
+  for (const [key, values] of axisEntries) {
+    const next: Array<Partial<UniversalStoryPayload>> = [];
+    for (const prefix of combos) {
+      for (const v of values) {
+        next.push({ ...prefix, [key]: v });
+        if (next.length >= MAX_ENUM) break;
+      }
+      if (next.length >= MAX_ENUM) break;
+    }
+    combos = next;
+  }
+
+  // Spread selection across the combination space so early picks vary multiple axes
+  const orderedCombos: Array<Partial<UniversalStoryPayload>> = [];
+  if (combos.length <= targetCount) {
+    orderedCombos.push(...combos);
+  } else {
+    const used = new Set<number>();
+    const step = combos.length / targetCount;
+    for (let i = 0; i < targetCount; i++) {
+      const idx = Math.min(combos.length - 1, Math.floor(i * step));
+      if (!used.has(idx)) {
+        used.add(idx);
+        orderedCombos.push(combos[idx]);
+      }
+    }
+    for (let i = 0; i < combos.length; i++) {
+      if (!used.has(i)) orderedCombos.push(combos[i]);
+    }
+  }
+
+  const pool = getComparisonPool(base, all);
+  const created: StoryVariationResult[] = [];
+  let skippedDuplicates = 0;
+  let skippedCausalErrors = 0;
+
+  for (let i = 0; i < orderedCombos.length && created.length < targetCount; i++) {
+    const patch = orderedCombos[i];
+    const causal = evaluateCausalConsistency(base, patch, base.enabled_components);
+    const blocking = causal.causalWarnings.filter(
+      (w) => w.severity === 'error' || (request.strictCausalCheck && w.missingDependentFields.length > 0),
+    );
+    if (blocking.length > 0) {
+      skippedCausalErrors += 1;
+      continue;
+    }
+
+    const nextStory = normalizeStoryPayload({ ...base.story, ...patch });
+    const nextBeats = adaptBeatsForVariation(base.structure.beats, nextStory, patch);
+    const candidate: UniversalStoryDna = {
+      ...base,
+      id: `${base.id}-ep${created.length + 1}-${Date.now().toString(36).slice(-4)}${i}`,
+      parentId: base.parentId || base.id,
+      ...(projectId ? { projectId } : {}),
+      story: nextStory,
+      structure: { ...base.structure, beats: nextBeats },
+      presentation: { ...base.presentation, ...(request.presentation ?? {}) },
+      updatedAt: new Date().toISOString(),
+    };
+
+    const { similarity, comparedWithId } = findMaxSimilarity(candidate, pool);
+    if (similarity >= threshold) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    const saved = saveStoryDna(candidate, projectId, storage);
+    pool.push(saved);
+    created.push({
+      dna: saved,
+      similarity,
+      comparedWithId,
+      reviewDependentFields: causal.reviewDependentFields,
+      causalWarnings: causal.causalWarnings,
+      requiredUpdates: causal.requiredUpdates,
+    });
+  }
+
+  return {
+    baseId,
+    created,
+    skippedDuplicates,
+    skippedCausalErrors,
+    theoreticalCombinations,
+    totalComparedPool: pool.length,
+  };
 }

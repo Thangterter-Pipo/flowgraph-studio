@@ -4,6 +4,7 @@ import {
   BookmarkPlus,
   Compass,
   Copy,
+  Dna,
   Film,
   Layers,
   LayoutTemplate,
@@ -29,6 +30,7 @@ import {
 import type { FlowEdge, FlowNode } from './model';
 import { ConfirmDialog, type ConfirmDialogSpec } from './ConfirmDialog';
 import { AiSkillsPanel } from './AiSkillsPanel';
+import { StoryDnaPanel } from './StoryDnaPanel';
 
 interface TemplatesModalProps {
   isOpen: boolean;
@@ -58,7 +60,7 @@ export function TemplatesModal({
   currentEdges = [],
   locked,
 }: TemplatesModalProps) {
-  const [activeTab, setActiveTab] = useState<'templates' | 'skills'>('templates');
+  const [activeTab, setActiveTab] = useState<'templates' | 'skills' | 'story_dna'>('templates');
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [templates, setTemplates] = useState<WorkflowTemplate[]>(() => loadAllTemplates());
@@ -284,6 +286,7 @@ export function TemplatesModal({
           <div className="tpl-header-actions">
             <div role="tablist" aria-label="Chuyển mục thư viện" style={{ display: 'inline-flex', gap: 4, marginRight: 8 }}>
               <button type="button" role="tab" aria-selected={activeTab === 'templates'} className={`fg-btn ${activeTab === 'templates' ? 'fg-btn-primary' : ''}`} onClick={() => setActiveTab('templates')}><LayoutTemplate size={13} /> Mẫu quy trình</button>
+              <button type="button" role="tab" aria-selected={activeTab === 'story_dna'} className={`fg-btn ${activeTab === 'story_dna' ? 'fg-btn-primary' : ''}`} onClick={() => setActiveTab('story_dna')}><Dna size={13} /> Story DNA</button>
               <button type="button" role="tab" aria-selected={activeTab === 'skills'} className={`fg-btn ${activeTab === 'skills' ? 'fg-btn-primary' : ''}`} onClick={() => setActiveTab('skills')}><Sparkles size={13} /> Kỹ năng AI</button>
             </div>
             <button
@@ -313,7 +316,7 @@ export function TemplatesModal({
           </div>
         )}
 
-        {activeTab === 'skills' ? <AiSkillsPanel /> : <>
+        {activeTab === 'skills' ? <AiSkillsPanel /> : activeTab === 'story_dna' ? <StoryDnaPanel /> : <>
         {/* Modal Sub-bar: Search & Categories */}
         <div className="tpl-modal-subbar">
           <div className="tpl-search-input-wrap">
