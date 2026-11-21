@@ -190,6 +190,8 @@ export class FlowGraphAgentToolRunner {
       case 'load_director_skills':
       case 'list_custom_skills':
       case 'save_custom_skill':
+      case 'save_story_dna':
+      case 'clone_story_variation':
       case 'get_film_bible':
       case 'update_film_bible':
         return executeBibleTool(name, args, { getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), directorSkills: this.directorSkills, getDirectorSkillChars: () => this.directorSkillChars, addDirectorSkillChars: (d) => { this.directorSkillChars += d; } });

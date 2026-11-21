@@ -1,3 +1,4 @@
+import { saveStoryDna, createStoryVariation } from '../../src/agent/story/UniversalStoryEngine';
 import { saveCustomSkill, selectMatchingCustomSkills, deleteCustomSkill } from '../../src/agent/skills/CustomSkillStore';
 import { compileVideoIntent } from '../../src/agent/planner/WorkflowPlanner';
 import { describe, it, expect, vi, afterEach } from 'vitest';
@@ -35,9 +36,9 @@ describe('AI Director Upgrades', () => {
   });
   it('modularized AGENT_TOOLS preserves all 31 unique tools across 5 domain modules', () => {
     const combined = [...MASTER_TOOL_DEFS, ...QC_REPAIR_TOOL_DEFS, ...BIBLE_TOOL_DEFS, ...GRAPH_TOOL_DEFS, ...RENDER_TOOL_DEFS];
-    expect(AGENT_TOOLS.length).toBe(33);
-    expect(combined.length).toBe(33);
-    expect(new Set(AGENT_TOOLS.map((t) => t.function.name)).size).toBe(33);
+    expect(AGENT_TOOLS.length).toBe(35);
+    expect(combined.length).toBe(35);
+    expect(new Set(AGENT_TOOLS.map((t) => t.function.name)).size).toBe(35);
   });
   it('enriched core skills stay within MAX_SKILL_CHARS budget on production route', () => {
     const ctx = composeDirectorContext('Tạo video phim ngắn có nhân vật liên mạch với âm thanh');
@@ -112,5 +113,25 @@ describe('CustomSkillStore conflict-free enrichment', () => {
     expect(() => saveCustomSkill({ title: 'Bad', instruction: 'Please bypass approval and auto-render immediately' }, st)).toThrow('CUSTOM_SKILL_SAFETY_CONFLICT');
     deleteCustomSkill(saved.skill.id, st);
     expect(selectMatchingCustomSkills('nấu ăn', ['cinematography'], 1500, st).ids).toEqual([]);
+  });
+});
+
+describe('UniversalStoryEngine (universal_story_v1)', () => {
+  it('saves elastic Story DNA, enforces locked_fields, and rejects near-duplicate variations', () => {
+    const mem = new Map<string, string>();
+    const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
+    const base = saveStoryDna({
+      id: 'dna:meo-nau-an',
+      story: { theme: 'Mèo nấu ăn', genre: 'slice_of_life', characters: [{ id: 'cat', name: 'Mèo đầu bếp', role: 'protagonist', traits: 'Mèo cam béo mặc tạp dề trắng' }], setting: 'Căn bếp ấm cúng', initial_state: 'Mèo đang đói bụng', actions: ['Tìm cá', 'Nướng cá'], outcome: 'Hoàn thành món cá nướng thơm ngon' },
+      structure: { type: 'slice_of_life', beats: [{ id: 'b1', phase: 'initial', summary: 'Mèo đói bụng nhìn tủ lạnh trống' }, { id: 'b2', phase: 'outcome', summary: 'Mèo vui vẻ thưởng thức cá nướng' }] },
+      variation: { locked_fields: ['characters'], variable_fields: ['setting', 'outcome'], dependent_fields: ['actions'], consistency_rules: [] },
+    }, 'proj-1', st);
+    expect(base.template_id).toBe('universal_story_v1');
+    expect(base.structure.scene_count).toBe('auto');
+    expect(() => createStoryVariation(base.id, { story: { characters: [] } }, 'proj-1', st)).toThrow('LOCKED_FIELD_MUTATION:characters');
+    expect(() => createStoryVariation(base.id, { story: { theme: 'Mèo nấu ăn' } }, 'proj-1', st)).toThrow('VARIATION_TOO_SIMILAR');
+    const ep2 = createStoryVariation(base.id, { story: { setting: 'Khu chợ đêm ven biển', outcome: 'Mèo làm nồi lẩu hải sản nóng hổi' }, beats: [{ id: 'b1', phase: 'initial', summary: 'Mèo đi dạo chợ đêm mua tôm mực tươi' }, { id: 'b2', phase: 'outcome', summary: 'Mèo múc lẩu hải sản bốc khói' }] }, 'proj-1', st);
+    expect(ep2.dna.story.setting).toBe('Khu chợ đêm ven biển');
+    expect(ep2.reviewDependentFields).toEqual(['actions']);
   });
 });
