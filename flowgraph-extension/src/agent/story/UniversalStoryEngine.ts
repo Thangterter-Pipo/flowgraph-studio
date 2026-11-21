@@ -862,3 +862,22 @@ export function createStoryVariationBatch(
     totalComparedPool: pool.length,
   };
 }
+
+export function summarizeStoryDnasForContext(
+  projectId?: string,
+  maxChars = 900,
+  storage?: Pick<Storage, 'getItem'>,
+): string {
+  const dnas = loadStoryDnas(projectId, storage);
+  if (dnas.length === 0) return '';
+  const lines: string[] = ['# Saved Universal Story DNAs (auto-managed by AI Director)'];
+  let total = lines[0].length;
+  for (const d of dnas.slice(0, 8)) {
+    const disabledCount = ALL_STORY_COMPONENT_KEYS.length - d.enabled_components.length;
+    const line = `- ${d.id} | "${d.story.theme}" (${d.structure.type}, ${d.structure.beats.length} beats${disabledCount > 0 ? `, ${disabledCount} off` : ''}, locked:[${d.variation.locked_fields.join(',')}], var:[${d.variation.variable_fields.join(',')}]${d.parentId ? `, from:${d.parentId}` : ''})`;
+    if (total + line.length + 1 > maxChars) break;
+    lines.push(line);
+    total += line.length + 1;
+  }
+  return lines.length > 1 ? lines.join('\n') : '';
+}

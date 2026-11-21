@@ -477,22 +477,41 @@ export function FloatingCopilotDock({
     lastSentMessageRef.current = null;
   };
 
-  const handleSend = async () => {
+  const handleSend = async (overridePrompt?: string) => {
     if(sendTicketRef.current||isCanvasLocked||agentStatus==='running'||agentStatus==='awaiting_approval')return;
     const ticket={};sendTicketRef.current=ticket;
-    try{await performSend(ticket);}finally{if(sendTicketRef.current===ticket){sendTicketRef.current=null;agentRef.current=null;lastSentMessageRef.current=null;stream.clear();}}
+    try{await performSend(ticket,overridePrompt);}finally{if(sendTicketRef.current===ticket){sendTicketRef.current=null;agentRef.current=null;lastSentMessageRef.current=null;stream.clear();}}
   };
-  const performSend = async (ticket:object) => {
+  const handleSendRef = useRef(handleSend);
+  handleSendRef.current = handleSend;
+  useEffect(() => {
+    const onDirectorPrompt = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ prompt?: string; autoSend?: boolean }>).detail;
+      const text = detail?.prompt?.trim();
+      if (!text) return;
+      setChatVisible(true);
+      if (detail?.autoSend) {
+        void handleSendRef.current(text);
+      } else {
+        setPrompt(text);
+        window.setTimeout(() => textareaRef.current?.focus(), 30);
+      }
+    };
+    window.addEventListener('flowgraph:director-prompt', onDirectorPrompt);
+    return () => window.removeEventListener('flowgraph:director-prompt', onDirectorPrompt);
+  }, []);
+  const performSend = async (ticket:object, overridePrompt?: string) => {
     const requestProject=historyProjectRef.current;
     const owns=()=>sendTicketRef.current===ticket&&historyProjectRef.current===requestProject;
     // Media is decoded only after explicit Send. Blobs and base64 never enter
     // persisted chat history, logs, a node config, or Film Bible.
     if(isCanvasLocked || agentStatus==='running' || agentStatus==='awaiting_approval')return;
+    const rawPrompt = overridePrompt ?? prompt;
     const mediaInputs=attachedFiles.filter(f=>f.supported&&f.file)
       .map(f=>({file:f.file!,kind:f.type as 'image'|'video'|'audio'}));
     const pendingDocs=attachedFiles.some(f=>f.supported&&f.type==='document'&&f.textContent===undefined);
     if(pendingDocs){setFeedback('Tài liệu đang được đọc, hãy gửi lại sau khi đọc xong.');return;}
-    if(directorTextBytes(prompt)+attachedFiles.filter(f=>f.supported&&f.type==='document').reduce((sum,f)=>sum+directorTextBytes(f.textContent??''),0)>MAX_DIRECTOR_TEXT_BYTES){setFeedback('Tổng văn bản vượt giới hạn cục bộ 512 KiB. Hãy rút gọn hoặc chia thành các phần theo nhiệm vụ. Nội dung chưa được gửi và vẫn nằm trong ô nhập.');return;}
+    if(directorTextBytes(rawPrompt)+attachedFiles.filter(f=>f.supported&&f.type==='document').reduce((sum,f)=>sum+directorTextBytes(f.textContent??''),0)>MAX_DIRECTOR_TEXT_BYTES){setFeedback('Tổng văn bản vượt giới hạn cục bộ 512 KiB. Hãy rút gọn hoặc chia thành các phần theo nhiệm vụ. Nội dung chưa được gửi và vẫn nằm trong ô nhập.');return;}
     let mediaParts:Awaited<ReturnType<typeof prepareDirectorMedia>>=[];
     if(mediaInputs.length) {
       const controller=new AbortController();
@@ -511,7 +530,7 @@ export function FloatingCopilotDock({
         if(mediaPreparationAbortRef.current===controller)mediaPreparationAbortRef.current=null;
       }
     }
-    let fullPrompt = prompt.trim();
+    let fullPrompt = rawPrompt.trim();
     const docTexts = attachedFiles
       .filter((f) => f.supported && f.textContent)
       .map((f) => `--- Tài liệu đính kèm: ${f.name} ---\n${f.textContent}`)

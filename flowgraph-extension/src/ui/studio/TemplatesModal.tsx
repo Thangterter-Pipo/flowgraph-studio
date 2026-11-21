@@ -316,7 +316,7 @@ export function TemplatesModal({
           </div>
         )}
 
-        {activeTab === 'skills' ? <AiSkillsPanel /> : activeTab === 'story_dna' ? <StoryDnaPanel /> : <>
+        {activeTab === 'skills' ? <AiSkillsPanel /> : activeTab === 'story_dna' ? <StoryDnaPanel onCloseModal={onClose} /> : <>
         {/* Modal Sub-bar: Search & Categories */}
         <div className="tpl-modal-subbar">
           <div className="tpl-search-input-wrap">
