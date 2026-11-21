@@ -122,6 +122,16 @@ interface SettingsModalProps {
 
 type TabType = 'ai' | 'canvas' | 'runtime';
 
+export async function ensureGatewayHostPermission(baseUrl:string):Promise<{granted:boolean;originPattern?:string;reason?:string}>{
+ const trimmed=(baseUrl||'').trim();if(!trimmed)return{granted:true};
+ let parsed:URL;try{parsed=new URL(trimmed);}catch{return{granted:false,reason:'INVALID_URL'};}
+ if(parsed.protocol!=='https:')return{granted:true};
+ const originPattern=parsed.origin+'/*';
+ if(typeof chrome==='undefined'||!chrome?.permissions?.contains||!chrome?.permissions?.request)return{granted:true,originPattern};
+ try{if(await chrome.permissions.contains({origins:[originPattern]}))return{granted:true,originPattern};const ok=await chrome.permissions.request({origins:[originPattern]});return{granted:Boolean(ok),originPattern,reason:ok?undefined:'PERMISSION_DENIED'};}
+ catch(err){return{granted:false,originPattern,reason:err instanceof Error?err.message:String(err)};}
+}
+
 export function SettingsModal({ open, onClose, settings, onSave }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<TabType>('ai');
   const [form, setForm] = useState<FlowGraphSettings>(settings);
@@ -273,7 +283,18 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
   // Realtime instant save via update()
 
   const handleTestConnection = async () => {
-    setTestStatus({ testing: true, message: 'Đang kiểm tra kết nối Gateway...' });
+    setTestStatus({ testing: true, message: 'Đang kiểm tra quyền & kết nối Gateway...' });
+    const perm = await ensureGatewayHostPermission(form.aiGatewayUrl);
+    if (!perm.granted) {
+      setTestStatus({
+        testing: false,
+        ok: false,
+        message: perm.reason === 'INVALID_URL'
+          ? 'URL Gateway không hợp lệ. Hãy nhập đúng dạng https://.../v1'
+          : 'Chưa được cấp quyền truy cập ' + (perm.originPattern || 'Gateway HTTPS') + '. Hãy chấp nhận hộp thoại cấp quyền của Chrome để kết nối custom gateway.',
+      });
+      return;
+    }
     await fetchModels(form.aiGatewayUrl, form.aiApiKey, true);
   };
 

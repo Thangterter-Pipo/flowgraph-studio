@@ -2,6 +2,7 @@ import { AgentClient } from './AgentClient';
 import { CompletionGate } from './CompletionGate';
 import {explicitMasterSignoff} from './MasterSignoff';
 import { composeDirectorContext } from './context/ContextComposer';
+import { selectToolsForRoute } from './router/toolScoping';
 import { readFilmBible, directorBibleContext } from './filmBible';
 import { AGENT_TOOLS, FlowGraphAgentToolRunner, type ToolExecutionContext } from './FlowGraphAgentTools';
 import type {
@@ -101,6 +102,7 @@ export class FlowGraphAgent {
     // Complex filmmaking plans may require many inspection/build/validation turns.
     const maxTurns = Math.min(80, Math.max(1, this.options.maxTurns ?? 48));
     const completion=new CompletionGate(currentUserRequest.trim());
+    const activeTools=selectToolsForRoute(directorContext.route,AGENT_TOOLS,{hasMedia:mediaParts.length>0,hasQcIntent:completion.intent.qc,hasMasterIntent:completion.intent.master});
     let completionRetries=0;
     let turnCount = 0;
     let finalSummary = '';
@@ -161,8 +163,8 @@ export class FlowGraphAgent {
         const onStream=this.options.onStream;
         if(onStream)onStream({round:turnCount,phase:'receiving',text:'',tools:[]});
         const response = onStream
-          ? await this.client.chat(messages, AGENT_TOOLS, signal, snapshot=>{if(!signal.aborted)onStream({...snapshot,round:turnCount,phase:'receiving'});})
-          : await this.client.chat(messages, AGENT_TOOLS, signal);
+          ? await this.client.chat(messages, activeTools, signal, snapshot=>{if(!signal.aborted)onStream({...snapshot,round:turnCount,phase:'receiving'});})
+          : await this.client.chat(messages, activeTools, signal);
         if(signal.aborted)return {success:false,error:'Tác vụ đã bị hủy bởi người dùng.'};
         if(onStream)onStream({round:turnCount,phase:'settled',text:typeof response.message.content==='string'?response.message.content:'',tools:[]});
         const assistantMsg = response.message;

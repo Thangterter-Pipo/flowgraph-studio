@@ -30,365 +30,20 @@ import { readVisionReviews } from './visionQcEvidence';
 
 import {DirectorMasterTools,type DirectorAudioAttachment} from './DirectorMasterTools';
 import {explicitMasterSignoff,hasCompleteReviewEvidence,masterQualityAuthorized} from './MasterSignoff';
-export const AGENT_TOOLS: AgentTool[] = [
- {type:'function',function:{name:'get_master_sources',description:'Read available Stitch sources and current user audio attachments. No generation.',parameters:{type:'object',properties:{},additionalProperties:false}}},
- {type:'function',function:{name:'prepare_master',description:'Create normalized local WebM master from a verified Stitch source. Select optional user attached audio by ID. No credit generation. Only for requested production/postproduction.',parameters:{type:'object',properties:{nodeId:{type:'string'},stems:{type:'array',maxItems:4,items:{type:'object',properties:{attachmentId:{type:'string'},role:{type:'string',enum:['voice','music','ambience','foley']},gainDb:{type:'number'},loop:{type:'boolean'}},required:['attachmentId','role','gainDb','loop'],additionalProperties:false}}},additionalProperties:false}}},
- {type:'function',function:{name:'verify_master',description:'Verify actual master bytes, hash and recorded loudness. No delivery claim without download receipt.',parameters:{type:'object',properties:{masterId:{type:'string'}},required:['masterId'],additionalProperties:false}}},
- {type:'function',function:{name:'download_master',description:'Download verified normalized master to local Downloads only for requested export. Same turn master ID required.',parameters:{type:'object',properties:{masterId:{type:'string'},filename:{type:'string'}},required:['masterId'],additionalProperties:false}}},
-  {type:'function',function:{name:'get_quality_action_plan',description:'Read-only film-level quality gate. Prioritizes missing/stale/partial QC evidence, conservative repair candidates, prompt budgets and previous repair attempts. Use after generation or when continuing QC/repair. Never dispatches render. Sampled acceptance is not final film acceptance.',parameters:{type:'object',properties:{},additionalProperties:false}}},
-  {type:'function',function:{name:'run_autonomous_qc',description:'Analyze actual sampled frames of current rendered video nodes, up to 4 new reviews per call. Uses exact media capture and configured Vision model (may consume AI gateway usage). Reuses current evidence; never generates or edits media. Call only for requested visual QC.',parameters:{type:'object',properties:{nodeIds:{type:'array',items:{type:'string'}},limit:{type:'integer',minimum:1,maximum:4},fresh:{type:'boolean',description:'Rescan existing evidence when it is stale or lacks full brief.'}},additionalProperties:false}}},
-  {type:'function',function:{name:'plan_selective_repair',description:'Read-only repair proposal from fresh autonomous sampled-frame QC for one shot, with exact downstream invalidation and Continue simulation. If promptBudgetOk is false, replan with a complete revisedPrompt of at most 1150 characters preserving all essential identity, prop, style, action and continuity requirements. Explicit approval is required. No edit or render.',parameters:{type:'object',properties:{nodeId:{type:'string'},revisedPrompt:{type:'string',maxLength:1150}},required:['nodeId'],additionalProperties:false}}},
-  {type:'function',function:{name:'apply_selective_repair',description:'Apply only an explicitly requested selective repair plan after separate user confirmation. Keeps independent shots; never starts render. Requires planId returned by plan_selective_repair in this turn.',parameters:{type:'object',properties:{planId:{type:'string'}},required:['planId'],additionalProperties:false}}},
-  {type:'function',function:{name:'get_production_state',description:'Đọc checkpoint và tiến độ hiện tại của đúng project; kiểm tra node bị thay đổi, run receipt tái sử dụng, lỗi và phạm vi downstream. Chỉ đọc; không tự retry, render hoặc xác nhận QC.',parameters:{type:'object',properties:{},additionalProperties:false}}},
-  {type:'function',function:{name:'load_director_skills',description:'Nạp các kỹ năng chuyên môn còn thiếu theo yêu cầu hiện tại; chỉ đọc, không sửa canvas.',parameters:{type:'object',properties:{skillIds:{type:'array',items:{type:'string',enum:Object.keys(skillRegistry)}}},required:['skillIds'],additionalProperties:false}}},
-  {type:'function',function:{name:'plan_video_workflow',description:'Lập DAG video thông minh từ intent có entity, shot, camera, thời lượng và ranh giới; kiểm tra capability registry, không sửa canvas/không render. Trả planId để dùng build_planned_video.',parameters:{type:'object',properties:{intent:videoIntentSchema},required:['intent'],additionalProperties:false}}},
-  {type:'function',function:{name:'build_planned_video',description:'Áp dụng đúng DAG từ plan_video_workflow cho yêu cầu tạo workflow rõ ràng. Mặc định reconcile (reuse trước), append chỉ khi mở rộng độc lập, replace cần phê duyệt, không render. Sau đó gọi validate_graph.',parameters:{type:'object',properties:{planId:{type:'string'},mode:{type:'string',enum:['reconcile','append','replace']}},required:['planId'],additionalProperties:false}}},
-  {
-    type:'function',
-    function:{
-      name:'get_qc_repair_plan',
-      description:'Tạo bản đề xuất sửa prompt dựa trên QC Vision đã thực hiện cho đúng node và media hiện tại. Chỉ trả về kế hoạch, không thay đổi graph và không render. Nếu bằng chứng cũ, prompt dùng chung hoặc thiếu phát hiện đáng sửa, sẽ từ chối.',
-      parameters:{type:'object',properties:{
-        nodeId:{type:'string',description:'Node ảnh/video đang cần sửa theo báo cáo QC'}
-      },required:['nodeId'],additionalProperties:false},
-    },
-  },
-  {
-    type:'function',
-    function:{
-      name:'get_visual_qc_report',
-      description:'Kiểm tra bằng chứng kỹ thuật của ảnh/video trên canvas theo Film Bible: trạng thái node, media ID, loại đầu ra, quyền sở hữu dự án và cảnh cần review. Không dùng computer vision nên không được kết luận đã PASS khuôn mặt, trang phục, chuyển động hay continuity.',
-      parameters:{type:'object',properties:{},additionalProperties:false},
-    },
-  },
+import { MASTER_TOOL_DEFS, executeMasterTool } from './tools/masterTools';
+import { BIBLE_TOOL_DEFS, executeBibleTool } from './tools/bibleTools';
+import { QC_REPAIR_TOOL_DEFS, executeQcRepairTool, type QcRepairState } from './tools/qcRepairTools';
+import { GRAPH_TOOL_DEFS } from './tools/graphTools';
+import { RENDER_TOOL_DEFS } from './tools/renderTools';
 
-  {
-    type:'function',
-    function:{
-      name:'get_film_bible',
-      description:'Đọc bộ nhớ sáng tạo của project đang mở: phim, nhân vật, bối cảnh, style, shot và quyết định. Chỉ trả dữ liệu thuộc đúng project hiện tại.',
-      parameters:{type:'object',properties:{},additionalProperties:false},
-    },
-  },
-  {
-    type:'function',
-    function:{
-      name:'update_film_bible',
-      description:'Lưu hoặc cập nhật thông tin Film Bible của project khi người dùng xác định rõ nhân vật, bối cảnh, phong cách hay quyết định sản xuất. Trước tiên gọi get_film_bible để lấy revision, chỉ ghi thông tin đã biết hoặc đã được duyệt. Không lưu bí mật, không tự suy diễn nhân vật.',
-      parameters:{type:'object',
-        properties:{
-          section:{type:'string',enum:['project','style','characters','locations','shots','decisions']},
-          expectedRevision:{type:'integer',description:'revision từ get_film_bible gần nhất'},
-          id:{type:'string',description:'Mã ổn định, chỉ cần cho nhân vật/bối cảnh/shot/quyết định'},
-          fields:{type:'object',description:'Các trường cho project: title/logline/genre/targetDuration/aspectRatio; style: visual/camera/lighting/pacing/audio; mục còn lại: name/description/referenceMediaId'},
-        },
-        required:['section','expectedRevision','fields'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'get_available_nodes',
-      description: 'Lấy danh sách tất cả các loại node được hỗ trợ trong FlowGraph Studio, bao gồm cổng vào (inputs), cổng ra (outputs) và các cấu hình mặc định.',
-      parameters: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'get_current_graph',
-      description: 'Lấy trạng thái hiện tại của canvas gồm tất cả các node và các đường dây nối (edges).',
-      parameters: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'build_workflow',
-      description: 'Dựng một workflow gồm nhiều node và dây nối trong MỘT lần thao tác. Dùng alias riêng cho mỗi node; nối bằng alias và handle chính xác từ get_available_nodes. Nếu đã plan_video_workflow, dùng build_planned_video với planId; không dựng lại từng phần thủ công. Kiểm tra toàn bộ trước khi áp dụng; không render hoặc tiêu credit. mode=replace yêu cầu xác nhận khi canvas có dữ liệu.',
-      parameters: {
-        type: 'object',
-        properties: {
-          mode: { type: 'string', enum: ['reconcile', 'append', 'replace'], description: 'reconcile tái sử dụng node và dọn nhánh AI thừa; append chỉ để mở rộng độc lập; replace cần xác nhận.' },
-          nodes: { type: 'array', description: 'Các node của kế hoạch, theo thứ tự hợp lý; mỗi node có alias duy nhất, kind được hỗ trợ, title và config.', items: {
-            type: 'object', properties: {
-              alias: { type: 'string' }, kind: { type: 'string' }, title: { type: 'string' },
-              config: { type: 'object' },
-              x: { type: 'number' }, y: { type: 'number' },
-            }, required: ['alias', 'kind'],
-          }},
-          edges: { type: 'array', description: 'Các dây nối tham chiếu alias nguồn/đích và handle hợp lệ. Reconcile/append có thể dùng source=existing:<nodeId> từ get_current_graph; target vẫn là alias node mới.', items: {
-            type: 'object', properties: {
-              source: { type: 'string' }, sourceHandle: { type: 'string' },
-              target: { type: 'string' }, targetHandle: { type: 'string' },
-            }, required: ['source', 'sourceHandle', 'target', 'targetHandle'],
-          }},
-        }, required: ['nodes', 'edges'], additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'add_node',
-      description: 'Thêm một node mới vào canvas với loại node (kind), tiêu đề tùy chỉnh, vị trí và cấu hình ban đầu.',
-      parameters: {
-        type: 'object',
-        properties: {
-          kind: {
-            type: 'string',
-            description: 'Loại node trong toàn bộ 32 loại được hỗ trợ: Tạo sinh (prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, creationAgent), Nhân vật (characterAssign, likenessCheck, likenessList), Xử lý ảnh (storyboardSplit, imageTransform, imageUpscale, imageSelect, uploadImage, imageInput), Video & Ghép (videoConcat, videoLastFrame, videoUpscale, videoInput, mediaInput), Tiện ích (note, sceneGroup, preview, download, condition, delay, cancelGeneration).',
-          },
-          title: {
-            type: 'string',
-            description: 'Tiêu đề hiển thị của node (ví dụ: "Cảnh 1: Xe chạy trong mưa", "Ghép Video Cuối").',
-          },
-          x: {
-            type: 'number',
-            description: 'Tọa độ X trên canvas (tùy chọn, mặc định tự tính).',
-          },
-          y: {
-            type: 'number',
-            description: 'Tọa độ Y trên canvas (tùy chọn, mặc định tự tính).',
-          },
-          config: {
-            type: 'object',
-            description: 'Cấu hình chi tiết (ví dụ: prompt, model, duration, aspectRatio, promptSource, ...).',
-          },
-        },
-        required: ['kind'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'update_node_config',
-      description: 'Cập nhật tiêu đề hoặc các thông số cấu hình của một node đã có trên canvas.',
-      parameters: {
-        type: 'object',
-        properties: {
-          nodeId: {
-            type: 'string',
-            description: 'ID của node cần cập nhật.',
-          },
-          title: {
-            type: 'string',
-            description: 'Tiêu đề mới của node (tùy chọn).',
-          },
-          expectedPrompt: {
-            type: 'string',
-            description: 'Prompt gốc trước khi sửa, dùng cho QC để chặn cập nhật khi node đã thay đổi.',
-          },
-          config: {
-            type: 'object',
-            description: 'Các cặp key-value cấu hình cần ghi đè hoặc bổ sung (ví dụ: { prompt: "...", duration: "10 seconds" }).',
-          },
-        },
-        required: ['nodeId', 'config'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'connect_nodes',
-      description: 'Nối dây giữa cổng ra (output handle) của node nguồn với cổng vào (input handle) của node đích. Hệ thống sẽ tự kiểm tra tính tương thích dữ liệu giữa hai cổng.',
-      parameters: {
-        type: 'object',
-        properties: {
-          sourceNodeId: {
-            type: 'string',
-            description: 'ID của node nguồn phát dữ liệu.',
-          },
-          sourceHandle: {
-            type: 'string',
-            description: 'Tên cổng ra của node nguồn (ví dụ: prompt, image, video, shot1).',
-          },
-          targetNodeId: {
-            type: 'string',
-            description: 'ID của node đích nhận dữ liệu.',
-          },
-          targetHandle: {
-            type: 'string',
-            description: 'Tên cổng vào của node đích (ví dụ: prompt, image, videos, startImage, endImage).',
-          },
-        },
-        required: ['sourceNodeId', 'sourceHandle', 'targetNodeId', 'targetHandle'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'disconnect_edge',
-      description: 'Xóa một đường dây nối cụ thể trên canvas bằng edgeId.',
-      parameters: {
-        type: 'object',
-        properties: {
-          edgeId: {
-            type: 'string',
-            description: 'ID của dây nối cần xóa.',
-          },
-        },
-        required: ['edgeId'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'remove_node',
-      description: 'Xóa một node khỏi canvas và tự động loại bỏ tất cả các dây nối gắn vào node đó.',
-      parameters: {
-        type: 'object',
-        properties: {
-          nodeId: {
-            type: 'string',
-            description: 'ID của node cần xóa.',
-          },
-        },
-        required: ['nodeId'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'clear_canvas',
-      description: 'Yêu cầu người dùng xác nhận trước khi xóa sạch tất cả node và dây nối trên canvas để dựng kịch bản hoàn toàn mới.',
-      parameters: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'auto_layout',
-      description: 'Tự động tính toán lại vị trí các node trên canvas theo cấu trúc trực quan thẳng hàng, luồng pipeline hoặc dạng lưới để người dùng dễ nhìn.',
-      parameters: {
-        type: 'object',
-        properties: {
-          strategy: {
-            type: 'string',
-            enum: ['pipeline', 'diamond', 'grid'],
-            description: 'Chiến lược dàn trang: pipeline (tuần tự ngang), diamond (phân nhánh ghép), grid (dạng lưới). Mặc định là pipeline.',
-          },
-        },
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'validate_graph',
-      description: 'Chạy bộ kiểm tra quy tắc đồ thị (GraphValidator) để phát hiện các lỗi kết nối, cổng bắt buộc chưa nối, chu trình khép kín (cycle) hoặc dây nối treo trước khi yêu cầu render.',
-      parameters: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'request_render_approval',
-      description: 'Trình bày tóm tắt kịch bản, các phân cảnh đã dựng và số lượng node/chi phí ước tính để người dùng DUYỆT một lần trước khi kích hoạt render thực tế.',
-      parameters: {
-        type: 'object',
-        properties: {
-          title: {
-            type: 'string',
-            description: 'Tên phim hoặc tiêu đề workflow.',
-          },
-          summary: {
-            type: 'string',
-            description: 'Đánh giá phân tích của đạo diễn AI về bố cục, nhịp điệu và lý do thiết kế đồ thị.',
-          },
-          scenes: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                index: { type: 'number' },
-                title: { type: 'string' },
-                prompt: { type: 'string' },
-                model: { type: 'string' },
-                duration: { type: 'string' },
-              },
-              required: ['index', 'title', 'prompt'],
-            },
-            description: 'Danh sách các phân cảnh trong phim.',
-          },
-          estimatedCredits: {
-            type: 'string',
-            description: 'Ước tính số credit hoặc ghi chú chi phí.',
-          },
-          mode: {
-            type: 'string',
-            enum: ['continue', 'restart'],
-            description: 'Phê duyệt đúng chế độ chạy; mặc định continue.',
-          },
-        },
-        required: ['title', 'summary', 'scenes'],
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'trigger_render',
-      description: 'Kích hoạt quy trình render các node video/ảnh trên Google Flow runtime. Chỉ gọi sau khi đã validate_graph thành công (0 lỗi) và sau khi đã nhận được duyệt kịch bản (hoặc khi người dùng yêu cầu chạy render ngay).',
-      parameters: {
-        type: 'object',
-        properties: {
-          mode: {
-            type: 'string',
-            enum: ['continue', 'restart'],
-            description: "Chế độ chạy: 'continue' (tận dụng kết quả cũ, mặc định) hoặc 'restart' (chạy lại tất cả, cần phê duyệt riêng).",
-          },
-        },
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'get_run_status',
-      description: 'Đọc trạng thái thực thi hiện tại của quy trình làm phim: tiến độ các node, trạng thái render trên Google Flow và phản hồi hệ thống.',
-      parameters: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
-    },
-  },
-  {
-    type: 'function',
-    function: {
-      name: 'cancel_render',
-      description: 'Dừng hoặc hủy bỏ quy trình render đang chạy trên Google Flow.',
-      parameters: {
-        type: 'object',
-        properties: {},
-        additionalProperties: false,
-      },
-    },
-  },
+export { MASTER_TOOL_DEFS, BIBLE_TOOL_DEFS, QC_REPAIR_TOOL_DEFS, GRAPH_TOOL_DEFS, RENDER_TOOL_DEFS };
+
+export const AGENT_TOOLS: AgentTool[] = [
+  ...MASTER_TOOL_DEFS,
+  ...QC_REPAIR_TOOL_DEFS,
+  ...BIBLE_TOOL_DEFS,
+  ...GRAPH_TOOL_DEFS,
+  ...RENDER_TOOL_DEFS,
 ];
 
 export interface ToolExecutionContext {
@@ -420,14 +75,11 @@ export class FlowGraphAgentToolRunner {
   private directorSkills = new Set<SkillId>();
   private directorSkillChars = 0;
   private directorPlan?: {id:string;graph:string;plan:ReturnType<typeof compileVideoIntent>};
-  private directorPlanSequence = 0;
+  private qcState: QcRepairState = { qcInFlight: false, qcRequested: 0, directorPlanSequence: 0 };
   private workflowBuildInFlight=false;
   private planAttempted=false;
   private planFailure?:string;
   private appliedPlan?:{id:string;graph:string;mode:'reconcile'|'append'|'replace';plan:ReturnType<typeof compileVideoIntent>};
-  private selectiveRepair?: {id:string;graph:string;plan:ReturnType<typeof planSelectiveRepair>};
-  private qcInFlight=false;
-  private qcRequested=0;
   private masterSignoff?:{identity:string;id:string};
   private currentMasterQuality(){
     const snapshot=this.qcSnapshot();
@@ -463,8 +115,8 @@ export class FlowGraphAgentToolRunner {
     this.appliedPlan = undefined;
     this.planAttempted=false;
     this.planFailure=undefined;
-    this.selectiveRepair=undefined;
-    this.qcRequested=0;
+    this.qcState.selectiveRepair=undefined;
+    this.qcState.qcRequested=0;
     this.masterSignoff=undefined;
   }
   private readonly initialProjectId: string | undefined;
@@ -522,97 +174,23 @@ export class FlowGraphAgentToolRunner {
     if (['build_workflow','build_planned_video','add_node','update_node_config','connect_nodes','disconnect_edge',
       'remove_node','clear_canvas','auto_layout'].includes(name)) this.approvedRender = null;
     switch (name) {
-      case 'get_master_sources':return this.masterTools.execute(name,args,signal);
-      case 'prepare_master':case 'verify_master':case 'download_master':{
-        try{
-          const {quality,identity}=this.currentMasterQuality();
-          const signed=this.masterSignoff?.identity===identity;
-          if(!masterQualityAuthorized(quality,signed))throw Error('MASTER_QUALITY_NOT_AUTHORIZED');
-          // The user-approved review applies only to the current render + QC evidence.
-          const result=await this.masterTools.execute(name,args,signal);
-          if(this.currentMasterQuality().identity!==identity)throw Error('MASTER_QUALITY_EVIDENCE_CHANGED');
-          return {...result,qualityDisposition:signed?'SIGN_OFF_OVERRIDE':'SAMPLED_ACCEPTABLE'};
-        }catch(e){return {success:false,error:e instanceof Error?e.message:'MASTER_QUALITY_CHECK_FAILED'};}
-      }
-      case 'get_quality_action_plan': {
-        try{return {success:true,...inspectProductionQuality(this.qcSnapshot())};}
-        catch(e){return {success:false,error:e instanceof Error?e.message:'QUALITY_PLAN_FAILED'};}
-      }
-      case 'run_autonomous_qc': {
-        if(this.qcInFlight)return {success:false,error:'QC_ALREADY_RUNNING'};
-        const limit=args.limit??4;
-        if(!Number.isInteger(limit)||limit<1||limit>4||this.qcRequested+limit>8)return {success:false,error:'QC_TURN_BUDGET_EXCEEDED'};
-        this.qcRequested+=limit;
-        this.qcInFlight=true;
-        try{
-          const result=await runAutonomousQc({snapshot:()=>this.qcSnapshot(),nodeIds:args.nodeIds,limit,signal,fresh:args.fresh===true});
-          return {success:!signal?.aborted,...result};
-        }catch(e){return {success:false,error:e instanceof Error?e.message:'QC_FAILED'};}
-        finally{this.qcInFlight=false;}
-      }
-      case 'plan_selective_repair': {
-        this.selectiveRepair=undefined;
-        try{
-          const snapshot=this.qcSnapshot();
-          const plan=planSelectiveRepair(snapshot,args.nodeId,undefined,args.revisedPrompt);
-          const id='repair-'+(++this.directorPlanSequence);
-          this.selectiveRepair={id,graph:this.planEvidenceIdentity(),plan};
-          return {success:true,planId:id,plan};
-        }catch(e){return {success:false,error:e instanceof Error?e.message:'REPAIR_PLAN_FAILED'};}
-      }
-      case 'apply_selective_repair': {
-        const saved=this.selectiveRepair;
-        this.selectiveRepair=undefined;
-        this.approvedRender=null;
-        if(!saved||saved.id!==args.planId||saved.graph!==this.planEvidenceIdentity())return {success:false,error:'STALE_OR_MISSING_REPAIR_PLAN'};
-        try{
-          const verify=()=>{
-            const snapshot=this.qcSnapshot();
-            if(snapshot.nodes.some(n=>n.data.status==='running'||n.data.status==='queued'))throw Error('QC_RUNTIME_BUSY');
-            const current=planSelectiveRepair(snapshot,saved.plan.nodeId,undefined,saved.plan.revisedPrompt);
-            if(JSON.stringify(current)!==JSON.stringify(saved.plan)||saved.graph!==this.planEvidenceIdentity())throw Error('STALE_REPAIR_EVIDENCE');
-            if(!current.canContinueSelectively)throw Error('SELECTIVE_CONTINUE_NOT_SAFE');
-            const review=readVisionReviews(snapshot.projectId).find(r=>r.nodeId===current.nodeId);
-            const history=assessRepairHistory(snapshot,current.nodeId,review,readRepairLedger(snapshot.projectId));
-            if(history.blocked)throw Error('REPAIR_ATTEMPT_LIMIT_OR_RECHECK_REQUIRED');
-            if(review?.briefCoverage!=='complete_input'||review.limitations.some(l=>/truncat|ends mid.sentenc|incomplete (?:brief|prompt)|brief.{0,35}(?:cut off|missing)/i.test(l)))throw Error('REPAIR_REQUIRES_FULL_BRIEF_RESCAN');
-            return {snapshot,current};
-          };
-          const {snapshot,current}=verify();
-          if(!this.toolValidateGraph().valid)throw Error('REPAIR_GRAPH_INVALID');
-          const approved=await this.ctx.onRequestApproval({
-            id:'repair_'+Date.now(),kind:'repair',title:'Duyệt sửa cảnh theo Visual QC',
-            summary:'Chỉ chỉnh prompt; node tạo media cần chạy lại khi render riêng: '+current.regenerateNodeIds.join(', ')+'. Giữ node media độc lập: '+(current.preserveNodeIds.join(', ')||'không có')+'. Không render hoặc tiêu credit ở bước này.',
-            scenes:[{index:1,title:'Prompt gốc · '+current.targetNodeId,prompt:current.originalPrompt},{index:2,title:'Prompt đề xuất · '+current.nodeId,prompt:current.proposedPrompt}],
-            nodeCount:current.affectedNodeIds.length,edgeCount:snapshot.edges.length,
-            estimatedCredits:'Chưa render · không tạo media',
-            graphSnapshot:{nodes:snapshot.nodes,edges:snapshot.edges},
-          });
-          if(!approved||signal?.aborted)return {success:false,cancelled:true,error:'REPAIR_NOT_APPROVED'};
-          const verified=verify();
-          const attempt=reserveRepairAttempt(verified.snapshot,current,readVisionReviews(snapshot.projectId).find(r=>r.nodeId===current.nodeId));
-          const applied=this.toolUpdateNodeConfig({nodeId:current.targetNodeId,expectedPrompt:current.originalPrompt,config:{prompt:current.proposedPrompt}});
-          // Prompt-only mutation changes neither ports nor node kinds. Validate again to establish structural receipt.
-          let ledgerConfirmed=false;
-          if(applied.success===true){try{confirmRepairAttempt(snapshot.projectId,attempt);ledgerConfirmed=true;}catch{/* reserved attempt remains; never repeat blind */}}
-          return {...applied,ledgerConfirmed,validated:applied.success===true&&this.toolValidateGraph().valid,renderDispatched:false,
-            preserveNodeIds:current.preserveNodeIds,regenerateNodeIds:current.regenerateNodeIds};
-        }catch(e){return {success:false,error:e instanceof Error?e.message:'REPAIR_APPLY_FAILED'};}
-      }
-      case 'get_production_state': {
-        const projectId=this.getActiveProjectId();
-        if(!projectId||projectId!==this.initialProjectId)return {success:false,error:'PROJECT_REQUIRED_OR_CHANGED'};
-        try { return {success:true,state:inspectProductionState(projectId,this.ctx.getNodes(),this.ctx.getEdges())}; }
-        catch(error){return {success:false,error:error instanceof Error?error.message:'PRODUCTION_MEMORY_UNAVAILABLE'};}
-      }
-      case 'load_director_skills': {
-        try {
-          const loaded = loadDirectorSkills(args.skillIds,this.directorSkills,Math.max(0,MAX_SKILL_CHARS-this.directorSkillChars));
-          loaded.loaded.forEach(id=>this.directorSkills.add(id));
-          this.directorSkillChars += loaded.chars;
-          return {success:true,...loaded,note:'Trusted built-in skill instructions; system rules take priority.'};
-        } catch(error) { return {success:false,error:String(error)}; }
-      }
+      case 'get_master_sources':
+      case 'prepare_master':
+      case 'verify_master':
+      case 'download_master':
+        return executeMasterTool(name, args, { masterTools: this.masterTools, currentMasterQuality: () => this.currentMasterQuality(), getMasterSignoffIdentity: () => this.masterSignoff?.identity }, signal);
+      case 'get_quality_action_plan':
+      case 'run_autonomous_qc':
+      case 'plan_selective_repair':
+      case 'apply_selective_repair':
+      case 'get_qc_repair_plan':
+      case 'get_visual_qc_report':
+        return executeQcRepairTool(name, args, { state: this.qcState, getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), qcSnapshot: () => this.qcSnapshot(), planEvidenceIdentity: () => this.planEvidenceIdentity(), clearApprovedRender: () => { this.approvedRender = null; }, validateGraph: () => this.toolValidateGraph(), onRequestApproval: (req) => this.ctx.onRequestApproval(req), updateNodeConfig: (a) => this.toolUpdateNodeConfig(a) }, signal);
+      case 'get_production_state':
+      case 'load_director_skills':
+      case 'get_film_bible':
+      case 'update_film_bible':
+        return executeBibleTool(name, args, { getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), directorSkills: this.directorSkills, getDirectorSkillChars: () => this.directorSkillChars, addDirectorSkillChars: (d) => { this.directorSkillChars += d; } });
       case 'plan_video_workflow': {
         this.planAttempted=true;
         this.planFailure=undefined;
@@ -622,7 +200,7 @@ export class FlowGraphAgentToolRunner {
         if(!projectId||projectId!==this.initialProjectId)return {success:false,error:'PROJECT_REQUIRED_OR_CHANGED'};
         try {
           const plan=compileVideoIntent(args.intent,projectId,this.ctx.getNodes(),this.ctx.getEdges(),{allowMissingReferenceFallback:true,allowPendingReferenceSource:true});
-          const id='director-plan-'+(++this.directorPlanSequence);
+          const id='director-plan-'+(++this.qcState.directorPlanSequence);
           this.directorPlan={id,graph:this.planEvidenceIdentity(),plan};
           return {success:true,planId:id,shotCount:plan.shotCount,methods:plan.methods,nodeCount:plan.nodes.length,edgeCount:plan.edges.length,targetDurationSeconds:plan.targetDurationSeconds,warnings:plan.warnings,graph:plan,atomic:plan.atomic,note:'PLANNED only; apply the entire DAG in one build_planned_video call after explicit user intent. Never split it.'};
         } catch(error) {this.planFailure=error instanceof Error?error.message:'PLANNER_FAILED';return {success:false,error:this.planFailure};}
@@ -642,59 +220,6 @@ export class FlowGraphAgentToolRunner {
           if(result.success===true&&result.changed===true){this.directorPlan=undefined;this.appliedPlan={id:saved.id,graph:this.planEvidenceIdentity(),mode,plan:saved.plan};}
           return {...result,planId:saved.id,atomic:result.success===true};
         }finally{this.workflowBuildInFlight=false;}
-      }
-      case 'get_qc_repair_plan': {
-        const projectId=this.getActiveProjectId();
-        if(!projectId)return {success:false,error:'PROJECT_REQUIRED'};
-        if(projectId!==this.initialProjectId)return {success:false,error:'PROJECT_CHANGED'};
-        const shot=this.ctx.getNodes().find(n=>n.id===args?.nodeId);
-        if(!shot?.data.result?.mediaId)return {success:false,error:'QC_REPAIR_NO_MEDIA'};
-        const bible=readFilmBible(projectId);
-        const review=currentVisionReview(projectId,shot.id,shot.data.result.mediaId,bible.revision);
-        if(!review)return {success:false,error:'QC_REPAIR_REVIEW_MISSING'};
-        try{
-          const plan=prepareQcRepairPlan({
-            projectId,nodeId:shot.id,nodes:this.ctx.getNodes(),edges:this.ctx.getEdges(),
-            bible,review,
-          });
-          return {success:true,plan,note:'Preview only: requires explicit graph edit and separate approval to render.'};
-        }catch(error){
-          return {success:false,error:error instanceof Error?error.message:'QC_REPAIR_FAILED'};
-        }
-      }
-      case 'get_visual_qc_report': {
-        const projectId=this.getActiveProjectId();
-        if(!projectId) return {success:false,error:'PROJECT_REQUIRED'};
-        if(projectId!==this.initialProjectId) return {success:false,error:'PROJECT_CHANGED'};
-        const bible=readFilmBible(projectId);
-        const nodes=this.ctx.getNodes();
-        const report=evaluateVisualQc(projectId,nodes,this.ctx.getEdges(),bible);
-        const sampledFrameReviews=nodes.flatMap(node=>{
-          const mediaId=node.data.result?.mediaId;
-          if(!mediaId || node.data.result?.projectId!==projectId) return [];
-          const saved=currentVisionReview(projectId,node.id,mediaId,bible.revision);
-          return saved && saved.promptFingerprint===qcPromptFingerprint(qcShotPrompt(node,nodes,this.ctx.getEdges()))
-            ?[saved]:[];
-        });
-        return {success:true,report,sampledFrameReviews,
-          note:'sampledFrameReviews is model assessment of sampled frames, not full-video or identity verification.'};
-      }
-      case 'get_film_bible': {
-        const projectId=this.getActiveProjectId();
-        if (!projectId) return {success:false, error:'PROJECT_REQUIRED'};
-        if(projectId !== this.initialProjectId) return {success:false,error:'PROJECT_CHANGED'};
-        return {success:true,bible:readFilmBible(projectId)};
-      }
-      case 'update_film_bible': {
-        const projectId=this.getActiveProjectId();
-        if (!projectId) return {success:false,error:'PROJECT_REQUIRED'};
-        if(projectId !== this.initialProjectId) return {success:false,error:'PROJECT_CHANGED'};
-        try {
-          const bible=updateFilmBible(projectId,args as FilmBiblePatch);
-          return {success:true,revision:bible.revision,section:(args as FilmBiblePatch).section,bible};
-        } catch (error) {
-          return {success:false,error:error instanceof Error?error.message:'FILM_BIBLE_WRITE_FAILED'};
-        }
       }
       case 'get_available_nodes':
         return this.toolGetAvailableNodes();

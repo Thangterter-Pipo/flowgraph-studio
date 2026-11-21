@@ -14,12 +14,15 @@ export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:Abort
   if(raw.trim()==='[DONE]'){done=true;return;}
   let p:any;try{p=JSON.parse(raw);}catch{fail('INVALID_JSON');}
   if(!p||typeof p!=='object'||p.error||!Array.isArray(p.choices))fail('INVALID_EVENT');
-  if(p.usage){const u=p.usage;const v=[u.prompt_tokens,u.completion_tokens,u.total_tokens];if(v.every(n=>Number.isSafeInteger(n)&&n>=0))usage={promptTokens:v[0],completionTokens:v[1],totalTokens:v[2]};else fail('INVALID_USAGE');}
+  if(p.usage&&typeof p.usage==='object'){const u=p.usage;const hasAny=u.prompt_tokens!==undefined||u.completion_tokens!==undefined||u.total_tokens!==undefined;if(hasAny){const pt=u.prompt_tokens??0,ct=u.completion_tokens??0,tt=u.total_tokens??(pt+ct);if([pt,ct,tt].every(n=>Number.isSafeInteger(n)&&n>=0))usage={promptTokens:pt,completionTokens:ct,totalTokens:tt};else fail('INVALID_USAGE');}}
   for(const choice of p.choices){
    if(choice.index!==0)fail('UNSUPPORTED_CHOICE');
-   if(finish)fail('AFTER_FINISH');
    const d=choice.delta??{};
-   if(d.role!==undefined&&d.role!=='assistant')fail('ROLE');
+   const rawFinish=choice.finish_reason==='end_turn'?'stop':choice.finish_reason==='function_call'?'tool_calls':choice.finish_reason;
+   const hasContent=d.content!=null&&d.content!=='';
+   const hasTools=Array.isArray(d.tool_calls)&&d.tool_calls.length>0;
+   if(finish){if(hasContent||hasTools||(rawFinish!=null&&rawFinish!==finish))fail('AFTER_FINISH');continue;}
+   if(d.role!==undefined&&d.role!==null&&d.role!==''&&d.role!=='assistant')fail('ROLE');
    if(d.content!=null){if(typeof d.content!=='string')fail('CONTENT');content+=d.content;}
    if(d.tool_calls!==undefined){
     if(!Array.isArray(d.tool_calls))fail('TOOL_CALLS');
@@ -31,7 +34,7 @@ export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:Abort
      calls.set(c.index,x);
     }
    }
-   if(choice.finish_reason!=null){if(!['stop','tool_calls','length'].includes(choice.finish_reason))fail('FINISH_REASON');finish=choice.finish_reason;}
+   if(rawFinish!=null){if(!['stop','tool_calls','length'].includes(rawFinish))fail('FINISH_REASON');finish=rawFinish;}
   }
   onSnapshot?.({text:content,tools:[...calls].sort(([a],[b])=>a-b).map(([index,x])=>({index,name:/^[a-zA-Z_][a-zA-Z0-9_]{0,95}$/.test(x.name)?x.name:'',argumentChars:x.args.length,fields:previewFields(x.args)}))});
  };
