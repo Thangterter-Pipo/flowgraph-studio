@@ -3,7 +3,7 @@ import { videoIntentSchema } from '../planner/videoIntentSchema';
 
 export const GRAPH_TOOL_DEFS: AgentTool[] = [
   {type:'function',function:{name:'plan_video_workflow',description:'Lập DAG video thông minh từ intent có entity, shot, camera, thời lượng và ranh giới; kiểm tra capability registry, không sửa canvas/không render. Trả planId để dùng build_planned_video.',parameters:{type:'object',properties:{intent:videoIntentSchema},required:['intent'],additionalProperties:false}}},
-  {type:'function',function:{name:'build_planned_video',description:'Áp dụng đúng DAG từ plan_video_workflow cho yêu cầu tạo workflow rõ ràng. Mặc định reconcile (reuse trước), append chỉ khi mở rộng độc lập, replace cần phê duyệt, không render. Sau đó gọi validate_graph.',parameters:{type:'object',properties:{planId:{type:'string'},mode:{type:'string',enum:['reconcile','append','replace']}},required:['planId'],additionalProperties:false}}},
+  {type:'function',function:{name:'build_planned_video',description:'Áp dụng đúng DAG từ plan_video_workflow. Dùng mode="replace" khi dựng workflow MỚI khác chủ đề để xóa sạch workflow cũ (tránh chồng đè); dùng mode="reconcile" khi chỉnh sửa workflow hiện tại; dùng mode="append" chỉ khi thêm nhánh độc lập song song. Không render. Sau đó gọi validate_graph.',parameters:{type:'object',properties:{planId:{type:'string'},mode:{type:'string',enum:['reconcile','append','replace']}},required:['planId'],additionalProperties:false}}},
   {
     type: 'function',
     function: {
@@ -36,7 +36,7 @@ export const GRAPH_TOOL_DEFS: AgentTool[] = [
       parameters: {
         type: 'object',
         properties: {
-          mode: { type: 'string', enum: ['reconcile', 'append', 'replace'], description: 'reconcile tái sử dụng node và dọn nhánh AI thừa; append chỉ để mở rộng độc lập; replace cần xác nhận.' },
+          mode: { type: 'string', enum: ['reconcile', 'append', 'replace'], description: 'replace để xóa workflow cũ khi dựng workflow mới khác chủ đề (tránh đè lên nhau); reconcile để cập nhật/dọn nhánh trên workflow hiện tại; append chỉ để thêm nhánh độc lập.' },
           nodes: { type: 'array', description: 'Các node của kế hoạch, theo thứ tự hợp lý; mỗi node có alias duy nhất, kind được hỗ trợ, title và config.', items: {
             type: 'object', properties: {
               alias: { type: 'string' }, kind: { type: 'string' }, title: { type: 'string' },

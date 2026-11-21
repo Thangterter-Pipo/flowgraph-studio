@@ -443,13 +443,28 @@ export class FlowGraphAgentToolRunner {
         const edgeIds=new Set(staged.edges.map(e=>e.id));
         const deletedIds=new Set(removed.map(n=>n.id));
         for(const e of previousEdges)if(!edgeIds.has(e.id)&&(deletedIds.has(e.source)||deletedIds.has(e.target))){staged.edges.push(e);edgeIds.add(e.id);}
-        const liveOutputIds=planned.filter(n=>['preview','download'].includes(n.data.kind)).map(n=>delta.nodeIdMap[n.id]??n.id);
-        const protectedOldOutputs=previousNodes.filter(n=>['preview','download'].includes(n.data.kind)&&!ownedIds.has(n.id)).map(n=>n.id);
+        const plannedOutSources=new Set(newEdges.map(e=>e.source));
+        const liveOutputIds=planned.filter(n=>['preview','download'].includes(n.data.kind)||!plannedOutSources.has(n.id)).map(n=>delta.nodeIdMap[n.id]??n.id);
+        const prevOutSources=new Set(previousEdges.map(e=>e.source));
+        const protectedOldOutputs=previousNodes.filter(n=>(['preview','download'].includes(n.data.kind)||!prevOutSources.has(n.id))&&!ownedIds.has(n.id)).map(n=>n.id);
         const gc=new WorkflowReconciler({preserveNodesWithMedia:true,managedNodeIds:[...ownedIds,...planned.map(n=>delta.nodeIdMap[n.id]??n.id).filter(id=>!existingIds.has(id))],sinkNodeIds:[...new Set([...liveOutputIds,...protectedOldOutputs])]});
         const cleaned=liveOutputIds.length?gc.pruneOrphanNodes(staged).cleanedGraph:staged;
         candidateNodes=cleaned.nodes;candidateEdges=cleaned.edges;
         const finalIds=new Set(candidateNodes.map(n=>n.id));
         for(const [alias,id] of aliases){const mapped=delta.nodeIdMap[id]??id;if(!finalIds.has(mapped))throw Error('PLANNED_NODE_PRUNED:'+alias);aliases.set(alias,mapped);}
+        // Prevent visual overlap if any unrelated old nodes were preserved (e.g. user-owned or rendered media)
+        const newlyAddedIds=new Set(candidateNodes.filter(n=>!existingIds.has(n.id)).map(n=>n.id));
+        const keptOldNodes=candidateNodes.filter(n=>existingIds.has(n.id)&&!delta.reusedNodeIds.includes(n.id)&&!externalIds.has(n.id));
+        if(newlyAddedIds.size>0&&keptOldNodes.length>0){
+          const addedNodes=candidateNodes.filter(n=>newlyAddedIds.has(n.id));
+          const overlaps=addedNodes.some(a=>keptOldNodes.some(o=>Math.abs(a.position.x-o.position.x)<260&&Math.abs(a.position.y-o.position.y)<220));
+          if(overlaps){
+            const minAddedY=Math.min(...addedNodes.map(n=>n.position.y));
+            const maxOldY=Math.max(...keptOldNodes.map(n=>n.position.y));
+            const shiftY=(maxOldY+360)-minAddedY;
+            if(shiftY>0){candidateNodes=candidateNodes.map(n=>newlyAddedIds.has(n.id)?{...n,position:{x:n.position.x,y:n.position.y+shiftY}}:n);}
+          }
+        }
         reconciliation={added:candidateNodes.filter(n=>!existingIds.has(n.id)).length,removed:previousNodes.filter(n=>!finalIds.has(n.id)).map(n=>n.id),reused:delta.reusedNodeIds.filter(id=>finalIds.has(id)),updated:delta.nodesToUpdate.map(n=>n.id),edgeAdds:candidateEdges.filter(e=>!previousEdges.some(o=>o.id===e.id)).length,edgeRemoves:previousEdges.filter(e=>!candidateEdges.some(o=>o.id===e.id)).map(e=>e.id)};
       }catch(e){return {success:false,validated:false,error:'WORKFLOW_RECONCILIATION_FAILED',message:e instanceof Error?e.message:String(e)};}
     }
