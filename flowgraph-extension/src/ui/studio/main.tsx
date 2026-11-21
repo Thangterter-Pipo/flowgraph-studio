@@ -2254,9 +2254,6 @@ function Studio() {
             menuOpen={runMenuOpen} onMenuChange={setRunMenuOpen}
             onContinue={() => void runWorkflow(false)}
             onRestart={() => void runWorkflow(false, false, false, 'restart')}
-            onRunViaFlowUi={() => void runWorkflow(false, false, true, 'continue', 'FLOW_UI')}
-            qualityMode={qualityMode}
-            onToggleQualityMode={setQualityMode}
             onStop={stopWorkflow} />
         </div>
       </header>
