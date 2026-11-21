@@ -54,7 +54,7 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
   {
     id: 'tpl-standard-t2i-i2v',
     title: 'Standard T2I → I2V Pipeline',
-    description: 'Quy trình chuẩn: Prompt → Text-to-Image (Nano Banana 2) → Image-to-Video (Omni 1.1 Flash) → Final Video.',
+    description: 'Quy trình chuẩn: Prompt → Text-to-Image (Nano Banana Pro) → Image-to-Video (Omni 1.2 Flash) → Final Video.',
     category: 'standard',
     tags: ['T2I', 'I2V', 'LiveTest', 'Banana', 'Omni'],
     nodes: cloneInitialNodes(),
@@ -65,7 +65,7 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
   {
     id: 'tpl-pure-t2v',
     title: 'Pure Text → Video (Direct T2V)',
-    description: 'Sinh video trực tiếp từ Prompt văn bản: Prompt → Text-to-Video (Omni 1.1 Flash) → Output Preview / Download.',
+    description: 'Sinh video trực tiếp từ Prompt văn bản: Prompt → Text-to-Video (Omni 1.2 Flash) → Output Preview / Download.',
     category: 'standard',
     tags: ['T2V', 'LiveTest', 'Direct', 'Omni'],
     nodes: [
@@ -108,9 +108,9 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     tags: ['Interpolation', 'Scene', 'Keyframe', 'Veo', 'LiveTest'],
     nodes: [
       node('kf-1', 'prompt', 60, 60, { title: 'Prompt (Start Frame)', config: { prompt: 'Wide shot of a cyberpunk street racer standing near a glowing sports car, dusk atmosphere.' } }),
-      node('kf-2', 't2i', 420, 60, { title: 'Start Frame T2I', config: { model: 'Nano Banana 2', aspectRatio: '16:9' } }),
+      node('kf-2', 't2i', 420, 60, { title: 'Start Frame T2I', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
       node('kf-3', 'prompt', 60, 360, { title: 'Prompt (End Frame)', config: { prompt: 'Close up of the same racer sitting inside the glowing cockpit, neon reflections on helmet visor.' } }),
-      node('kf-4', 't2i', 420, 360, { title: 'End Frame T2I', config: { model: 'Nano Banana 2', aspectRatio: '16:9' } }),
+      node('kf-4', 't2i', 420, 360, { title: 'End Frame T2I', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
       node('kf-5', 'prompt', 60, 620, { title: 'Motion Prompt', config: { prompt: 'Camera pans smoothly forward from the exterior into the vehicle cockpit.' } }),
       node('kf-6', 'interpolation', 800, 220, { title: 'Start - End Frame', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p', aspectRatio: '16:9' } }),
       node('kf-7', 'download', 1180, 220, { title: 'Final Video', config: { format: 'Original media', fileName: 'interpolation-scene' } }),
@@ -129,14 +129,14 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
   {
     id: 'tpl-reference-video',
     title: 'Multi-Reference Images to Video (R2V)',
-    description: 'Tạo video từ nhiều ảnh tham chiếu phong cách/chủ thể: 2 Ảnh tham chiếu (T2I) + Prompt Chuyển động → Reference Images Video (Omni 1.1 Flash) → Final Video.',
+    description: 'Tạo video từ nhiều ảnh tham chiếu phong cách/chủ thể: 2 Ảnh tham chiếu (T2I) + Prompt Chuyển động → Reference Images Video (Omni 1.2 Flash) → Final Video.',
     category: 'cinematic',
     tags: ['R2V', 'MultiReference', 'Video', 'LiveTest'],
     nodes: [
       node('r2v-p1', 'prompt', 60, 60, { title: 'Style Reference 1 Prompt', config: { prompt: 'A mystical glowing deer standing in an enchanted bioluminescent forest, magical particles.' } }),
-      node('r2v-ref-img1', 't2i', 420, 60, { title: 'Reference Image 1', config: { model: 'Nano Banana 2', aspectRatio: '16:9' } }),
+      node('r2v-ref-img1', 't2i', 420, 60, { title: 'Reference Image 1', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
       node('r2v-p2', 'prompt', 60, 300, { title: 'Style Reference 2 Prompt', config: { prompt: 'An ancient crystal ruin illuminated by aurora borealis, surreal fantasy atmosphere.' } }),
-      node('r2v-ref-img2', 't2i', 420, 300, { title: 'Reference Image 2', config: { model: 'Nano Banana 2', aspectRatio: '16:9' } }),
+      node('r2v-ref-img2', 't2i', 420, 300, { title: 'Reference Image 2', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
       node('r2v-p3', 'prompt', 60, 540, { title: 'Motion & Camera Prompt', config: { prompt: 'Drone shot circling around the subject in high velocity, dramatic sunset rim lighting.' } }),
       node('r2v-gen', 'reference', 800, 200, { title: 'Reference Images Video', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p', aspectRatio: '16:9' } }),
       node('r2v-out', 'download', 1180, 200, { title: 'Final Video', config: { format: 'Original media', fileName: 'ref-video-live' } }),
@@ -212,7 +212,7 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     tags: ['Character', 'Reference', 'Consistency', 'T2I', 'LiveTest'],
     nodes: [
       node('char-init-p', 'prompt', 60, 80, { title: 'Character Concept Prompt', config: { prompt: 'Portrait of a futuristic cyberpunk detective, sharp jawline, silver hair, cybernetic eye, neutral background.' } }),
-      node('char-init-img', 't2i', 420, 80, { title: 'Origin Face (T2I)', config: { model: 'Nano Banana 2', aspectRatio: '1:1' } }),
+      node('char-init-img', 't2i', 420, 80, { title: 'Origin Face (T2I)', config: { model: 'Nano Banana Pro', aspectRatio: '1:1' } }),
       node('char-prompt', 'prompt', 60, 360, { title: 'New Scene Action Prompt', config: { prompt: 'The same futuristic cyberpunk detective with sharp jawline, silver hair and cybernetic eye, standing on a rain-slicked neon rooftop at night, holding an umbrella, cinematic rim lighting. Preserve the face and identity from the reference image.' } }),
       node('char-t2i', 't2i', 780, 280, { title: 'Consistent Scene T2I', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
       node('char-out', 'download', 1140, 280, { title: 'Consistency Result', config: { format: 'Original media', fileName: 'hero-detective-scene' } }),
@@ -235,9 +235,9 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     nodes: [
       node('bm-p1', 'prompt', 40, 60, { title: 'Prompt (Start Frame)', config: { prompt: 'A futuristic electric hypercar speeding through a neo-tokyo highway, wet reflections, ultra sharp.' } }),
       node('bm-gemini', 'gemini', 240, 60, { title: 'Gemini Enhance', config: { model: 'cx/gpt-5.6-luna', style: 'AUTO' } }),
-      node('bm-t2i-1', 't2i', 460, 60, { title: 'T2I Start Frame', config: { model: 'Nano Banana 2', aspectRatio: '16:9' } }),
+      node('bm-t2i-1', 't2i', 460, 60, { title: 'T2I Start Frame', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
       node('bm-p2', 'prompt', 40, 320, { title: 'Prompt (End Frame)', config: { prompt: 'The same hypercar parked in an underground neon garage, steam rising, atmospheric.' } }),
-      node('bm-t2i-2', 't2i', 460, 320, { title: 'T2I End Frame', config: { model: 'Nano Banana 2', aspectRatio: '16:9' } }),
+      node('bm-t2i-2', 't2i', 460, 320, { title: 'T2I End Frame', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
       node('bm-p3', 'prompt', 40, 560, { title: 'Prompt (Motion)', config: { prompt: 'Smooth camera dolly forward tracking the car seamlessly.' } }),
       node('bm-interp', 'interpolation', 800, 200, { title: 'Start - End Frame', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p' } }),
       node('bm-prev', 'preview', 1140, 140, { title: 'Live Preview' }),
@@ -274,7 +274,7 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
       }),
       node('sb-t2i', 't2i', 820, 260, {
         title: 'T2I Master 9-Grid',
-        config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9' },
+        config: { model: '🍌 Nano Banana Pro', aspectRatio: '16:9' },
       }),
       node('sb-split', 'storyboardSplit', 1240, 180, {
         title: 'Storyboard 9-Grid Splitter',

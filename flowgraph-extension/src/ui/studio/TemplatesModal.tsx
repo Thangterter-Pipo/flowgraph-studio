@@ -28,6 +28,7 @@ import {
 } from './workflowTemplates';
 import type { FlowEdge, FlowNode } from './model';
 import { ConfirmDialog, type ConfirmDialogSpec } from './ConfirmDialog';
+import { AiSkillsPanel } from './AiSkillsPanel';
 
 interface TemplatesModalProps {
   isOpen: boolean;
@@ -57,6 +58,7 @@ export function TemplatesModal({
   currentEdges = [],
   locked,
 }: TemplatesModalProps) {
+  const [activeTab, setActiveTab] = useState<'templates' | 'skills'>('templates');
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [templates, setTemplates] = useState<WorkflowTemplate[]>(() => loadAllTemplates());
@@ -275,11 +277,15 @@ export function TemplatesModal({
               <LayoutTemplate size={20} />
             </div>
             <div>
-              <h2>THƯ VIỆN MẪU FLOWGRAPH</h2>
-              <p>Khám phá, tạo mới, chỉnh sửa và quản lý các workflow AI dựng sẵn</p>
+              <h2>THƯ VIỆN MẪU & KỸ NĂNG AI</h2>
+              <p>Quản lý mẫu workflow cốt lõi và kho kỹ năng tự học của AI Director</p>
             </div>
           </div>
           <div className="tpl-header-actions">
+            <div role="tablist" aria-label="Chuyển mục thư viện" style={{ display: 'inline-flex', gap: 4, marginRight: 8 }}>
+              <button type="button" role="tab" aria-selected={activeTab === 'templates'} className={`fg-btn ${activeTab === 'templates' ? 'fg-btn-primary' : ''}`} onClick={() => setActiveTab('templates')}><LayoutTemplate size={13} /> Mẫu quy trình</button>
+              <button type="button" role="tab" aria-selected={activeTab === 'skills'} className={`fg-btn ${activeTab === 'skills' ? 'fg-btn-primary' : ''}`} onClick={() => setActiveTab('skills')}><Sparkles size={13} /> Kỹ năng AI</button>
+            </div>
             <button
               className="fg-btn"
               onClick={handleOpenCreateDialog}
@@ -307,6 +313,7 @@ export function TemplatesModal({
           </div>
         )}
 
+        {activeTab === 'skills' ? <AiSkillsPanel /> : <>
         {/* Modal Sub-bar: Search & Categories */}
         <div className="tpl-modal-subbar">
           <div className="tpl-search-input-wrap">
@@ -578,6 +585,7 @@ export function TemplatesModal({
         )}
 
         {/* MODAL TRÌNH SOẠN THẢO THÊM / SỬA TEMPLATE */}
+        </>}
         {editorDraft && (
           <div className="tpl-editor-overlay" role="presentation" onClick={() => setEditorDraft(null)}>
             <div

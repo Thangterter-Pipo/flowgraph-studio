@@ -188,6 +188,8 @@ export class FlowGraphAgentToolRunner {
         return executeQcRepairTool(name, args, { state: this.qcState, getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), qcSnapshot: () => this.qcSnapshot(), planEvidenceIdentity: () => this.planEvidenceIdentity(), clearApprovedRender: () => { this.approvedRender = null; }, validateGraph: () => this.toolValidateGraph(), onRequestApproval: (req) => this.ctx.onRequestApproval(req), updateNodeConfig: (a) => this.toolUpdateNodeConfig(a) }, signal);
       case 'get_production_state':
       case 'load_director_skills':
+      case 'list_custom_skills':
+      case 'save_custom_skill':
       case 'get_film_bible':
       case 'update_film_bible':
         return executeBibleTool(name, args, { getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), directorSkills: this.directorSkills, getDirectorSkillChars: () => this.directorSkillChars, addDirectorSkillChars: (d) => { this.directorSkillChars += d; } });
