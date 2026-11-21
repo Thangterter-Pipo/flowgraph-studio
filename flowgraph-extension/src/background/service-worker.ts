@@ -4864,12 +4864,31 @@ async function bindRealtimeReferenceMedia(
     if(!composer)return [];
     const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const pathId=/\\/image\\/([0-9a-f-]{36})(?:[/?#]|$)/i;
+    const asbRe=/\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/;
+    const asbToId=new Map();
+    for(const tileImg of document.querySelectorAll('flow-image-tile img[data-media-id]')){
+      const mid=tileImg.getAttribute('data-media-id')?.toLowerCase();
+      if(!mid||!uuid.test(mid))continue;
+      for(const u of [tileImg.currentSrc,tileImg.getAttribute('src'),tileImg.getAttribute('data-src')]){
+        const fp=u?.match(asbRe)?.[1];
+        if(!fp)continue;
+        const prev=asbToId.get(fp);
+        if(!prev)asbToId.set(fp,mid);
+        else if(prev!==mid)asbToId.set(fp,'__ambiguous__');
+      }
+    }
     const chips=[...composer.querySelectorAll('flow-image-ingredient-chip button.chip-container,button.chip-container[aria-label="Ingredient"],button.chip-container[aria-label="Thành phần"]')].filter(b=>{const r=b.getBoundingClientRect();return r.width&&r.height});
     return chips.map(b=>{
       if(b.getAttribute('aria-busy')==='true')return '__pending__';
       const i=b.querySelector('img');
-      const ids=[b,i,b.closest('flow-ingredient-chip')].filter(Boolean).flatMap(e=>['data-media-id','data-asset-id','data-id'].map(k=>e.getAttribute(k))).filter(v=>v&&uuid.test(v));
-      for(const u of [i?.currentSrc,i?.getAttribute('src'),i?.getAttribute('data-src')]){const id=u?.match(pathId)?.[1];if(id&&uuid.test(id))ids.push(id);}
+      const ids=[b,i,b.closest('flow-ingredient-chip,flow-image-ingredient-chip')].filter(Boolean).flatMap(e=>['data-media-id','data-asset-id','data-id'].map(k=>e.getAttribute(k))).filter(v=>v&&uuid.test(v));
+      for(const u of [i?.currentSrc,i?.getAttribute('src'),i?.getAttribute('data-src')]){
+        const id=u?.match(pathId)?.[1];
+        if(id&&uuid.test(id))ids.push(id);
+        const fp=u?.match(asbRe)?.[1];
+        const mapped=fp?asbToId.get(fp):undefined;
+        if(mapped&&uuid.test(mapped))ids.push(mapped);
+      }
       const exact=[...new Set(ids.map(id=>id.toLowerCase()))];
       return exact.length===1?exact[0]:'__unverified__';
     });
