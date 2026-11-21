@@ -762,3 +762,107 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
 .copilot-director-compact .model-popup-search:focus { border-color: var(--mf-accent, #4e9fff); }
 .copilot-director-compact .model-popup-list { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .copilot-director-compact .model-popup-empty { padding: 8px; font-size: 11px; opacity: 0.7; text-align: center; }
+
+/* ── Sleek 2-row composer layout (textarea top, controls bar bottom) ── */
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed {
+  border-radius: 20px !important;
+  min-height: 0 !important;
+}
+.copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed .copilot-panel-composer {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  gap: 6px !important;
+  padding: 10px 12px 9px !important;
+  min-height: 0 !important;
+  height: auto !important;
+  border-radius: 20px !important;
+}
+.copilot-director-compact.director-fixed .copilot-textarea-wrapper {
+  display: flex !important;
+  align-items: center !important;
+  width: 100% !important;
+  min-height: 28px !important;
+  margin: 0 !important;
+  padding: 0 2px !important;
+}
+.studio-app .copilot-director-compact.director-fixed .copilot-pure-textarea {
+  width: 100% !important;
+  min-height: 24px !important;
+  max-height: 112px !important;
+  padding: 2px 2px !important;
+  font-size: 13.5px !important;
+  line-height: 21px !important;
+}
+.copilot-director-compact.director-fixed .copilot-attachment-tray {
+  margin: 0 !important;
+}
+.copilot-director-compact.director-fixed .copilot-composer-controls {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  width: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+.copilot-director-compact.director-fixed .composer-left-tools,
+.copilot-director-compact.director-fixed .composer-right-tools {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+}
+.studio-app .copilot-director-compact.director-fixed .composer-ghost-btn {
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: 999px !important;
+}
+.copilot-director-compact.director-fixed .composer-model-selector {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  margin: 0 !important;
+  min-width: 0 !important;
+}
+.studio-app .copilot-director-compact.director-fixed .composer-model-trigger {
+  height: 28px !important;
+  padding: 0 10px !important;
+  gap: 5px !important;
+  border-radius: 999px !important;
+  font-size: 12px !important;
+  line-height: 1 !important;
+  max-width: 240px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+.copilot-director-compact.director-fixed .model-trigger-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.copilot-director-compact.director-fixed .composer-model-popup {
+  position: absolute !important;
+  bottom: calc(100% + 8px) !important;
+  top: auto !important;
+  left: 0 !important;
+  min-width: 250px !important;
+  max-width: min(320px, 80vw) !important;
+  padding: 8px !important;
+  z-index: 60 !important;
+}
+.copilot-director-compact.director-fixed .composer-right-tools > .composer-round-submit {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px !important;
+  margin: 0 !important;
+  border-radius: 999px !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
