@@ -167,7 +167,7 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
  * Keep every existing control working; visual rearrangement only. */
 .copilot-workspace .copilot-dock-panel.copilot-director-compact:not(.copilot-dock-collapsed):not(.has-approval) {
   width: min(660px, calc(100% - 28px)) !important;
-  min-height: 62px !important;
+  min-height: 52px !important;
   height: auto !important;
   max-height: min(280px, calc(100% - 24px)) !important;
   border-radius: 32px !important;
@@ -321,7 +321,7 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   bottom: 14px !important;
   transform: translateX(-50%) !important;
   margin: 0 !important;
-  min-height: 62px !important;
+  min-height: 52px !important;
   max-width: calc(100% - 20px) !important;
 }
 .copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed .copilot-resize-divider,
@@ -533,7 +533,7 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
 .copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed.has-approval {
   width: min(660px, calc(100% - 28px)) !important;
   height: auto !important;
-  min-height: 62px !important;
+  min-height: 52px !important;
   max-height: min(220px, calc(100% - 24px)) !important;
   border-radius: 32px !important;
   border: 1px solid var(--director-line, #2b3953) !important;
@@ -548,7 +548,7 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   gap: 0 7px;
   padding: 8px 12px !important;
   margin: 0 !important;
-  min-height: 62px !important;
+  min-height: 52px !important;
 }
 .copilot-director-compact.director-fixed.has-approval .copilot-composer-controls,
 .copilot-director-compact.director-fixed.has-approval .composer-left-tools,
@@ -767,7 +767,11 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
 /* ── Sleek 2-row composer layout (textarea top, controls bar bottom) ── */
 .copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed {
   border-radius: 28px !important;
-  min-height: 0 !important;
+  min-height: 52px !important;
+  height: auto !important;
+  display: flex !important;
+  flex-direction: column !important;
+  justify-content: center !important;
 }
 .copilot-workspace .copilot-dock-panel.copilot-director-compact.director-fixed .copilot-panel-composer {
   display: grid !important;
@@ -776,8 +780,10 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   align-items: center !important;
   column-gap: 6px !important;
   row-gap: 6px !important;
-  padding: 7px 10px !important;
+  padding: 8px 10px !important;
   min-height: 50px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
   height: auto !important;
   border-radius: 28px !important;
 }
