@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Sparkles, Trash2, Pencil, ShieldCheck } from 'lucide-react';
+import { Plus, Sparkles, Trash2, Pencil, ShieldCheck, Github, Loader2 } from 'lucide-react';
 import { deleteCustomSkill, loadCustomSkills, MAX_CUSTOM_SKILL_CHARS, saveCustomSkill, toggleCustomSkill, type CustomSkill } from '../../agent/skills/CustomSkillStore';
+import { inspectAndInstallGitHubSkill } from '../../agent/skills/GitHubSkillImporter';
 import { skillRegistry, type SkillId } from '../../agent/skills/registry';
 
 const CORE_SKILL_IDS = Object.keys(skillRegistry) as SkillId[];
@@ -9,6 +10,30 @@ export function AiSkillsPanel() {
   const [skills, setSkills] = useState<CustomSkill[]>(() => loadCustomSkills());
   const [editing, setEditing] = useState<{ id?: string; title: string; extendsId: string; triggersText: string; instruction: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [githubUrl, setGithubUrl] = useState('');
+  const [importingGithub, setImportingGithub] = useState(false);
+  const [githubStatus, setGithubStatus] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+
+  const handleImportGitHub = async () => {
+    const url = githubUrl.trim();
+    if (!url || importingGithub) return;
+    setImportingGithub(true);
+    setGithubStatus(null);
+    try {
+      const res = await inspectAndInstallGitHubSkill(url, { autoInstall: true });
+      setSkills(loadCustomSkills());
+      if (res.installed) {
+        setGithubUrl('');
+        setGithubStatus({ tone: 'ok', text: res.summary });
+      } else {
+        setGithubStatus({ tone: 'warn', text: res.summary });
+      }
+    } catch (e) {
+      setGithubStatus({ tone: 'err', text: e instanceof Error ? e.message : 'Không thể kiểm tra repo GitHub.' });
+    } finally {
+      setImportingGithub(false);
+    }
+  };
 
   useEffect(() => {
     const sync = () => setSkills(loadCustomSkills());
@@ -45,6 +70,28 @@ export function AiSkillsPanel() {
         <button type="button" className="fg-btn fg-btn-primary" onClick={() => { setError(null); setEditing({ title: '', extendsId: 'prompt-engineering', triggersText: '', instruction: '' }); }}>
           <Plus size={14} /> Thêm kỹ năng
         </button>
+      </div>
+
+      <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--director-line, #334155)', background: 'rgba(15, 23, 42, 0.35)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Github size={15} style={{ flexShrink: 0, opacity: 0.85 }} />
+          <input
+            className="fg-input"
+            style={{ flex: 1 }}
+            placeholder="Dán link repo/file GitHub skill (AI tự kiểm tra có phải skill làm video & phù hợp không trước khi cài)..."
+            value={githubUrl}
+            onChange={(e) => setGithubUrl(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void handleImportGitHub(); }}
+          />
+          <button type="button" className="fg-btn fg-btn-primary" disabled={importingGithub || !githubUrl.trim()} onClick={() => void handleImportGitHub()}>
+            {importingGithub ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />} Kiểm tra & cài tự động
+          </button>
+        </div>
+        {githubStatus && (
+          <div style={{ fontSize: 11.5, color: githubStatus.tone === 'err' ? '#f87171' : githubStatus.tone === 'warn' ? '#fbbf24' : '#4ade80' }}>
+            {githubStatus.text}
+          </div>
+        )}
       </div>
 
       {editing && (

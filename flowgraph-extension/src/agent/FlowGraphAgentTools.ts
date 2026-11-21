@@ -190,6 +190,7 @@ export class FlowGraphAgentToolRunner {
       case 'load_director_skills':
       case 'list_custom_skills':
       case 'save_custom_skill':
+      case 'import_github_skill':
       case 'save_story_dna':
       case 'clone_story_variation':
       case 'get_film_bible':
