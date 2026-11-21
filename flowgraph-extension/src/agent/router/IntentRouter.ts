@@ -12,8 +12,8 @@ export function routeDirectorIntent(input: string, hasMedia = false): {route:Dir
  const ids=new Set<SkillId>();
  const add=(...v:SkillId[])=>v.forEach(x=>ids.add(x));
  if(route==='production'){
- add('intent-analysis','shot-planning','workflow-planning','model-selection','prompt-engineering','graph-compilation','graph-validation','transition-planning');
- if(hit(/drama|sitcom|skit|hai|nhan vat|co gai|chang trai|story|ke chuyen|mascot|nguoi dan|cat |meo|character|bimo|naya/))add('screenwriting','character-consistency');
+ add('intent-analysis','storytelling','screenwriting','shot-planning','workflow-planning','model-selection','prompt-engineering','graph-compilation','graph-validation','transition-planning');
+ if(hit(/drama|sitcom|skit|hai|nhan vat|co gai|chang trai|story|ke chuyen|mascot|nguoi dan|cat |meo|character|bimo|naya|ho |tiger|nau an|cooking|series/))add('character-consistency');
  if(hit(/san pham|product|mascot|logo|bien hinh|morph|transformation|cai tao/))add('subject-consistency','visual-development');
  if(hit(/lien mach|seamless|continuous|one.shot|long take|zoom|whip pan|timelapse|time.lapse|bien hinh|morph|transformation|tiep noi/))add('motion-continuity','cinematography');
  if(hit(/nhac|music|audio|am thanh|loi thoai|beat|voice/))add('audio-design');

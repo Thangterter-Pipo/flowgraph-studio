@@ -568,7 +568,7 @@ ${fullPrompt}`;
     chatScroll.resume();
     const fileLabels=attachedFiles.filter(f=>f.supported)
       .map(f=>'📎 '+f.name.replace(/[\r\n]/g,' ').slice(0,90)).join(', ');
-    const displayedPrompt = [prompt.trim(),fileLabels].filter(Boolean).join(' ') || 'Yêu cầu mới';
+    const displayedPrompt = [rawPrompt.trim(),fileLabels].filter(Boolean).join(' ') || 'Yêu cầu mới';
     setChatHistory(previous => [...previous,
       { id: messageId, role: 'user' as const, text: displayedPrompt }].slice(-40));
     setChatVisible(true);
