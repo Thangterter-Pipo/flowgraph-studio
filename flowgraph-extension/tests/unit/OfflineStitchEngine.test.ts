@@ -176,7 +176,7 @@ describe('offline engine mocked browser boundaries (not encoded fixture evidence
   });
   it('sanitizes signed URLs in errors', async () => {
     vi.mocked(fetch).mockRejectedValue(Error('https://secret?signature=abc'));
-    await expect(renderOfflineStitch(['test'], {})).rejects.toMatchObject({ code: 'MEDIA_FAILED', message: 'Offline Stitch could not finalize validated WebM media.' });
+    await expect(renderOfflineStitch(['test'], {})).rejects.toMatchObject({ code: 'MEDIA_FAILED', message: 'Offline Stitch failed at SOURCE_PROBE.' });
   });
 });
 describe('stitchWait ownership', () => {

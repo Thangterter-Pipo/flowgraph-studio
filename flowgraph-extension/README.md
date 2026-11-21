@@ -6,7 +6,7 @@
 
 <p align="center">
   <img alt="V1 Ready" src="https://img.shields.io/badge/Real%20Runtime%20V1-READY-2ea44f">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-2175%2F2175%20passing-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-2719%2F2719%20passing-2ea44f">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-0%20errors-3178c6">
   <img alt="Chrome Extension" src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4">
   <img alt="React" src="https://img.shields.io/badge/React-18.3.1-61DAFB">
@@ -54,8 +54,8 @@ Three clean cache-bypassed full-chain verification runs were completed on the sa
 
 | Verification | Result |
 |---|---:|
-| Automated tests | **1231 / 1231 PASS** |
-| Test files | **96 / 96 PASS** |
+| Automated tests | **2719 / 2719 PASS** |
+| Test files | **263 / 263 PASS** |
 | TypeScript | **0 errors** |
 | Production build | **PASS** |
 | Clean full-chain E2E runs | **3 / 3 PASS** |
@@ -274,9 +274,9 @@ npm run build
 Current V1 verification baseline:
 
 ```text
-Tests:       2175 / 2175 PASS (185 test files)
+Tests:       2719 / 2719 PASS (263 test files)
 TypeScript:  0 errors
-Build:       PASS (dist/ multi-entry + bridge bundle)
+Build:       PASS (`npm run build:prod`: dist/ multi-entry + bridge bundle + prod manifest)
 ```
 
 ## Security and Trust Boundaries
@@ -391,7 +391,7 @@ Some repository-level release/capability reports may also be maintained alongsid
 - [x] Workflow save / reload / restore
 - [x] Cache / retry runtime
 - [x] Realtime synchronization core
-- [x] 1231/1231 automated tests
+- [x] 2719/2719 automated tests (263 test files)
 - [x] Repeated live E2E verification
 
 ### Next — Extended Full Node Coverage

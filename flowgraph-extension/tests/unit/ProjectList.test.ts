@@ -6,6 +6,7 @@ import ts from 'typescript';
 
 const sources = [
   readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8'),
+  readFileSync(resolve(__dirname, '../../src/background/handlers/accountAndProjects.ts'), 'utf8'),
   readFileSync(resolve(__dirname, '../../src/background/swProviderClient.ts'), 'utf8'),
 ];
 function workerFunction(name: string, globals: Record<string, unknown> = {}) {
@@ -15,7 +16,7 @@ function workerFunction(name: string, globals: Record<string, unknown> = {}) {
     if (!declaration) continue;
     const raw = declaration.getText(ast).replace(/^export\s+/, '');
     const code = ts.transpile(raw, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None });
-    return runInNewContext(`${code}; ${name}`, { URL, ...globals });
+    return runInNewContext(`${code}; ${name}`, { URL, deps: globals, ...globals });
   }
   throw new Error(`worker function not found: ${name}`);
 }

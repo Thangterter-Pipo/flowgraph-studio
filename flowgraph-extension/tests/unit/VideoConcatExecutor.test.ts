@@ -94,7 +94,11 @@ describe('VideoConcatExecutor', () => {
       mediaId, projectId, type: 'VIDEO', previewUrl: `https://example.test/${mediaId}.webm`,
     } }));
     const artifact = { blob: new Blob(['test fixture'], { type: 'video/webm' }), duration: 12, width: 320, height: 180 };
-    const stitch = vi.spyOn(engine, 'stitchInBrowser').mockResolvedValue(artifact);
+    const capturedSources: string[][] = [];
+    vi.spyOn(engine, 'stitchInBrowser').mockImplementation(async (srcs) => {
+      capturedSources.push([...srcs]);
+      return artifact;
+    });
     const save = vi.spyOn(store, 'saveStitchArtifact').mockResolvedValue('stitch-idb:test-key');
     vi.spyOn(store, 'stitchArtifactUrl').mockResolvedValue('blob:test');
     const executor = new VideoConcatExecutor({ adapter: { waitForMedia } as any });
@@ -102,7 +106,7 @@ describe('VideoConcatExecutor', () => {
     ctx.context = { activeProject: { projectId: 'test-project' } } as any;
     const output = await executor.execute(ctx);
     expect(waitForMedia.mock.calls.map(([arg]) => arg.mediaId)).toEqual(['a', 'b', 'c', 'd']);
-    expect(stitch.mock.calls[0][0]).toEqual(['a', 'b', 'c', 'd'].map((id) => `https://example.test/${id}.webm`));
+    expect(capturedSources[0]).toEqual(['a', 'b', 'c', 'd'].map((id) => `https://example.test/${id}.webm`));
     expect(save).toHaveBeenCalledWith('test-project', artifact, undefined);
     expect((output.outputs.video.value as RuntimeMediaRef).mediaId).toBe('stitch-idb:test-key');
     save.mockRejectedValueOnce(new Error('quota'));

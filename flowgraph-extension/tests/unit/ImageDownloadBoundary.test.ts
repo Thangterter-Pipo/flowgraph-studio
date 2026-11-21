@@ -3,10 +3,9 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 
-const source = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
-const start = source.indexOf('async function downloadMedia(');
-const end = source.indexOf('// ---------------------------------------------------------------------------', start);
-const body = ts.transpile(source.slice(start, end), { target: ts.ScriptTarget.ES2022 });
+const source = readFileSync(resolve(__dirname, '../../src/background/handlers/mediaDownload.ts'), 'utf8');
+const start = source.indexOf('export async function downloadMedia(');
+const body = ts.transpile(source.slice(start).replace(/^export\s+/, ''), { target: ts.ScriptTarget.ES2022 });
 const mediaId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const projectId = 'download-project';
 const url = `https://flow-content.google/image/${mediaId}?Expires=test`;
@@ -20,10 +19,16 @@ function harness(status: unknown = successful()) {
   const download = vi.fn(async () => 19);
   const search = vi.fn(async () => [{ id: 19, state: 'complete', filename: 'C:/Downloads/existing-image.jpg', mime: 'image/jpeg' }]);
   const videoResolve = vi.fn(async () => 'download-id:19');
-  const run = new Function('flowBatch', 'findFlowTab', 'projectIdFromUrl', 'chrome', 'resolveMediaUrl', 'resolveVideoUrlViaDebugger', 'timeoutable', 'DOWNLOAD_TIMEOUT_MS', `${body}; return downloadMedia;`)(
-    { pollFlowBatchMediaStatus: poll }, findFlowTab,
+  const deps = {
+    flowBatch: { pollFlowBatchMediaStatus: poll },
+    findFlowTab,
+    resolveMediaUrl: domResolve,
+    resolveVideoUrlViaDebugger: videoResolve,
+  };
+  const run = new Function('deps', 'projectIdFromUrl', 'chrome', 'timeoutable', 'DOWNLOAD_TIMEOUT_MS', `${body}; return downloadMedia;`)(
+    deps,
     (value: string) => new URL(value).pathname.split('/')[2],
-    { downloads: { download, search } }, domResolve, videoResolve,
+    { downloads: { download, search } },
     (promise: Promise<unknown>) => promise, 100,
   );
   return { run, poll, domResolve, findFlowTab, download, search, videoResolve };

@@ -1,0 +1,796 @@
+/* Side Panel Navigation Tabs */
+.sidepanel-nav-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 3px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin-bottom: 2px;
+}
+.sidepanel-nav-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all .15s ease;
+}
+.sidepanel-nav-tab svg { flex: none; stroke-width: 2.2; }
+.sidepanel-nav-tab:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+.sidepanel-nav-tab.active {
+  background: var(--panel);
+  border-color: var(--line);
+  color: var(--purple-2);
+  box-shadow: none;
+}
+
+/* Side Panel */
+.sidepanel-body { min-width: 320px; }
+.sidepanel-app { height: 100%; display: flex; flex-direction: column; padding: 14px; gap: 12px; overflow-y: auto; }
+.sidepanel-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 3px 2px 8px; }
+.sidepanel-hero { padding: 20px 17px 16px; overflow: hidden; position: relative; }
+.sidepanel-hero::after { content: ""; position: absolute; width: 180px; height: 180px; border-radius: 50%; background: rgba(141,77,247,.14); filter: blur(45px); right: -85px; top: -70px; }
+.sidepanel-hero h1 { margin: 0 0 8px; font-size: 27px; line-height: 1.06; letter-spacing: -.035em; max-width: 290px; }
+.sidepanel-hero h1 span { color: #a962ff; }
+.sidepanel-hero p { margin: 0; color: #98a4b7; font-size: 13px; line-height: 1.55; max-width: 320px; }
+.mini-graph { height: 118px; position: relative; margin: 19px 0 17px; }
+.mini-node { position: absolute; min-width: 84px; height: 34px; padding: 0 9px; border: 1px solid; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 10px; background: #121827; z-index: 2; }
+.mini-node.purple { border-color: #8545e9; color: #c69aff; left: 4px; top: 12px; }
+.mini-node.blue { border-color: #3b8ce9; color: #74b3ff; left: 114px; top: 13px; }
+.mini-node.green { border-color: #27b876; color: #68e0aa; left: 102px; top: 72px; }
+.mini-node.orange { border-color: #d98029; color: #ffb568; right: 2px; top: 72px; }
+.mini-wire { position: absolute; height: 2px; background: #94a3b8; transform-origin: left center; z-index: 1; opacity: .75; }
+.mini-wire.w1 { width: 40px; left: 87px; top: 29px; }
+.mini-wire.w2 { width: 55px; left: 158px; top: 46px; transform: rotate(54deg); background: #94a3b8; }
+.mini-wire.w3 { width: 85px; left: 180px; top: 88px; background: #94a3b8; }
+.sidepanel-checking {
+  min-height: 112px;
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 18px;
+  color: var(--muted);
+}
+.sidepanel-checking svg { flex: none; color: var(--purple); }
+.sidepanel-checking strong { display: block; margin-bottom: 4px; color: var(--text); font-size: 13px; }
+.sidepanel-checking span { display: block; font-size: 11px; line-height: 1.45; }
+.sidepanel-stack { display: grid; gap: 9px; }
+.side-action { width: 100%; min-height: 49px; padding: 0 12px; display: flex; align-items: center; gap: 11px; text-align: left; }
+.side-action-copy { flex: 1; min-width: 0; }
+.side-action-title { font-size: 12px; font-weight: 680; }
+.side-action-sub { margin-top: 2px; color: #77859a; font-size: 10px; }
+.setup-steps { padding: 13px; display: grid; gap: 8px; }
+.setup-step { display: grid; grid-template-columns: 24px 1fr 20px; gap: 9px; align-items: center; }
+.step-index { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 7px; background: #25163d; border: 1px solid #6f3dba; color: #c28cf8; font-size: 11px; font-weight: 700; }
+.setup-step.done .step-index { background: rgba(55,216,135,.08); border-color: rgba(55,216,135,.35); color: #5fe49f; }
+.step-title { font-size: 11px; font-weight: 650; }
+.step-sub { font-size: 10px; color: #748097; margin-top: 1px; }
+.connection-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.connection-card { padding: 12px; min-height: 82px; }
+.connection-card .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.connection-card .title { margin-top: 8px; font-size: 11px; color: #8d9aaf; }
+.connection-card .value { font-size: 13px; font-weight: 700; margin-top: 4px; }
+.connection-card.connected { border-color: rgba(55,216,135,.32); }
+.connection-card.disconnected { border-color: rgba(141,77,247,.38); }
+.connection-banner { padding: 15px; }
+.connection-banner h3 { margin: 0 0 7px; font-size: 14px; }
+.connection-banner p { margin: 0 0 12px; color: #8693a7; font-size: 11px; line-height: 1.5; }
+.connection-banner .fg-btn { width: 100%; margin-top: 7px; }
+.dashboard-section { padding: 13px; }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 11px; }
+.section-head h3 { margin: 0; font-size: 12px; }
+.quick-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.quick-action { min-height: 74px; padding: 9px 6px; flex-direction: column; font-size: 10px; text-align: center; }
+.quick-action.primary { border-color: #3b475c; background: #141d2c; }
+.last-run { display: grid; grid-template-columns: 78px 1fr auto; gap: 10px; align-items: center; }
+.preview-thumb { height: 52px; border-radius: 8px; border: 1px solid #26334a; background: #141d2c; position: relative; overflow: hidden; }
+.preview-thumb::after { content:""; position:absolute; left:10%; right:8%; bottom:9px; height:4px; background:#141d2c; }
+.last-run-status-thumb { height:52px; border-radius:8px; border:1px solid #26334a; background:#101824; display:grid; place-items:center; color:#7f8da2; }
+.run-title { font-size: 11px; font-weight: 700; }
+.run-meta { margin-top: 4px; color: #7d899d; font-size: 10px; line-height: 1.5; }
+.workflow-mini-preview { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.workflow-mini-preview div { height: 31px; border-radius: 6px; border: 1px solid #35435d; background: #111827; display: grid; place-items: center; font-size: 8px; color: #aeb8c8; }
+.workflow-mini-preview .purple { border-color: #7441b7; }
+.workflow-mini-preview .blue { border-color: #326fae; }
+.workflow-mini-preview .green { border-color: #287b5a; }
+.log-list { display: grid; gap: 8px; }
+.log-row { display: grid; grid-template-columns: 8px 52px 1fr; gap: 7px; align-items: center; font-size: 10px; color: #8995a9; }
+.log-row strong { color: #b6c1d0; font-weight: 560; }
+.sidepanel-footer { margin-top: auto; padding: 7px 2px 2px; display:flex; justify-content:space-between; color:#667389; font-size:10px; }
+
+/* Studio */
+.studio-body { min-width: 0; min-height: 0; }
+.studio-app { height: 100%; display: grid; grid-template-rows: 48px minmax(0, 1fr); overflow: hidden; background: var(--bg); color: var(--text); user-select: none; }
+.studio-app input,
+.studio-app textarea,
+.studio-app [contenteditable="true"] { user-select: text; }
+.canvas-wrap,
+.node-library,
+.studio-topbar,
+.studio-nav-dock { user-select: none; }
+.studio-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  padding: 0 16px;
+  z-index: 20;
+  height: 48px;
+  box-sizing: border-box;
+}
+
+.studio-topbar .fg-brand {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+  /* Keep dropdowns hit-testable. Narrow-view rules collapse labels without
+     imposing a minimum page size or clipping the dropdown vertically. */
+  overflow: visible;
+  scrollbar-width: none;
+}
+.topbar-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.topbar-actions .fg-btn,
+.topbar-actions .workspace-select,
+.topbar-actions .connection-pill {
+  flex-shrink: 0;
+}
+
+.run-feedback-toast {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  z-index: 900;
+  max-width: min(560px, calc(100vw - 32px));
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--muted);
+  box-shadow: none;
+  font-size: 11px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+@media (max-width: 1280px) {
+  .connection-pill.account-pill span.pill-full-email {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+/* Active project name in the topbar (single source: active project). */
+.fg-brand-project {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+  padding-left: 10px;
+  margin-left: 6px;
+  border-left: 1px solid var(--line);
+}
+
+/* Keep the Run button (and Export) on screen at narrow widths (audit H1).
+   The actions row must be allowed to shrink and the brand must not hog space. */
+@media (max-width: 1200px) {
+  .studio-topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .topbar-actions {
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+  .fg-brand {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .fg-brand-project {
+    max-width: 120px;
+  }
+  .workspace-select {
+    max-width: 150px;
+  }
+  /* Collapse the Save/Export labels to icons so the Run control never clips. */
+  .studio-topbar .fg-btn:not(.fg-btn-primary):not(.fg-icon-btn) span,
+  .studio-topbar .fg-btn:not(.fg-btn-primary):not(.fg-icon-btn) {
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 1024px) {
+  .fg-brand-title span {
+    display: none;
+  }
+  .fg-brand-project {
+    display: none;
+  }
+  /* Collapse Save/Export to icons and the account pill to its icon so the Run
+     control stays fully on screen in the narrow extension viewport (audit H1).
+     The Run button keeps its label. */
+  .studio-topbar .fg-btn-label {
+    display: none;
+  }
+  .studio-topbar .account-pill .connection-label {
+    display: none;
+  }
+  .studio-topbar .account-pill {
+    max-width: 44px;
+    padding: 0 8px;
+  }
+  .studio-topbar .fg-brand {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .studio-topbar .topbar-actions {
+    flex-wrap: nowrap;
+  }
+}
+.connection-pill { min-height:34px; display:flex; align-items:center; gap:8px; padding:0 10px; border:1px solid var(--line); border-radius:9px; background:var(--panel-2); font-size:11px; color:var(--muted); }
+.studio-main {
+  min-height: 0;
+  display: flex;
+  background: var(--bg);
+  position: relative;
+  overflow: hidden;
+}
+
+/* ==========================================================================
+   PRIMARY NAVIGATION DOCK (Thanh biểu tượng dọc ngoài cùng bên trái)
+   ========================================================================== */
+.studio-nav-dock {
+  width: 68px;
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 0 16px;
+  z-index: 15;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.dock-top-items,
+.dock-bottom-items {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.dock-tab-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 0;
+}
+
+.dock-tab-btn span {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.dock-tab-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  transform: translateY(-1px);
+}
+
+.dock-tab-btn.active {
+  background: rgba(141, 77, 247, 0.12);
+  border-color: rgba(141, 77, 247, 0.5);
+  /* Was #c084fc (3.35:1 on the dark dock) — brighter lavender for >=4.5:1. */
+  color: #d8b4fe;
+  box-shadow: inset 0 0 8px rgba(141, 77, 247, 0.1);
+}
+
+.dock-tab-btn.active svg {
+  color: #d8b4fe;
+  filter: none;
+}
+
+/* ==========================================================================
+   MODERN NODES SIDEBAR (Đúng chuẩn theo ảnh mẫu)
+   ========================================================================== */
+/* Thanh Dock Rail thanh mảnh, trong suốt, nằm gọn sát mép để giữ trọn vẹn navigation (Templates/Logs/Settings...) */
+.studio-nav-dock {
+  background: rgba(10, 15, 26, 0.6) !important;
+  backdrop-filter: blur(12px);
+  border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
+  z-index: 25;
+}
+
+/* Danh sách node HUD mở ra từ nút Nodes trên Sidebar: vị trí top 0, left 0, cao bằng 100% canvas/sidebar */
+.node-library.modern-sidebar {
+  position: absolute;
+  top: 0px;
+  left: 0px;
+  width: 173px;
+  height: 100%;
+  max-height: 100%;
+  background: #070b12b8 !important;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, .05) !important;
+  border-left: none !important;
+  border-radius: 0 12px 12px 0;
+  box-shadow: none !important;
+  z-index: 20;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: auto;
+}
+
+/* Ẩn hoàn toàn Controls mặc định của React Flow ở góc dưới bên trái */
+.react-flow__controls {
+  display: none !important;
+}
+
+/* Giữ attribution theo giấy phép React Flow; không che watermark bằng CSS. */
+.react-flow__attribution {
+  background: rgba(7, 11, 18, .78) !important;
+  color: var(--muted) !important;
+  border: 1px solid rgba(36, 49, 72, .8);
+  border-radius: 5px;
+  padding: 2px 5px;
+}
+.react-flow__attribution a { color: var(--muted) !important; }
+
+/* Canvas chiếm trọn vẹn toàn bộ vùng làm việc */
+.studio-main {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+.studio-center {
+  width: 100%;
+  height: 100%;
+}
+
+/* 1. Giữ palette nhẹ trên canvas: ẩn header/filter nhưng giữ search để thư viện scale được. */
+.sidebar-modern-header,
+.sidebar-filter-pills {
+  display: none !important;
+}
+
+.sidebar-modern-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  height: 28px;
+  margin: 0 0 10px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-input, rgba(16, 21, 35, 0.7));
+  color: var(--muted, #64748b);
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.sidebar-modern-search .search-icon-left {
+  flex-shrink: 0;
+  color: var(--muted, #64748b);
+  opacity: 0.8;
+}
+.sidebar-modern-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 11px;
+  padding: 0;
+}
+.sidebar-modern-search input::placeholder {
+  color: var(--muted, #64748b);
+  opacity: 0.65;
+}
+.sidebar-modern-search:focus-within {
+  border-color: var(--accent, rgba(141,77,247,.65));
+  background: var(--surface-input-focus, rgba(14,20,31,.9));
+}
+.sidebar-modern-search:focus-within .search-icon-left {
+  color: var(--accent, #a855f7);
+  opacity: 1;
+}
+
+.search-shortcut-badge {
+  position: absolute;
+  right: 10px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--panel-3);
+  border: 1px solid var(--line);
+  padding: 2px 6px;
+  border-radius: 5px;
+  pointer-events: none;
+}
+
+/* 3. Filter Pills: (All) (Image) (Video) (Utility) */
+.sidebar-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.sidebar-filter-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.filter-pill-btn {
+  padding: 5px 13px;
+  border-radius: 9999px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.filter-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.filter-pill-btn.active {
+  background: #141d2c;
+  border-color: #a855f7;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+/* 4. Category Groups & Node List */
+.sidebar-nodes-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-right: 4px;
+}
+
+.sidebar-category-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sidebar-category-title {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #64748b;
+  text-transform: uppercase;
+  padding: 0 4px 4px;
+}
+
+.sidebar-category-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 5. Modern Minimalist Node Row (.palette-node.compact) - Nằm thuần túy trên canvas */
+.palette-node.compact {
+  width: auto;
+  min-height: 28px;
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 8px;
+  margin: 0;
+  border-radius: 4px;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  cursor: grab;
+  user-select: none;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.palette-node.compact:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  transform: translateX(4px);
+}
+
+.palette-node.compact .palette-icon {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.palette-node.compact .palette-copy strong,
+.palette-node.compact .palette-node-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #cbd5e1;
+  letter-spacing: -0.01em;
+}
+
+.palette-node.compact:hover .palette-copy strong,
+.palette-node.compact:hover .palette-node-title {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.palette-node.compact .palette-copy span {
+  display: none !important; /* Ẩn subtitle mô tả để chỉ còn Biểu tượng + Chữ */
+}
+
+.sidebar-category-title {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #8E9DB8;
+  text-transform: uppercase;
+  padding: 12px 6px 4px;
+}
+
+.palette-node.compact.modern-node-row:active {
+  cursor: grabbing;
+}
+
+.palette-node.compact.modern-node-row .palette-icon {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  flex-shrink: 0;
+}
+
+/* Icon colors mapped to node tone */
+.palette-node.compact.modern-node-row .palette-icon.tone-purple,
+.palette-node.compact.modern-node-row .palette-icon.purple {
+  color: #c084fc;
+}
+
+.palette-node.compact.modern-node-row .palette-icon.tone-blue,
+.palette-node.compact.modern-node-row .palette-icon.blue {
+  color: #38bdf8;
+}
+
+.palette-node.compact.modern-node-row .palette-icon.tone-green,
+.palette-node.compact.modern-node-row .palette-icon.green {
+  color: #34d399;
+}
+
+.palette-node.compact.modern-node-row .palette-icon.tone-orange,
+.palette-node.compact.modern-node-row .palette-icon.orange {
+  color: #fb923c;
+}
+
+.palette-node-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+/* Studio Center (Canvas) takes rest of screen */
+.studio-center {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  position: relative;
+}
+
+.library-search svg {
+  position: absolute;
+  left: 9px;
+  top: 9.5px;
+  color: #64748b;
+}
+
+.sidebar-group-pills {
+  display: flex;
+  gap: 3px;
+  margin-bottom: 10px;
+  background: #0c121e;
+  padding: 2px;
+  border-radius: 6px;
+  border: 1px solid #162030;
+}
+
+.sidebar-pill-btn {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: #718299;
+  font-size: 8.5px;
+  font-weight: 700;
+  padding: 3px 0;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sidebar-pill-btn:hover {
+  color: #cbd5e1;
+}
+
+.sidebar-pill-btn.active {
+  background: #192438;
+  color: #a78bfa;
+}
+
+.sidebar-nodes-list {
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* IE/Edge */
+}
+.sidebar-nodes-list::-webkit-scrollbar {
+  display: none; /* Chrome/Safari/Brave */
+}
+
+.palette-node.compact {
+  width: 100%;
+  min-height: 36px;
+  display: grid;
+  grid-template-columns: 24px 1fr;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-bottom: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  cursor: grab;
+  user-select: none;
+  text-align: left;
+  transition: all 0.18s ease;
+  position: relative;
+}
+.palette-node.compact:active {
+  cursor: grabbing;
+}
+
+/* ColorHunt Category Themes for Sidebar Nodes: Xóa sạch viền hộp và background, chỉ để Icon và Chữ nổi trực tiếp trên canvas */
+.palette-node.compact.tone-purple,
+.palette-node.compact.tone-blue,
+.palette-node.compact.tone-green,
+.palette-node.compact.tone-orange {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.palette-node.compact.tone-purple:hover,
+.palette-node.compact.tone-blue:hover,
+.palette-node.compact.tone-green:hover,
+.palette-node.compact.tone-orange:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: none !important;
+  box-shadow: none !important;
+  transform: translateX(4px);
+}
+
+.palette-node.compact:active {
+  cursor: grabbing;
+}
+
+.palette-node.compact .palette-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+}
+
+.palette-node.compact .palette-copy strong {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.palette-node.compact .palette-copy span {
+  font-size: 7.5px;
+  color: #64748b;
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+
+.studio-center { min-width:0; min-height:0; display:grid; grid-template-rows:minmax(0,1fr); height:100%; }
+.canvas-wrap { position:relative; min-height:0; height:100%; overflow:hidden; background:var(--bg); }
+.canvas-toolbar { position:absolute; z-index:30; right:16px !important; bottom:16px !important; left:auto !important; top:auto !important; display:flex; gap:4px; background:var(--panel-2); border:1px solid var(--line); border-radius:9px; padding:4px; box-shadow:var(--shadow); }
+.canvas-state-actions { position:absolute; z-index:10; right:12px; top:11px; display:flex; gap:5px; }
+.demo-chip { min-height:29px; padding:0 9px; border-radius:7px; border:1px solid var(--line); background:var(--panel); font-size:9px; cursor:pointer; color:var(--muted); }
+.demo-chip.active { color:#d7c3ff; border-color:var(--purple-2); background:var(--panel-3); }
+.react-flow__background { background:var(--bg); }
+.react-flow__controls { background:var(--panel-2) !important; border:1px solid var(--line) !important; border-radius:9px !important; overflow:hidden; box-shadow:var(--shadow) !important; }
+.react-flow__controls-button { background:var(--panel-2) !important; border-color:var(--line) !important; fill:var(--muted) !important; }
+.react-flow__controls-button:hover { background:var(--panel-3) !important; fill:var(--text) !important; }
+.react-flow__minimap { background:var(--panel) !important; border:1px solid var(--line); border-radius:9px; overflow:hidden; }
+.react-flow__edges {
+  z-index: 0 !important;
+}
+.react-flow__nodes {
+  z-index: 1 !important;
+}
+.react-flow__node {
+  overflow: visible !important;
+}
+.react-flow__node:has(.custom-combobox-wrap.is-open) {
+  z-index: 10000 !important;
+}
+.react-flow__edge-path {
+  stroke-width: 2.4;
+  transition: stroke 0.3s ease, stroke-width 0.3s ease;
+}
+.react-flow__connection-path { stroke:var(--purple-2); stroke-width:2.4; }
+

@@ -13,6 +13,7 @@ import {
 } from '../../src/shared/sync/SyncCapabilityRegistry';
 
 const workerSource = () => readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
+const cdpDebuggerSource = () => readFileSync(resolve(__dirname, '../../src/background/handlers/cdpDebugger.ts'), 'utf8');
 const contentSource = () => readFileSync(resolve(__dirname, '../../public/content/flow-content-script.js'), 'utf8');
 
 // Execute the actual worker function without registering extension listeners.
@@ -20,17 +21,22 @@ const switchSource = workerSource().split('async function bindRealtimeModel(')[1
 const switchCode = ts.transpileModule(`async function bindRealtimeModel(${switchSource}`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
-// bindRealtimeModel's local clickAt delegates to the module-level cdpClickAt,
-// so the real helper must be extracted alongside it — never stubbed — to keep
-// the actual press/hold/release gesture sequence under test.
-const debuggerSendSource = workerSource().split('async function debuggerSendCommand(')[1].split('async function ensureDebuggerAttached(')[0];
-const debuggerSendCode = ts.transpileModule(`async function debuggerSendCommand(${debuggerSendSource}`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 },
-}).outputText;
-const cdpClickAtSource = workerSource().split('async function cdpClickAt(')[1].split('// Session + Flow tab discovery')[0];
-const cdpClickAtCode = ts.transpileModule(`async function cdpClickAt(${cdpClickAtSource}`, {
-  compilerOptions: { target: ts.ScriptTarget.ES2022 },
-}).outputText;
+// bindRealtimeModel's local clickAt delegates to the module-level cdpClickAt
+// (now extracted to handlers/cdpDebugger.ts), so the real helpers must be
+// loaded alongside it — never stubbed — to keep the actual press/hold/release
+// gesture sequence under test.
+const cdpHelpersCode = ts.transpileModule(
+  cdpDebuggerSource()
+    .replace(/^import\s+.*?;\s*$/gm, '')
+    .replace(/^export\s+/gm, ''),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+).outputText;
+const cdpClickAtCode = ts.transpileModule(
+  cdpDebuggerSource()
+    .slice(cdpDebuggerSource().indexOf('export async function cdpClickAt('))
+    .replace(/^export\s+/gm, ''),
+  { compilerOptions: { target: ts.ScriptTarget.ES2022 } },
+).outputText;
 
 function switchHarness(readChip: (reads: number, clicks: number) => string, missingOptionLists = 0) {
   let reads = 0;
@@ -63,7 +69,7 @@ function switchHarness(readChip: (reads: number, clicks: number) => string, miss
     if (method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased' && params.x === 20) clicks += 1;
     return {};
   });
-  const bind = runInNewContext(`${debuggerSendCode}\n${cdpClickAtCode}\n${switchCode}\nbindRealtimeModel`, {
+  const bind = runInNewContext(`${cdpHelpersCode}\n${switchCode}\nbindRealtimeModel`, {
     chrome: { debugger: { attach: vi.fn(async () => undefined), detach, sendCommand } },
     ensureDesktopViewport: async () => undefined,
     ensureInputReachable: async () => undefined,

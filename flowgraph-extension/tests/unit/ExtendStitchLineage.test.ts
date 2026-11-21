@@ -58,7 +58,11 @@ describe('Stitch expands extend lineage into real clips', () => {
     const waitForMedia = vi.fn(async ({ mediaId, projectId }) => ({ status: 'SUCCESSFUL', media: {
       mediaId, projectId, type: 'VIDEO', previewUrl: `https://cdn.test/${mediaId}.mp4` } }));
     const artifact = { blob: new Blob(['x'], { type: 'video/webm' }), duration: 16, width: 1280, height: 720 };
-    const stitch = vi.spyOn(engine, 'stitchInBrowser').mockResolvedValue(artifact);
+    const capturedSources: string[][] = [];
+    vi.spyOn(engine, 'stitchInBrowser').mockImplementation(async (srcs) => {
+      capturedSources.push([...srcs]);
+      return artifact;
+    });
     vi.spyOn(store, 'saveStitchArtifact').mockResolvedValue('stitch-idb:k');
     vi.spyOn(store, 'stitchArtifactUrl').mockResolvedValue('blob:k');
     const extended: RuntimeMediaRef = { provider: 'GOOGLE_FLOW', mediaId: 'ext-1', type: 'VIDEO', projectId: 'p',
@@ -67,7 +71,7 @@ describe('Stitch expands extend lineage into real clips', () => {
     const exec = new VideoConcatExecutor({ adapter: { waitForMedia } as any });
     const out = await exec.execute({ runId: 'r', nodeId: 's', context: { activeProject: { projectId: 'p' } } as any,
       inputs: { videos: [mediaValue(extended)] }, config: {} });
-    expect(stitch.mock.calls[0][0]).toEqual(['https://cdn.test/src-1.mp4', 'https://cdn.test/ext-1.mp4']);
+    expect(capturedSources[0]).toEqual(['https://cdn.test/src-1.mp4', 'https://cdn.test/ext-1.mp4']);
     expect((out.outputs.video.value as RuntimeMediaRef).mediaId).toBe('stitch-idb:k');
   });
 

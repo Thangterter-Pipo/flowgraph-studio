@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { readThemeCss } from '../helpers/readThemeCss';
 
-const css = readFileSync(resolve(__dirname, '../../src/ui/theme.css'), 'utf8');
+const css = readThemeCss(resolve(__dirname, '../../src/ui/theme.css'));
 
 describe('collapsed Copilot responsive sizing contract', () => {
   it('keeps the Studio surface within smaller or zoomed viewports', () => {

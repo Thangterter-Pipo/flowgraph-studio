@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { readThemeCss } from '../helpers/readThemeCss';
 import { friendlyError } from '../../src/ui/studio/errorCopy';
 
 // Live e2e 2026-10-30 21:27 and 23:33: Flow showed its own card "Không thành
@@ -72,7 +73,7 @@ describe('Vietnamese copy per Flow failure kind', () => {
 
 describe('node retry action styling', () => {
   it('is monochrome with no glow', () => {
-    const css = readFileSync(resolve(__dirname, '../../src/ui/theme.css'), 'utf8');
+    const css = readThemeCss(resolve(__dirname, '../../src/ui/theme.css'));
     const rule = css.slice(css.indexOf('.node-error-action {'), css.indexOf('}', css.indexOf('.node-error-action {')));
     expect(rule).toContain('background: transparent');
     expect(rule).toContain('border: 1px solid currentColor');

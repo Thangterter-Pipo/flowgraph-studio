@@ -2,7 +2,12 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const read = (file: string) => readFileSync(resolve(__dirname, '../../src/ui', file), 'utf8');
+import { readThemeCss } from '../helpers/readThemeCss';
+
+const read = (file: string) =>
+  file === 'theme.css'
+    ? readThemeCss(resolve(__dirname, '../../src/ui', file))
+    : readFileSync(resolve(__dirname, '../../src/ui', file), 'utf8');
 describe('Focus ring ownership and debug copy whitespace regressions', () => {
   it('keeps keyboard focus on the rounded node-search wrapper, not its sharp inner input', () => {
     const css = read('theme.css');

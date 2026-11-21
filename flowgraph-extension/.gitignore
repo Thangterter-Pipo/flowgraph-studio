@@ -4,3 +4,9 @@
 
 # Generated MV3 bridge (npm run build:bridge).
 /public/background/service-worker.js
+
+# Local audit & batch test logs
+.audit-test.log
+.batch-tests.log
+packages/
+

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { readThemeCss } from '../helpers/readThemeCss';
 import { modelFamilyOptions } from '../../src/ui/studio/flowModelRegistry';
 
 describe('node model combobox', () => {
@@ -45,7 +46,7 @@ describe('node model combobox', () => {
 
   it('portals the combobox dropdown so React Flow nodes cannot clip or swallow it', () => {
     const nodeSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/WorkflowNode.tsx'), 'utf8');
-    const themeSrc = readFileSync(resolve(__dirname, '../../src/ui/theme.css'), 'utf8');
+    const themeSrc = readThemeCss(resolve(__dirname, '../../src/ui/theme.css'));
     expect(nodeSrc).toMatch(/createPortal/);
     expect(nodeSrc).toMatch(/position:\s*['\"]fixed['\"]/);
     expect(themeSrc).toMatch(/\.react-flow__node[^{]*\{[^}]*overflow:\s*visible\s*!important/);

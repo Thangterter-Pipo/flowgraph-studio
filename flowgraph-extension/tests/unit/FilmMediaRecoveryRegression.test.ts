@@ -49,7 +49,11 @@ describe('Film media recovery regressions', () => {
         previewUrl:'https://flow-content.google/video/'+mediaId+'?valid=1'}};
     });
     const artifact = {blob:new Blob(['fixture'],{type:'video/webm'}),duration:20,width:720,height:1280};
-    const stitch = vi.spyOn(engine,'stitchInBrowser').mockResolvedValue(artifact);
+    const capturedSources: string[][] = [];
+    vi.spyOn(engine,'stitchInBrowser').mockImplementation(async (srcs) => {
+      capturedSources.push([...srcs]);
+      return artifact;
+    });
     vi.spyOn(store,'saveStitchArtifact').mockResolvedValue('stitch-idb:fixture');
     vi.spyOn(store,'stitchArtifactUrl').mockResolvedValue('blob:fixture');
     const captureStitchVideo = vi.fn(async (mediaId:string,projectId:string) => ({
@@ -67,7 +71,7 @@ describe('Film media recovery regressions', () => {
     expect(captureStitchVideo.mock.calls.map(([id,proj])=>[id,proj])).toEqual([
       ['exact-a','project-123'],['exact-b','project-123'],
     ]);
-    expect(stitch.mock.calls[0][0]).toEqual([
+    expect(capturedSources[0]).toEqual([
       'data:video/mp4;base64,exact-a',
       'data:video/mp4;base64,exact-b',
     ]);
@@ -98,7 +102,11 @@ describe('Film media recovery regressions', () => {
       media:{mediaId,projectId,type:'VIDEO',previewUrl:'https://flow-content.google/video/'+mediaId+'?v=1'},
     }))};
     const artifact = {blob:new Blob(['fixture'],{type:'video/webm'}),duration:20,width:720,height:1280};
-    const stitch=vi.spyOn(engine,'stitchInBrowser').mockResolvedValue(artifact);
+    const capturedSources: string[][] = [];
+    vi.spyOn(engine,'stitchInBrowser').mockImplementation(async (srcs) => {
+      capturedSources.push([...srcs]);
+      return artifact;
+    });
     vi.spyOn(store,'saveStitchArtifact').mockResolvedValue('stitch-idb:poster');
     vi.spyOn(store,'stitchArtifactUrl').mockResolvedValue('blob:poster');
     const media=(id:string)=>mediaValue({
@@ -109,7 +117,7 @@ describe('Film media recovery regressions', () => {
     await executor.execute({runId:'run',nodeId:'concat',inputs:{videos:[media('a'),media('b')]},
       config:{transition:'cut'},context:{activeProject:{projectId:'project-123'}}} as any);
     expect(adapter.waitForMedia).toHaveBeenCalledTimes(2);
-    expect(stitch.mock.calls[0][0]).toEqual([
+    expect(capturedSources[0]).toEqual([
       'https://flow-content.google/video/a?v=1',
       'https://flow-content.google/video/b?v=1',
     ]);

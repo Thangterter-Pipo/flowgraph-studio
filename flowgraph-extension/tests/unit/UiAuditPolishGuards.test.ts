@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-const read = (file: string) => readFileSync(resolve(__dirname, '../../src/ui', file), 'utf8');
+import { readThemeCss } from '../helpers/readThemeCss';
+const read = (file: string) =>
+  file === 'theme.css'
+    ? readThemeCss(resolve(__dirname, '../../src/ui', file))
+    : readFileSync(resolve(__dirname, '../../src/ui', file), 'utf8');
 
 describe('UI audit P0 guard and P1/P2 polish contracts', () => {
   it('guards any nonempty canvas on reset and template replacement via in-app ConfirmDialog', () => {
