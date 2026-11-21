@@ -249,6 +249,7 @@ export function FloatingCopilotDock({
   const [availableModels, setAvailableModels] = useState<string[]>(() => readCachedGatewayModels());
   const [modelSearch, setModelSearch] = useState('');
   const [showModelDropdown, setShowModelDropdown] = useState(false);
+  const [isMultiline, setIsMultiline] = useState(false);
   const [chatVisible, setChatVisible] = useState(true);
   const [chatHistory, setChatHistory] = useState<DirectorMessage[]>(() =>
     readDirectorHistory(activeProject?.projectId));
@@ -361,9 +362,12 @@ export function FloatingCopilotDock({
 
   // Tự co giãn textarea theo nội dung
   useEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-      textareaRef.current.style.height = `${Math.min(textareaRef.current.scrollHeight, 88)}px`;
+    const el = textareaRef.current;
+    if (el) {
+      el.style.height = 'auto';
+      const sh = el.scrollHeight;
+      el.style.height = `${Math.min(sh, 160)}px`;
+      setIsMultiline(prompt.includes('\n') || sh > 36);
     }
   }, [prompt]);
 
@@ -915,7 +919,7 @@ ${fullPrompt}`;
       </div>
 
       {/* Composer cố định ở đáy panel */}
-      <footer className="copilot-panel-composer">
+      <footer className={`copilot-panel-composer ${isMultiline || attachedFiles.length > 0 ? 'composer-expanded' : ''}`}>
 
         {/* Khay tệp đính kèm */}
         {attachedFiles.length > 0 && (
