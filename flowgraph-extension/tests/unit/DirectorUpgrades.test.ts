@@ -1,3 +1,4 @@
+import { compileVideoIntent } from '../../src/agent/planner/WorkflowPlanner';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { parseChatSSE } from '../../src/agent/directorStreaming';
 import { selectToolsForRoute } from '../../src/agent/router/toolScoping';
@@ -55,5 +56,44 @@ describe('AI Director Upgrades', () => {
     const bad = await ensureGatewayHostPermission('not-a-url');
     expect(bad.granted).toBe(false);
     expect(bad.reason).toBe('INVALID_URL');
+  });
+});
+
+describe('Director WorkflowPlanner upgrades', () => {
+  it('supports selective multi-character binding, keyframe_i2v staging, continuous videoLastFrame, and continuity warnings', () => {
+    const plan = compileVideoIntent({
+      genre: 'narrative',
+      durationSeconds: 15,
+      aspectRatio: '16:9',
+      style: 'cinematic 3d',
+      entities: [
+        { id: 'catChef', description: 'Orange tabby chef cat in white toque', consistency: 'strict' },
+        { id: 'dogSous', description: 'Small beagle sous-chef in blue apron', consistency: 'strict' },
+      ],
+      shots: [
+        { id: 's1', action: 'Cat enters kitchen', durationSeconds: 5, entityIds: ['catChef'], boundary: 'initial' },
+        { id: 's2', action: 'Cat continues walking to stove', durationSeconds: 5, entityIds: ['catChef'], boundary: 'continuous' },
+        { id: 's3', action: 'Cat and dog cook together facing each other', durationSeconds: 5, entityIds: ['catChef', 'dogSous'], boundary: 'hard_cut', strategy: 'keyframe_i2v' },
+      ],
+    }, 'proj-test-1');
+    expect(plan.methods).toEqual(['reference', 'i2v', 'i2v']);
+    expect(plan.nodes.some((n) => n.kind === 'videoLastFrame')).toBe(true);
+    expect(plan.nodes.some((n) => n.alias === 'shot2key' && n.kind === 't2i')).toBe(true);
+    expect(plan.edges.some((e) => e.source === 'anchor0' && e.target === 'shot0' && e.targetHandle === 'references')).toBe(true);
+    expect(plan.edges.some((e) => e.source === 'anchor1' && e.target === 'shot0')).toBe(false);
+    expect(plan.edges.some((e) => e.source === 'anchor1' && e.target === 'shot2key' && e.targetHandle === 'references')).toBe(true);
+  });
+  it('warns when continuous phrasing uses hard_cut', () => {
+    const plan = compileVideoIntent({
+      genre: 'narrative',
+      durationSeconds: 10,
+      aspectRatio: '16:9',
+      entities: [{ id: 'hero', description: 'Traveler in red coat', consistency: 'strict' }],
+      shots: [
+        { id: 's1', action: 'Hero opens wooden door', durationSeconds: 5, entityIds: ['hero'], boundary: 'initial' },
+        { id: 's2', action: 'Continuous one-shot camera glides inside', durationSeconds: 5, entityIds: ['hero'], boundary: 'hard_cut' },
+      ],
+    }, 'proj-test-2');
+    expect(plan.warnings.some((w) => w.includes('boundary="continuous"'))).toBe(true);
   });
 });

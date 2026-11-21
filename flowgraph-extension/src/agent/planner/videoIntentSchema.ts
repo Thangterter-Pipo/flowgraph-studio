@@ -8,7 +8,7 @@ export const videoIntentSchema = {
  id:{type:'string'},description:{type:'string'},consistency:{type:'string',enum:['strict','flexible','off']},referenceNodeId:{type:'string',minLength:1,maxLength:128,description:'Optional. Use an exact current graph IMAGE node ID only: verified successful image or an explicitly selected idle single-image T2I with valid prompt dependency (append only). Omit when absent. Never guess. A generated identity anchor will be planned when needed.'}}}},
  shots:{type:'array',minItems:1,maxItems:24,items:{type:'object',additionalProperties:false,required:['id','action','durationSeconds','entityIds','boundary'],properties:{
  id:{type:'string'},action:{type:'string'},camera:{type:'string'},audio:{type:'string'},durationSeconds:{type:'number',minimum:1,maximum:15},entityIds:{type:'array',items:{type:'string'}},
- boundary:{type:'string',enum:['initial','hard_cut','match_cut','cut_on_action','beat_cut','whip_pan','continuous','morph','crossfade']},startFrame:{type:'string'},endFrame:{type:'string'}}}},
+ boundary:{type:'string',enum:['initial','hard_cut','match_cut','cut_on_action','beat_cut','whip_pan','continuous','morph','crossfade']},startFrame:{type:'string'},endFrame:{type:'string'},strategy:{type:'string',enum:['auto','reference','keyframe_i2v']}}}},
  crossfadeSeconds:{type:'number',minimum:0,maximum:2}
  }
 } as const;

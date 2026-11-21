@@ -92,6 +92,9 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
    requireOk(entities.filter(e=>e.consistency==='strict').every(e=>prev.entityIds.includes(e.id)),'CONTINUATION_NEW_STRICT_ENTITY_UNSUPPORTED');
    start=add(a+'frame','videoLastFrame','Last Frame · '+s.id,{},x-330,y);connect(clips[clips.length-1],'video',start,'video');
    if(anchors.length)warnings.push(s.id+': last-frame continuation carries identity via actual frame and canonical descriptor; additional independent anchors are not bound to i2v.');
+  }else if(s.strategy==='keyframe_i2v'){
+   method='i2v';c=chooseConfig(method,intent.aspectRatio,tier,s.durationSeconds);requireOk(c,'KEYFRAME_I2V_UNSUPPORTED');
+   start=image(a+'key',canonical([text,'Composed starting keyframe locking exact subject placement, wardrobe and environment before motion.']),x-330,y,anchors);
   }else if(anchors.length){
    method='reference';c=chooseConfig(method,intent.aspectRatio,tier,s.durationSeconds);
    if(!c){method='i2v';c=chooseConfig(method,intent.aspectRatio,tier,s.durationSeconds);requireOk(c,'STRICT_IDENTITY_UNSUPPORTED');start=image(a+'key',canonical([text,'Single still keyframe before the motion.']),x-330,y,anchors);}
@@ -104,8 +107,11 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
   if(method==='reference')anchors.forEach(r=>connect(r,'image',a,'references'));
   if(method==='i2v')connect(start!,'image',a,'image');
   if(method==='interpolation'){connect(start!,'image',a,'startImage');connect(end!,'image',a,'endImage');}
+  if(index>0&&s.boundary==='hard_cut'&&/(?:one.?shot|continuous|seamless|liền mạch|tiếp nối|from previous frame)/i.test((s.action+' '+(s.camera||'')).toLowerCase())){warnings.push(s.id+': action/camera implies continuous motion but boundary is hard_cut; consider boundary="continuous" for videoLastFrame->i2v.');}
   clips.push(a);methods.push(method);generationDurations.push(actual);
  }
+ const strictIds=intent.entities.filter(e=>e.consistency==='strict').map(e=>e.id);
+ if(strictIds.length>=2&&intent.shots.length>=3&&intent.shots.every(s=>strictIds.every(id=>s.entityIds.includes(id)))){warnings.push('All shots bind every strict entity; verify whether solo shots should list only on-screen entityIds for cleaner identity consistency.');}
  let target=clips[0];
  if(clips.length>1){
   const cross=intent.shots[1].boundary==='crossfade';

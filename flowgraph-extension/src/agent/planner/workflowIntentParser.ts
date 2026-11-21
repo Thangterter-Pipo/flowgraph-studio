@@ -1,5 +1,5 @@
 export type Entity={id:string;description:string;consistency:string;referenceNodeId?:string};
-export type Shot={id:string;action:string;camera?:string;audio?:string;durationSeconds:number;entityIds:string[];boundary:string;startFrame?:string;endFrame?:string};
+export type Shot={id:string;action:string;camera?:string;audio?:string;durationSeconds:number;entityIds:string[];boundary:string;startFrame?:string;endFrame?:string;strategy?:'auto'|'reference'|'keyframe_i2v'};
 export type Intent={genre:string;durationSeconds:number;aspectRatio:string;fps?:number;style?:string;serviceTier?:string;entities:Entity[];shots:Shot[];crossfadeSeconds?:number};
 const idPattern=/^[A-Za-z][\w-]{0,39}$/;
 const allowedBoundary=new Set(['initial','hard_cut','match_cut','cut_on_action','beat_cut','whip_pan','continuous','morph','crossfade']);
@@ -21,11 +21,12 @@ export function parseVideoIntent(input:unknown):Intent{
  const ids=new Set<string>(), shotIds=new Set<string>();
  for(const e of v.entities){requireOk(record(e)&&Object.keys(e).every(k=>['id','description','consistency','referenceNodeId'].includes(k)),'UNKNOWN_ENTITY_FIELD');requireOk(record(e)&&string(e.id,40)&&idPattern.test(e.id)&&!ids.has(e.id)&&string(e.description,650)&&['strict','flexible','off'].includes(e.consistency),'INVALID_OR_DUPLICATE_ENTITY');requireOk(e.referenceNodeId===undefined||e.referenceNodeId===null||typeof e.referenceNodeId==='string'&&e.referenceNodeId.length<=128&&(!e.referenceNodeId.trim()||string(e.referenceNodeId,128)),'INVALID_REFERENCE_NODE');ids.add(e.id);}
  for(const [i,s] of v.shots.entries()){
-  requireOk(record(s)&&Object.keys(s).every(k=>['id','action','camera','audio','durationSeconds','entityIds','boundary','startFrame','endFrame'].includes(k)),'UNKNOWN_SHOT_FIELD');
+  requireOk(record(s)&&Object.keys(s).every(k=>['id','action','camera','audio','durationSeconds','entityIds','boundary','startFrame','endFrame','strategy'].includes(k)),'UNKNOWN_SHOT_FIELD');
   requireOk(record(s)&&string(s.id,40)&&idPattern.test(s.id)&&!shotIds.has(s.id)&&string(s.action,850)&&finite(s.durationSeconds)&&s.durationSeconds>=1&&s.durationSeconds<=15,'INVALID_OR_DUPLICATE_SHOT');
   requireOk(Array.isArray(s.entityIds)&&s.entityIds.every(x=>typeof x==='string'&&ids.has(x))&&new Set(s.entityIds).size===s.entityIds.length,'UNKNOWN_OR_DUPLICATE_ENTITY');
   requireOk(allowedBoundary.has(s.boundary)&&(i===0?s.boundary==='initial'||s.boundary==='morph':s.boundary!=='initial'),'INVALID_BOUNDARY');
   for(const k of ['camera','audio','startFrame','endFrame'] as const)requireOk(optionalText(s[k],800),'INVALID_SHOT_FIELD_'+k.toUpperCase());
+  requireOk(s.strategy===undefined||['auto','reference','keyframe_i2v'].includes(s.strategy),'INVALID_SHOT_STRATEGY');
   if(s.boundary==='morph')requireOk(string(s.startFrame)&&string(s.endFrame),'MORPH_ENDPOINTS_REQUIRED');
   shotIds.add(s.id);
  }
@@ -38,5 +39,5 @@ export function parseVideoIntent(input:unknown):Intent{
  const {style,...base}=v;
  return {...base,...(!absent(style)?{style}:{}),
   entities:v.entities.map(e=>{const {referenceNodeId,...rest}=e;return absent(referenceNodeId)?rest:e;}),
-  shots:v.shots.map(s=>{const {camera,audio,startFrame,endFrame,...rest}=s;return {...rest,...(!absent(camera)?{camera}:{}),...(!absent(audio)?{audio}:{}),...(!absent(startFrame)?{startFrame}:{}),...(!absent(endFrame)?{endFrame}:{})};})};
+  shots:v.shots.map(s=>{const {camera,audio,startFrame,endFrame,strategy,...rest}=s;return {...rest,...(!absent(camera)?{camera}:{}),...(!absent(audio)?{audio}:{}),...(!absent(startFrame)?{startFrame}:{}),...(!absent(endFrame)?{endFrame}:{}),...(strategy?{strategy}:{})};})};
 }
