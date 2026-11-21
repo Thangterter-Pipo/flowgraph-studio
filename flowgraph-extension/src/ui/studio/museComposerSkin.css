@@ -757,3 +757,8 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
 .director-master-panel button:disabled{opacity:.45;}
 .director-master-receipt video{display:block;max-width:100%;max-height:160px;margin-top:7px;}
 .director-master-receipt code{font-size:10px;display:block;overflow-wrap:anywhere;}
+
+.copilot-director-compact .model-popup-search { width: 100%; box-sizing: border-box; margin: 4px 0 6px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--director-line); background: var(--director-input); color: var(--director-ink); font-size: 12px; outline: none; }
+.copilot-director-compact .model-popup-search:focus { border-color: var(--mf-accent, #4e9fff); }
+.copilot-director-compact .model-popup-list { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.copilot-director-compact .model-popup-empty { padding: 8px; font-size: 11px; opacity: 0.7; text-align: center; }

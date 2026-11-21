@@ -190,6 +190,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
         setAvailableModels(list);
         try {
           localStorage.setItem('flowgraph.aiModels.v1', JSON.stringify(list));
+          if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('flowgraph:models-updated', { detail: list }));
         } catch {}
         if (showToast) {
           setTestStatus({ testing: false, ok: true, message: `Kết nối thành công! Đã nạp ${list.length} models vào danh sách chọn.` });

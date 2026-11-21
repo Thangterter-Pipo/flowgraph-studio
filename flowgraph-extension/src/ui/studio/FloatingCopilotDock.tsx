@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback , useMemo } from 'react';
 import './copilotCompact.css';
 import './museComposerSkin.css';
 import './directorChatSurface.css';
@@ -33,7 +33,6 @@ import {
   ChevronDown,
   Film,
   Layers,
-  Wrench,
   RotateCcw,
   Plus,
   Trash2,
@@ -106,13 +105,20 @@ export interface FloatingCopilotDockProps {
   onBeforeGraphMutation?: () => void;
 }
 
-const DEFAULT_MODELS = [
-  { id: 'claude-sonnet-4.6', label: 'Claude Sonnet 4.6 (Thinking)' },
-  { id: 'cx/gpt-5.6-luna', label: 'GPT-5.6 Luna' },
-  { id: 'ag/gemini-3.8-flash-high', label: 'Gemini 3.8 Flash High' },
-  { id: 'cx/gpt-6-astra', label: 'GPT-6 Astra' },
-  { id: 'claude-opus-4-7', label: 'Claude Opus 4.7' },
-];
+const MODELS_CACHE_KEY = 'flowgraph.aiModels.v1';
+function readCachedGatewayModels(): string[] {
+  try {
+    const raw = localStorage.getItem(MODELS_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((m): m is string => typeof m === 'string' && m.trim().length > 0) : [];
+  } catch { return []; }
+}
+function formatModelLabel(id: string): string {
+  const clean = (id || '').trim();
+  if (!clean) return 'Chọn model';
+  const slash = clean.indexOf('/');
+  return slash >= 0 && slash < clean.length - 1 ? clean.slice(slash + 1) : clean;
+}
 
 const TOOL_LABELS: Record<string, string> = {
   get_available_nodes: 'đọc thư viện node',
@@ -240,8 +246,9 @@ export function FloatingCopilotDock({
       return 'claude-sonnet-4.6';
     }
   });
+  const [availableModels, setAvailableModels] = useState<string[]>(() => readCachedGatewayModels());
+  const [modelSearch, setModelSearch] = useState('');
   const [showModelDropdown, setShowModelDropdown] = useState(false);
-  const [showChatOptions, setShowChatOptions] = useState(false);
   const [chatVisible, setChatVisible] = useState(true);
   const [chatHistory, setChatHistory] = useState<DirectorMessage[]>(() =>
     readDirectorHistory(activeProject?.projectId));
@@ -326,6 +333,23 @@ export function FloatingCopilotDock({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [showModelDropdown]);
 
+  useEffect(() => {
+    const onSettings = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ aiModel?: string }>).detail;
+      const next = detail?.aiModel ?? loadSettings().aiModel;
+      if (next) setCurrentModel(next);
+    };
+    const onModels = (ev: Event) => {
+      const detail = (ev as CustomEvent<string[]>).detail;
+      setAvailableModels(Array.isArray(detail) ? detail : readCachedGatewayModels());
+    };
+    window.addEventListener('flowgraph:settings-updated', onSettings);
+    window.addEventListener('flowgraph:models-updated', onModels);
+    return () => {
+      window.removeEventListener('flowgraph:settings-updated', onSettings);
+      window.removeEventListener('flowgraph:models-updated', onModels);
+    };
+  }, []);
   const handleSelectModel = (modelId: string) => {
     setCurrentModel(modelId);
     setShowModelDropdown(false);
@@ -704,7 +728,18 @@ ${fullPrompt}`;
     }
   };
 
-  const activeModelLabel = DEFAULT_MODELS.find((m) => m.id === currentModel)?.label || currentModel;
+  const modelOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    if (currentModel && !seen.has(currentModel)) { seen.add(currentModel); list.push(currentModel); }
+    for (const id of availableModels) { if (!seen.has(id)) { seen.add(id); list.push(id); } }
+    return list;
+  }, [availableModels, currentModel]);
+  const filteredModels = useMemo(() => {
+    const q = modelSearch.trim().toLowerCase();
+    return q ? modelOptions.filter((id) => id.toLowerCase().includes(q)) : modelOptions;
+  }, [modelOptions, modelSearch]);
+  const activeModelLabel = formatModelLabel(currentModel);
 
   // The canvas owns activity/status presentation. The chat remains a compact
   // prompt composer; approvals remain explicitly actionable in the dock.
@@ -727,7 +762,7 @@ ${fullPrompt}`;
 
   return (
     <aside
-      className={`copilot-dock-panel copilot-director-compact director-fixed ${approvalRequest ? 'has-approval' : ''} ${chatVisible ? 'director-chat-visible' : 'director-chat-hidden'} ${showChatOptions ? 'show-options' : ''} dock-bottom nodrag nopan`}
+      className={`copilot-dock-panel copilot-director-compact director-fixed ${approvalRequest ? 'has-approval' : ''} ${chatVisible ? 'director-chat-visible' : 'director-chat-hidden'} ${'has-chat-options'} dock-bottom nodrag nopan`}
       ref={panelRef}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
@@ -966,9 +1001,6 @@ ${fullPrompt}`;
         {/* Thanh công cụ dưới cùng của composer */}
         <div className="copilot-composer-controls">
           <div className="composer-left-tools">
-            <button type="button" className="composer-ghost-btn" title="Tùy chọn mô hình AI"
-              aria-label="Tùy chọn AI" aria-expanded={showChatOptions}
-              onClick={() => setShowChatOptions((value) => !value)}><Wrench size={14} /></button>
             <button
               type="button"
               className="composer-ghost-btn"
@@ -980,12 +1012,17 @@ ${fullPrompt}`;
             </button>
 
             {/* Model Selector kết nối trực tiếp Settings Store */}
-            <div className="composer-model-selector" ref={modelDropdownRef} hidden={!showChatOptions}>
+            <div className="composer-model-selector" ref={modelDropdownRef}>
               <button
                 type="button"
                 className="composer-model-trigger"
-                onClick={() => setShowModelDropdown(!showModelDropdown)}
-                title="Chọn mô hình AI"
+                aria-expanded={showModelDropdown}
+                aria-haspopup="listbox"
+                onClick={() => {
+                  if (!showModelDropdown) { setAvailableModels(readCachedGatewayModels()); setModelSearch(''); }
+                  setShowModelDropdown((v) => !v);
+                }}
+                title={`Chọn mô hình AI (${currentModel})`}
                 aria-label="Chọn mô hình AI"
               >
                 <span className="model-trigger-text">{activeModelLabel}</span>
@@ -993,19 +1030,42 @@ ${fullPrompt}`;
               </button>
 
               {showModelDropdown && (
-                <div className="composer-model-popup">
-                  <div className="model-popup-label">Mô hình AI</div>
-                  {DEFAULT_MODELS.map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      className={`model-popup-item ${currentModel === m.id ? 'active' : ''}`}
-                      onClick={() => handleSelectModel(m.id)}
-                    >
-                      <span>{m.label}</span>
-                      {currentModel === m.id && <CheckCircle size={12} className="model-check-glyph" />}
-                    </button>
-                  ))}
+                <div
+                  className="composer-model-popup"
+                  role="listbox"
+                  aria-label="Danh sách mô hình AI"
+                  onKeyDown={(e) => { if (e.key === 'Escape') setShowModelDropdown(false); }}
+                >
+                  <div className="model-popup-label">Mô hình AI ({modelOptions.length})</div>
+                  {modelOptions.length > 6 && (
+                    <input
+                      type="text"
+                      className="model-popup-search"
+                      value={modelSearch}
+                      onChange={(e) => setModelSearch(e.target.value)}
+                      placeholder="Tìm model..."
+                      aria-label="Tìm mô hình AI"
+                      autoFocus
+                    />
+                  )}
+                  <div className="model-popup-list">
+                    {filteredModels.length === 0 ? (
+                      <div className="model-popup-empty">Không tìm thấy model phù hợp</div>
+                    ) : filteredModels.map((id) => (
+                      <button
+                        key={id}
+                        type="button"
+                        role="option"
+                        aria-selected={currentModel === id}
+                        className={`model-popup-item ${currentModel === id ? 'active' : ''}`}
+                        title={id}
+                        onClick={() => handleSelectModel(id)}
+                      >
+                        <span>{id}</span>
+                        {currentModel === id && <CheckCircle size={12} className="model-check-glyph" />}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
