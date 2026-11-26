@@ -2,11 +2,20 @@ import { STORY_DNA_COMPONENTS, saveStoryDna, createStoryVariation, createStoryVa
 import { saveCustomSkill, selectMatchingCustomSkills, deleteCustomSkill, loadCustomSkills } from '../../src/agent/skills/CustomSkillStore';
 import { parseGitHubRepoUrl, inspectAndInstallGitHubSkill } from '../../src/agent/skills/GitHubSkillImporter';
 import { compileVideoIntent } from '../../src/agent/planner/WorkflowPlanner';
+import { validateCompiledDag } from '../../src/agent/DirectorWorkflowArchitect';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { parseChatSSE } from '../../src/agent/directorStreaming';
 import { selectToolsForRoute } from '../../src/agent/router/toolScoping';
 import { AGENT_TOOLS, MASTER_TOOL_DEFS, BIBLE_TOOL_DEFS, QC_REPAIR_TOOL_DEFS, GRAPH_TOOL_DEFS, RENDER_TOOL_DEFS } from '../../src/agent/FlowGraphAgentTools';
 import { composeDirectorContext, MAX_SKILL_CHARS } from '../../src/agent/context/ContextComposer';
+import { skillRegistry } from '../../src/agent/skills/registry';
+import {
+  applySlashSkillSelection,
+  filterSlashSkillOptions,
+  findActiveSlashQuery,
+  listSlashSkillOptions,
+  parseSlashSkillPrompt,
+} from '../../src/agent/skills/slashSkills';
 import { ensureGatewayHostPermission } from '../../src/ui/studio/SettingsModal';
 
 const enc = new TextEncoder();
@@ -35,11 +44,11 @@ describe('AI Director Upgrades', () => {
     expect(masterTools.some((t) => t.function.name === 'download_master')).toBe(true);
     expect(masterTools.some((t) => t.function.name === 'run_autonomous_qc')).toBe(true);
   });
-  it('modularized AGENT_TOOLS preserves all 36 unique tools across 5 domain modules', () => {
+  it('modularized AGENT_TOOLS preserves all 37 unique tools across 5 domain modules', () => {
     const combined = [...MASTER_TOOL_DEFS, ...QC_REPAIR_TOOL_DEFS, ...BIBLE_TOOL_DEFS, ...GRAPH_TOOL_DEFS, ...RENDER_TOOL_DEFS];
-    expect(AGENT_TOOLS.length).toBe(36);
-    expect(combined.length).toBe(36);
-    expect(new Set(AGENT_TOOLS.map((t) => t.function.name)).size).toBe(36);
+    expect(AGENT_TOOLS.length).toBe(37);
+    expect(combined.length).toBe(37);
+    expect(new Set(AGENT_TOOLS.map((t) => t.function.name)).size).toBe(37);
   });
   it('enriched core skills stay within MAX_SKILL_CHARS budget on production route', () => {
     const ctx = composeDirectorContext('Tạo video phim ngắn có nhân vật liên mạch với âm thanh');
@@ -47,6 +56,27 @@ describe('AI Director Upgrades', () => {
     expect(ctx.chars).toBeLessThanOrEqual(MAX_SKILL_CHARS);
     expect(ctx.loaded).toContain('prompt-engineering');
     expect(ctx.loaded).toContain('model-selection');
+  });
+  it('routes culinary tutorial without characters to craft skills and excludes character-consistency', () => {
+    const ctx = composeDirectorContext('làm video hướng dẫn nấu món gà kho xả ớt đi');
+    expect(ctx.route).toBe('production');
+    expect(ctx.loaded).toEqual(expect.arrayContaining(['cinematography', 'audio-design']));
+    expect(ctx.loaded).not.toContain('character-consistency');
+    expect(ctx.deferred).toEqual([]);
+  });
+  it('keeps character-consistency and cooking craft/audio skills within expanded MAX_SKILL_CHARS for character cooking stories', () => {
+    const ctx = composeDirectorContext('tạo video mèo nấu ăn trong bếp');
+    expect(ctx.route).toBe('production');
+    expect(ctx.loaded).toEqual(expect.arrayContaining(['character-consistency', 'cinematography', 'audio-design']));
+    expect(ctx.deferred).toEqual([]);
+    expect(ctx.chars).toBeLessThanOrEqual(MAX_SKILL_CHARS);
+  });
+  it('prunes thin or unwired placeholder skills down to 18 active core skills', () => {
+    const ids = Object.keys(skillRegistry);
+    expect(ids).toHaveLength(18);
+    for (const removed of ['creative-direction', 'subject-consistency', 'environment-design', 'visual-development', 'storyboard', 'lighting', 'acting-performance', 'video-editing', 'color-grading']) {
+      expect(ids).not.toContain(removed);
+    }
   });
   it('ensureGatewayHostPermission requests optional host permission for custom HTTPS gateways', async () => {
     const contains = vi.fn().mockResolvedValue(false);
@@ -98,6 +128,85 @@ describe('Director WorkflowPlanner upgrades', () => {
       ],
     }, 'proj-test-2');
     expect(plan.warnings.some((w) => w.includes('boundary="continuous"'))).toBe(true);
+  });
+  it('honors explicit strategy="t2v" even with strict entities and avoids orphan anchor nodes', () => {
+    const allT2v = compileVideoIntent({
+      genre: 'culinary',
+      durationSeconds: 10,
+      aspectRatio: '16:9',
+      entities: [{ id: 'chef', description: 'Chef in linen apron', consistency: 'strict' }],
+      shots: [
+        { id: 's1', action: 'Wide view of outdoor herbs garden at dawn', durationSeconds: 5, entityIds: ['chef'], boundary: 'initial', strategy: 't2v' },
+        { id: 's2', action: 'Close-up of spices sizzling in hot skillet', durationSeconds: 5, entityIds: ['chef'], boundary: 'hard_cut', strategy: 't2v' },
+      ],
+    }, 'proj-t2v-1');
+    expect(allT2v.methods).toEqual(['t2v', 't2v']);
+    expect(allT2v.nodes.some((n) => n.alias === 'anchor0' || n.kind === 't2i')).toBe(false);
+    expect(allT2v.edges.some((e) => e.targetHandle === 'references')).toBe(false);
+    expect(validateCompiledDag(allT2v.nodes, allT2v.edges, [])).toEqual([]);
+
+    const mixedAnchor = compileVideoIntent({
+      genre: 'culinary',
+      durationSeconds: 10,
+      aspectRatio: '16:9',
+      entities: [{ id: 'chef', description: 'Chef in linen apron', consistency: 'strict' }],
+      shots: [
+        { id: 's1', action: 'Establishing kitchen exterior', durationSeconds: 5, entityIds: ['chef'], boundary: 'initial', strategy: 't2v' },
+        { id: 's2', action: 'Chef plates the final dish', durationSeconds: 5, entityIds: ['chef'], boundary: 'hard_cut', strategy: 'reference' },
+      ],
+    }, 'proj-t2v-2');
+    expect(mixedAnchor.methods).toEqual(['t2v', 'reference']);
+    expect(mixedAnchor.nodes.filter((n) => n.alias === 'anchor0' && n.kind === 't2i')).toHaveLength(1);
+    expect(mixedAnchor.edges.some((e) => e.target === 'shot0' && e.targetHandle === 'references')).toBe(false);
+    expect(mixedAnchor.edges.some((e) => e.source === 'anchor0' && e.target === 'shot1' && e.targetHandle === 'references')).toBe(true);
+  });
+  it('compiles mixed t2v, keyframe_i2v, continuous, and morph strategies in a single cooking process workflow', () => {
+    const plan = compileVideoIntent({
+      genre: 'cooking tutorial',
+      durationSeconds: 20,
+      aspectRatio: '16:9',
+      style: 'warm natural culinary documentary lighting',
+      entities: [
+        { id: 'dish', description: 'Vietnamese lemongrass chili chicken transforming from raw marinated cuts to glossy caramelized clay-pot dish', consistency: 'flexible' },
+      ],
+      shots: [
+        { id: 's1', action: 'Chopped raw chicken seasoned with minced lemongrass and chili in ceramic bowl', durationSeconds: 5, entityIds: ['dish'], boundary: 'initial', strategy: 't2v' },
+        { id: 's2', action: 'Golden lemongrass sizzling in cast-iron pan before searing chicken', durationSeconds: 5, entityIds: ['dish'], boundary: 'hard_cut', strategy: 'keyframe_i2v' },
+        { id: 's3', action: 'Glaze thickens over bubbling chicken as tongs turn pieces', durationSeconds: 5, entityIds: ['dish'], boundary: 'continuous' },
+        { id: 's4', action: 'Simmering pan dish transitions into steaming garnished clay pot on dining table', durationSeconds: 5, entityIds: ['dish'], boundary: 'morph', startFrame: 'Bubbling caramelized chicken in cast-iron skillet', endFrame: 'Steaming clay pot garnished with cilantro beside jasmine rice' },
+      ],
+    }, 'proj-mixed-cooking');
+    expect(plan.methods).toEqual(['t2v', 'i2v', 'i2v', 'interpolation']);
+    expect(plan.nodes.some((n) => n.alias === 'shot1key' && n.kind === 't2i')).toBe(true);
+    expect(plan.nodes.some((n) => n.kind === 'videoLastFrame')).toBe(true);
+    expect(plan.nodes.some((n) => n.kind === 'interpolation')).toBe(true);
+    expect(validateCompiledDag(plan.nodes, plan.edges, [])).toEqual([]);
+  });
+  it('fails closed when strategy="reference" has no strict entity', () => {
+    expect(() => compileVideoIntent({
+      genre: 'culinary',
+      durationSeconds: 5,
+      aspectRatio: '16:9',
+      entities: [{ id: 'dish', description: 'Steaming bowl of pho', consistency: 'flexible' }],
+      shots: [
+        { id: 's1', action: 'Camera glides over steaming broth', durationSeconds: 5, entityIds: ['dish'], boundary: 'initial', strategy: 'reference' },
+      ],
+    }, 'proj-ref-err')).toThrow('REFERENCE_REQUIRES_STRICT_ENTITY');
+  });
+  it('warns when all shots in a multi-shot cooking/process video share one static reference anchor', () => {
+    const plan = compileVideoIntent({
+      genre: 'culinary tutorial',
+      durationSeconds: 15,
+      aspectRatio: '16:9',
+      entities: [{ id: 'chicken', description: 'Finished caramelized lemongrass chili chicken dish', consistency: 'strict' }],
+      shots: [
+        { id: 's1', action: 'Ướp thịt gà sống với sả ớt trong âu gốm', durationSeconds: 5, entityIds: ['chicken'], boundary: 'initial' },
+        { id: 's2', action: 'Phi sả ớt và xào gà trên chảo gang', durationSeconds: 5, entityIds: ['chicken'], boundary: 'hard_cut' },
+        { id: 's3', action: 'Kho lửa nhỏ và bày món gà kho hoàn chỉnh', durationSeconds: 5, entityIds: ['chicken'], boundary: 'hard_cut' },
+      ],
+    }, 'proj-cook-warn');
+    expect(plan.methods).toEqual(['reference', 'reference', 'reference']);
+    expect(plan.warnings.some((w) => w.includes('All shots in this process/transformation video share one static reference anchor'))).toBe(true);
   });
 });
 
@@ -330,5 +439,93 @@ describe('GitHubSkillImporter auto-evaluation and selective installation', () =>
     expect(res.skippedCandidates.some((c) => c.path.includes('k8s-deploy') && !c.isVideoSkill)).toBe(true);
     expect(res.skippedCandidates.some((c) => c.path.includes('unsafe-video') && !c.isSuitable)).toBe(true);
     expect(loadCustomSkills(st).length).toBe(1);
+  });
+});
+
+describe('Slash skill invocation (/skill-name + prompt)', () => {
+  it('parses single and multiple core skills while ignoring URLs, aspect ratios, and unknown slash tokens', () => {
+    const parsed = parseSlashSkillPrompt(
+      '/cinematography /audio-design làm video nấu phở 16/9 từ https://youtube.com/shorts/abc với endpoint /v1',
+    );
+    expect(parsed.coreSkillIds).toEqual(['cinematography', 'audio-design']);
+    expect(parsed.invokedCommands).toEqual(['/cinematography', '/audio-design']);
+    expect(parsed.cleanPrompt).toBe('làm video nấu phở 16/9 từ https://youtube.com/shorts/abc với endpoint /v1');
+  });
+
+  it('resolves enabled custom skills by short slug or custom:id and pulls in extends core skill', () => {
+    const mem = new Map<string, string>();
+    const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
+    saveCustomSkill(
+      {
+        slug: 'quay-am-thuc',
+        title: 'Quay ẩm thực cận cảnh',
+        extends: 'cinematography',
+        triggers: ['bún chả'],
+        instruction: 'Luôn quay góc 45 độ bắt hơi nóng bốc lên.',
+      },
+      st,
+    );
+
+    const bySlug = parseSlashSkillPrompt('/quay-am-thuc quay tô bún bò', st);
+    expect(bySlug.customSkillIds).toEqual(['custom:quay-am-thuc']);
+    expect(bySlug.coreSkillIds).toEqual(['cinematography']);
+    expect(bySlug.invokedCommands).toEqual(['/quay-am-thuc']);
+    expect(bySlug.cleanPrompt).toBe('quay tô bún bò');
+
+    const byFull = parseSlashSkillPrompt('/custom:quay-am-thuc quay tô bún bò', st);
+    expect(byFull.customSkillIds).toEqual(['custom:quay-am-thuc']);
+    expect(byFull.coreSkillIds).toEqual(['cinematography']);
+  });
+
+  it('pins invoked skills onto chat route and marks top priority in composeDirectorContext', () => {
+    const ctx = composeDirectorContext('/cinematography giải thích quy tắc 180 độ');
+    expect(ctx.route).toBe('chat');
+    expect(ctx.loaded[0]).toBe('cinematography');
+    expect(ctx.invokedSkills).toEqual(['/cinematography']);
+    expect(ctx.cleanPrompt).toBe('giải thích quy tắc 180 độ');
+    expect(ctx.systemPrompt).toContain('Explicitly invoked skills (user requested via slash command — apply with top priority): /cinematography');
+  });
+
+  it('pins invoked core skills ahead of routed skills and forces pinned custom skills even without trigger matches', () => {
+    const ctx = composeDirectorContext('/motion-continuity /audio-design tạo video ngắn');
+    expect(ctx.route).toBe('production');
+    expect(ctx.loaded.slice(0, 2)).toEqual(['motion-continuity', 'audio-design']);
+    expect(ctx.invokedSkills).toEqual(['/motion-continuity', '/audio-design']);
+
+    const mem = new Map<string, string>();
+    const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
+    saveCustomSkill(
+      {
+        slug: 'anime-sakuga',
+        title: 'Anime Sakuga',
+        triggers: ['sakuga-only-trigger'],
+        instruction: 'Ưu tiên impact frame và smears khi chuyển động nhanh.',
+      },
+      st,
+    );
+    const unselected = selectMatchingCustomSkills('tạo video phong cảnh tĩnh', [], 1500, st);
+    expect(unselected.ids).toEqual([]);
+
+    const pinned = selectMatchingCustomSkills('tạo video phong cảnh tĩnh', [], 1500, st, ['custom:anime-sakuga']);
+    expect(pinned.ids).toEqual(['custom:anime-sakuga']);
+    expect(pinned.block).toContain('Anime Sakuga');
+  });
+
+  it('detects active slash queries, ignores URLs, filters options, and applies selection without double spaces', () => {
+    const options = listSlashSkillOptions();
+    expect(findActiveSlashQuery('/', 1)).toEqual({ start: 0, end: 1, query: '' });
+    expect(findActiveSlashQuery('tạo video /aud', 14)).toEqual({ start: 10, end: 14, query: 'aud' });
+    expect(findActiveSlashQuery('https://flow.google.com/project', 31)).toBeNull();
+    expect(findActiveSlashQuery('16/9', 4)).toBeNull();
+
+    const filtered = filterSlashSkillOptions(options, 'aud');
+    expect(filtered[0]?.command).toBe('audio-design');
+
+    const audioOpt = filtered[0]!;
+    const appliedStart = applySlashSkillSelection('/aud tạo video', { start: 0, end: 4 }, audioOpt);
+    expect(appliedStart).toEqual({ nextText: '/audio-design tạo video', nextCaret: 13 });
+
+    const appliedMid = applySlashSkillSelection('tạo video /aud', { start: 10, end: 14 }, audioOpt);
+    expect(appliedMid).toEqual({ nextText: 'tạo video /audio-design ', nextCaret: 24 });
   });
 });

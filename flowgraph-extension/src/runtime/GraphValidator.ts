@@ -1,6 +1,6 @@
 // Graph validation (FG-0401/0402/0403) — port-level + graph-level pre-run report.
 // Blocking errors must be fixed before Run calls Google Flow (no wasted credits).
-import { planGraph, type PlanEdge, type PlanNode } from './GraphPlanner';
+import { planGraph, type PlanEdge } from './GraphPlanner';
 
 export type { PlanEdge } from './GraphPlanner';
 

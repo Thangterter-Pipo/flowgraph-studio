@@ -18,8 +18,8 @@ function setup(initial:FlowNode[]=[]){
  return {runner:new FlowGraphAgentToolRunner(ctx),get nodes(){return nodes},get edges(){return edges},approval,mutation};
 }
 describe('Director OS modular routing and graph planner',()=>{
- it('registers 27 distinct skills and keeps greetings core-only',()=>{
-  expect(Object.keys(skillRegistry)).toHaveLength(27);
+ it('registers 18 distinct skills and keeps greetings core-only',()=>{
+  expect(Object.keys(skillRegistry)).toHaveLength(18);
   const c=composeDirectorContext('Xin chào');
   expect(c.route).toBe('chat');expect(c.loaded).toEqual([]);expect(c.systemPrompt).not.toContain('Round orange');
   expect(c.systemPrompt).not.toContain('CURRENT EXECUTABLE NODE CATALOG');
@@ -99,5 +99,48 @@ describe('Director OS modular routing and graph planner',()=>{
   const s=setup([initial]);const p=await s.runner.executeTool('plan_video_workflow',{intent:baseline});
   const b=await s.runner.executeTool('build_planned_video',{planId:p.planId,mode:'replace'});
   expect(b.success).toBe(false);expect(s.nodes[0]).toEqual(initial);expect(s.approval).toHaveBeenCalledTimes(1);expect(s.mutation).not.toHaveBeenCalled();
+ });
+ it('selects models and resolution by qualityTarget (draft vs standard vs master)',()=>{
+  const eightSec={...comedy,durationSeconds:16,shots:comedy.shots.map(s=>({...s,durationSeconds:8}))};
+  const draft=compileVideoIntent({...eightSec,qualityTarget:'draft'},'project-a');
+  expect(draft.nodes.find(n=>n.alias==='anchor0')?.config.model).toBe('🍌 Nano Banana 2 Lite');
+  expect(draft.nodes.find(n=>n.alias==='shot0')?.config).toMatchObject({model:'Omni 1.2 Flash',resolution:'360p'});
+  const master=compileVideoIntent({...eightSec,qualityTarget:'master'},'project-a');
+  expect(master.nodes.find(n=>n.alias==='anchor0')?.config.model).toBe('🍌 Nano Banana Pro');
+  expect(master.nodes.find(n=>n.alias==='shot0')?.config).toMatchObject({model:'Veo 3.1 - Lite',resolution:'720p'});
+ });
+ it('warns on per-shot background music in multi-shot workflows but allows diegetic SFX',()=>{
+  const withBgm=compileVideoIntent({...baseline,shots:[
+   {...baseline.shots[0],audio:'Soft acoustic background music melody'},
+   {...baseline.shots[1],audio:'Ocean waves crashing, seagull SFX'},
+  ]},'project-a');
+  expect(withBgm.warnings.some(w=>w.includes('S1: avoid per-shot background music'))).toBe(true);
+  expect(withBgm.warnings.some(w=>w.includes('S2: avoid per-shot background music'))).toBe(false);
+  const singleShot=compileVideoIntent({...baseline,durationSeconds:4,shots:[{...baseline.shots[0],audio:'Soft background music'}]},'project-a');
+  expect(singleShot.warnings.some(w=>w.includes('avoid per-shot background music'))).toBe(false);
+ });
+ it('auto-compacts verbose entity/style descriptors within 1150 chars while failing closed on oversized core action',()=>{
+  const longDesc='A very distinctive ginger tabby cat chef wearing a tall crisp white toque hat, miniature embroidered linen apron, bright emerald green eyes, and soft striped fur '.repeat(4);
+  const longStyle='Stylized 3D Pixar-grade lighting with warm morning rim glow, volumetric dust motes, shallow depth of field, and rich tactile textures '.repeat(3);
+  const compactedPlan=compileVideoIntent({
+   ...comedy,
+   style:longStyle,
+   entities:[
+    {id:'CHEF_CAT',description:longDesc,consistency:'strict'},
+    {id:'SOUS_MOUSE',description:longDesc,consistency:'strict'},
+   ],
+   shots:comedy.shots.map(s=>({...s,entityIds:['CHEF_CAT','SOUS_MOUSE']})),
+  },'project-a');
+  const shotPrompt=compactedPlan.nodes.find(n=>n.alias==='shot0p')?.config.prompt??'';
+  expect(shotPrompt.length).toBeGreaterThan(0);
+  expect(shotPrompt.length).toBeLessThanOrEqual(1150);
+  expect(shotPrompt).toContain('CHEF_CAT:');
+  expect(shotPrompt).toContain('SOUS_MOUSE:');
+  expect(compactedPlan.warnings.some(w=>w.includes('auto-compacted'))).toBe(true);
+  expect(()=>compileVideoIntent({
+   ...baseline,
+   durationSeconds:4,
+   shots:[{...baseline.shots[0],action:'A'.repeat(700),camera:'B'.repeat(550)}],
+  },'project-a')).toThrow('PROMPT_BUDGET_EXCEEDED');
  });
 });

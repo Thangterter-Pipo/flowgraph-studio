@@ -5,9 +5,9 @@
 import type { NodeExecutor, RuntimeInputValue, RuntimeOutputs } from '../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../adapters/google-flow/GoogleFlowAdapter';
 import { asText, type RuntimeValue } from './RuntimeValue';
-import { ExecutionContext, raceWithSignal, whenAborted, type ActiveProject, type CachedNodeResult, type RuntimeCache } from './ExecutionContext';
+import { ExecutionContext, raceWithSignal, type ActiveProject, type CachedNodeResult, type RuntimeCache } from './ExecutionContext';
 import { CacheStore, fingerprintNode, isCacheableNodeKind } from './CacheStore';
-import { planGraph, readyNodes, downstreamOf, type CompiledGraph, type PlanEdge, type PlanNode } from './GraphPlanner';
+import { planGraph, readyNodes, downstreamOf, type CompiledGraph, type PlanEdge } from './GraphPlanner';
 import { selectReadyStage, executionStage, resolveEffectiveConcurrencyForStage, isProviderIndependent, VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT } from './executionPolicy';
 import { validateGraph, type NodeSpecForValidation, type RuntimePlanEdge, type ValidationIssue, type ValidationReport } from './GraphValidator';
 import { registryModelResolver } from './registryModelResolver';
@@ -20,7 +20,7 @@ import { PollManager } from './PollManager';
 import type { AccountStatus, FlowStatus } from '../shared/bridge';
 
 export type RuntimeNodeState = 'idle' | 'queued' | 'running' | 'success' | 'failed' | 'skipped';
-export type RuntimeRunState = 'idle' | 'validating' | 'running' | 'success' | 'failed' | 'cancelled';
+export type RuntimeRunState = 'idle' | 'validating' | 'running' | 'paused' | 'success' | 'failed' | 'cancelled';
 
 export interface RuntimeRunOptions {
   workflowId: string;
@@ -33,8 +33,12 @@ export interface RuntimeRunOptions {
   bypassCacheNodeIds?: ReadonlySet<string>;
   /** Max generations executing concurrently (FG-1001). */
   concurrency?: number;
-  /** Opt-in pipelining for independent T2V nodes; composer stays serialized. */
+  /** Opt-in pipelining for independent video nodes (t2v/reference/i2v); composer stays serialized. */
   flowUiPipeline?: boolean;
+  /** Optional Anchor checkpoint: pause cleanly after Stage 1 image generation completes. */
+  pauseAfterImageStage?: boolean;
+  /** Keyframe gate mode: ALWAYS stop cleanly before entering Stage >= 2 (0 video credits). */
+  stopAfterImageStage?: boolean;
   /** Initial completed node results from canvas (preserves already generated outputs across runs). */
   initialOutputs?: Map<string, RuntimeOutputs>;
   /** Initial completed node IDs from canvas. */
@@ -62,6 +66,7 @@ export interface RuntimeRunEvent {
   type: 'run';
   runId: string;
   state: RuntimeRunState;
+  pausedStage?: number;
   issues?: ValidationIssue[];
 }
 
@@ -72,6 +77,8 @@ export interface RuntimeEmit {
 }
 
 const DEFAULT_CONCURRENCY = 1;
+const PIPELINABLE_VIDEO_KINDS = new Set(['t2v', 'reference', 'i2v']);
+const MAX_FLOW_UI_PIPELINE_INFLIGHT = 2;
 /**
  * FG-1001 — Verified Google Flow concurrency cap.
  * Live provider evidence (2026-09-06): Google Flow operates over a single active
@@ -279,6 +286,7 @@ export class WorkflowRuntime {
       cache,
       transportPreference: options.transportPreference,
       qualityMode: options.qualityMode,
+      flowUiPipeline: options.flowUiPipeline,
     });
     const planEdges: PlanEdge[] = edges.map((edge) => ({ ...edge, sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined }));
     const plan = planGraph(nodes.map((node) => ({ id: node.id, kind: node.kind })), planEdges);
@@ -307,9 +315,10 @@ export class WorkflowRuntime {
   }
 
   private async executeSession(session: RunSession, nodes: NodeSpecForValidation[], options: RuntimeRunOptions, emit: RuntimeEmit, emitQueued: boolean): Promise<void> {
-    const { runId, context, completed, failed, outputs, planEdges } = session;
+    const { runId, context, completed, failed, planEdges } = session;
 
     const byId = new Map(nodes.map((node) => [node.id, node]));
+    let newlyExecutedImageStage = false;
 
     try {
       for (const nodeId of session.plan.disconnected) {
@@ -327,16 +336,34 @@ export class WorkflowRuntime {
         if (!ready.length) break;
         const staged = selectReadyStage(ready, byId);
         if (!staged.length) break;
-        if (emitQueued) for (const id of staged) emit({ type: 'node', runId, nodeId: id, state: 'queued' });
 
         const firstNode = byId.get(staged[0]);
         const stage = firstNode ? executionStage(firstNode.kind) : 99;
+        if (
+          stage >= 2
+          && failed.size === 0
+          && (options.stopAfterImageStage === true || (options.pauseAfterImageStage === true && newlyExecutedImageStage))
+        ) {
+          emit({ type: 'run', runId, state: 'paused', pausedStage: 1 });
+          return;
+        }
+        if (emitQueued) for (const id of staged) emit({ type: 'node', runId, nodeId: id, state: 'queued' });
+
         const independent = staged.every((id) => isProviderIndependent(byId.get(id)!.kind));
+        const canPipelineStage2 = options.flowUiPipeline === true
+          && stage === 2
+          && staged.length >= 2
+          && staged.every((id) => PIPELINABLE_VIDEO_KINDS.has(byId.get(id)!.kind));
         const stageConcurrency = independent
           ? resolveEffectiveConcurrencyForStage(stage, options.concurrency)
-          : resolveEffectiveConcurrency(options.concurrency);
+          : canPipelineStage2
+            ? Math.min(MAX_FLOW_UI_PIPELINE_INFLIGHT, staged.length)
+            : resolveEffectiveConcurrency(options.concurrency);
 
         await this.executeBatch(session, byId, staged, options, emit, stageConcurrency, this.executors);
+        if (stage === 1 && staged.some((id) => completed.has(id))) {
+          newlyExecutedImageStage = true;
+        }
 
         // A failed node blocks only its downstream — independent branches keep running.
         for (const nodeId of [...failed]) {

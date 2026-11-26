@@ -7,7 +7,7 @@ import {
   FX_API_BASE,
   REQUEST_TIMEOUT_MS,
 } from './swConstants';
-import { bridgeError } from './swHelpers';
+import { bridgeError, projectIdFromUrl } from './swHelpers';
 import { flowSession } from './swSession';
 
 export interface AiSandboxMediaItem {
@@ -132,9 +132,19 @@ export async function fxApiPost(path: string, body: unknown): Promise<unknown> {
  * Does not forge captcha — uses the widget already loaded by signed-in Flow.
  */
 export async function recaptchaToken(projectId: string, action = 'FLOW_GENERATE'): Promise<string> {
-  void projectId;
-  const tab = await flowSession.findFlowTab();
+  const expectedProjectId = projectId.trim();
+  const tab = await flowSession.findFlowTab(expectedProjectId || undefined);
   if (!tab || tab.id === undefined) throw bridgeError('NO_FLOW_TAB', 'No Google Flow tab is open.', false);
+  if (expectedProjectId && tab.url) {
+    const tabProjectId = projectIdFromUrl(tab.url);
+    if (tabProjectId && tabProjectId.toLowerCase() !== expectedProjectId.toLowerCase()) {
+      throw bridgeError(
+        'PROJECT_MISMATCH',
+        `Flow tab is open on project ${tabProjectId}, expected ${expectedProjectId}.`,
+        false,
+      );
+    }
+  }
 
   const results = await timeoutable(
     chrome.scripting.executeScript({

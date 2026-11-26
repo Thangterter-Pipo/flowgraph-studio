@@ -117,18 +117,18 @@ Always preserve the same person identity across every image and video generation
 
 export const DEFAULT_CHARACTER_DNA = CHARACTER_DNA_SCHEMA_TEMPLATE;
 
-export function populateCharacterDna(config: Record<string, any>): string {
+export function populateCharacterDna(config: Record<string, unknown>): string {
   let template = CHARACTER_DNA_SCHEMA_TEMPLATE;
-  const characterId = config.characterId || 'CHAR_001';
-  const characterName = config.displayName || config.name || 'Character';
+  const characterId = String(config.characterId || 'CHAR_001');
+  const characterName = String(config.displayName || config.name || 'Character');
 
   template = template.replace('[CHARACTER_ID]', characterId);
   template = template.replace('[CHARACTER_NAME]', characterName);
 
-  if (config.gender) template = template.replace('[GENDER]', config.gender);
+  if (config.gender) template = template.replace('[GENDER]', String(config.gender));
   if (config.age) template = template.replace('[AGE]', String(config.age));
-  if (config.ethnicity) template = template.replace('[ETHNICITY]', config.ethnicity);
-  if (config.height) template = template.replace('[HEIGHT]', config.height);
+  if (config.ethnicity) template = template.replace('[ETHNICITY]', String(config.ethnicity));
+  if (config.height) template = template.replace('[HEIGHT]', String(config.height));
 
   return template;
 }

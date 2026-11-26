@@ -17,3 +17,26 @@ export function isSelectAllShortcut(event: { key?: string; code?: string; ctrlKe
 export function applySelectAllNodes<T extends { selected?: boolean }>(nodes: T[]): T[] {
   return nodes.map((node) => (node.selected ? node : { ...node, selected: true }));
 }
+
+export interface ImeKeyboardEventLike {
+  isComposing?: boolean;
+  keyCode?: number;
+  nativeEvent?: {
+    isComposing?: boolean;
+    keyCode?: number;
+  };
+}
+
+/**
+ * Detect active IME composition (e.g. Vietnamese Telex/VNI, CJK IME).
+ * Covers both standard `isComposing` and legacy Chromium/Windows `keyCode === 229`.
+ */
+export function isImeComposing(event: ImeKeyboardEventLike | null | undefined): boolean {
+  if (!event) return false;
+  return Boolean(
+    event.nativeEvent?.isComposing ||
+      event.isComposing ||
+      event.nativeEvent?.keyCode === 229 ||
+      event.keyCode === 229,
+  );
+}

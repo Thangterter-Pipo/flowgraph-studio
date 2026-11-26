@@ -155,6 +155,13 @@ export function buildCookingShortsWorkflow(spec:CookingShortsSpec=EGG_FRIED_RICE
     id:'tpl-professional-cooking-shorts-'+spec.slug,title:'Cooking Shorts · '+spec.title,
     description:spec.stages.length+' food tutorial stages; '+duration+'s vertical 9:16 edit with variable step timings, original cooking audio and zero missing stages. Each shot generated as 10s source. Subtitles, mix and MP4 delivery after QC.',
     category:'cinematic',tags:['Cooking','Food','Shorts','9:16','SmartTimeline','NativeAudio'],
+    preview: {
+      kind: 'video',
+      src: 'template-previews/tpl-professional-cooking-shorts-egg-fried-rice.mp4',
+      poster: 'template-previews/tpl-professional-cooking-shorts-egg-fried-rice.jpg',
+      alt: 'Cơm Chiên Trứng 40s Cooking Shorts',
+      aspect: '16/9',
+    },
     nodes,edges,
   };
 }

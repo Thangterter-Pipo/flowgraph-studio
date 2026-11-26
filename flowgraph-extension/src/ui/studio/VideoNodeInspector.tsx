@@ -8,6 +8,8 @@ import {
   videoResolutionOptions,
   aspectRatioOptions,
 } from './flowModelRegistry';
+import { VIDEO_UPSCALE_RESOLUTIONS } from './nodeUiContracts';
+import { isImeComposing } from './canvasKeyboard';
 
 export interface NodeInspectorProps {
   node: FlowNode;
@@ -61,7 +63,7 @@ export function inspectorFields(node: FlowNode): Field[] {
   if (kind === 'videoUpscale') keys.add('targetResolution');
   return [...keys].map(key => {
     let choices = fixedChoices[key];
-    if (key === 'targetResolution' && kind === 'videoUpscale') choices = ['270p', '720p', '1080p', '4K'];
+    if (key === 'targetResolution' && kind === 'videoUpscale') choices = [...VIDEO_UPSCALE_RESOLUTIONS];
     if (key === 'model') choices = kind === 'gemini' ? [] : modelFamilyOptions(kind, config);
     if (key === 'duration') choices = durationOptions(kind, config);
     if (key === 'resolution') choices = videoResolutionOptions(kind, config);
@@ -82,17 +84,16 @@ function InspectorTextField({ field, node, locked, onChange }: {
 }) {
   const value = node.data.config[field.key] || '';
   const [draft, setDraft] = React.useState(value);
-  React.useEffect(() => setDraft(value), [value, node.id]);
   const commit = () => { if (!locked && draft !== value) onChange(field.key, draft, node.id); };
   return <label className={`fg-node-inspector-field ${field.multiline ? 'fg-node-inspector-field-wide' : ''}`}>
     <span>{field.label}</span>
     {field.multiline
       ? <textarea rows={field.key === 'prompt' ? 5 : 3} value={draft} disabled={locked}
-          onChange={e => setDraft(e.target.value)} onBlur={commit} />
+        onChange={e => setDraft(e.target.value)} onBlur={commit} />
       : <input type={field.numeric ? 'number' : 'text'}
-          min={field.numeric ? 0 : undefined} step={field.numeric ? 'any' : undefined}
-          value={draft} disabled={locked} onChange={e => setDraft(e.target.value)} onBlur={commit}
-          onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); }} />}
+        min={field.numeric ? 0 : undefined} step={field.numeric ? 'any' : undefined}
+        value={draft} disabled={locked} onChange={e => setDraft(e.target.value)} onBlur={commit}
+        onKeyDown={e => { if (isImeComposing(e)) return; if (e.key === 'Enter') e.currentTarget.blur(); }} />}
   </label>;
 }
 
@@ -120,7 +121,15 @@ export function NodeInspector({ node, locked, onChange, onClose }: NodeInspector
       {fields.map(field => {
         const current = node.data.config[field.key] || '';
         if (!field.choices) {
-          return <InspectorTextField key={field.key} field={field} node={node} locked={locked} onChange={onChange} />;
+          return (
+            <InspectorTextField
+              key={`${node.id}:${field.key}:${current}`}
+              field={field}
+              node={node}
+              locked={locked}
+              onChange={onChange}
+            />
+          );
         }
         const selected = field.choices.find(v => v === current)
           ?? (field.key === 'aspectRatio'
@@ -141,6 +150,16 @@ export function NodeInspector({ node, locked, onChange, onClose }: NodeInspector
         Node này không có tham số chỉnh sửa an toàn trong Inspector. Hãy dùng thao tác trực tiếp trên node để chọn media, xem kết quả hoặc nối dây.
       </p>}
     </div>
+    {node.data.kind === 't2i' && Number(node.data.config.batchCount ?? '1') > 1 && (
+      <p className="fg-node-inspector-hint" role="status">
+        Lưu ý: thực thi T2I hàng loạt (x2–x4) hiện tạm khóa ở runtime cho đến khi hợp đồng nhiều đầu ra được xác minh; hãy đặt về x1 để chạy ổn định.
+      </p>
+    )}
+    {node.data.kind === 'imageUpscale' && (
+      <p className="fg-node-inspector-hint" role="status">
+        Lưu ý: Image Upscale hiện tạm khóa ở runtime cho đến khi xác minh được đối chiếu chính xác tệp tải về.
+      </p>
+    )}
     {locked && <p className="fg-node-inspector-hint" role="status">
       Cấu hình đang khóa khi dự án chưa sẵn sàng hoặc workflow đang chạy.
     </p>}

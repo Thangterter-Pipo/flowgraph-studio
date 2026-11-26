@@ -77,6 +77,9 @@ export interface AgentApprovalRequest {
   nodeCount: number;
   edgeCount: number;
   estimatedCredits?: string;
+  mode?: 'continue' | 'restart';
+  graphValid?: boolean;
+  validationErrorCount?: number;
   graphSnapshot?: {
     nodes: any[];
     edges: any[];
@@ -86,6 +89,7 @@ export interface AgentApprovalRequest {
 export interface AgentExecutionOptions {
   onStream?: (update:import('./streamTypes').AgentStreamUpdate)=>void;
   maxTurns?: number;
+  fullAutopilot?: boolean;
   signal?: AbortSignal;
   onStep?: (step: AgentStep) => void;
   onStatusChange?: (status: AgentStatus) => void;

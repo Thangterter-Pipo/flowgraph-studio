@@ -7,7 +7,7 @@ import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
-import { resolveExecutorModelKey, resolveVideoDurationSeconds } from './modelKeyPolicy';
+import { parseOptionalInt, parseOptionalSeed, resolveExecutorModelKey, resolveVideoDurationSeconds } from './modelKeyPolicy';
 import { isImageArtifact, loadImageArtifact, linkedFlowImageArtifact, linkFlowImageArtifact } from '../image/ImageArtifactStore';
 
 export interface ImageToVideoExecutorOptions {
@@ -84,8 +84,8 @@ export class ImageToVideoExecutor implements NodeExecutor {
         aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
         durationSeconds: duration,
         targetResolution,
-        batchCount: context.config.batchCount !== undefined ? Number.parseInt(String(context.config.batchCount).replace(/^x/i, ''), 10) : undefined,
-        seed: context.config.seed !== undefined ? Number(context.config.seed) : undefined,
+        batchCount: parseOptionalInt(context.config.batchCount),
+        seed: parseOptionalSeed(context.config.seed),
         startImage: { mediaId: flowStartImageId },
       }, context.context, abortSignal);
     } catch (error) {

@@ -41,17 +41,19 @@ describe('FloatingCopilotDock compact composer conversation visibility', () => {
 
   it('shows inline AI conversation by default (no obsolete collapsed launcher)', () => {
     renderDock();
-    expect(screen.getByLabelText('Hội thoại AI Director')).toBeInTheDocument();
-    expect(screen.getByLabelText('Ẩn hội thoại AI Director')).toBeInTheDocument();
+    expect(screen.getByLabelText('Hội thoại AI Director')).not.toHaveAttribute('hidden');
+    expect(screen.getByLabelText('Thu gọn khung AI Director')).toBeInTheDocument();
     expect(screen.queryByLabelText('Mở AI Director')).not.toBeInTheDocument();
     expect(localStorage.getItem(KEY)).toBeNull();
   });
   it('restores the compact conversation even when a legacy collapse key is set', () => {
     localStorage.setItem(KEY, 'true');
     renderDock();
-    expect(screen.getByLabelText('Ẩn hội thoại AI Director')).toBeInTheDocument();
+    expect(screen.getByLabelText('Hội thoại AI Director')).not.toHaveAttribute('hidden');
+    expect(screen.getByLabelText('Thu gọn khung AI Director')).toBeInTheDocument();
   });
   it('toggles the visible conversation without hiding the compact composer', () => {
+    localStorage.setItem('flowgraph.copilotDockPosition.v1', 'bottom');
     renderDock();
     fireEvent.click(screen.getByLabelText('Ẩn hội thoại AI Director'));
     expect(screen.getByLabelText('Hiện hội thoại AI Director')).toBeInTheDocument();

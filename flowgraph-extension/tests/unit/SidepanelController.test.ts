@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createSidepanelController, extractProjectId } from '../../src/ui/sidepanel/controller';
 const healthy = { account: { state: 'CONNECTED' as const }, flow: { state: 'READY' as const, projectId: 'a' } };
-const deferred = <T>() => { let resolve!: (v: T) => void; const promise = new Promise<T>((r) => { resolve = r; }); return { promise, resolve }; };
+const deferred = <T>() => { let resolve!: (v: T) => void; let reject!: (err: unknown) => void; const promise = new Promise<T>((r, j) => { resolve = r; reject = j; }); return { promise, resolve, reject }; };
 function setup() {
   const adapter = { healthCheck: vi.fn().mockResolvedValue(healthy),
     listProjects: vi.fn().mockResolvedValue({ projects: [{ projectId: 'a', projectTitle: 'A' }, { projectId: 'b', projectTitle: 'B' }], source: 'runtime' }),
@@ -382,5 +382,81 @@ describe('Sidepanel controller', () => {
     await controller.addCustomProject(`https://flow.google.com/project/${customId}`);
     expect(adapter.selectProject).toHaveBeenCalledWith(customId);
     expect(controller.getSnapshot().flow.projectId).toBe(customId);
+  });
+  it('completes project creation despite Flow tab navigation flowChanged events during DOM fallback creation', async () => {
+    const { adapter, controller } = setup();
+    await controller.refresh();
+    await controller.loadProjects();
+    const pending = deferred<{ projectId: string; projectTitle: string }>();
+    adapter.createProject.mockReturnValueOnce(pending.promise);
+    adapter.selectProject.mockResolvedValueOnce({ projectId: 'c', selectedAt: 'now' });
+    adapter.healthCheck.mockResolvedValue({ ...healthy, flow: { state: 'READY', projectId: 'c' } });
+
+    const work = controller.createProject('C');
+    expect(controller.flowChanged({ state: 'PROJECT_REQUIRED' })).toBe(false);
+    expect(controller.flowChanged({ state: 'READY', projectId: 'c' })).toBe(false);
+    expect(controller.getSnapshot().projects.map((p) => p.projectId)).toEqual(['a', 'b']);
+
+    pending.resolve({ projectId: 'c', projectTitle: 'C' });
+    await work;
+
+    expect(adapter.selectProject).toHaveBeenCalledWith('c');
+    expect(controller.getSnapshot().flow).toMatchObject({ state: 'READY', projectId: 'c' });
+    expect(controller.getSnapshot().projectsError).toBeUndefined();
+    expect(controller.getSnapshot().projects.map((p) => p.projectId)).toEqual(['c', 'a', 'b']);
+  });
+  it('ignores delayed target-project flowChanged events while selectProject is confirming', async () => {
+    const { adapter, studioOpen, controller } = setup();
+    await controller.refresh();
+    await controller.loadProjects();
+    const pendingStudio = deferred<boolean>();
+    studioOpen.mockReturnValueOnce(pendingStudio.promise);
+    adapter.selectProject.mockResolvedValueOnce({ projectId: 'b', selectedAt: 'now' });
+    adapter.healthCheck.mockResolvedValue({ ...healthy, flow: { state: 'READY', projectId: 'b' } });
+
+    const work = controller.selectProject('b');
+    expect(controller.flowChanged({ state: 'READY', projectId: 'b' })).toBe(false);
+    expect(controller.getSnapshot().projects.map((p) => p.projectId)).toEqual(['a', 'b']);
+
+    pendingStudio.resolve(false);
+    await work;
+
+    expect(adapter.selectProject).toHaveBeenCalledWith('b');
+    expect(controller.getSnapshot().flow).toMatchObject({ state: 'READY', projectId: 'b' });
+    expect(controller.getSnapshot().projectsError).toBeUndefined();
+    expect(controller.getSnapshot().projects.map((p) => p.projectId)).toEqual(['a', 'b']);
+  });
+  it('still fails closed when a real account switch happens during createProject', async () => {
+    const { adapter, controller } = setup();
+    adapter.healthCheck.mockResolvedValueOnce({ account: { state: 'CONNECTED', email: 'a@example.com' }, flow: { state: 'READY', projectId: 'a' } });
+    await controller.refresh();
+
+    const pending = deferred<{ projectId: string; projectTitle: string }>();
+    adapter.createProject.mockReturnValueOnce(pending.promise);
+    const work = controller.createProject('C');
+
+    adapter.healthCheck.mockResolvedValueOnce({ account: { state: 'CONNECTED', email: 'b@example.com' }, flow: { state: 'READY', projectId: 'b' } });
+    await controller.refresh();
+
+    pending.resolve({ projectId: 'c', projectTitle: 'C' });
+    await work;
+
+    expect(adapter.selectProject).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().projectsError).toContain('Tài khoản đã thay đổi');
+  });
+  it('reconciles deferred Flow state when createProject fails without clearing projectsError', async () => {
+    const { adapter, controller } = setup();
+    await controller.refresh();
+    const pending = deferred<{ projectId: string; projectTitle: string }>();
+    adapter.createProject.mockReturnValueOnce(pending.promise);
+    adapter.healthCheck.mockResolvedValue({ account: { state: 'CONNECTED' }, flow: { state: 'PROJECT_REQUIRED' } });
+
+    const work = controller.createProject('C');
+    expect(controller.flowChanged({ state: 'PROJECT_REQUIRED' })).toBe(false);
+    pending.reject(new Error('create boom'));
+    await work;
+
+    expect(controller.getSnapshot().projectsError).toBe('create boom');
+    expect(controller.getSnapshot().flow.state).toBe('PROJECT_REQUIRED');
   });
 });

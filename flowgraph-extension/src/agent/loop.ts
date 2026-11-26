@@ -11,12 +11,11 @@
  *   - Non-blocking error recovery (ApiResult handling without crashing)
  */
 
-import type { RuntimeApi, CreateNodeInput, UpdateNodePatch, ConnectEdgeInput, NodeKind, EdgeKind } from '../shared/bridge-types';
-import type { RenderPlan, SceneSpec, NodeType } from '../shared/approval-types';
-import { MAX_VIDEO_SECONDS, MAX_PROMPT_CHARS, canConnect, NODE_PORTS } from '../shared/graph-rules';
+import type { RuntimeApi, CreateNodeInput, UpdateNodePatch, ConnectEdgeInput } from '../shared/bridge-types';
+import type { RenderPlan } from '../shared/approval-types';
 import { canonicalJson } from '../shared/canonical-json';
 import { AgentClient } from './AgentClient';
-import type { AgentMessage, AgentTool, AgentStep, ToolCall } from './types';
+import type { AgentMessage, AgentTool, AgentStep } from './types';
 
 export interface AgentLoopOptions {
   maxTurns?: number;

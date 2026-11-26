@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, RefreshCw, Trash2, X } from 'lucide-react';
+import { isImeComposing } from './canvasKeyboard';
 
 export interface ConfirmDialogSpec {
   title: string;
@@ -24,6 +25,9 @@ export function ConfirmDialog({ spec, onCancel }: ConfirmDialogProps) {
   const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
+
   useEffect(() => {
     if (!spec) return;
     const prevFocus = document.activeElement as HTMLElement | null;
@@ -31,10 +35,11 @@ export function ConfirmDialog({ spec, onCancel }: ConfirmDialogProps) {
     window.requestAnimationFrame(() => target?.focus());
 
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCancel();
+        onCancelRef.current();
       }
     };
     window.addEventListener('keydown', handleKeyDown, true);
@@ -44,7 +49,7 @@ export function ConfirmDialog({ spec, onCancel }: ConfirmDialogProps) {
         prevFocus.focus();
       }
     };
-  }, [spec, onCancel]);
+  }, [spec]);
 
   if (!spec || typeof document === 'undefined') return null;
 

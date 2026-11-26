@@ -25,7 +25,7 @@ describe('UI audit P0 guard and P1/P2 polish contracts', () => {
   it('does not close template modal if user cancels replacement', () => {
     const modal = read('studio/TemplatesModal.tsx');
     expect(modal).toContain('onApplyTemplate: (template: WorkflowTemplate) => boolean');
-    expect(modal).toContain('if (onApplyTemplate(tpl)) onClose()');
+    expect(modal).toMatch(/if \(onApplyTemplate\((?:tpl|resolvedForApply)\)\) onClose\(\)/);
     expect(modal).toContain('if (onApplyTemplate(selectedTpl)) onClose()');
   });
   it('keeps responsive account/credits and scrollbar space', () => {
@@ -37,7 +37,7 @@ describe('UI audit P0 guard and P1/P2 polish contracts', () => {
   it('uses light-aware surface tokens for the Copilot dock', () => {
     const css = read('theme.css');
     expect(css).toContain('html[data-theme="modern-minimal-light"] .studio-app .copilot-dock-panel');
-    expect(css).toContain('background:#f8fafc !important');
+    expect(css).toMatch(/background:\s*#f8fafc\b/);
     expect(css).toContain('.studio-app .copilot-empty-hint');
     expect(css).toContain('.studio-app .copilot-textarea-wrapper:focus-within');
   });
@@ -73,8 +73,8 @@ describe('UI audit P0 guard and P1/P2 polish contracts', () => {
   });
   it('protects popover and toolbar from clipping and undersized actions', () => {
     const css = read('theme.css');
-    expect(css).toContain('.studio-app .copilot-canvas-actions details { overflow:visible; }');
-    expect(css).toContain('min-width:160px !important');
-    expect(css).toContain('.studio-app .composer-round-submit { width:36px;height:36px; }');
+    expect(css).toMatch(/\.studio-app \.copilot-canvas-actions details\s*\{\s*overflow:\s*visible;\s*\}/);
+    expect(css).toMatch(/min-width:\s*160px/);
+    expect(css).toMatch(/\.studio-app \.composer-round-submit\s*\{[^}]*width:\s*36px;[^}]*height:\s*36px;/);
   });
 });

@@ -278,7 +278,7 @@ export function canSubmitGenerateWithScalarSettings(args: {
 }): boolean {
   for (const field of COST_SCALAR_FIELDS) {
     const value = args.requested[field];
-    if (value === undefined || value === null || value === '') continue;
+    if (value === undefined || value === null || value === '' || (typeof value === 'number' && Number.isNaN(value))) continue;
     if (field === 'seed') {
       if (!args.verified.seed) return false;
       continue;

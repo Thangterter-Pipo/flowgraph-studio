@@ -8,6 +8,7 @@ import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
 import { resolveExtendRequestModel } from '../../shared/extendModelPolicy';
+import { parseOptionalInt, parseOptionalSeed } from './modelKeyPolicy';
 
 export interface ExtendVideoExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -34,7 +35,10 @@ export class ExtendVideoExecutor implements NodeExecutor {
       errors.push('Extend/Edit Video requires a video input connected.');
     } else {
       const val = Array.isArray(videoInput) ? videoInput[0] : videoInput;
-      if (val.type !== 'video' || !val.value || typeof val.value !== 'object' || !('mediaId' in val.value) || !(val.value as any).mediaId) {
+      const mediaId = val.type === 'video' && val.value && typeof val.value === 'object' && 'mediaId' in val.value
+        ? (val.value as { mediaId?: unknown }).mediaId
+        : undefined;
+      if (typeof mediaId !== 'string' || !mediaId) {
         errors.push('Extend/Edit Video input must strictly be a valid VIDEO MediaRef.');
       }
     }
@@ -113,12 +117,12 @@ export class ExtendVideoExecutor implements NodeExecutor {
         modelLabel: modelLabel ? normalizeFlowUiModelLabel(modelLabel) : undefined,
         mode,
         aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        durationSeconds: context.config.duration !== undefined ? Number.parseInt(String(context.config.duration), 10) : undefined,
+        durationSeconds: parseOptionalInt(context.config.duration),
         targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
           ? String(context.config.targetResolution ?? context.config.resolution)
           : undefined,
-        batchCount: context.config.batchCount !== undefined ? Number.parseInt(String(context.config.batchCount).replace(/^x/i, ''), 10) : undefined,
-        seed: context.config.seed !== undefined ? Number(context.config.seed) : undefined,
+        batchCount: parseOptionalInt(context.config.batchCount),
+        seed: parseOptionalSeed(context.config.seed),
         videoInput: {
           mediaId: refVideo.mediaId,
         },

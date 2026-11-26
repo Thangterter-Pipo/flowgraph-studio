@@ -19,6 +19,7 @@ export interface ExecutionContextOptions {
   cache?: RuntimeCache;
   transportPreference?: 'BATCH_RPC' | 'FLOW_UI';
   qualityMode?: 'DRAFT' | 'MASTER';
+  flowUiPipeline?: boolean;
 }
 
 export interface CachedNodeResult {
@@ -46,6 +47,7 @@ export class ExecutionContext {
   readonly cache?: RuntimeCache;
   readonly transportPreference?: 'BATCH_RPC' | 'FLOW_UI';
   readonly qualityMode?: 'DRAFT' | 'MASTER';
+  readonly flowUiPipeline?: boolean;
 
   private failures = new Map<string, RuntimeError>();
   private inFlightMediaJobs = new Set<string>();
@@ -60,6 +62,7 @@ export class ExecutionContext {
     this.cache = options.cache;
     this.transportPreference = options.transportPreference;
     this.qualityMode = options.qualityMode;
+    this.flowUiPipeline = options.flowUiPipeline;
   }
 
   fail(nodeId: string, error: RuntimeError): void {

@@ -59,6 +59,71 @@ export function isFlowUrl(url: string): boolean {
 }
 
 /**
+ * Check whether a Google Flow tab URL points to the requested project,
+ * tolerating trailing slashes, sub-routes (e.g. `/project/<id>/scenes`),
+ * query parameters (`?hl=vi`, `?projectId=<id>`), and hash fragments while
+ * still enforcing the trusted `flow.google.com` origin, rejecting `/404`,
+ * and preserving any explicit `/u/<slot>/` Google account slot.
+ */
+export function isTargetProjectUrl(
+  url: string | undefined,
+  projectId: string,
+  expectedAccountSlot?: string,
+): boolean {
+  if (!url || !projectId) return false;
+  try {
+    const parsed = new URL(url);
+    if (
+      parsed.protocol !== 'https:'
+      || parsed.hostname !== 'flow.google.com'
+      || parsed.port
+      || parsed.username
+      || parsed.password
+    ) {
+      return false;
+    }
+    if (/^\/404(?:\/|$)/.test(parsed.pathname)) return false;
+
+    const actualSlot = parsed.pathname.match(/^\/u\/(\d+)(?:\/|$)/)?.[1];
+    if (expectedAccountSlot !== undefined && actualSlot !== expectedAccountSlot) {
+      return false;
+    }
+
+    const projectPathMatch = parsed.pathname.match(/^(?:\/u\/\d+)?\/project\/([^/]+)(?:\/|$)/i);
+    if (projectPathMatch) {
+      return projectPathMatch[1].toLowerCase() === projectId.toLowerCase();
+    }
+    if (!/^(?:\/u\/\d+)?\/?$/.test(parsed.pathname)) {
+      return false;
+    }
+    return parsed.searchParams.get('projectId')?.toLowerCase() === projectId.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true when a `chrome.runtime.onMessage` sender originates from a
+ * browser tab that is NOT one of this extension's own privileged pages (for
+ * example a content script on `flow.google.com` or an arbitrary web page).
+ * Extension tabs such as `chrome-extension://<id>/studio.html` populate
+ * `sender.tab` in MV3 and remain trusted; non-tab extension views such as
+ * `sidepanel.html` have `sender.tab === undefined`.
+ */
+export function isUntrustedTabSender(
+  sender?: { tab?: { id?: number; url?: string }; url?: string; id?: string },
+  runtimeId?: string,
+): boolean {
+  if (!sender?.tab) return false;
+  const senderUrl = sender.url ?? sender.tab.url ?? '';
+  if (!senderUrl.startsWith('chrome-extension://')) return true;
+  if (runtimeId) {
+    return !senderUrl.startsWith(`chrome-extension://${runtimeId}/`);
+  }
+  return false;
+}
+
+/**
  * Normalize a FLOWGRAPH_* request type into a short telemetry action label,
  * e.g. `FLOWGRAPH_SYNC_SET_MODE` -> `sync:set:mode`, `FLOWGRAPH_GENERATE` ->
  * `generate`. Pure string transform used by focus-steal telemetry.

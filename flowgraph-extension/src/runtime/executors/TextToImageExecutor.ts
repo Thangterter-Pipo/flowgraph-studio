@@ -7,6 +7,9 @@ import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
 import { raceWithSignal } from '../ExecutionContext';
+import { parseOptionalSeed } from './modelKeyPolicy';
+import { isImageArtifact } from '../image/ImageArtifactStore';
+import { resolveFlowUpscaleInput } from './ImageToVideoExecutor';
 
 export interface TextToImageExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -74,6 +77,18 @@ export class TextToImageExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', 'Text-to-Image received no prompt input. Connect a Prompt node to the Prompt input.', { nodeId: context.nodeId });
     }
 
+    const resolvedReferenceIds: string[] = [];
+    for (const reference of references) {
+      if (isImageArtifact(reference.mediaId)) {
+        if (!this.adapter.uploadImage) {
+          throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local upscale image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
+        }
+        resolvedReferenceIds.push(await resolveFlowUpscaleInput(this.adapter, reference.mediaId, projectId, context, abortSignal));
+      } else {
+        resolvedReferenceIds.push(reference.mediaId);
+      }
+    }
+
     const payload = {
       kind: 't2i' as const,
       projectId,
@@ -81,10 +96,10 @@ export class TextToImageExecutor implements NodeExecutor {
       modelKey,
       modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
       aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-      imageRefs: references.map((reference) => ({ mediaId: reference.mediaId, imageUsageType: 'IMAGE_USAGE_TYPE_ASSET' })),
+      imageRefs: resolvedReferenceIds.map((mediaId) => ({ mediaId, imageUsageType: 'IMAGE_USAGE_TYPE_ASSET' })),
       targetResolution: undefined,
       batchCount,
-      seed: context.config.seed !== undefined ? Number(context.config.seed) : undefined,
+      seed: parseOptionalSeed(context.config.seed),
     };
     if (batchCount > 1) {
       const signal = abortSignal ?? context.context.abortSignal;

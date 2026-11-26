@@ -1,6 +1,34 @@
 /** Compact, safe and user-facing AI output utilities. */
+function stripAnsiAndControlChars(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code === 0x1b && input[i + 1] === '[') {
+      let j = i + 2;
+      while (j < input.length && ((input.charCodeAt(j) >= 0x30 && input.charCodeAt(j) <= 0x39) || input[j] === ';')) {
+        j += 1;
+      }
+      if (j < input.length && input[j] === 'm') {
+        i = j;
+        continue;
+      }
+    }
+    if (
+      (code >= 0x00 && code <= 0x08) ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0x7f
+    ) {
+      continue;
+    }
+    out += input[i];
+  }
+  return out;
+}
+
 export function normalizeDirectorOutput(value: unknown, error = false): string {
-  let text = String(value ?? '').replace(/\x1b\[[0-9;]*m/g, '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').replace(/\r\n?/g, '\n').trim();
+  let text = stripAnsiAndControlChars(String(value ?? '')).replace(/\r\n?/g, '\n').trim();
   if (!text) return error ? 'Không thể hoàn thành yêu cầu. Bạn có thể thử lại.' : 'Không có nội dung phản hồi.';
   if (text.startsWith('{') && text.endsWith('}')) {
     try {
@@ -29,7 +57,7 @@ export function normalizeDirectorOutput(value: unknown, error = false): string {
 
 // Streaming text is intentionally literal until the final Markdown arrives.
 // No speculative JSON parsing, fence closing, trim, or fallback messages.
-export function normalizeDirectorStreamText(text:string):string{return text.replace(/\x1b\[[0-9;]*m/g,'').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'').replace(/\r\n?/g,'\n');}
+export function normalizeDirectorStreamText(text:string):string{return stripAnsiAndControlChars(text).replace(/\r\n?/g,'\n');}
 
 export type DirectorTextBlock = { kind: 'paragraph' | 'heading' | 'list' | 'ordered' | 'code' | 'table' | 'quote' | 'divider'; lines: string[]; language?:string };
 export function directorTableCells(line:string):string[]{

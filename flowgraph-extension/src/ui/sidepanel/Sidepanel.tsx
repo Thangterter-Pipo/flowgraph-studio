@@ -99,10 +99,57 @@ export function CreateProjectDialog({ busy, locked, error, createdProject, onClo
   </dialog>;
 }
 
+const MAX_THUMBNAIL_BLOBS = 40;
 const thumbnailBlobCache = new Map<string, string>();
+let thumbnailPageHideBound = false;
+
+function revokeThumbnailBlob(url: string | undefined): void {
+  if (!url || !url.startsWith('blob:')) return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // ignore
+  }
+}
+
+function clearThumbnailBlobCache(): void {
+  for (const url of thumbnailBlobCache.values()) {
+    revokeThumbnailBlob(url);
+  }
+  thumbnailBlobCache.clear();
+}
+
+function getCachedThumbnailBlob(sourceUrl: string): string | null {
+  const existing = thumbnailBlobCache.get(sourceUrl);
+  if (!existing) return null;
+  // Refresh LRU order.
+  thumbnailBlobCache.delete(sourceUrl);
+  thumbnailBlobCache.set(sourceUrl, existing);
+  return existing;
+}
+
+function setCachedThumbnailBlob(sourceUrl: string, objectUrl: string): void {
+  if (!thumbnailPageHideBound && typeof window !== 'undefined') {
+    thumbnailPageHideBound = true;
+    window.addEventListener('pagehide', clearThumbnailBlobCache);
+  }
+  const previous = thumbnailBlobCache.get(sourceUrl);
+  if (previous && previous !== objectUrl) {
+    revokeThumbnailBlob(previous);
+  }
+  thumbnailBlobCache.delete(sourceUrl);
+  thumbnailBlobCache.set(sourceUrl, objectUrl);
+  while (thumbnailBlobCache.size > MAX_THUMBNAIL_BLOBS) {
+    const oldestKey = thumbnailBlobCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestUrl = thumbnailBlobCache.get(oldestKey);
+    thumbnailBlobCache.delete(oldestKey);
+    revokeThumbnailBlob(oldestUrl);
+  }
+}
 
 function ProjectThumbnail({ url, title, hue }: { url?: string; title: string; hue: number }) {
-  const [blobUrl, setBlobUrl] = useState<string | null>(() => (url && thumbnailBlobCache.has(url) ? thumbnailBlobCache.get(url)! : null));
+  const [blobUrl, setBlobUrl] = useState<string | null>(() => (url ? getCachedThumbnailBlob(url) : null));
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -111,8 +158,9 @@ function ProjectThumbnail({ url, title, hue }: { url?: string; title: string; hu
       setFailed(false);
       return;
     }
-    if (thumbnailBlobCache.has(url)) {
-      setBlobUrl(thumbnailBlobCache.get(url)!);
+    const cached = getCachedThumbnailBlob(url);
+    if (cached) {
+      setBlobUrl(cached);
       return;
     }
     let cancelled = false;
@@ -124,7 +172,7 @@ function ProjectThumbnail({ url, title, hue }: { url?: string; title: string; hu
       .then((blob) => {
         if (cancelled) return;
         const objectUrl = URL.createObjectURL(blob);
-        thumbnailBlobCache.set(url, objectUrl);
+        setCachedThumbnailBlob(url, objectUrl);
         setBlobUrl(objectUrl);
       })
       .catch(() => {
@@ -311,7 +359,7 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
       </>}
     </div>
     {connected && !checking ? <footer className="sp-bottom-actions">
-      <button type="button" className="sp-studio sp-wide" disabled={projectLocked || !studioProjectId} title={!studioProjectId ? 'Chọn hoặc tạo Project trước khi mở Studio' : undefined} onClick={() => void selectAndOpen(studioProjectId, state.projects.find(project => project.projectId === studioProjectId)?.projectTitle)}><Workflow size={19} aria-hidden="true" />Mở Studio<ArrowUpRight size={17} aria-hidden="true" /></button>
+      <button type="button" className="sp-studio sp-wide" disabled={projectLocked || !studioProjectId} title={!studioProjectId ? 'Chọn hoặc tạo dự án trước khi mở Studio' : undefined} onClick={() => void selectAndOpen(studioProjectId, state.projects.find(project => project.projectId === studioProjectId)?.projectTitle)}><Workflow size={19} aria-hidden="true" />Mở Studio<ArrowUpRight size={17} aria-hidden="true" /></button>
       <div className="sp-utilities"><button type="button" disabled={opening} onClick={() => void action(openFlow)}><ExternalLink size={15} aria-hidden="true" />Trang Flow</button>
         <button type="button" disabled={opening} onClick={() => void action(async () => {
           if (typeof chrome === 'undefined' || !chrome.downloads?.showDefaultFolder) throw new Error('Không mở được thư mục tải xuống.');

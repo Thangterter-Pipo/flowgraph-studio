@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  Activity, CheckCircle2, XCircle, AlertTriangle, Clock, RefreshCw, 
+import {
+  Activity, CheckCircle2, XCircle, AlertTriangle, Clock, RefreshCw,
   ChevronRight, ChevronDown, Copy, Check, Trash2, Terminal
 } from 'lucide-react';
+import { isImeComposing } from './canvasKeyboard';
 
 interface NodeRunLog {
   nodeId: string;
@@ -67,9 +68,9 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
     const startHeight = drawerHeight;
     window.addEventListener('pointermove', next => {
       setDrawerHeight(clampHeight(startHeight + startY - next.clientY));
-    }, {signal: controller.signal});
-    window.addEventListener('pointerup', () => controller.abort(), {once: true, signal: controller.signal});
-    window.addEventListener('pointercancel', () => controller.abort(), {once: true, signal: controller.signal});
+    }, { signal: controller.signal });
+    window.addEventListener('pointerup', () => controller.abort(), { once: true, signal: controller.signal });
+    window.addEventListener('pointercancel', () => controller.abort(), { once: true, signal: controller.signal });
   };
 
   const loadHistory = () => {
@@ -95,17 +96,21 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
     }
   }, [open]);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || event.defaultPrevented) return;
       if (event.key !== 'Escape') return;
       event.preventDefault();
       if (clearConfirmOpen) setClearConfirmOpen(false);
-      else onClose();
+      else onCloseRef.current();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose, clearConfirmOpen]);
+  }, [open, clearConfirmOpen]);
 
   const clearHistory = () => {
     localStorage.removeItem(RUN_HISTORY_KEY);
@@ -125,7 +130,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
   const currentRun = runs.find((r) => r.runId === selectedRunId) || runs[0];
 
   return (
-    <aside className="debug-log-drawer" aria-label="Nhật ký chạy workflow" style={{height: drawerHeight}}>
+    <aside className="debug-log-drawer" aria-label="Nhật ký chạy workflow" style={{ height: drawerHeight }}>
       <div className="debug-resize-grip" role="separator" tabIndex={0}
         aria-label="Thay đổi chiều cao nhật ký" aria-orientation="horizontal"
         aria-valuemin={190} aria-valuemax={Math.max(190, window.innerHeight - 90)} aria-valuenow={drawerHeight}
@@ -242,137 +247,137 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
           <>
             {/* Cột trái: Danh sách các phiên chạy */}
             <div className="debug-runs-sidebar">
-          <div className="debug-section-label">LỊCH SỬ PHIÊN CHẠY</div>
-          {runs.length === 0 ? (
-            <div className="debug-empty">Chưa có dữ liệu phiên chạy nào. Bấm Chạy workflow để bắt đầu.</div>
-          ) : (
-            <div className="debug-runs-list">
-              {runs.map((r) => {
-                const isSelected = r.runId === (currentRun?.runId);
-                const hasFail = r.status === 'failed';
-                const successCount = r.nodeRuns?.filter((n) => n.status === 'success').length || 0;
-                const totalCount = r.nodeRuns?.length || 0;
-                const timeStr = new Date(r.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-                return (
-                  <div
-                    key={r.runId}
-                    className={`debug-run-item ${isSelected ? 'selected' : ''} ${hasFail ? 'is-failed' : 'is-success'}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-pressed={isSelected}
-                    onClick={() => setSelectedRunId(r.runId)}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault();
-                        setSelectedRunId(r.runId);
-                      }
-                    }}
-                  >
-                    <div className="debug-run-top">
-                      <span className={`debug-status-dot ${r.status}`} />
-                      <strong className="debug-run-name">{r.workflowName || 'Workflow'}</strong>
-                      <span className="debug-run-time">{timeStr}</span>
-                    </div>
-                    <div className="debug-run-stats">
-                      <span>Đạt: {successCount}/{totalCount} nodes</span>
-                      <span className={`debug-badge ${r.status}`}>{RUN_STATUS_LABELS[r.status] ?? r.status}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Cột phải: Chi tiết từng node của phiên đang chọn */}
-        <div className="debug-details-view">
-          {!currentRun ? (
-            <div className="debug-empty-detail">Chọn một phiên chạy để xem chi tiết từng bước.</div>
-          ) : (
-            <>
-              <div className="debug-run-banner">
-                <div className="debug-banner-main">
-                  <h3>{currentRun.workflowName}</h3>
-                  <div className="debug-banner-meta">
-                    <span>ID: <code>{currentRun.runId.slice(0, 8)}</code></span>
-                    <span>Bắt đầu: {new Date(currentRun.startedAt).toLocaleTimeString()}</span>
-                    <span>Kết thúc: {new Date(currentRun.finishedAt).toLocaleTimeString()}</span>
-                  </div>
-                </div>
-                <div className={`debug-run-outcome ${currentRun.status}`}>
-                  {currentRun.status === 'success' ? (
-                    <><CheckCircle2 size={16} /> HOÀN THÀNH TOÀN DIỆN</>
-                  ) : (
-                    <><AlertTriangle size={16} /> CÓ LỖI XẢY RA</>
-                  )}
-                </div>
-              </div>
-
-              <div className="debug-nodes-container">
-                <div className="debug-section-label">TIẾN TRÌNH CHI TIẾT TỪNG NODE ({currentRun.nodeRuns?.length || 0} nodes)</div>
-                <div className="debug-node-list">
-                  {currentRun.nodeRuns?.map((node, idx) => {
-                    const nodeTitle = nodeTitles[node.nodeId] || node.nodeId;
-                    const isError = node.status === 'failed';
-                    const isSuccess = node.status === 'success';
+              <div className="debug-section-label">LỊCH SỬ PHIÊN CHẠY</div>
+              {runs.length === 0 ? (
+                <div className="debug-empty">Chưa có dữ liệu phiên chạy nào. Bấm Chạy workflow để bắt đầu.</div>
+              ) : (
+                <div className="debug-runs-list">
+                  {runs.map((r) => {
+                    const isSelected = r.runId === (currentRun?.runId);
+                    const hasFail = r.status === 'failed';
+                    const successCount = r.nodeRuns?.filter((n) => n.status === 'success').length || 0;
+                    const totalCount = r.nodeRuns?.length || 0;
+                    const timeStr = new Date(r.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
                     return (
-                      <div key={`${node.nodeId}-${idx}`} className={`debug-node-card ${node.status}`}>
-                        <div className="debug-node-card-top">
-                          <div className="debug-node-title-wrap">
-                            {isSuccess ? (
-                              <CheckCircle2 size={14} className="icon-success" />
-                            ) : isError ? (
-                              <XCircle size={14} className="icon-failed" />
-                            ) : (
-                              <Clock size={14} className="icon-skipped" />
-                            )}
-                            <span className="debug-node-title">{nodeTitle}</span>
-                            <code className="debug-node-id">({node.nodeId})</code>
-                          </div>
-                          <span className={`debug-pill ${node.status}`}>
-                            {node.status.toUpperCase()}
-                          </span>
+                      <div
+                        key={r.runId}
+                        className={`debug-run-item ${isSelected ? 'selected' : ''} ${hasFail ? 'is-failed' : 'is-success'}`}
+                        role="button"
+                        tabIndex={0}
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedRunId(r.runId)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            setSelectedRunId(r.runId);
+                          }
+                        }}
+                      >
+                        <div className="debug-run-top">
+                          <span className={`debug-status-dot ${r.status}`} />
+                          <strong className="debug-run-name">{r.workflowName || 'Workflow'}</strong>
+                          <span className="debug-run-time">{timeStr}</span>
                         </div>
-
-                        {/* Nếu có lỗi thì bung hộp thoại phân tích lỗi chi tiết */}
-                        {isError && (
-                          <div className="debug-error-box">
-                            <div className="debug-error-head">
-                              <span className="debug-error-code">Mã lỗi: {node.errorCode || 'RUNTIME_ERROR'}</span>
-                              {node.diagnosticId && (
-                                <span className="debug-diag-id">Diag ID: {node.diagnosticId}</span>
-                              )}
-                            </div>
-                            <div className="debug-error-msg">
-                              {node.errorMessage || 'Không nhận được thông điệp lỗi cụ thể từ executor.'}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Nếu thành công và có sản phẩm mediaId thì hiển thị */}
-                        {isSuccess && node.result?.mediaId && (
-                          <div className="debug-success-box">
-                            <span className="debug-media-label">Kết quả ({node.result.type?.toUpperCase()}):</span>
-                            <code className="debug-media-id">{node.result.mediaId}</code>
-                            <button
-                              className="debug-copy-btn"
-                              onClick={() => handleCopy(node.result!.mediaId!, node.nodeId)}
-                              title="Sao chép Media ID"
-                            >
-                              {copiedId === node.nodeId ? <Check size={12} className="text-green" /> : <Copy size={12} />}
-                            </button>
-                          </div>
-                        )}
+                        <div className="debug-run-stats">
+                          <span>Đạt: {successCount}/{totalCount} nodes</span>
+                          <span className={`debug-badge ${r.status}`}>{RUN_STATUS_LABELS[r.status] ?? r.status}</span>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
-            </>
-          )}
-        </div>
+              )}
+            </div>
+
+            {/* Cột phải: Chi tiết từng node của phiên đang chọn */}
+            <div className="debug-details-view">
+              {!currentRun ? (
+                <div className="debug-empty-detail">Chọn một phiên chạy để xem chi tiết từng bước.</div>
+              ) : (
+                <>
+                  <div className="debug-run-banner">
+                    <div className="debug-banner-main">
+                      <h3>{currentRun.workflowName}</h3>
+                      <div className="debug-banner-meta">
+                        <span>ID: <code>{currentRun.runId.slice(0, 8)}</code></span>
+                        <span>Bắt đầu: {new Date(currentRun.startedAt).toLocaleTimeString()}</span>
+                        <span>Kết thúc: {new Date(currentRun.finishedAt).toLocaleTimeString()}</span>
+                      </div>
+                    </div>
+                    <div className={`debug-run-outcome ${currentRun.status}`}>
+                      {currentRun.status === 'success' ? (
+                        <><CheckCircle2 size={16} /> HOÀN THÀNH TOÀN DIỆN</>
+                      ) : (
+                        <><AlertTriangle size={16} /> CÓ LỖI XẢY RA</>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="debug-nodes-container">
+                    <div className="debug-section-label">TIẾN TRÌNH CHI TIẾT TỪNG NODE ({currentRun.nodeRuns?.length || 0} nodes)</div>
+                    <div className="debug-node-list">
+                      {currentRun.nodeRuns?.map((node, idx) => {
+                        const nodeTitle = nodeTitles[node.nodeId] || node.nodeId;
+                        const isError = node.status === 'failed';
+                        const isSuccess = node.status === 'success';
+
+                        return (
+                          <div key={`${node.nodeId}-${idx}`} className={`debug-node-card ${node.status}`}>
+                            <div className="debug-node-card-top">
+                              <div className="debug-node-title-wrap">
+                                {isSuccess ? (
+                                  <CheckCircle2 size={14} className="icon-success" />
+                                ) : isError ? (
+                                  <XCircle size={14} className="icon-failed" />
+                                ) : (
+                                  <Clock size={14} className="icon-skipped" />
+                                )}
+                                <span className="debug-node-title">{nodeTitle}</span>
+                                <code className="debug-node-id">({node.nodeId})</code>
+                              </div>
+                              <span className={`debug-pill ${node.status}`}>
+                                {node.status.toUpperCase()}
+                              </span>
+                            </div>
+
+                            {/* Nếu có lỗi thì bung hộp thoại phân tích lỗi chi tiết */}
+                            {isError && (
+                              <div className="debug-error-box">
+                                <div className="debug-error-head">
+                                  <span className="debug-error-code">Mã lỗi: {node.errorCode || 'RUNTIME_ERROR'}</span>
+                                  {node.diagnosticId && (
+                                    <span className="debug-diag-id">Diag ID: {node.diagnosticId}</span>
+                                  )}
+                                </div>
+                                <div className="debug-error-msg">
+                                  {node.errorMessage || 'Không nhận được thông điệp lỗi cụ thể từ executor.'}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Nếu thành công và có sản phẩm mediaId thì hiển thị */}
+                            {isSuccess && node.result?.mediaId && (
+                              <div className="debug-success-box">
+                                <span className="debug-media-label">Kết quả ({node.result.type?.toUpperCase()}):</span>
+                                <code className="debug-media-id">{node.result.mediaId}</code>
+                                <button
+                                  className="debug-copy-btn"
+                                  onClick={() => handleCopy(node.result!.mediaId!, node.nodeId)}
+                                  title="Sao chép Media ID"
+                                >
+                                  {copiedId === node.nodeId ? <Check size={12} className="text-green" /> : <Copy size={12} />}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           </>
         )}
       </div>

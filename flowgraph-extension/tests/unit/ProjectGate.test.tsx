@@ -15,7 +15,7 @@ function makeConnection(overrides: Partial<StudioConnection> = {}): StudioConnec
   return {
     account: { state: 'CONNECTED', email: 'user@example.com', credits: 100 },
     flow: { state: 'READY', url: 'https://flow.google.com/project/abc', projectId: 'abc12345' },
-    activeProject: { projectId: 'abc12345', projectName: 'My Project' },
+    activeProject: { projectId: 'abc12345', projectName: 'My Project', selectedAt: '2026-01-01T00:00:00.000Z' },
     isCanvasUnlocked: true,
     runBlockReason: undefined,
     projects: [],
@@ -40,7 +40,7 @@ describe('ProjectGate label helpers', () => {
 
   it('flowPillLabel shows a truncated project id when ready', () => {
     expect(flowPillLabel('READY', 'abcdefgh-ijkl')).toContain('abcdefgh');
-    expect(flowPillLabel('PROJECT_REQUIRED')).toContain('Cần Project');
+    expect(flowPillLabel('PROJECT_REQUIRED')).toContain('Cần dự án');
   });
 });
 
@@ -64,7 +64,7 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
         <div data-testid="canvas">CANVAS</div>
       </ProjectGateOverlay>,
     );
-    expect(screen.getByText('Chưa có Project')).toBeInTheDocument();
+    expect(screen.getByText('Chưa có dự án')).toBeInTheDocument();
     // The real canvas must not render behind the minimal lock screen.
     expect(screen.queryByTestId('canvas')).not.toBeInTheDocument();
   });
@@ -74,7 +74,7 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
       isCanvasUnlocked: false,
       account: { state: 'CONNECTED', email: 'u@e.com', credits: 5 } as StudioConnection['account'],
       flow: { state: 'READY', url: 'https://flow.google.com/x', projectId: 'abc12345' } as StudioConnection['flow'],
-      activeProject: { projectId: 'abc12345', projectName: 'P' },
+      activeProject: { projectId: 'abc12345', projectName: 'P', selectedAt: '2026-01-01T00:00:00.000Z' },
     });
     render(
       <ProjectGateOverlay connection={connection}>
@@ -82,7 +82,61 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
       </ProjectGateOverlay>,
     );
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText('CẦN CHỌN PROJECT')).toBeInTheDocument();
+    expect(screen.getByText('CẦN CHỌN DỰ ÁN')).toBeInTheDocument();
+  });
+
+  it('never allows bypassing DỰ ÁN KHÔNG KHỚP mismatch gate via close or offline button', () => {
+    const connection = makeConnection({
+      isCanvasUnlocked: false,
+      account: { state: 'CONNECTED', email: 'u@e.com', credits: 5 } as StudioConnection['account'],
+      flow: { state: 'READY', url: 'https://flow.google.com/project/live-proj', projectId: 'live-proj' } as StudioConnection['flow'],
+      activeProject: { projectId: 'studio-proj', projectName: 'Studio Project', selectedAt: '2026-01-01T00:00:00.000Z' },
+      runBlockReason: {
+        code: 'PROJECT_MISMATCH',
+        message: 'Dự án Studio studio-p… không khớp dự án Flow đang mở live-pro….',
+      },
+    });
+    render(
+      <ProjectGateOverlay connection={connection}>
+        <div data-testid="canvas">CANVAS</div>
+      </ProjectGateOverlay>,
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('DỰ ÁN KHÔNG KHỚP')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Làm việc Cục bộ/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Đóng' })).not.toBeInTheDocument();
+  });
+
+  it('re-locks immediately when PROJECT_MISMATCH occurs even after entering offline bypass', () => {
+    const disconnected = makeConnection({
+      isCanvasUnlocked: false,
+      account: { state: 'DISCONNECTED' } as StudioConnection['account'],
+      flow: { state: 'DISCONNECTED' } as StudioConnection['flow'],
+      activeProject: { projectId: 'studio-proj', projectName: 'Studio Project', selectedAt: '2026-01-01T00:00:00.000Z' },
+      runBlockReason: { code: 'ACCOUNT_DISCONNECTED', message: 'Chưa kết nối.' },
+    });
+    const { rerender } = render(
+      <ProjectGateOverlay connection={disconnected}>
+        <div data-testid="canvas">CANVAS</div>
+      </ProjectGateOverlay>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Làm việc Cục bộ/i }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    const mismatched = makeConnection({
+      isCanvasUnlocked: false,
+      account: { state: 'CONNECTED', email: 'u@e.com', credits: 5 } as StudioConnection['account'],
+      flow: { state: 'READY', url: 'https://flow.google.com/project/other-proj', projectId: 'other-proj' } as StudioConnection['flow'],
+      activeProject: { projectId: 'studio-proj', projectName: 'Studio Project', selectedAt: '2026-01-01T00:00:00.000Z' },
+      runBlockReason: { code: 'PROJECT_MISMATCH', message: 'Không khớp dự án.' },
+    });
+    rerender(
+      <ProjectGateOverlay connection={mismatched}>
+        <div data-testid="canvas">CANVAS</div>
+      </ProjectGateOverlay>,
+    );
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByText('DỰ ÁN KHÔNG KHỚP')).toBeInTheDocument();
   });
 });
 
@@ -95,10 +149,10 @@ describe('ProjectDropdown — create flow', () => {
     // Open the dropdown.
     fireEvent.click(screen.getByText('My Project'));
 
-    const createBtn = screen.getByRole('button', { name: /Tạo Project/i });
+    const createBtn = screen.getByRole('button', { name: /Tạo dự án/i });
     expect(createBtn).toBeDisabled();
 
-    fireEvent.change(screen.getByPlaceholderText('New project title…'), {
+    fireEvent.change(screen.getByPlaceholderText('Nhập tên dự án mới…'), {
       target: { value: 'New Film' },
     });
     expect(createBtn).not.toBeDisabled();

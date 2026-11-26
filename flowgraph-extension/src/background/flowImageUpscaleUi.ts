@@ -194,7 +194,7 @@ export function confirmGeneratedImageRightsDialog(): 'absent' | 'confirmed' | 'a
   const heading = (dialog.querySelector('[role="heading"],h1,h2,h3')?.textContent || '').trim();
   if (!/^rights to use this image$|^quyền sử dụng hình ảnh này$/i.test(heading)) {
     const text = (dialog.textContent || '').trim();
-    if (!/^rights to use this image|^quyền sử dụng hình ảnh này/i.test(text)) return 'ambiguous';
+    if (!/^(?:rights to use this image|quyền sử dụng hình ảnh này)(?=$|[\s.,:;!?—–-])/i.test(text)) return 'ambiguous';
   }
   const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
     .filter(b => b.getBoundingClientRect().width > 0 && !b.disabled && b.getAttribute('aria-disabled') !== 'true');

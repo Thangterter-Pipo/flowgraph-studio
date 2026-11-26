@@ -61,14 +61,31 @@ export function resolveExecutorModelKey(input: {
   return String(nodeKey ?? label ?? input.draftKey);
 }
 
+/** Parse an optional integer scalar (duration, batchCount), returning undefined on empty/non-finite values. */
+export function parseOptionalInt(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const text = String(raw).trim().replace(/^x/i, '');
+  if (!text) return undefined;
+  const parsed = Number.parseInt(text, 10);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+/** Parse an optional integer seed without coercing empty string `""` to `0`. */
+export function parseOptionalSeed(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'number') return Number.isInteger(raw) ? raw : undefined;
+  const text = String(raw).trim();
+  if (!text || !/^-?\d+$/.test(text)) return undefined;
+  const parsed = Number(text);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+}
+
 /** Selected Omni 1.2 Length is preserved in every quality mode. */
 export function resolveVideoDurationSeconds(input: {
   isDraft: boolean;
   config: Record<string, unknown>;
 }): number | undefined {
-  const raw = input.config.duration;
-  const parsed = raw !== undefined ? Number.parseInt(String(raw), 10) : undefined;
-  const configured = parsed !== undefined && Number.isFinite(parsed) ? parsed : undefined;
+  const configured = parseOptionalInt(input.config.duration);
   const label = String(input.config.model ?? '');
   if (/veo\s*3\.1/i.test(label)) return input.isDraft ? 8 : configured;
   if (/omni/i.test(label)) return configured ?? 3;

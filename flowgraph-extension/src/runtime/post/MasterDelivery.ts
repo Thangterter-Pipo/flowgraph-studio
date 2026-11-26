@@ -89,7 +89,8 @@ export async function downloadMaster(receipt:MasterReceipt,projectId:string,name
  await verifyCoverage(artifact,receipt.fps,signal);
  const hash=await sha256Asset(artifact.blob);
  if(hash!==receipt.sha256||artifact.blob.size!==receipt.bytes)throw Error('MASTER_HASH_MISMATCH');
- const filename=(name.trim().replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').replace(/\.(webm|mp4)$/i,'').slice(0,100)||'FlowGraph-master')+(artifact.blob.type==='video/mp4'?'.mp4':'.webm');
+ const cleanName=Array.from(name.trim(),c=>c.charCodeAt(0)<0x20?'_':c).join('').replace(/[\\/:*?"<>|]/g,'_');
+ const filename=(cleanName.replace(/\.(webm|mp4)$/i,'').slice(0,100)||'FlowGraph-master')+(artifact.blob.type==='video/mp4'?'.mp4':'.webm');
  if(!chrome.downloads?.download)throw Error('MASTER_DOWNLOAD_UNAVAILABLE');
  const url=URL.createObjectURL(artifact.blob);
  try{

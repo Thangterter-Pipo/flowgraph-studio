@@ -122,4 +122,24 @@ describe('P1 scoped Film Bible',()=>{
     expect(messages.some(m=>m.content.includes('Short black hair, green jacket'))).toBe(true);
     expect(nodes).toHaveLength(0);
   });
+  it('returns actionable allowedFields and currentRevision hints on update_film_bible errors',async()=>{
+    const tool=new FlowGraphAgentToolRunner({
+      getNodes:()=>[],setNodes:vi.fn(),getEdges:()=>[],setEdges:vi.fn(),
+      getActiveProject:()=>({projectId:'project-hint'}),onRequestApproval:vi.fn().mockResolvedValue(false),
+    });
+    const badField=await tool.executeTool('update_film_bible',{
+      section:'style',expectedRevision:0,fields:{visual:'Warm',mood:'Zen'},
+    });
+    expect(badField.success).toBe(false);
+    expect(badField.error).toBe('INVALID_FILM_BIBLE_FIELD');
+    expect(badField.invalidFields).toEqual(['mood']);
+    expect(badField.allowedFields).toEqual(['visual','camera','lighting','pacing','audio']);
+
+    const stale=await tool.executeTool('update_film_bible',{
+      section:'project',expectedRevision:5,fields:{title:'Test'},
+    });
+    expect(stale.success).toBe(false);
+    expect(stale.error).toBe('STALE_FILM_BIBLE_REVISION');
+    expect(stale.currentRevision).toBe(0);
+  });
 });

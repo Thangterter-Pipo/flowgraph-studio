@@ -1,6 +1,6 @@
 // GeminiEnhanceExecutor — calls the AI Gateway (gpt-5.6-luna / Gemini) to expand and enhance prompt text.
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
-import type { GeminiAdapter } from '../../adapters/gemini/GeminiAdapter';
+import type { GeminiAdapter, GeminiEnhanceOptions } from '../../adapters/gemini/GeminiAdapter';
 import { textValue, asText } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 
@@ -31,7 +31,7 @@ export class GeminiEnhanceExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', 'Gemini Enhance received no prompt text.', { nodeId: context.nodeId });
     }
 
-    const style = (context.config.style || 'CINEMATIC') as any;
+    const style = (context.config.style || 'CINEMATIC') as GeminiEnhanceOptions['style'];
     const customInstruction = context.config.customInstruction || '';
 
     let enhanced: string;
@@ -61,7 +61,7 @@ export class GeminiEnhanceExecutor implements NodeExecutor {
         type: 'text',
         previewUrl: '',
         text: enhanced
-      } as any
+      } as unknown as NodeExecutorOutput['result']
     };
   }
 }

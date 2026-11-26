@@ -16,7 +16,7 @@ function imageThumbnail(record: unknown): string | undefined {
   return found[0];
 }
 
-function imageTitle(record: unknown[], mediaId: string): string {
+function extractRawImagePrompt(record: unknown[]): string | undefined {
   const row5 = Array.isArray(record[5]) ? record[5] : [];
   const row6 = Array.isArray(record[6]) ? record[6] : [];
   const nested = Array.isArray(row5[6]) ? row5[6] : [];
@@ -28,8 +28,76 @@ function imageTitle(record: unknown[], mediaId: string): string {
     && value.length >= 10 && !/^https?:/i.test(value)
     && !ID_RE.test(value) && !/^[A-Z0-9_]+$/.test(value));
   return typeof prompt === 'string'
-    ? prompt.replace(/\s+/g, ' ').trim().slice(0, 180)
+    ? prompt.replace(/\s+/g, ' ').trim().slice(0, 4000)
+    : undefined;
+}
+
+function imageTitle(record: unknown[], mediaId: string): string {
+  const prompt = extractRawImagePrompt(record);
+  return prompt
+    ? prompt.slice(0, 180)
     : 'Flow image · ' + mediaId.slice(0, 8);
+}
+
+export interface ProviderProjectMediaEntry {
+  mediaId: string;
+  mediaType: 'IMAGE' | 'VIDEO';
+  prompt: string;
+  previewUrl?: string;
+  thumbnailUrl?: string;
+}
+
+/**
+ * Lightweight zero-click attribution index built from Flow's Zzl0ze project
+ * listing. Preserves full prompts (up to 4000 chars, unlike display fileName)
+ * and only includes exact UUID assets owned by `projectId`.
+ */
+export function extractProviderProjectMediaIndex(
+  payload: unknown,
+  projectId: string,
+): ProviderProjectMediaEntry[] {
+  if (!ID_RE.test(projectId) || !Array.isArray(payload)
+    || !Array.isArray(payload[1]) || !Array.isArray(payload[2])) {
+    return [];
+  }
+  const operationPrompts = new Map<string, string>();
+  for (const record of payload[1]) {
+    if (!Array.isArray(record) || record[4] !== projectId || !Array.isArray(record[3])) continue;
+    const assetId = record[3][4];
+    const title = record[3][0];
+    if (typeof assetId === 'string' && typeof title === 'string') {
+      operationPrompts.set(assetId.toLowerCase(), title.replace(/\s+/g, ' ').trim().slice(0, 4000));
+    }
+  }
+  const seen = new Set<string>();
+  const entries: ProviderProjectMediaEntry[] = [];
+  for (const record of payload[2]) {
+    if (!Array.isArray(record) || record[1] !== projectId) continue;
+    const mediaId = record[0];
+    if (typeof mediaId !== 'string' || !ID_RE.test(mediaId)) continue;
+    const normalizedId = mediaId.toLowerCase();
+    if (seen.has(normalizedId)) continue;
+    seen.add(normalizedId);
+    const details = Array.isArray(record[5]) ? record[5] : [];
+    const spec = Array.isArray(details[6]) ? details[6] : [];
+    const variants = Array.isArray(spec[1]) ? spec[1] : [];
+    const firstVariant = Array.isArray(variants[0]) ? variants[0] : [];
+    const model = firstVariant[0];
+    const isVideo = typeof model === 'string'
+      && /(?:_t2v_|_r2v_|_i2v_|_upsampler_|^veo_|^omni_|^abra_|^macaron_|video)/i.test(model);
+    const opPrompt = operationPrompts.get(normalizedId) ?? '';
+    const rawPrompt = extractRawImagePrompt(record) ?? '';
+    const prompt = rawPrompt.length > opPrompt.length ? rawPrompt : opPrompt;
+    const thumb = imageThumbnail(record);
+    entries.push({
+      mediaId: normalizedId,
+      mediaType: isVideo ? 'VIDEO' : 'IMAGE',
+      prompt,
+      previewUrl: isVideo ? undefined : thumb,
+      thumbnailUrl: thumb,
+    });
+  }
+  return entries;
 }
 
 export interface ProviderProjectMediaListing {
@@ -80,7 +148,7 @@ export function parseProviderProjectMediaListing(payload: unknown, projectId: st
     const firstVariant = Array.isArray(variants[0]) ? variants[0] : [];
     const model = firstVariant[0];
     const isVideo = typeof model === 'string'
-      && /(?:_t2v_|_r2v_|_i2v_|_upsampler_|^veo_|^omni_|video)/i.test(model);
+      && /(?:_t2v_|_r2v_|_i2v_|_upsampler_|^veo_|^omni_|^abra_|^macaron_|video)/i.test(model);
     const title = operationTitles.get(mediaId)
       || (isVideo
         ? mediaId.endsWith('_upsampled') ? 'Video Upscaled' : 'Flow video · ' + mediaId.slice(0, 8)

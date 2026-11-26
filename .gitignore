@@ -62,6 +62,7 @@ chatgpt*
 flowgraph-extension/sketches/
 flowgraph-extension/tests/*.py
 flowgraph-extension/tests/__pycache__/
+flowgraph-extension/test/cdp_*.mjs
 docs/context_snapshots/
 
 # Chỉ theo dõi extension chuẩn và tài liệu/CI ở root; giữ đồ local ngoài Git.

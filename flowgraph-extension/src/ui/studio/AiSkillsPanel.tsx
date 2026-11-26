@@ -1,18 +1,229 @@
-import React, { useEffect, useState } from 'react';
-import { Plus, Sparkles, Trash2, Pencil, ShieldCheck, Github, Loader2 } from 'lucide-react';
-import { deleteCustomSkill, loadCustomSkills, MAX_CUSTOM_SKILL_CHARS, saveCustomSkill, toggleCustomSkill, type CustomSkill } from '../../agent/skills/CustomSkillStore';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  Copy,
+  Github,
+  Loader2,
+  MessageSquarePlus,
+  Pencil,
+  Plus,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+} from 'lucide-react';
+import {
+  deleteCustomSkill,
+  loadCustomSkills,
+  MAX_CUSTOM_SKILL_CHARS,
+  saveCustomSkill,
+  toggleCustomSkill,
+  type CustomSkill,
+} from '../../agent/skills/CustomSkillStore';
 import { inspectAndInstallGitHubSkill } from '../../agent/skills/GitHubSkillImporter';
-import { skillRegistry, type SkillId } from '../../agent/skills/registry';
+import { isSkillId, skillRegistry, type SkillId } from '../../agent/skills/registry';
+import { isImeComposing } from './canvasKeyboard';
+
+export interface AiSkillsPanelProps {
+  onCloseModal?: () => void;
+}
+
+type SkillScopeFilter = 'all' | 'custom' | 'core';
+
+interface SkillListItem {
+  id: string;
+  kind: 'custom' | 'core';
+  command: string;
+  title: string;
+  department?: string;
+  departmentLabel: string;
+  extendsId?: SkillId;
+  triggers: string[];
+  instruction: string;
+  enabled: boolean;
+  source?: 'ai' | 'user';
+}
+
+interface SkillEditDraft {
+  id?: string;
+  title: string;
+  extendsId: string;
+  triggersText: string;
+  instruction: string;
+}
 
 const CORE_SKILL_IDS = Object.keys(skillRegistry) as SkillId[];
 
-export function AiSkillsPanel() {
-  const [skills, setSkills] = useState<CustomSkill[]>(() => loadCustomSkills());
-  const [editing, setEditing] = useState<{ id?: string; title: string; extendsId: string; triggersText: string; instruction: string } | null>(null);
+const DEPARTMENT_LABELS: Record<string, string> = {
+  creative: 'Sáng tạo',
+  'pre-production': 'Tiền kỳ',
+  production: 'Sản xuất',
+  'post-production': 'Hậu kỳ',
+  engineering: 'Kỹ thuật',
+};
+
+function normSearch(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+function formatSkillSaveError(err: unknown): string {
+  const code = err instanceof Error ? err.message : '';
+  switch (code) {
+    case 'CUSTOM_SKILL_TITLE_AND_INSTRUCTION_REQUIRED':
+      return 'Vui lòng nhập đầy đủ tên kỹ năng và nội dung hướng dẫn.';
+    case 'CUSTOM_SKILL_TOO_LONG':
+      return `Hướng dẫn vượt quá giới hạn ${MAX_CUSTOM_SKILL_CHARS} ký tự.`;
+    case 'CUSTOM_SKILL_SAFETY_CONFLICT':
+      return 'Nội dung chứa từ khóa bị cấm ghi đè luật an toàn hệ thống.';
+    case 'INVALID_CUSTOM_SKILL_ID':
+      return 'Tên kỹ năng không tạo được mã lệnh hợp lệ.';
+    case 'INVALID_EXTENDS_CORE_SKILL':
+      return 'Kỹ năng lõi kết hợp không hợp lệ.';
+    case 'CUSTOM_SKILL_LIMIT_REACHED':
+      return 'Đã đạt giới hạn số lượng kỹ năng tùy biến.';
+    default:
+      return code || 'Không thể lưu kỹ năng.';
+  }
+}
+
+export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
+  const [customSkills, setCustomSkills] = useState<CustomSkill[]>(() => loadCustomSkills());
+  const [search, setSearch] = useState('');
+  const [scopeFilter, setScopeFilter] = useState<SkillScopeFilter>('all');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<SkillEditDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const [showGithubImport, setShowGithubImport] = useState(false);
   const [githubUrl, setGithubUrl] = useState('');
   const [importingGithub, setImportingGithub] = useState(false);
   const [githubStatus, setGithubStatus] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+  const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const sync = () => setCustomSkills(loadCustomSkills());
+    window.addEventListener('flowgraph:custom-skills-updated', sync);
+    return () => {
+      window.removeEventListener('flowgraph:custom-skills-updated', sync);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  const allItems = useMemo<SkillListItem[]>(() => {
+    const customItems: SkillListItem[] = customSkills.map((s) => {
+      const slug = s.id.replace(/^custom:/, '');
+      const command = isSkillId(slug) ? s.id : slug;
+      return {
+        id: s.id,
+        kind: 'custom',
+        command,
+        title: s.title,
+        departmentLabel: 'Tùy biến',
+        extendsId: s.extends,
+        triggers: s.triggers,
+        instruction: s.instruction,
+        enabled: s.enabled,
+        source: s.source,
+      };
+    });
+
+    const coreItems: SkillListItem[] = (
+      Object.entries(skillRegistry) as Array<[SkillId, (typeof skillRegistry)[SkillId]]>
+    ).map(([id, meta]) => ({
+      id,
+      kind: 'core',
+      command: id,
+      title: id,
+      department: meta.department,
+      departmentLabel: DEPARTMENT_LABELS[meta.department] ?? meta.department,
+      triggers: [],
+      instruction: meta.instruction,
+      enabled: true,
+    }));
+
+    return [...customItems, ...coreItems];
+  }, [customSkills]);
+
+  const filteredItems = useMemo(() => {
+    const query = normSearch(search.trim());
+    return allItems.filter((item) => {
+      if (scopeFilter === 'custom' && item.kind !== 'custom') return false;
+      if (scopeFilter === 'core' && item.kind !== 'core') return false;
+      if (!query) return true;
+      const haystack = normSearch(
+        `/${item.command} ${item.title} ${item.departmentLabel} ${item.extendsId ?? ''} ${item.triggers.join(' ')} ${item.instruction}`,
+      );
+      return haystack.includes(query);
+    });
+  }, [allItems, scopeFilter, search]);
+
+  const selectedItem = useMemo(() => {
+    if (!filteredItems.length) return null;
+    if (selectedId) {
+      const exact = filteredItems.find((item) => item.id === selectedId);
+      if (exact) return exact;
+    }
+    return filteredItems[0];
+  }, [filteredItems, selectedId]);
+
+  const handleSelectItem = (id: string) => {
+    setSelectedId(id);
+    setEditing(null);
+    setError(null);
+    setPendingDeleteId(null);
+  };
+
+  const handleOpenCreate = () => {
+    setError(null);
+    setPendingDeleteId(null);
+    setEditing({
+      title: '',
+      extendsId: 'prompt-engineering',
+      triggersText: '',
+      instruction: '',
+    });
+  };
+
+  const handleOpenEdit = (item: SkillListItem) => {
+    setError(null);
+    setPendingDeleteId(null);
+    setEditing({
+      id: item.id,
+      title: item.title,
+      extendsId: item.extendsId || '',
+      triggersText: item.triggers.join(', '),
+      instruction: item.instruction,
+    });
+  };
+
+  const handleSave = () => {
+    if (!editing) return;
+    setError(null);
+    try {
+      const saved = saveCustomSkill({
+        id: editing.id,
+        title: editing.title,
+        extends: editing.extendsId || undefined,
+        triggers: editing.triggersText
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        instruction: editing.instruction,
+        source: 'user',
+      });
+      setCustomSkills(loadCustomSkills());
+      setSelectedId(saved.skill.id);
+      setScopeFilter((prev) => (prev === 'core' ? 'all' : prev));
+      setEditing(null);
+    } catch (e) {
+      setError(formatSkillSaveError(e));
+    }
+  };
 
   const handleImportGitHub = async () => {
     const url = githubUrl.trim();
@@ -21,132 +232,422 @@ export function AiSkillsPanel() {
     setGithubStatus(null);
     try {
       const res = await inspectAndInstallGitHubSkill(url, { autoInstall: true });
-      setSkills(loadCustomSkills());
+      const latest = loadCustomSkills();
+      setCustomSkills(latest);
       if (res.installed) {
         setGithubUrl('');
         setGithubStatus({ tone: 'ok', text: res.summary });
+        if (res.installedSkills[0]?.skill.id) {
+          setSelectedId(res.installedSkills[0].skill.id);
+          setScopeFilter((prev) => (prev === 'core' ? 'all' : prev));
+          setEditing(null);
+        }
       } else {
         setGithubStatus({ tone: 'warn', text: res.summary });
       }
     } catch (e) {
-      setGithubStatus({ tone: 'err', text: e instanceof Error ? e.message : 'Không thể kiểm tra repo GitHub.' });
+      setGithubStatus({
+        tone: 'err',
+        text: e instanceof Error ? e.message : 'Không thể kiểm tra repo GitHub.',
+      });
     } finally {
       setImportingGithub(false);
     }
   };
 
-  useEffect(() => {
-    const sync = () => setSkills(loadCustomSkills());
-    window.addEventListener('flowgraph:custom-skills-updated', sync);
-    return () => window.removeEventListener('flowgraph:custom-skills-updated', sync);
-  }, []);
-
-  const handleSave = () => {
-    if (!editing) return;
-    setError(null);
-    try {
-      saveCustomSkill({
-        id: editing.id,
-        title: editing.title,
-        extends: editing.extendsId || undefined,
-        triggers: editing.triggersText.split(',').map((t) => t.trim()).filter(Boolean),
-        instruction: editing.instruction,
-        source: 'user',
-      });
-      setSkills(loadCustomSkills());
-      setEditing(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Không thể lưu kỹ năng.');
-    }
+  const handleUseInChat = (item: SkillListItem) => {
+    if (!item.enabled) return;
+    window.dispatchEvent(
+      new CustomEvent('flowgraph:director-prompt', {
+        detail: { prompt: `/${item.command} `, autoSend: false },
+      }),
+    );
+    onCloseModal?.();
   };
 
-  return (
-    <div className="ai-skills-panel" style={{ padding: '16px 20px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <div>
-          <h3 style={{ margin: 0, fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}><Sparkles size={15} /> Kỹ năng tự học & tùy biến ({skills.length})</h3>
-          <p style={{ margin: '4px 0 0', fontSize: 12, opacity: 0.72 }}>AI tự đúc kết hoặc bạn tự thêm vào namespace <code>custom:*</code>. Tự động kết hợp cùng 27 kỹ năng lõi, không ghi đè luật an toàn.</p>
-        </div>
-        <button type="button" className="fg-btn fg-btn-primary" onClick={() => { setError(null); setEditing({ title: '', extendsId: 'prompt-engineering', triggersText: '', instruction: '' }); }}>
-          <Plus size={14} /> Thêm kỹ năng
-        </button>
-      </div>
+  const handleCopyCommand = async (command: string) => {
+    try {
+      await navigator.clipboard?.writeText(`/${command} `);
+    } catch {
+      // Clipboard may be unavailable in restricted contexts; ignore safely.
+    }
+    setCopiedCommand(command);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopiedCommand(null), 1800);
+  };
 
-      <div style={{ padding: 12, borderRadius: 12, border: '1px solid var(--director-line, #334155)', background: 'rgba(15, 23, 42, 0.35)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <Github size={15} style={{ flexShrink: 0, opacity: 0.85 }} />
+  const confirmDeleteActive = Boolean(
+    selectedItem && selectedItem.kind === 'custom' && pendingDeleteId === selectedItem.id,
+  );
+
+  return (
+    <div className="sk-workspace">
+      {/* Compact single-row toolbar */}
+      <div className="sk-toolbar">
+        <div className="sk-search-wrap">
+          <Search size={14} />
           <input
-            className="fg-input"
-            style={{ flex: 1 }}
-            placeholder="Dán link repo/file GitHub skill (AI tự kiểm tra có phải skill làm video & phù hợp không trước khi cài)..."
-            value={githubUrl}
-            onChange={(e) => setGithubUrl(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') void handleImportGitHub(); }}
+            type="search"
+            className="sk-search-input"
+            aria-label="Tìm kiếm kỹ năng AI"
+            placeholder="Tìm theo /lệnh, phòng ban hoặc nội dung..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
           />
-          <button type="button" className="fg-btn fg-btn-primary" disabled={importingGithub || !githubUrl.trim()} onClick={() => void handleImportGitHub()}>
-            {importingGithub ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />} Kiểm tra & cài tự động
+        </div>
+
+        <div className="sk-filter-group" role="group" aria-label="Lọc loại kỹ năng">
+          <button
+            type="button"
+            className="sk-filter-btn"
+            aria-pressed={scopeFilter === 'all'}
+            onClick={() => setScopeFilter('all')}
+          >
+            Tất cả ({allItems.length})
+          </button>
+          <button
+            type="button"
+            className="sk-filter-btn"
+            aria-pressed={scopeFilter === 'custom'}
+            onClick={() => setScopeFilter('custom')}
+          >
+            Tùy biến ({customSkills.length})
+          </button>
+          <button
+            type="button"
+            className="sk-filter-btn"
+            aria-pressed={scopeFilter === 'core'}
+            onClick={() => setScopeFilter('core')}
+          >
+            Lõi ({CORE_SKILL_IDS.length})
           </button>
         </div>
-        {githubStatus && (
-          <div style={{ fontSize: 11.5, color: githubStatus.tone === 'err' ? '#f87171' : githubStatus.tone === 'warn' ? '#fbbf24' : '#4ade80' }}>
-            {githubStatus.text}
-          </div>
-        )}
+
+        <div className="sk-toolbar-actions">
+          <button
+            type="button"
+            className="fg-btn"
+            aria-expanded={showGithubImport}
+            onClick={() => setShowGithubImport((prev) => !prev)}
+          >
+            <Github size={14} /> Nhập GitHub
+          </button>
+          <button type="button" className="fg-btn fg-btn-primary" onClick={handleOpenCreate}>
+            <Plus size={14} /> Tạo kỹ năng
+          </button>
+        </div>
       </div>
 
-      {editing && (
-        <div style={{ padding: 14, borderRadius: 12, border: '1px solid var(--director-line, #334155)', background: 'rgba(15, 23, 42, 0.45)', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: 10 }}>
-            <input className="fg-input" placeholder="Tên kỹ năng (VD: Ánh sáng quay món ăn)" value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
-            <select className="fg-input" aria-label="Kết hợp với kỹ năng lõi" value={editing.extendsId} onChange={(e) => setEditing({ ...editing, extendsId: e.target.value })}>
-              <option value="">Độc lập (không gắn lõi)</option>
-              {CORE_SKILL_IDS.map((id) => <option key={id} value={id}>Kết hợp: {id}</option>)}
-            </select>
+      {/* Collapsible GitHub skill import drawer (hidden unless toggled) */}
+      {showGithubImport && (
+        <div className="sk-github-drawer">
+          <div className="sk-github-row">
+            <Github size={15} />
+            <input
+              type="url"
+              className="sk-input"
+              aria-label="Link GitHub skill"
+              placeholder="Dán link repo/file GitHub skill (tự kiểm tra domain video & an toàn trước khi cài)..."
+              value={githubUrl}
+              onChange={(e) => setGithubUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (isImeComposing(e)) return;
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleImportGitHub();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="fg-btn fg-btn-primary"
+              disabled={importingGithub || !githubUrl.trim()}
+              onClick={() => void handleImportGitHub()}
+            >
+              {importingGithub ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+              Kiểm tra & cài
+            </button>
           </div>
-          <input className="fg-input" placeholder="Từ khóa kích hoạt (cách nhau dấu phẩy, VD: nấu ăn, ẩm thực, món ăn)" value={editing.triggersText} onChange={(e) => setEditing({ ...editing, triggersText: e.target.value })} />
-          <textarea className="fg-input" rows={3} maxLength={MAX_CUSTOM_SKILL_CHARS} placeholder="Hướng dẫn ngắn gọn cho AI (tối đa 500 ký tự, chỉ mô tả phong cách/kỹ thuật)..." value={editing.instruction} onChange={(e) => setEditing({ ...editing, instruction: e.target.value })} />
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 11, opacity: 0.7 }}>{editing.instruction.length}/{MAX_CUSTOM_SKILL_CHARS} ký tự{error ? ' · Lỗi: ' + error : ''}</span>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="fg-btn" onClick={() => setEditing(null)}>Hủy</button>
-              <button type="button" className="fg-btn fg-btn-primary" onClick={handleSave}>Lưu kỹ năng</button>
+          {githubStatus && (
+            <div className={`sk-status is-${githubStatus.tone}`} role="status">
+              {githubStatus.text}
             </div>
-          </div>
+          )}
         </div>
       )}
 
-      {skills.length === 0 ? (
-        <div style={{ padding: 20, borderRadius: 12, border: '1px dashed var(--director-line, #334155)', textAlign: 'center', fontSize: 12.5, opacity: 0.75 }}>
-          Chưa có kỹ năng tùy biến nào. Bạn có thể bấm <b>Thêm kỹ năng</b> hoặc yêu cầu AI Director ghi nhớ phong cách riêng để tái sử dụng.
+      {/* 2-Column Master-Detail Body */}
+      <div className="sk-body">
+        <div className="sk-list" aria-label="Danh sách kỹ năng AI">
+          {filteredItems.length === 0 ? (
+            <div className="sk-empty">
+              <Sparkles size={28} />
+              <strong>Không tìm thấy kỹ năng phù hợp</strong>
+              <span>Thử từ khóa khác hoặc tạo kỹ năng tùy biến mới.</span>
+            </div>
+          ) : (
+            filteredItems.map((item) => {
+              const isSelected = !editing && selectedItem?.id === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`sk-row${item.enabled ? '' : ' is-disabled'}`}
+                  aria-pressed={isSelected}
+                  onClick={() => handleSelectItem(item.id)}
+                >
+                  <div className="sk-row-top">
+                    <span className="sk-row-cmd">/{item.command}</span>
+                    <span className="sk-row-badges">
+                      {!item.enabled && <span className="sk-badge is-off">Đang tắt</span>}
+                      <span className={`sk-badge${item.kind === 'custom' ? ' is-custom' : ''}`}>
+                        {item.departmentLabel}
+                      </span>
+                    </span>
+                  </div>
+                  {item.kind === 'custom' && <div className="sk-row-title">{item.title}</div>}
+                  <div className="sk-row-preview">{item.instruction}</div>
+                </button>
+              );
+            })
+          )}
         </div>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 10 }}>
-          {skills.map((s) => (
-            <div key={s.id} style={{ padding: 12, borderRadius: 12, border: '1px solid var(--director-line, #334155)', opacity: s.enabled ? 1 : 0.55, display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                <div>
-                  <strong style={{ fontSize: 13 }}>{s.title}</strong>
-                  <div style={{ fontSize: 11, opacity: 0.7, marginTop: 2 }}>{s.source === 'ai' ? 'AI tự học' : 'Thủ công'}{s.extends ? ' · Kết hợp: ' + s.extends : ''}</div>
+
+        <div className="sk-inspector" aria-label="Chi tiết kỹ năng AI">
+          {editing ? (
+            <div className="sk-form">
+              <div className="sk-detail-head">
+                <h3 className="sk-detail-title">
+                  {editing.id ? 'Chỉnh sửa kỹ năng tùy biến' : 'Tạo kỹ năng tùy biến mới'}
+                </h3>
+                <span className="sk-badge is-custom">custom:*</span>
+              </div>
+
+              <div className="sk-form-grid">
+                <label className="sk-field">
+                  <span className="sk-field-label">Tên kỹ năng *</span>
+                  <input
+                    type="text"
+                    className="sk-input"
+                    aria-label="Tên kỹ năng"
+                    placeholder="VD: Ánh sáng quay món ăn"
+                    value={editing.title}
+                    onChange={(e) => setEditing({ ...editing, title: e.target.value })}
+                    autoFocus
+                  />
+                </label>
+
+                <label className="sk-field">
+                  <span className="sk-field-label">Kết hợp kỹ năng lõi</span>
+                  <select
+                    className="sk-select"
+                    aria-label="Kết hợp với kỹ năng lõi"
+                    value={editing.extendsId}
+                    onChange={(e) => setEditing({ ...editing, extendsId: e.target.value })}
+                  >
+                    <option value="">Độc lập (không gắn lõi)</option>
+                    {CORE_SKILL_IDS.map((id) => (
+                      <option key={id} value={id}>
+                        Kết hợp: {id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <label className="sk-field">
+                <span className="sk-field-label">Từ khóa tự kích hoạt (cách nhau dấu phẩy)</span>
+                <input
+                  type="text"
+                  className="sk-input"
+                  aria-label="Từ khóa tự kích hoạt"
+                  placeholder="VD: nấu ăn, ẩm thực, macro, món ăn"
+                  value={editing.triggersText}
+                  onChange={(e) => setEditing({ ...editing, triggersText: e.target.value })}
+                />
+              </label>
+
+              <label className="sk-field">
+                <span className="sk-field-label">Hướng dẫn kỹ thuật cho AI *</span>
+                <textarea
+                  className="sk-textarea"
+                  aria-label="Hướng dẫn kỹ thuật cho AI"
+                  rows={6}
+                  maxLength={MAX_CUSTOM_SKILL_CHARS}
+                  placeholder={`Mô tả phong cách/kỹ thuật ngắn gọn (tối đa ${MAX_CUSTOM_SKILL_CHARS} ký tự, không ghi đè luật an toàn)...`}
+                  value={editing.instruction}
+                  onChange={(e) => setEditing({ ...editing, instruction: e.target.value })}
+                />
+              </label>
+
+              {error && (
+                <div className="sk-error" role="alert">
+                  {error}
                 </div>
-                <div style={{ display: 'flex', gap: 4 }}>
-                  <button type="button" className="fg-btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setSkills(toggleCustomSkill(s.id, !s.enabled))}>{s.enabled ? 'Đang bật' : 'Đang tắt'}</button>
-                  <button type="button" className="fg-icon-btn" title="Sửa" onClick={() => { setError(null); setEditing({ id: s.id, title: s.title, extendsId: s.extends || '', triggersText: s.triggers.join(', '), instruction: s.instruction }); }}><Pencil size={13} /></button>
-                  <button type="button" className="fg-icon-btn" title="Xóa" onClick={() => setSkills(deleteCustomSkill(s.id))}><Trash2 size={13} /></button>
+              )}
+
+              <div className="sk-form-foot">
+                <span className="sk-char-count">
+                  {editing.instruction.length}/{MAX_CUSTOM_SKILL_CHARS} ký tự
+                </span>
+                <div className="sk-detail-actions">
+                  <button
+                    type="button"
+                    className="fg-btn"
+                    onClick={() => {
+                      setEditing(null);
+                      setError(null);
+                    }}
+                  >
+                    Hủy
+                  </button>
+                  <button type="button" className="fg-btn fg-btn-primary" onClick={handleSave}>
+                    Lưu kỹ năng
+                  </button>
                 </div>
               </div>
-              <p style={{ margin: 0, fontSize: 12, lineHeight: 1.45, opacity: 0.88 }}>{s.instruction}</p>
-              {s.triggers.length > 0 && <div style={{ fontSize: 11, opacity: 0.65 }}>Từ khóa: {s.triggers.join(', ')}</div>}
             </div>
-          ))}
-        </div>
-      )}
+          ) : selectedItem ? (
+            <>
+              <div className="sk-detail-head">
+                <div className="sk-detail-meta">
+                  <span className="sk-cmd-pill">/{selectedItem.command}</span>
+                  {selectedItem.kind === 'core' ? (
+                    <span className="sk-badge">
+                      <ShieldCheck size={11} />
+                      Kỹ năng lõi · Chỉ đọc ({selectedItem.departmentLabel})
+                    </span>
+                  ) : (
+                    <span className="sk-badge is-custom">
+                      {selectedItem.source === 'ai' ? 'AI tự học' : 'Thủ công'}
+                    </span>
+                  )}
+                  {selectedItem.extendsId && (
+                    <span className="sk-badge is-ext">Kết hợp: {selectedItem.extendsId}</span>
+                  )}
+                  {!selectedItem.enabled && <span className="sk-badge is-off">Đang tắt</span>}
+                </div>
 
-      <div style={{ paddingTop: 8, borderTop: '1px solid var(--director-line, #334155)' }}>
-        <div style={{ fontSize: 12, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, opacity: 0.85 }}><ShieldCheck size={14} /> 27 Kỹ năng lõi (Chỉ đọc — bất khả xâm phạm)</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {CORE_SKILL_IDS.map((id) => (
-            <span key={id} style={{ fontSize: 11, padding: '3px 8px', borderRadius: 999, border: '1px solid var(--director-line, #334155)', opacity: 0.8 }}>{id}</span>
-          ))}
+                {selectedItem.kind === 'custom' && (
+                  <div className="sk-detail-actions">
+                    <button
+                      type="button"
+                      className="fg-btn"
+                      aria-pressed={selectedItem.enabled}
+                      onClick={() => {
+                        setCustomSkills(toggleCustomSkill(selectedItem.id, !selectedItem.enabled));
+                      }}
+                    >
+                      {selectedItem.enabled ? 'Tắt' : 'Bật'}
+                    </button>
+                    <button
+                      type="button"
+                      className="fg-btn"
+                      onClick={() => handleOpenEdit(selectedItem)}
+                    >
+                      <Pencil size={13} /> Sửa
+                    </button>
+                    <button
+                      type="button"
+                      className="fg-btn fg-btn-danger"
+                      onClick={() => setPendingDeleteId(selectedItem.id)}
+                    >
+                      <Trash2 size={13} /> Xóa
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {selectedItem.kind === 'custom' ? (
+                <h3 className="sk-detail-title">{selectedItem.title}</h3>
+              ) : (
+                <h3 className="sk-detail-title">Kỹ năng lõi /{selectedItem.command}</h3>
+              )}
+
+              {confirmDeleteActive && (
+                <div className="sk-inline-confirm" role="alertdialog" aria-label="Xác nhận xóa kỹ năng">
+                  <span>Xóa kỹ năng “{selectedItem.title}” khỏi máy?</span>
+                  <div className="sk-inline-confirm-actions">
+                    <button
+                      type="button"
+                      className="fg-btn"
+                      onClick={() => setPendingDeleteId(null)}
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="button"
+                      className="fg-btn fg-btn-danger"
+                      onClick={() => {
+                        setCustomSkills(deleteCustomSkill(selectedItem.id));
+                        setPendingDeleteId(null);
+                      }}
+                    >
+                      <Trash2 size={13} /> Xác nhận xóa
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="sk-section-label">Hướng dẫn đang nạp cho AI Director</div>
+                <pre className="sk-instruction-box">{selectedItem.instruction}</pre>
+              </div>
+
+              {selectedItem.triggers.length > 0 && (
+                <div>
+                  <div className="sk-section-label">Từ khóa tự kích hoạt</div>
+                  <div className="sk-trigger-list">
+                    {selectedItem.triggers.map((t) => (
+                      <span key={t} className="sk-trigger-chip">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="sk-inspector-foot">
+                <span className="sk-usage-hint">
+                  {selectedItem.enabled
+                    ? `Gọi nhanh trong chat bằng /${selectedItem.command} + yêu cầu.`
+                    : 'Bật kỹ năng này để dùng trong chat hoặc tự kích hoạt.'}
+                </span>
+                <div className="sk-inspector-foot-actions">
+                  <button
+                    type="button"
+                    className="fg-btn"
+                    onClick={() => void handleCopyCommand(selectedItem.command)}
+                  >
+                    {copiedCommand === selectedItem.command ? (
+                      <>
+                        <Check size={13} /> Đã chép
+                      </>
+                    ) : (
+                      <>
+                        <Copy size={13} /> Sao chép lệnh
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="fg-btn fg-btn-primary"
+                    disabled={!selectedItem.enabled}
+                    title={`Chèn /${selectedItem.command} vào ô chat AI Director`}
+                    onClick={() => handleUseInChat(selectedItem)}
+                  >
+                    <MessageSquarePlus size={14} /> Dùng trong chat
+                  </button>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="sk-empty">
+              <Sparkles size={32} />
+              <strong>Chọn một kỹ năng để xem chi tiết</strong>
+              <span>Bạn có thể xem toàn bộ hướng dẫn kỹ năng lõi hoặc tạo kỹ năng tùy biến mới.</span>
+            </div>
+          )}
         </div>
       </div>
     </div>

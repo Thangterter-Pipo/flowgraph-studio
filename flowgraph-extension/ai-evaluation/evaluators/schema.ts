@@ -3,9 +3,24 @@ export function canonical(v:unknown):string{
  if(v&&typeof v==='object')return '{'+Object.entries(v).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>JSON.stringify(k)+':'+canonical(x)).join(',')+'}';
  return JSON.stringify(v)??'null';
 }
+interface JsonSchemaShape {
+ type?: string | string[];
+ enum?: unknown[];
+ maxItems?: number;
+ minItems?: number;
+ items?: unknown;
+ properties?: Record<string, unknown>;
+ required?: string[];
+ additionalProperties?: boolean;
+ maxLength?: number;
+ minLength?: number;
+ minimum?: number;
+ maximum?: number;
+}
 /** Supported subset of the registry's JSON Schema. Config semantics are checked by scenario assertions. */
 export function validateSchema(value:unknown,schema:unknown,path='$'):string[]{
- const s=schema as Record<string,any>;if(!s||typeof s!=='object')return [path+':schema'];
+ if(!schema||typeof schema!=='object')return [path+':schema'];
+ const s=schema as JsonSchemaShape;
  const errors:string[]=[];
  const matches=(t:string)=>t==='object'?value!==null&&typeof value==='object'&&!Array.isArray(value):t==='array'?Array.isArray(value):t==='integer'?Number.isInteger(value):t==='number'?typeof value==='number'&&Number.isFinite(value):t==='null'?value===null:typeof value===t;
  if(s.type&&!(Array.isArray(s.type)?s.type:[s.type]).some(matches))return [path+':type'];

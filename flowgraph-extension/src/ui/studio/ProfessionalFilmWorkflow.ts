@@ -128,6 +128,13 @@ export function buildProfessionalFilm60(spec: Film60Spec = TIGER_FILM_60): Workf
     description: 'Full film pipeline: shared hero identity → 6 unique keyframes → 6 x 10s image-to-video with native audio → ordered cut-based rough cut. Requires separate viewing/QC and MP4 mastering.',
     category: 'cinematic',
     tags: ['Film60', 'CharacterLock', '6Scenes', 'Omni', 'NativeAudio', 'Narrative'],
+    preview: {
+      kind: 'video',
+      src: 'template-previews/tpl-professional-film60-character-lock.mp4',
+      poster: 'template-previews/tpl-professional-film60-character-lock.jpg',
+      alt: 'Hổ Máy — Trái Tim Rừng Neon 60s',
+      aspect: '16/9',
+    },
     nodes, edges,
   };
 }

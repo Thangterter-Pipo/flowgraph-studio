@@ -5,7 +5,7 @@ import { BaseEdge, getBezierPath, type EdgeProps } from '@xyflow/react';
  * Standard Smooth Bézier Edge (Trở về đường cong mượt mà tự nhiên tiêu chuẩn của React Flow)
  * Dây luôn nằm ở z-index thấp hơn thân Node (được bảo đảm bởi CSS .react-flow__edges { z-index: 0 }).
  */
-export function AvoidObstacleEdge(props: EdgeProps) {
+function AvoidObstacleEdgeImpl(props: EdgeProps) {
   const {
     id,
     sourceX,
@@ -36,3 +36,5 @@ export function AvoidObstacleEdge(props: EdgeProps) {
     />
   );
 }
+
+export const AvoidObstacleEdge = React.memo(AvoidObstacleEdgeImpl);

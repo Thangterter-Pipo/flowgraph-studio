@@ -45,22 +45,24 @@ describe('node model combobox', () => {
   });
 
   it('portals the combobox dropdown so React Flow nodes cannot clip or swallow it', () => {
+    const comboboxSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/nodes/base/CustomCombobox.tsx'), 'utf8');
     const nodeSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/WorkflowNode.tsx'), 'utf8');
     const themeSrc = readThemeCss(resolve(__dirname, '../../src/ui/theme.css'));
-    expect(nodeSrc).toMatch(/createPortal/);
-    expect(nodeSrc).toMatch(/position:\s*['\"]fixed['\"]/);
+    expect(nodeSrc).toContain("from './nodes/base/CustomCombobox'");
+    expect(comboboxSrc).toMatch(/createPortal/);
+    expect(comboboxSrc).toMatch(/position:\s*['\"]fixed['\"]/);
     expect(themeSrc).toMatch(/\.react-flow__node[^{]*\{[^}]*overflow:\s*visible\s*!important/);
     expect(themeSrc).toMatch(/\.react-flow__node:has\(\.custom-combobox-wrap\.is-open\)/);
   });
 
   it('repositions an open body-portal combobox while the React Flow viewport transform changes', () => {
-    const nodeSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/WorkflowNode.tsx'), 'utf8');
-    expect(nodeSrc).toContain('const followAnchor = () =>');
-    expect(nodeSrc).toContain('window.requestAnimationFrame(followAnchor)');
-    expect(nodeSrc).toContain('window.cancelAnimationFrame(animationFrame)');
-    expect(nodeSrc).toContain("document.addEventListener('mousedown', handleClickOutside, true)");
-    expect(nodeSrc).toContain("document.removeEventListener('mousedown', handleClickOutside, true)");
-    expect(nodeSrc).toContain('place();');
+    const comboboxSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/nodes/base/CustomCombobox.tsx'), 'utf8');
+    expect(comboboxSrc).toContain('const followAnchor = () =>');
+    expect(comboboxSrc).toContain('window.requestAnimationFrame(followAnchor)');
+    expect(comboboxSrc).toContain('window.cancelAnimationFrame(animationFrame)');
+    expect(comboboxSrc).toContain("document.addEventListener('mousedown', handleClickOutside, true)");
+    expect(comboboxSrc).toContain("document.removeEventListener('mousedown', handleClickOutside, true)");
+    expect(comboboxSrc).toContain('place();');
   });
 
   it('enforces one globally open combobox across all workflow nodes', () => {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { parseProviderProjectMediaListing } from '../../src/ui/studio/providerProjectMedia';
+import {
+  extractProviderProjectMediaIndex,
+  parseProviderProjectMediaListing,
+} from '../../src/ui/studio/providerProjectMedia';
 const pid='9952965e-0f72-465c-be42-1bdf0a383bb7';
 const image='3b93d517-ff84-4e9c-b2ee-8b268bb4dd18';
 const operation='0414435b-c8de-48cc-9498-45a7e0e00782';
@@ -42,5 +45,37 @@ describe('Google Flow project media listing',()=>{
       [[image,'other-project']],[],null,null,null,null];
     expect(parseProviderProjectMediaListing(payload,pid).items).toEqual([]);
     expect(()=>parseProviderProjectMediaListing([],pid)).toThrow('unexpected schema');
+  });
+  it('extracts full untruncated prompts and UUID assets for zero-click attribution',()=>{
+    const longPrompt = 'Cinematic wide tracking shot through a neon-lit cyberpunk market in pouring rain, '
+      + 'reflections shimmering on wet asphalt, volumetric fog, 35mm anamorphic lens, warm tungsten lanterns '
+      + 'contrasting against deep cyan shadows, slow steady dolly push toward the main character at the noodle stall.';
+    const imageRecord:any[]=[image,pid,null,null,null,[]];
+    imageRecord[5][6]=[null,null,[[longPrompt]]];
+    const upscaledRow:any[]=[video+'_upsampled',pid,null,null,null,[]];
+    upscaledRow[5][6]=[null,[['veo_3_1_upsampler_1080p',4]]];
+    const payload=[
+      null,
+      [[operation,null,null,[longPrompt,null,null,null,video],pid]],
+      [videoRecord(),imageRecord,upscaledRow],
+    ];
+    const entries = extractProviderProjectMediaIndex(payload, pid);
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toMatchObject({ mediaId: video, mediaType: 'VIDEO', prompt: longPrompt });
+    expect(entries[1]).toMatchObject({ mediaId: image, mediaType: 'IMAGE', prompt: longPrompt });
+    expect(entries[0].prompt.length).toBeGreaterThan(250);
+  });
+  it('classifies Omni 1.2 Flash abra_* models as VIDEO and prefers fuller raw prompt over truncated operation title',()=>{
+    const fullPrompt = 'Ultra-detailed close-up of golden maple syrup pouring smoothly in slow motion onto a warm fluffy stack of buttermilk pancakes held by the chef kitten, cinematic studio rim light, crispy batter texture, subtle steam rising.';
+    const abraThumb = 'https://flow.google.com/asb/AbraVideoThumbFingerprint123456';
+    const abraRecord:any[]=[video,pid,null,null,null,[null,null,null,null,null,abraThumb]];
+    abraRecord[5][6]=[null,[['abra_r2v_4s',1]],[[fullPrompt]]];
+    const listing=parseProviderProjectMediaListing([null,[[operation,null,null,[fullPrompt.slice(0,80),null,null,null,video],pid]],[abraRecord]],pid);
+    expect(listing.videoCount).toBe(1);
+    expect(listing.items[0].mediaType).toBe('VIDEO');
+    const index=extractProviderProjectMediaIndex([null,[[operation,null,null,[fullPrompt.slice(0,80),null,null,null,video],pid]],[abraRecord]],pid);
+    expect(index).toHaveLength(1);
+    expect(index[0]).toMatchObject({mediaId:video,mediaType:'VIDEO',prompt:fullPrompt,thumbnailUrl:abraThumb});
+    expect(index[0].previewUrl).toBeUndefined();
   });
 });

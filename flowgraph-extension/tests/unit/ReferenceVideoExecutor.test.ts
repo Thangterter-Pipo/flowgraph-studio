@@ -287,4 +287,30 @@ describe('ReferenceVideoExecutor', () => {
     expect(output.result?.mediaId).toBe('vid-ref-poll');
     expect(output.result?.previewUrl).toBe('https://cdn.example.com/polled-ref.mp4');
   });
+
+  it('normalizes empty string duration/seed/batchCount to undefined instead of NaN or 0', async () => {
+    const generateFn = vi.fn().mockResolvedValue({
+      mediaId: 'vid-ref-clean',
+      type: 'VIDEO',
+      projectId: 'proj-1',
+      completedViaUi: true,
+    });
+    const exec = new ReferenceVideoExecutor({ adapter: { generate: generateFn } as any });
+    const { ctx } = makeMockContext('proj-1');
+
+    await exec.execute({
+      runId: 'run-1',
+      nodeId: 'node-ref',
+      inputs: {
+        references: mediaRefFromPayload({ mediaId: 'img-ref-1', type: 'IMAGE', projectId: 'proj-1' }),
+      },
+      config: { prompt: 'Clean scalars', duration: '', seed: '', batchCount: '' },
+      context: ctx,
+    });
+
+    const submitted = generateFn.mock.calls[0][0];
+    expect(submitted.durationSeconds).toBeUndefined();
+    expect(submitted.seed).toBeUndefined();
+    expect(submitted.batchCount).toBeUndefined();
+  });
 });

@@ -1,6 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
+import { isImeComposing } from '../../canvasKeyboard';
 
 export interface CustomComboboxProps {
   id: string;
@@ -15,7 +16,7 @@ export interface CustomComboboxProps {
   label?: string;
 }
 
-export function CustomCombobox({
+function CustomComboboxImpl({
   id,
   activeId,
   onToggle,
@@ -70,6 +71,8 @@ export function CustomCombobox({
     if (!open) return;
     place();
     let animationFrame = 0;
+    // React Flow pans/zooms via viewport CSS transform (no window scroll/resize event).
+    // Follow the anchor while open; React bails out when coordinates haven't changed.
     const followAnchor = () => {
       place();
       animationFrame = window.requestAnimationFrame(followAnchor);
@@ -80,14 +83,25 @@ export function CustomCombobox({
       if (wrapRef.current?.contains(target) || dropRef.current?.contains(target)) return;
       onToggle(null);
     };
+    const handleGlobalEscape = (e: KeyboardEvent) => {
+      if (isImeComposing(e)) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        onToggle(null);
+        wrapRef.current?.focus();
+      }
+    };
     const onReposition = () => place();
     document.addEventListener('mousedown', handleClickOutside, true);
+    window.addEventListener('keydown', handleGlobalEscape, true);
     window.addEventListener('resize', onReposition);
     window.addEventListener('scroll', onReposition, true);
     document.addEventListener('wheel', onReposition, true);
     return () => {
       window.cancelAnimationFrame(animationFrame);
       document.removeEventListener('mousedown', handleClickOutside, true);
+      window.removeEventListener('keydown', handleGlobalEscape, true);
       window.removeEventListener('resize', onReposition);
       window.removeEventListener('scroll', onReposition, true);
       document.removeEventListener('wheel', onReposition, true);
@@ -117,7 +131,7 @@ export function CustomCombobox({
       title={title}
       role="combobox"
       tabIndex={0}
-      aria-label={label || title || 'Select option'}
+      aria-label={label || title || 'Chọn tùy chọn'}
       aria-haspopup="listbox"
       aria-expanded={open}
       aria-controls={`${id}-listbox`}
@@ -127,9 +141,11 @@ export function CustomCombobox({
         onToggle(open ? null : id);
       }}
       onKeyDown={(e) => {
+        if (isImeComposing(e)) return;
         if (e.key === 'Escape') {
           if (open) {
             e.preventDefault();
+            e.stopPropagation();
             onToggle(null);
           }
           return;
@@ -155,12 +171,14 @@ export function CustomCombobox({
           setActiveIndex(Math.max(0, options.length - 1));
           return;
         }
-        if ((e.key === 'Enter' || e.key === ' ') && open) {
+        if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           e.stopPropagation();
-          commitActiveOption();
+          if (open) commitActiveOption();
+          else onToggle(id);
         }
       }}
+      onMouseDown={(e) => e.stopPropagation()}
     >
       <div className="custom-combobox-trigger">
         {icon ? <span className="custom-combobox-icon">{icon}</span> : null}
@@ -172,6 +190,7 @@ export function CustomCombobox({
           ref={dropRef}
           id={`${id}-listbox`}
           role="listbox"
+          aria-label={label || title || 'Tùy chọn'}
           tabIndex={-1}
           className="custom-combobox-dropdown flowgraph-combobox-portal nodrag nopan nowheel"
           style={{
@@ -183,6 +202,9 @@ export function CustomCombobox({
             maxHeight: coords.maxHeight,
             zIndex: 9999,
           }}
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
         >
           {options.map((option, index) => {
             const isSelected = option.value === value;
@@ -196,19 +218,22 @@ export function CustomCombobox({
                 className={`custom-combobox-option custom-combobox-item ${isSelected ? 'selected is-selected' : ''} ${isActive ? 'active is-active' : ''}`}
                 onClick={(e) => {
                   e.stopPropagation();
+                  setActiveIndex(index);
                   onChange(option.value);
                   onToggle(null);
                 }}
                 onMouseEnter={() => setActiveIndex(index)}
               >
                 <span className="custom-combobox-item-label">{option.label}</span>
-                {isSelected && <span className="custom-combobox-check">✓</span>}
+                {isSelected && <span className="custom-combobox-check" aria-hidden="true">✓</span>}
               </div>
             );
           })}
         </div>,
-        document.body
+        document.body,
       )}
     </div>
   );
 }
+
+export const CustomCombobox = React.memo(CustomComboboxImpl);

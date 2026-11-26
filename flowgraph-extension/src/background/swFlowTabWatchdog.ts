@@ -12,9 +12,9 @@ export type FlowTabHealth = 'OK' | 'SUSPECT' | 'REMOVED' | 'DISCARDED' | 'CRASHE
 export type FlowTabLostKind = Exclude<FlowTabHealth, 'OK' | 'SUSPECT'>;
 
 export const FLOW_TAB_WATCH_INTERVAL_MS = 5_000;
-export const FLOW_TAB_PING_TIMEOUT_MS = 8_000;
+export const FLOW_TAB_PING_TIMEOUT_MS = 15_000;
 /** Consecutive bad samples (unloaded / failed ping) before the tab counts as lost. */
-export const FLOW_TAB_MAX_BAD_SAMPLES = 3;
+export const FLOW_TAB_MAX_BAD_SAMPLES = 5;
 
 type TabLike = { status?: string; discarded?: boolean } | undefined;
 

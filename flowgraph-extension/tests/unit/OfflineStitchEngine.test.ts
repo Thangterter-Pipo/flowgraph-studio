@@ -7,11 +7,12 @@ const media = vi.hoisted(() => ({ videoEnd: 1, audioEnd: 1, videoStart: 0, audio
 vi.mock('mediabunny', () => {
   const track = { canDecode: async () => true, computeDuration: async () => 1, getFirstTimestamp: async () => 0, getDisplayWidth: async () => 64, getDisplayHeight: async () => 32, getCodedWidth: async () => 64, getCodedHeight: async () => 32, getSampleRate: async () => media.rate, getNumberOfChannels: async () => 1 };
   const phase = (name: string) => { if (state.phase === name) state.controller?.abort(); };
+  const Mp4OutputFormat = class {};
   return {
-    MP4: {}, WEBM: {}, BlobSource: class {}, Quality: class {}, WebMOutputFormat: class {}, Mp4OutputFormat: class {}, canEncodeVideo:async()=>true, canEncodeAudio:async()=>true,
+    MP4: {}, WEBM: {}, BlobSource: class {}, Quality: class {}, WebMOutputFormat: class {}, Mp4OutputFormat, canEncodeVideo:async()=>true, canEncodeAudio:async()=>true,
     Input: class { getPrimaryVideoTrack = async () => media.missing === 'video' ? null : { ...track, computeDuration: async () => media.videoEnd, getFirstTimestamp: async () => media.videoStart }; getPrimaryAudioTrack = async () => media.missing === 'audio' ? null : { ...track, computeDuration: async () => media.audioEnd, getFirstTimestamp: async () => media.audioStart, getCodec: async () => media.codec }; dispose() { state.disposed = true; if (media.cleanupAbort) state.controller?.abort(); } },
     StreamTarget: class { writer: WritableStreamDefaultWriter; listener = (_range: { start: number; end: number }) => {}; constructor(stream: WritableStream) { this.writer = stream.getWriter(); state.target = this; } on(_event: string, listener: typeof this.listener) { this.listener = listener; } },
-    Output: class { addVideoTrack() {} addAudioTrack() {} async start() {} async cancel() { state.cancelled = true; } async finalize() { phase('finalize'); expect(state.disposed).toBe(false); state.target.listener({ start: 0, end: 4 }); await state.target.writer.write({ type: 'write', position: 0, data: Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3) }); await state.target.writer.close(); } },
+    Output: class { format: unknown; constructor(opts: { format?: unknown } = {}) { this.format = opts.format; } addVideoTrack() {} addAudioTrack() {} async start() {} async cancel() { state.cancelled = true; } async finalize() { phase('finalize'); expect(state.disposed).toBe(false); const bytes = this.format instanceof Mp4OutputFormat ? Uint8Array.of(0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70) : Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3); state.target.listener({ start: 0, end: bytes.length }); await state.target.writer.write({ type: 'write', position: 0, data: bytes }); await state.target.writer.close(); } },
     AudioBufferSink: class { async *buffers() {
       if (media.chunks) {
         for (const chunk of media.chunks) {
@@ -137,12 +138,17 @@ describe('offline engine mocked browser boundaries (not encoded fixture evidence
     expect(cancelled).toBe(true); expect(body.locked).toBe(false);
   });
   it('finalizes exact frame timestamps and keeps inputs alive through finalize', async () => {
-    const artifact = await renderOfflineStitch(['test'], { fps: 24 });
+    const artifact = await renderOfflineStitch(['test'], { fps: 24, outputFormat: 'webm' });
     expect(artifact.duration).toBe(1); expect(artifact.blob.type).toBe('video/webm');
     expect(state.frames).toHaveLength(24); expect(state.frames[23][0]).toBe(23 / 24);
     expect(state.close).toHaveBeenCalledTimes(24); expect(state.disposed).toBe(true);
     expect(state.videoOptions.codec).toBe('vp9'); expect(state.audioOptions.codec).toBe('opus');
     expect(state.canvas.width).toBe(0);expect(state.canvas.height).toBe(0);
+  });
+  it('defaults to playable mp4 (avc/aac) when browser encoders are available', async () => {
+    const artifact = await renderOfflineStitch(['test'], { fps: 24 });
+    expect(artifact.duration).toBe(1); expect(artifact.blob.type).toBe('video/mp4');
+    expect(state.videoOptions.codec).toBe('avc'); expect(state.audioOptions.codec).toBe('aac');
   });
   it.each(['decode', 'encode', 'finalize'])('never publishes after abort during %s (decode includes late sample reclamation)', async phase => {
     state.phase = phase; state.controller = new AbortController();

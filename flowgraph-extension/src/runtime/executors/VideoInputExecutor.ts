@@ -3,6 +3,7 @@ import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, Validation
 import { mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { trustedProjectIdForProviderMedia, isLocalMediaKey } from '../mediaProvenance';
+import { isStitchArtifact, loadStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
 
 export class VideoInputExecutor implements NodeExecutor {
   readonly kind = 'videoInput';
@@ -75,12 +76,26 @@ export class VideoInputExecutor implements NodeExecutor {
       throw new RuntimeError(provenance.code, provenance.message, { nodeId: context.nodeId });
     }
 
+    let previewUrl: string | undefined;
+    let mimeType: string | undefined;
+    if (isStitchArtifact(mediaId)) {
+      try {
+        const artifact = await loadStitchArtifact(mediaId, provenance.projectId);
+        previewUrl = await stitchArtifactUrl(mediaId, provenance.projectId);
+        mimeType = artifact.blob.type || 'video/mp4';
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        throw new RuntimeError('MEDIA_FAILED', `Local handed-off video ${mediaId} is missing or invalid in project ${provenance.projectId}: ${msg}`, { nodeId: context.nodeId });
+      }
+    }
+
     // Do NOT store signed URLs in config — only transient runtime reference
     const ref = {
       mediaId,
       projectId: provenance.projectId,
       type: 'VIDEO' as const,
-      previewUrl: undefined,
+      previewUrl,
+      ...(mimeType ? { mimeType } : {}),
     };
 
     const runtimeVal = mediaRefFromPayload(ref);
@@ -92,7 +107,8 @@ export class VideoInputExecutor implements NodeExecutor {
         type: 'video',
         mediaId,
         projectId: provenance.projectId,
-        previewUrl: '',
+        previewUrl: previewUrl ?? '',
+        ...(mimeType ? { mimeType } : {}),
       },
     };
   }

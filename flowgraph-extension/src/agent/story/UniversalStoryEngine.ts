@@ -173,7 +173,7 @@ export interface StoryVariationResult {
 }
 
 export interface BatchVariationRequest {
-  axes: Partial<Record<StoryComponentKey, any[]>>;
+  axes: Partial<Record<StoryComponentKey, unknown[]>>;
   count?: number;
   similarityThreshold?: number;
   strictCausalCheck?: boolean;
@@ -319,7 +319,7 @@ function dnaSignature(d: UniversalStoryDna): Set<string> {
   const parts: string[] = [];
   for (const key of ALL_STORY_COMPONENT_KEYS) {
     if (!enabled.has(key)) continue;
-    const val = (d.story as Record<string, unknown>)[key];
+    const val = (d.story as unknown as Record<string, unknown>)[key];
     const str = stringifyFieldValue(val);
     if (str) parts.push(str);
   }
@@ -474,8 +474,8 @@ export function evaluateCausalConsistency(
   const mutatedKeys = new Set<string>();
   for (const rawKey of Object.keys(overrides)) {
     const key = rawKey === 'timeframe' ? 'time' : rawKey;
-    const prevStr = stringifyFieldValue((base.story as Record<string, unknown>)[key]);
-    const nextStr = stringifyFieldValue((overrides as Record<string, unknown>)[rawKey]);
+    const prevStr = stringifyFieldValue((base.story as unknown as Record<string, unknown>)[key]);
+    const nextStr = stringifyFieldValue((overrides as unknown as Record<string, unknown>)[rawKey]);
     if (normalizeText(prevStr) !== normalizeText(nextStr)) {
       mutatedKeys.add(key);
     }
@@ -489,7 +489,7 @@ export function evaluateCausalConsistency(
   for (const rule of base.variation.causal_rules ?? []) {
     const triggerKey = rule.trigger_field === 'timeframe' ? 'time' : rule.trigger_field;
     if (!mutatedKeys.has(triggerKey)) continue;
-    const triggerVal = stringifyFieldValue((nextStory as Record<string, unknown>)[triggerKey]);
+    const triggerVal = stringifyFieldValue((nextStory as unknown as Record<string, unknown>)[triggerKey]);
     if (rule.match_keywords && rule.match_keywords.length > 0 && !includesAnyHint(triggerVal, rule.match_keywords)) {
       continue;
     }
@@ -715,9 +715,9 @@ export function createStoryVariation(
   };
 }
 
-export function calculateVariationSpace(axes: Partial<Record<StoryComponentKey, any[]>>): number {
+export function calculateVariationSpace(axes: Partial<Record<StoryComponentKey, unknown[]>>): number {
   const sizes = Object.values(axes)
-    .filter((arr): arr is any[] => Array.isArray(arr) && arr.length > 0)
+    .filter((arr): arr is unknown[] => Array.isArray(arr) && arr.length > 0)
     .map((arr) => arr.length);
   if (sizes.length === 0) return 0;
   return sizes.reduce((prod, n) => prod * n, 1);
@@ -725,22 +725,29 @@ export function calculateVariationSpace(axes: Partial<Record<StoryComponentKey, 
 
 function adaptBeatsForVariation(baseBeats: StoryBeat[], story: UniversalStoryPayload, patch: Partial<UniversalStoryPayload>): StoryBeat[] {
   const changedNotes: string[] = [];
+  if (patch.characters?.length && story.characters?.length) {
+    changedNotes.push(`Nhân vật: ${story.characters.map((c) => c.name).join(', ')}`);
+  }
+  if (patch.world) changedNotes.push(`Thế giới: ${story.world}`);
   if (patch.setting) changedNotes.push(`Bối cảnh: ${story.setting}`);
   if (patch.time) changedNotes.push(`Thời gian: ${story.time}`);
-  if (patch.objects?.length) changedNotes.push(`Đối tượng: ${story.objects.join(', ')}`);
-  if (patch.actions?.length) changedNotes.push(`Hoạt động: ${story.actions.join(', ')}`);
+  if (patch.trigger) changedNotes.push(`Sự kiện: ${story.trigger}`);
+  if (patch.objects?.length && story.objects?.length) changedNotes.push(`Đối tượng: ${story.objects.join(', ')}`);
+  if (patch.actions?.length && story.actions?.length) changedNotes.push(`Hoạt động: ${story.actions.join(', ')}`);
+  if (patch.climax) changedNotes.push(`Cao trào: ${story.climax}`);
   if (patch.outcome) changedNotes.push(`Kết quả: ${story.outcome}`);
   if (changedNotes.length === 0) return baseBeats;
 
   return baseBeats.map((b, idx) => {
-    if (idx === 0 && (patch.setting || patch.time || patch.initial_state)) {
-      return { ...b, summary: `${b.summary} (${[patch.setting, patch.time, patch.initial_state].filter(Boolean).join(' · ')})` };
+    const charTag = patch.characters?.length ? story.characters.map((c) => c.name).join(', ') : '';
+    if (idx === 0 && (charTag || patch.world || patch.setting || patch.time || patch.initial_state)) {
+      return { ...b, summary: `${b.summary} (${[charTag, patch.world, patch.setting, patch.time, patch.initial_state].filter(Boolean).join(' · ')})` };
     }
-    if (idx === baseBeats.length - 1 && (patch.outcome || patch.final_state)) {
-      return { ...b, summary: `${b.summary} — ${patch.outcome || patch.final_state}` };
+    if (idx === baseBeats.length - 1 && (patch.climax || patch.outcome || patch.final_state)) {
+      return { ...b, summary: `${b.summary} - ${[patch.climax, patch.outcome, patch.final_state].filter(Boolean).join(' · ')}` };
     }
-    if (patch.objects?.length || patch.actions?.length) {
-      return { ...b, summary: `${b.summary} [${[...(patch.objects ?? []), ...(patch.actions ?? [])].slice(0, 3).join(', ')}]` };
+    if (patch.trigger || patch.objects?.length || patch.actions?.length) {
+      return { ...b, summary: `${b.summary} [${[patch.trigger, ...(patch.objects ?? []), ...(patch.actions ?? [])].filter(Boolean).slice(0, 3).join(', ')}]` };
     }
     return b;
   });
@@ -758,7 +765,7 @@ export function createStoryVariationBatch(
 
   const axisEntries = Object.entries(request.axes ?? {}).filter(
     ([, values]) => Array.isArray(values) && values.length > 0,
-  ) as Array<[StoryComponentKey, any[]]>;
+  ) as Array<[StoryComponentKey, unknown[]]>;
   if (axisEntries.length === 0) throw new Error('BATCH_AXES_REQUIRED');
 
   const locked = new Set(base.variation.locked_fields);
@@ -880,4 +887,131 @@ export function summarizeStoryDnasForContext(
     total += line.length + 1;
   }
   return lines.length > 1 ? lines.join('\n') : '';
+}
+
+function toSafeEntityId(raw: string, fallbackIndex: number): string {
+  const clean = normalizeText(raw || '')
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^[^a-z]+/, '')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+  return clean || `char_${fallbackIndex + 1}`;
+}
+
+export interface CompileStoryDnaOptions {
+  durationSeconds?: number;
+  aspectRatio?: '16:9' | '9:16' | '1:1';
+  qualityTarget?: 'draft' | 'standard' | 'master';
+  fps?: 24 | 25 | 30 | 60;
+}
+
+/**
+ * Deterministically compiles a 20-component UniversalStoryDna into a cinema-grade
+ * VideoIntent ready for `compileVideoIntent`, preserving entity locks, beat progression,
+ * camera scale arc, environment/lighting mood, and diegetic audio rules.
+ */
+export function compileStoryDnaToVideoIntent(
+  dna: UniversalStoryDna,
+  options: CompileStoryDnaOptions = {},
+): import('../planner/workflowIntentParser').Intent {
+  const beats = dna.structure.beats.slice(0, 24);
+  if (beats.length < 1) throw new Error('STORY_DNA_MIN_TWO_BEATS_REQUIRED');
+
+  const aspectRatio = options.aspectRatio ?? dna.presentation.aspect_ratio ?? '16:9';
+  const rawTotal = options.durationSeconds ?? dna.presentation.duration ?? beats.length * 5;
+  const minTotal = beats.length * 3;
+  const maxTotal = Math.min(180, beats.length * 15);
+  const durationSeconds = Math.max(minTotal, Math.min(maxTotal, Math.round(rawTotal)));
+
+  const baseSec = Math.floor(durationSeconds / beats.length);
+  const remSec = durationSeconds % beats.length;
+
+  const usedIds = new Set<string>();
+  const charIdMap = new Map<string, string>();
+  const isCalmProcess = dna.structure.type === 'process_asmr';
+
+  const entities = (dna.story.characters ?? []).slice(0, 12).map((c, idx) => {
+    let safeId = toSafeEntityId(c.id || c.name, idx);
+    while (usedIds.has(safeId)) safeId = `${safeId}_${idx + 1}`.slice(0, 39);
+    usedIds.add(safeId);
+    if (c.id) charIdMap.set(c.id, safeId);
+    if (c.name) charIdMap.set(c.name, safeId);
+    const desc = [c.name, c.role ? `(${c.role})` : '', c.traits ? `- ${c.traits}` : '']
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 620);
+    return {
+      id: safeId,
+      description: desc || c.name || safeId,
+      consistency: isCalmProcess && c.role === 'object' ? 'flexible' : 'strict',
+    };
+  });
+
+  const defaultEntityIds = entities.slice(0, 2).map((e) => e.id);
+  const envBase = [dna.story.world, dna.story.setting].filter(Boolean).join(', ').slice(0, 320);
+  const lightBase = [dna.story.time, dna.presentation.visual_style ? '' : 'natural motivated cinema lighting']
+    .filter(Boolean)
+    .join(', ')
+    .slice(0, 240);
+  const cameraStyle = dna.presentation.camera_style?.trim();
+  const audioBase = dna.presentation.audio_style?.trim()
+    ? dna.presentation.audio_style.replace(/\b(?:bgm|background music|soundtrack|nhạc nền)\b/gi, 'natural room ambience').trim()
+    : `Natural diegetic Foley and room ambience in ${dna.story.setting || 'the scene'}`;
+
+  const shots: import('../planner/workflowIntentParser').Shot[] = beats.map((b, idx) => {
+    const shotSec = baseSec + (idx < remSec ? 1 : 0);
+    const mappedRefs = (b.characterIds ?? [])
+      .map((raw) => charIdMap.get(raw) ?? (usedIds.has(raw) ? raw : undefined))
+      .filter((x): x is string => Boolean(x));
+    const entityIds = mappedRefs.length > 0 ? [...new Set(mappedRefs)].slice(0, 3) : defaultEntityIds;
+
+    const scaleArc =
+      idx === 0
+        ? 'Wide establishing shot, gentle slow push-in'
+        : idx === beats.length - 1
+          ? 'Medium-close payoff framing, steady locked-off hold'
+          : b.phase === 'climax' || b.phase === 'turning_point'
+            ? 'Dynamic medium-close tracking shot'
+            : 'Medium shot, smooth controlled camera movement';
+    const camera = cameraStyle ? `${scaleArc}, ${cameraStyle}`.slice(0, 300) : scaleArc;
+
+    let boundary = 'hard_cut';
+    if (idx === 0) {
+      boundary = 'initial';
+    } else if (b.transitionHint === 'continuous') {
+      const prevShotEntities = idx > 0 ? defaultEntityIds : [];
+      const strictValid = entityIds.every((id) => prevShotEntities.includes(id));
+      boundary = strictValid ? 'continuous' : 'hard_cut';
+    } else if (b.transitionHint === 'cut') {
+      boundary = 'hard_cut';
+    }
+
+    const strategy: 'auto' | 't2v' | 'reference' | 'keyframe_i2v' =
+      entityIds.length === 0 ? 't2v' : isCalmProcess && idx > 0 && boundary !== 'continuous' ? 'keyframe_i2v' : 'auto';
+
+    return {
+      id: toSafeEntityId(b.id || `S${idx + 1}`, idx),
+      action: b.summary.trim().slice(0, 750),
+      camera,
+      ...(lightBase ? { lighting: lightBase } : {}),
+      ...(envBase ? { environment: envBase } : {}),
+      audio: audioBase.slice(0, 260),
+      durationSeconds: shotSec,
+      entityIds,
+      boundary,
+      strategy,
+    };
+  });
+
+  return {
+    genre: (dna.story.genre || 'narrative').slice(0, 96),
+    durationSeconds,
+    aspectRatio,
+    fps: options.fps ?? 24,
+    ...(dna.presentation.visual_style ? { style: dna.presentation.visual_style.slice(0, 480) } : {}),
+    ...(options.qualityTarget ? { qualityTarget: options.qualityTarget } : {}),
+    entities,
+    shots,
+  };
 }

@@ -2,11 +2,14 @@
 // requests real Reference-Images video generation from Google Flow, polls, returns video MediaRef.
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
-import { asMediaList, asText, mediaRefFromPayload, mergeCharacterDna } from '../RuntimeValue';
+import { asText, mediaRefFromPayload, mergeCharacterDna } from '../RuntimeValue';
 import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
+import { parseOptionalInt, parseOptionalSeed } from './modelKeyPolicy';
+import { isImageArtifact } from '../image/ImageArtifactStore';
+import { resolveFlowUpscaleInput } from './ImageToVideoExecutor';
 
 export interface ReferenceVideoExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -33,7 +36,10 @@ export class ReferenceVideoExecutor implements NodeExecutor {
       errors.push('Reference Video requires at least one Reference Image from a connected node.');
     } else {
       for (const item of items) {
-        if (item.type !== 'image' || !item.value || typeof item.value !== 'object' || !('mediaId' in item.value) || !(item.value as any).mediaId) {
+        const mediaId = item.type === 'image' && item.value && typeof item.value === 'object' && 'mediaId' in item.value
+          ? (item.value as { mediaId?: unknown }).mediaId
+          : undefined;
+        if (typeof mediaId !== 'string' || !mediaId) {
           errors.push('Reference Video inputs must strictly be valid IMAGE MediaRefs.');
           break;
         }
@@ -93,10 +99,20 @@ export class ReferenceVideoExecutor implements NodeExecutor {
     }
 
     const modelKey = String(context.config.usageKey ?? context.config.model ?? 'veo_3_1_reference');
-    const imageRefs = refs.map((refItem) => ({
-      mediaId: refItem.mediaId!,
-      imageUsageType: 'IMAGE_USAGE_TYPE_ASSET',
-    }));
+    const imageRefs: Array<{ mediaId: string; imageUsageType: string }> = [];
+    for (const refItem of refs) {
+      let mediaId = refItem.mediaId!;
+      if (isImageArtifact(mediaId)) {
+        if (!this.adapter.uploadImage) {
+          throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local upscale image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
+        }
+        mediaId = await resolveFlowUpscaleInput(this.adapter, mediaId, projectId, context, abortSignal);
+      }
+      imageRefs.push({
+        mediaId,
+        imageUsageType: 'IMAGE_USAGE_TYPE_ASSET',
+      });
+    }
 
     let ref;
     try {
@@ -107,12 +123,12 @@ export class ReferenceVideoExecutor implements NodeExecutor {
         modelKey,
         modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
         aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        durationSeconds: context.config.duration !== undefined ? Number.parseInt(String(context.config.duration), 10) : undefined,
+        durationSeconds: parseOptionalInt(context.config.duration),
         targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
           ? String(context.config.targetResolution ?? context.config.resolution)
           : undefined,
-        batchCount: context.config.batchCount !== undefined ? Number.parseInt(String(context.config.batchCount).replace(/^x/i, ''), 10) : undefined,
-        seed: context.config.seed !== undefined ? Number(context.config.seed) : undefined,
+        batchCount: parseOptionalInt(context.config.batchCount),
+        seed: parseOptionalSeed(context.config.seed),
         imageRefs,
       }, context.context, abortSignal);
     } catch (error) {

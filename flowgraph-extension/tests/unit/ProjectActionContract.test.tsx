@@ -120,7 +120,7 @@ describe('project UI async boundaries', () => {
   it('catches create failure, isolates Enter and prevents duplicate submission', async () => {
     const pending = deferred<typeof old>(); const createProject = vi.fn().mockReturnValue(pending.promise); const outer = vi.fn();
     render(<div onKeyDown={outer}><ProjectDropdown connection={connection({ createProject })} /></div>);
-    fireEvent.click(screen.getByRole('button', { name: 'Old' })); const input = screen.getByPlaceholderText('New project title…');
+    fireEvent.click(screen.getByRole('button', { name: 'Old' })); const input = screen.getByPlaceholderText('Nhập tên dự án mới…');
     fireEvent.change(input, { target: { value: 'Film' } }); fireEvent.keyDown(input, { key: 'Enter' }); fireEvent.keyDown(input, { key: 'Enter' });
     expect(createProject).toHaveBeenCalledTimes(1); expect(outer).not.toHaveBeenCalled();
     await act(async () => pending.reject(new Error('creation denied')));

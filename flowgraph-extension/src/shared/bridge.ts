@@ -85,7 +85,7 @@ export function sanitizeErrorReason(reason: unknown): string | undefined {
   return ERROR_REASON_RE.test(trimmed) ? trimmed : undefined;
 }
 
-export function makeRequest<T = unknown>(type: RequestType, payload?: unknown, requestId = PRE_SIGNED_REQUEST_ID): BridgeRequest {
+export function makeRequest<_T = unknown>(type: RequestType, payload?: unknown, requestId = PRE_SIGNED_REQUEST_ID): BridgeRequest {
   return { type, requestId, payload };
 }
 
@@ -258,6 +258,8 @@ export interface GeneratePayload {
   batchCount?: number;
   /** Force explicit transport route (e.g. 'FLOW_UI' to bypass BATCH_RPC completely). */
   transportPreference?: 'BATCH_RPC' | 'FLOW_UI';
+  /** Allow serialized composer submission with concurrent background render wait (t2v/reference/i2v). */
+  flowUiPipeline?: boolean;
 }
 
 export interface MediaStatusPayload {

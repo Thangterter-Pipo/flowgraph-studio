@@ -1,9 +1,10 @@
 import { describe,it,expect } from 'vitest';
 import { WorkflowReconciler,semanticFingerprints,type WorkflowSnapshot,type DirectorPlan } from '../WorkflowReconciler';
-import {node,type FlowNode,type FlowEdge} from '../../ui/studio/model';
+import {node,type FlowNode,type FlowEdge,type FlowNodeData} from '../../ui/studio/model';
 import {createRunReceipt,runNodeSignatures} from '../../ui/studio/workflowRunMode';
+import type {RuntimeMediaRef} from '../../runtime/RuntimeValue';
 const edge=(source:string,sourceHandle:string,target:string,targetHandle:string):FlowEdge=>({id:[source,sourceHandle,target,targetHandle].join('_'),source,sourceHandle,target,targetHandle});
-const mk=(id:string,kind:string,overrides:Record<string,unknown>={}):FlowNode=>node(id,kind,0,0,overrides as any);
+const mk=(id:string,kind:string,overrides:Partial<FlowNodeData>={}):FlowNode=>node(id,kind,0,0,overrides);
 function graph():WorkflowSnapshot{
  const nodes=[
  mk('1','prompt',{config:{prompt:'Old cat'},createdBy:'ai'}),
@@ -23,7 +24,7 @@ function graph():WorkflowSnapshot{
   else {
    const media={provider:'GOOGLE_FLOW',type:'IMAGE',projectId:'p',mediaId:'image-verified-'+n.id} as const;
    n.data.result={type:'image',previewUrl:'blob:fixture-'+n.id,mediaId:media.mediaId,projectId:'p'};
-   n.data.runReceipt=createRunReceipt(sig.get(n.id)!,{image:{type:'image',value:media as any}});
+   n.data.runReceipt=createRunReceipt(sig.get(n.id)!,{image:{type:'image',value:media as RuntimeMediaRef}});
   }
  }
  for(const n of nodes.filter(n=>['12','14','16','18','20'].includes(n.id))){

@@ -54,7 +54,7 @@ export async function normalizeMasterLoudness(pcm:AudioBuffer,signal?:AbortSigna
   for(let i=0;i<l.length;i++){
    if((i&65535)===0){check(signal);if(i)await stitchYield(signal);}
    for(let c=0;c<2;c++){
-    let x=copy[c][i]*scale,abs=Math.abs(x);
+    let x=copy[c][i]*scale;const abs=Math.abs(x);
     if(soft&&abs>knee)x=Math.sign(x)*(knee+(cap-knee)*Math.tanh((abs-knee)/(cap-knee)));
     (c===0?l:r)[i]=x;
    }

@@ -16,6 +16,7 @@ export async function generateCancellable(
   const generatePromise = adapter.generate({
     ...payload,
     transportPreference: payload.transportPreference ?? context.transportPreference,
+    flowUiPipeline: payload.flowUiPipeline ?? context.flowUiPipeline,
   }, {
     abortSignal: signal,
     onMediaId: (mediaId) => {

@@ -79,18 +79,18 @@ const UNSAFE_CONTENT_RE =
 
 const EXTENDS_MAPPING: Array<{ skillId: SkillId; re: RegExp }> = [
   { skillId: 'cinematography', re: /\b(?:cinematography|camera|lens|dolly|tracking|framing|goc quay|ong kinh)\b/i },
-  { skillId: 'lighting', re: /\b(?:lighting|3200k|5600k|chiaroscuro|backlight|anh sang)\b/i },
-  { skillId: 'color-grading', re: /\b(?:color grading|lut|palette|chinh mau|ton mau)\b/i },
+  { skillId: 'cinematography', re: /\b(?:lighting|3200k|5600k|chiaroscuro|backlight|anh sang)\b/i },
+  { skillId: 'prompt-engineering', re: /\b(?:color grading|lut|palette|chinh mau|ton mau)\b/i },
   { skillId: 'audio-design', re: /\b(?:audio|sound design|sfx|foley|voiceover|asmr|music|am thanh)\b/i },
   { skillId: 'screenwriting', re: /\b(?:screenwriting|script|dialogue|kich ban|loi thoai|story dna)\b/i },
   { skillId: 'storytelling', re: /\b(?:storytelling|narrative|three[- ]act|hero journey|cau chuyen)\b/i },
   { skillId: 'character-consistency', re: /\b(?:character consistency|character sheet|nhan vat|wardrobe|face lock)\b/i },
   { skillId: 'motion-continuity', re: /\b(?:motion continuity|one[- ]shot|continuous|seamless|lien mach|morph)\b/i },
   { skillId: 'transition-planning', re: /\b(?:transition|match cut|whip pan|crossfade|chuyen canh)\b/i },
-  { skillId: 'video-editing', re: /\b(?:editing|pacing|montage|cut rhythm|nhip dung|b[- ]roll)\b/i },
-  { skillId: 'storyboard', re: /\b(?:storyboard|shot list|phan canh)\b/i },
+  { skillId: 'transition-planning', re: /\b(?:editing|pacing|montage|cut rhythm|nhip dung|b[- ]roll)\b/i },
+  { skillId: 'shot-planning', re: /\b(?:storyboard|shot list|phan canh)\b/i },
   { skillId: 'shot-planning', re: /\b(?:shot planning|keyframe|i2v|t2v|veo|sora|runway|kling)\b/i },
-  { skillId: 'visual-development', re: /\b(?:visual style|art direction|aesthetic|phong cach hinh anh)\b/i },
+  { skillId: 'prompt-engineering', re: /\b(?:visual style|art direction|aesthetic|phong cach hinh anh)\b/i },
   { skillId: 'prompt-engineering', re: /\b(?:prompt|prompting|veo prompt|video prompt)\b/i },
 ];
 
@@ -319,9 +319,31 @@ export function evaluateVideoSkillSuitability(
   };
 }
 
+const GITHUB_FETCH_TIMEOUT_MS = 10000;
+
+async function fetchGitHubWithTimeout(
+  url: string,
+  fetchImpl: typeof fetch,
+  init: RequestInit = {},
+  signal?: AbortSignal,
+  timeoutMs = GITHUB_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  if (signal?.aborted) throw new Error('ABORTED');
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
 export async function inspectAndInstallGitHubSkill(
   rawUrl: string,
-  options: { autoInstall?: boolean; maxFiles?: number } = {},
+  options: { autoInstall?: boolean; maxFiles?: number; signal?: AbortSignal } = {},
   storage?: Pick<Storage, 'getItem' | 'setItem'>,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GitHubSkillImportResult> {
@@ -337,11 +359,14 @@ export async function inspectAndInstallGitHubSkill(
   };
 
   try {
-    const metaRes = await fetchImpl(`https://api.github.com/repos/${parsed.owner}/${parsed.repo}`, {
-      headers: { Accept: 'application/vnd.github+json' },
-    });
+    const metaRes = await fetchGitHubWithTimeout(
+      `https://api.github.com/repos/${parsed.owner}/${parsed.repo}`,
+      fetchImpl,
+      { headers: { Accept: 'application/vnd.github+json' } },
+      options.signal,
+    );
     if (metaRes.ok) {
-      const json: any = await metaRes.json();
+      const json = (await metaRes.json()) as Record<string, unknown>;
       repoMeta = {
         name: String(json?.name || parsed.repo),
         description: String(json?.description || ''),
@@ -350,6 +375,7 @@ export async function inspectAndInstallGitHubSkill(
       };
     }
   } catch {
+    if (options.signal?.aborted) throw new Error('ABORTED');
     // Fallback to default branch if GitHub API metadata is unavailable or rate-limited
   }
 
@@ -361,12 +387,14 @@ export async function inspectAndInstallGitHubSkill(
   } else {
     let treeLoaded = false;
     try {
-      const treeRes = await fetchImpl(
+      const treeRes = await fetchGitHubWithTimeout(
         `https://api.github.com/repos/${parsed.owner}/${parsed.repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+        fetchImpl,
         { headers: { Accept: 'application/vnd.github+json' } },
+        options.signal,
       );
       if (treeRes.ok) {
-        const treeJson: any = await treeRes.json();
+        const treeJson = (await treeRes.json()) as { tree?: Array<{ path: string; type: string }> };
         const items: Array<{ path: string; type: string }> = Array.isArray(treeJson?.tree) ? treeJson.tree : [];
         const prefix = parsed.subpath ? parsed.subpath.replace(/\/+$/, '') + '/' : '';
         const scoped = items.filter(
@@ -398,7 +426,7 @@ export async function inspectAndInstallGitHubSkill(
   for (const path of candidatePaths) {
     const rawFileUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${encodeURIComponent(branch)}/${path}`;
     try {
-      const res = await fetchImpl(rawFileUrl);
+      const res = await fetchGitHubWithTimeout(rawFileUrl, fetchImpl, {}, options.signal);
       if (!res.ok) continue;
       const text = await res.text();
       if (text && text.trim()) {

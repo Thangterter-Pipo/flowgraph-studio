@@ -173,6 +173,9 @@ describe('Service Worker Upscale Boundary & Async Contract Verification (Task 4A
     expect(directPathBlock).toContain("payload.kind === 'videoUpscale'");
     expect(directPathBlock).toContain("payload.kind === 'upscale'");
     expect(directPathBlock).not.toContain("payload.kind === 'imageUpscale'");
+    const routerStart = source.indexOf("case 'FLOWGRAPH_GENERATE':");
+    const routerEnd = source.indexOf("case 'FLOWGRAPH_MEDIA_STATUS':", routerStart);
+    expect(source.slice(routerStart, routerEnd > routerStart ? routerEnd : routerStart + 900)).not.toContain('await generateApi(genPayload');
   });
 
   it('Contract 7: UI-driven generation restores the project composer after /edit media recovery', () => {

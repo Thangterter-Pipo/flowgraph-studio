@@ -1,3 +1,4 @@
+/* global document, Node, fetch */
 'use strict';
 const $=id=>document.getElementById(id);
 const state={data:null,mode:'mock',id:null,tab:'trace',generation:0};

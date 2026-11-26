@@ -56,7 +56,7 @@ describe('Tạo Mới & Nối Tức Thì', () => {
   });
   it('main editor inserts a verified edge directly instead of calling stale onConnect', () => {
     const src = readFileSync(resolve(__dirname, '../../src/ui/studio/main.tsx'), 'utf8');
-    const handler = src.match(/const handleSpawnAndConnect = \(e: Event\) => \{([\s\S]*?)\n {4}\};/);
+    const handler = src.match(/const handleSpawnAndConnect = \(e: Event\) => \{([\s\S]*?)\n {2}\};/);
     expect(handler).toBeTruthy();
     expect(handler![1]).toContain('resolveSpawnConnection');
     expect(handler![1]).toContain('setNodes(current => [...current, newNode])');

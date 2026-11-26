@@ -8,10 +8,17 @@ import WorkflowNode from '../../src/ui/studio/WorkflowNode';
 import { node } from '../../src/ui/studio/model';
 import { RealGoogleFlowAdapter } from '../../src/adapters/google-flow/GoogleFlowAdapter';
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('completed video with a deferred preview', () => {
   it('offers an explicit exact-video refresh instead of saying connect a branch', async () => {
+    vi.stubGlobal('IntersectionObserver', class {
+      private cb: IntersectionObserverCallback;
+      constructor(cb: IntersectionObserverCallback) { this.cb = cb; }
+      observe() { this.cb([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver); }
+      disconnect() {}
+      unobserve() {}
+    });
     const wait = vi.spyOn(RealGoogleFlowAdapter.prototype, 'waitForMedia')
       .mockResolvedValueOnce({ status: 'FAILED' })
       .mockResolvedValue({ status: 'SUCCESSFUL', media: { mediaId: 'clip', projectId: 'project', type: 'VIDEO', previewUrl: 'https://flow-content.google/video/clip?test=1' } });

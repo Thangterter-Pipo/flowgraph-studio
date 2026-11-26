@@ -18,16 +18,11 @@
     "types": ["chrome", "node"]
   },
   "include": [
-    "src/ui/**/*.ts",
-    "src/ui/**/*.tsx",
-    "src/runtime/**/*.ts",
-    "src/qa/**/*.ts",
-    "src/shared/**/*.ts",
-    "src/background/**/*.ts",
-    "src/content/**/*.ts",
-    "src/adapters/**/*.ts",
-    "src/types/**/*.ts",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "tests/setup.ts",
     "tests/unit/**/*.ts",
+    "tests/unit/**/*.tsx",
     "vite.config.ts"
   ]
 }

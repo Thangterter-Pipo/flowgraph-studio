@@ -4,6 +4,8 @@ import {
   focusTelemetryAction,
   flowProjectUrlForTab,
   isFlowUrl,
+  isTargetProjectUrl,
+  isUntrustedTabSender,
   mapMediaStatus,
   projectIdFromUrl,
 } from '../../src/background/swHelpers';
@@ -63,6 +65,61 @@ describe('isFlowUrl', () => {
   it('rejects unrelated and look-alike hosts', () => {
     expect(isFlowUrl('https://example.com/')).toBe(false);
     expect(isFlowUrl('https://flow.google.com.evil.test/project/x')).toBe(false);
+  });
+});
+
+describe('isTargetProjectUrl', () => {
+  const uuid = '12345678-1234-4123-8123-1234567890ab';
+
+  it('matches exact project URLs, trailing slashes, sub-routes, and query parameters', () => {
+    expect(isTargetProjectUrl(`https://flow.google.com/project/${uuid}`, uuid)).toBe(true);
+    expect(isTargetProjectUrl(`https://flow.google.com/project/${uuid}/`, uuid)).toBe(true);
+    expect(isTargetProjectUrl(`https://flow.google.com/project/${uuid}/scenes?hl=vi#editor`, uuid)).toBe(true);
+    expect(isTargetProjectUrl(`https://flow.google.com/?projectId=${uuid}`, uuid)).toBe(true);
+  });
+
+  it('enforces explicit /u/<slot>/ account isolation when provided', () => {
+    expect(isTargetProjectUrl(`https://flow.google.com/u/1/project/${uuid}?hl=vi`, uuid, '1')).toBe(true);
+    expect(isTargetProjectUrl(`https://flow.google.com/u/0/project/${uuid}`, uuid, '1')).toBe(false);
+    expect(isTargetProjectUrl(`https://flow.google.com/project/${uuid}`, uuid, '1')).toBe(false);
+  });
+
+  it('rejects 404 routes, other projects, partial prefix matches, and untrusted origins', () => {
+    const otherUuid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    expect(isTargetProjectUrl(`https://flow.google.com/404?projectId=${uuid}`, uuid)).toBe(false);
+    expect(isTargetProjectUrl(`https://flow.google.com/project/${otherUuid}?projectId=${uuid}`, uuid)).toBe(false);
+    expect(isTargetProjectUrl(`https://flow.google.com/library?projectId=${uuid}`, uuid)).toBe(false);
+    expect(isTargetProjectUrl('https://flow.google.com/', uuid)).toBe(false);
+    expect(isTargetProjectUrl(`https://flow.google.com/project/${uuid}-extra`, uuid)).toBe(false);
+    expect(isTargetProjectUrl(`https://flow.google.com.evil.test/project/${uuid}`, uuid)).toBe(false);
+    expect(isTargetProjectUrl(undefined, uuid)).toBe(false);
+  });
+});
+
+describe('isUntrustedTabSender', () => {
+  const runtimeId = 'abcdefghijklmnopabcdefghijklmnop';
+
+  it('trusts non-tab extension contexts (sidepanel/popup) and own studio.html tabs', () => {
+    expect(isUntrustedTabSender(undefined, runtimeId)).toBe(false);
+    expect(isUntrustedTabSender({ id: runtimeId, url: `chrome-extension://${runtimeId}/sidepanel.html` }, runtimeId)).toBe(false);
+    expect(isUntrustedTabSender({
+      id: runtimeId,
+      url: `chrome-extension://${runtimeId}/studio.html`,
+      tab: { id: 11, url: `chrome-extension://${runtimeId}/studio.html` },
+    }, runtimeId)).toBe(false);
+  });
+
+  it('flags content-script web tabs, foreign extension tabs, and bare tabs without extension URLs as untrusted', () => {
+    expect(isUntrustedTabSender({
+      id: runtimeId,
+      url: 'https://flow.google.com/project/12345678-1234-4123-8123-1234567890ab',
+      tab: { id: 5, url: 'https://flow.google.com/project/12345678-1234-4123-8123-1234567890ab' },
+    }, runtimeId)).toBe(true);
+    expect(isUntrustedTabSender({
+      url: 'chrome-extension://zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz/studio.html',
+      tab: { id: 6, url: 'chrome-extension://zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz/studio.html' },
+    }, runtimeId)).toBe(true);
+    expect(isUntrustedTabSender({ tab: { id: 7 } }, runtimeId)).toBe(true);
   });
 });
 

@@ -1,11 +1,11 @@
 import type { FlowNode, FlowEdge } from '../../ui/studio/model';
-import { runNodeSignatures, type RunReceipt } from '../../ui/studio/workflowRunMode';
+import { runNodeSignatures } from '../../ui/studio/workflowRunMode';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { isStitchArtifact, acquireStitchArtifactUrl } from '../../runtime/stitch/StitchArtifactStore';
 import { captureVisualFrames, type VisualFrame } from '../qcFrameCapture';
 import { inspectMediaWithVision, type VisionReview } from '../visionQcReview';
 import { readVisionReviews, saveVisionReview } from '../visionQcEvidence';
-import { readFilmBible, type FilmBible } from '../filmBible';
+import type { FilmBible } from '../filmBible';
 import { qcPromptFingerprint, qcShotPrompt } from '../qcPromptIdentity';
 
 export const SHOT_KINDS=new Set(['t2v','i2v','reference','interpolation','extend']);

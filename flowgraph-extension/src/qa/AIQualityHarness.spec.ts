@@ -119,7 +119,7 @@ describe('AIQualityHarness public QA contract (synthetic evidence)',()=>{
    expect(await verifyDiagnosticReceipt(tampered,verifier)).toEqual({checksumValid:false,signatureValid:false});
    const altered={...receipt,signature:{...receipt.signature!,valueHex:'0'.repeat(128)}};
    expect(await verifyDiagnosticReceipt(altered,verifier)).toEqual({checksumValid:true,signatureValid:false});
-   const {receiptSha256,signature,...body}=tampered;
+   const {receiptSha256: _receiptSha256,signature,...body}=tampered;
    const rehashed={...body,receiptSha256:await sha256Asset(new Blob([JSON.stringify(body)])),signature};
    expect(await verifyDiagnosticReceipt(rehashed,verifier)).toEqual({checksumValid:true,signatureValid:false});
    const mock=harness.evaluate('BROADCAST',{...context,mode:'mock'},fixture('BROADCAST'));

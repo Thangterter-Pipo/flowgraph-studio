@@ -10,6 +10,7 @@ import { parseFlowFailureKind } from '../../background/flowFailureClassifier';
 export type ErrorAction =
   | { kind: 'FLOW_UI' } // re-run through the real Flow UI (survives anti-abuse)
   | { kind: 'RETRY' } // retry the same node/run
+  | { kind: 'DOWNGRADE_1080P' } // switch 4K output down to 1080p before retrying
   | { kind: 'REFRESH_FLOW' } // reopen / refresh the Google Flow tab
   | { kind: 'OPEN_FLOW' }; // open the media in the Flow tab
 
@@ -20,6 +21,10 @@ export interface FriendlyError {
   action?: ErrorAction;
   /** Short Vietnamese label for the action button. */
   actionLabel?: string;
+  /** Optional secondary one-click action (e.g. selective retry beside Open Flow tab). */
+  secondaryAction?: ErrorAction;
+  /** Short Vietnamese label for the secondary action button. */
+  secondaryActionLabel?: string;
   /** The original raw text, always preserved for the "Chi tiết" toggle. */
   raw: string;
 }
@@ -31,6 +36,8 @@ const BATCH_RPC_RE = /\b[a-zA-Z0-9]{6}\s+failed:\s*\[\d+\]/;
 // A CDP media-wait timeout trace typically ends with "| undefined".
 const CDP_TIMEOUT_RE = /Timed out waiting for generated media|Trace\s+[a-z0-9:]+|\|\s*undefined\s*$/i;
 const STITCH_COVERAGE_RE = /^Stitch (?:encoded coverage failed:|recording is empty, failed, or exceeds the coverage validation size limit)/i;
+const QUOTA_4K_TARGET_RE = /(?:\b4k\b|upsampler[\s_-]?4k|ultra[\s_-]?hd)/i;
+const QUOTA_4K_SIGNAL_RE = /quota|hạn mức|limit|credit|exhausted|hết lượt|entitlement|tier|\b429\b|resource_exhausted|not[\s_-]?supported|không đủ quyền/i;
 
 /**
  * Translate a raw provider/runtime error into friendly Vietnamese copy.
@@ -65,9 +72,11 @@ export function friendlyError(rawMessage: string | undefined, code?: string): Fr
   if (code === 'CAPTCHA_REQUIRED' || combined.includes('reCAPTCHA') || combined.includes('CAPTCHA')) {
     return {
       message:
-        'Google Flow cần xác minh reCAPTCHA. Hãy mở tab Google Flow, hoàn tất xác minh rồi chạy lại.',
+        'Google Flow cần xác minh reCAPTCHA. Hãy mở tab Google Flow, hoàn tất xác minh rồi thử lại riêng node này.',
       action: { kind: 'REFRESH_FLOW' },
       actionLabel: 'Mở tab Flow',
+      secondaryAction: { kind: 'RETRY' },
+      secondaryActionLabel: 'Thử lại riêng node này',
       raw: raw || code || 'CAPTCHA_REQUIRED',
     };
   }
@@ -130,6 +139,23 @@ export function friendlyError(rawMessage: string | undefined, code?: string): Fr
     };
   }
 
+  const is4kQuota = QUOTA_4K_TARGET_RE.test(combined) && (
+    code === 'CREDIT_EXHAUSTED' ||
+    code === 'QUOTA_4K' ||
+    parseFlowFailureKind(combined) === 'QUOTA' ||
+    QUOTA_4K_SIGNAL_RE.test(combined)
+  );
+  if (is4kQuota) {
+    return {
+      message: 'Đã chạm hạn mức hoặc giới hạn gói cho đầu ra 4K. Hãy hạ độ phân giải xuống 1080p rồi thử lại riêng node này.',
+      action: { kind: 'RETRY' },
+      actionLabel: 'Thử lại riêng node này',
+      secondaryAction: { kind: 'DOWNGRADE_1080P' },
+      secondaryActionLabel: 'Hạ xuống 1080p',
+      raw: raw || code || 'QUOTA_4K',
+    };
+  }
+
   if (combined.includes('FLOW_GENERATION_FAILED')) {
     const kind = parseFlowFailureKind(combined) ?? 'TRANSIENT';
     const retries = Number(/retries=(\d+)/.exec(raw)?.[1] ?? 0);
@@ -152,9 +178,11 @@ export function friendlyError(rawMessage: string | undefined, code?: string): Fr
     }
     if (kind === 'SESSION') {
       return {
-        message: 'Google Flow cần xác minh phiên: hãy mở tab Flow và đăng nhập/xác minh, rồi bấm Thử lại.',
+        message: 'Google Flow cần xác minh phiên: hãy mở tab Flow và đăng nhập/xác minh, rồi thử lại riêng node này.',
         action: { kind: 'REFRESH_FLOW' },
         actionLabel: 'Mở tab Flow',
+        secondaryAction: { kind: 'RETRY' },
+        secondaryActionLabel: 'Thử lại riêng node này',
         raw: rawCode,
       };
     }
@@ -207,6 +235,20 @@ export function friendlyError(rawMessage: string | undefined, code?: string): Fr
     return {
       message: 'Cần chọn đúng dự án Google Flow trước khi chạy.',
       raw: raw || code || 'PROJECT_REQUIRED',
+    };
+  }
+
+  if (combined.includes('BATCH_OUTPUT_NOT_SUPPORTED')) {
+    return {
+      message: 'Tạo hàng loạt ảnh (x2–x4) tạm thời bị khóa cho đến khi hợp đồng nhiều đầu ra được xác minh. Hãy đặt số lượng ảnh về x1 rồi chạy lại.',
+      raw: raw || code || 'BATCH_OUTPUT_NOT_SUPPORTED',
+    };
+  }
+
+  if (/Image upscale is blocked/i.test(raw)) {
+    return {
+      message: 'Nâng cấp ảnh (Image Upscale) hiện tạm khóa vì chưa xác minh được đối chiếu chính xác giữa thao tác và tệp tải về.',
+      raw: raw || code || 'IMAGE_UPSCALE_BLOCKED',
     };
   }
 

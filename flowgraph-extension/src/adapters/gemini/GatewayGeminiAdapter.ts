@@ -75,7 +75,10 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
     };
     const bodyStr = JSON.stringify(payload);
 
-    let resData: any = null;
+    interface ChatCompletionResponse {
+      choices?: Array<{ message?: { content?: string | null } }>;
+    }
+    let resData: ChatCompletionResponse | null = null;
 
     // Cloudflare 524 means the origin did not respond before the proxy timeout.
     // The upstream request might still complete after the client receives 524:
@@ -94,7 +97,19 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
 
     // Use chrome.runtime.sendMessage to execute fetch in the background service worker (bypassing page CORS/Mixed-Content)
     if (typeof chrome !== 'undefined' && chrome?.runtime?.sendMessage) {
-      const bridgeRes: any = await new Promise((resolve) => {
+      interface ProxyFetchPayload {
+        ok?: boolean;
+        status?: number;
+        statusText?: string;
+        text?: string;
+      }
+      interface ProxyFetchReply {
+        ok?: boolean;
+        error?: { message?: string };
+        data?: ProxyFetchPayload;
+        payload?: ProxyFetchPayload;
+      }
+      const bridgeRes = await new Promise<ProxyFetchReply | undefined>((resolve) => {
         chrome.runtime.sendMessage(
           {
             type: 'FLOWGRAPH_PROXY_FETCH',
@@ -102,7 +117,7 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
           },
           (reply) => {
             const err = chrome.runtime?.lastError?.message;
-            resolve(err ? { ok: false, error: { message: err } } : reply);
+            resolve(err ? { ok: false, error: { message: err } } : (reply as ProxyFetchReply | undefined));
           }
         );
       });
@@ -115,7 +130,7 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
         throw providerFailure(response?.status, response?.text || response?.statusText);
       }
       try {
-        resData = JSON.parse(response.text);
+        resData = JSON.parse(response.text ?? 'null') as ChatCompletionResponse | null;
       } catch {
         throw new Error('AI Gateway trả về dữ liệu không phải JSON. Kiểm tra cấu hình model và nhật ký gateway.');
       }
@@ -132,10 +147,10 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
         const errText = await res.text().catch(() => '');
         throw providerFailure(res.status, errText || res.statusText);
       }
-      resData = await res.json();
+      resData = (await res.json()) as ChatCompletionResponse | null;
     }
 
-    const content = resData.choices?.[0]?.message?.content?.trim();
+    const content = resData?.choices?.[0]?.message?.content?.trim();
     if (!content) {
       throw new Error('AI Gateway returned empty response content.');
     }

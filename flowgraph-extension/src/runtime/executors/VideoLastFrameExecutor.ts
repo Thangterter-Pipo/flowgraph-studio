@@ -133,7 +133,7 @@ export class VideoLastFrameExecutor implements NodeExecutor {
     } finally {release?.();}
   }
 
-  retryable(error: { code: string }): boolean {
+  retryable(_error: { code: string }): boolean {
     // Re-running a rejected upload is unsafe if its acceptance status is unknown.
     return false;
   }

@@ -24,8 +24,8 @@ describe('Focus ring ownership and debug copy whitespace regressions', () => {
     const section = css.match(/\.copilot-canvas-actions \.fg-btn\s*\{([^}]*)\}/)?.[1] ?? '';
     const summary = css.match(/\.copilot-canvas-actions summary\s*\{([^}]*)\}/)?.[1] ?? '';
     const menu = css.match(/\.copilot-canvas-actions details > button\s*\{([^}]*)\}/)?.[1] ?? '';
-    expect(section).toMatch(/height:\s*36px\s*!important/);
-    expect(section).toMatch(/width:\s*36px\s*!important/);
+    expect(section).toMatch(/height:\s*36px/);
+    expect(section).toMatch(/width:\s*36px/);
     expect(summary).toMatch(/height:\s*36px/);
     expect(summary).toMatch(/width:\s*36px/);
     expect(menu).toMatch(/min-width:\s*160px/);

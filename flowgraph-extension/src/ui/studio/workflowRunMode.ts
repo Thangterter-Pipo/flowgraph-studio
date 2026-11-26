@@ -1,10 +1,11 @@
 import { planGraph } from '../../runtime/GraphPlanner';
+import { executionStage } from '../../runtime/executionPolicy';
 import type { RuntimeValue } from '../../runtime/RuntimeValue';
 import type { RuntimeOutputs } from '../../engine/execution/NodeExecutor';
 import type { FlowEdge, FlowNode } from './model';
 import { portsForKind } from './ports';
 
-export type WorkflowRunMode = 'restart' | 'continue';
+export type WorkflowRunMode = 'restart' | 'continue' | 'keyframes';
 
 export interface RunReceipt {
   signature: string;
@@ -49,13 +50,15 @@ function sameExecutionSignature(a: string, b: string | undefined): boolean {
   } catch { return false; }
 }
 
-function validValue(value: RuntimeValue | undefined, projectId: string): boolean {
+function validValue(value: RuntimeValue | undefined, projectId: string, nodeKind?: string): boolean {
   if (!value || value.value === null || value.value === undefined) return false;
   if (['image', 'video', 'media'].includes(value.type)) {
     const media = value.value as Record<string, unknown>;
+    const id = typeof media.mediaId === 'string' ? media.mediaId.trim() : '';
     return media.provider === 'GOOGLE_FLOW' && media.projectId === projectId
-      && typeof media.mediaId === 'string' && Boolean(media.mediaId.trim())
-      && !/^(?:local-|dropped-|local-vid-|stitched-|concat-|stitch-idb:)/i.test(media.mediaId.trim())
+      && Boolean(id)
+      && !/^(?:local-|dropped-|local-vid-|stitched-|concat-)/i.test(id)
+      && (nodeKind === 'videoInput' || !/^stitch-idb:/i.test(id))
       && (value.type === 'image' ? media.type === 'IMAGE'
         : value.type === 'video' ? media.type === 'VIDEO'
         : media.type === 'IMAGE' || media.type === 'VIDEO');
@@ -74,7 +77,7 @@ function validOutputs(node: FlowNode, outputs: RuntimeOutputs, projectId: string
       const images = outputs.images;
       if (!Array.isArray(images) || images.length !== count || outputs.image !== undefined) return false;
       const ids = images.map((image) => (image.value as { mediaId?: string } | null)?.mediaId);
-      return images.every((image) => validValue(image, projectId) && image.type === 'image')
+      return images.every((image) => validValue(image, projectId, node.data.kind) && image.type === 'image')
         && ids.every((id) => typeof id === 'string') && new Set(ids).size === count;
     }
   }
@@ -82,7 +85,7 @@ function validOutputs(node: FlowNode, outputs: RuntimeOutputs, projectId: string
     if (port.required === false && !outputs[port.id]) return true;
     const value = outputs[port.id];
     if (Array.isArray(value)) return false;
-    if (!validValue(value, projectId)) return false;
+    if (!validValue(value, projectId, node.data.kind)) return false;
     const expected = port.type.toLowerCase();
     return expected === 'any' || (expected === 'prompt' ? value.type === 'text'
       : expected === 'media' ? ['media', 'image', 'video'].includes(value.type)
@@ -103,17 +106,21 @@ export function buildRunModePlan(mode: WorkflowRunMode, nodes: FlowNode[], edges
   const initialCompleted = new Set<string>();
   const blocked = graph.cycles.flat();
   let blockReason = blocked.length ? 'Quy trình có vòng lặp; hãy sửa kết nối trước khi chạy.' : undefined;
-  if (!blocked.length) for (const id of graph.order) {
+  const continueLike = mode === 'continue' || mode === 'keyframes';
+  const targetOrder = mode === 'keyframes'
+    ? graph.order.filter((id) => executionStage(byId.get(id)!.data.kind) <= 1)
+    : graph.order;
+  if (!blocked.length) for (const id of targetOrder) {
     const node = byId.get(id)!;
     const receipt = node.data.runReceipt as RunReceipt | undefined;
-    if (mode === 'continue' && ((node.data.status === 'success' && !receipt)
+    if (continueLike && ((node.data.status === 'success' && !receipt)
       || edges.some((edge) => edge.target === id && blocked.includes(edge.source)))) {
       blocked.push(id);
       blockReason = 'Không thể Tiếp tục chạy: bước đã thành công thiếu run receipt để xác minh đầu ra. Chọn Chạy lại từ đầu (Restart) và xác nhận tiêu tốn credit để tạo lại; các bước phụ thuộc cũng bị chặn.';
       continue;
     }
     const upstreamValid = edges.filter((edge) => edge.target === id).every((edge) => initialCompleted.has(edge.source));
-    if (mode === 'continue' && node.data.status === 'success' && upstreamValid
+    if (continueLike && node.data.status === 'success' && upstreamValid
       && receipt && sameExecutionSignature(receipt.signature, signatures.get(id)) && receipt.outputs
       && validOutputs(node, receipt.outputs, projectId)) {
       reuse.push(id);

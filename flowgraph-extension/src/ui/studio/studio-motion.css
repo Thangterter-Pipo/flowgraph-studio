@@ -1,11 +1,6 @@
+@layer utilities {
 /* FlowGraph interaction motion — lean CSS implementation inspired by Motion
    and Open Props. No additional JavaScript runtime or React Flow transforms. */
-html .studio-app {
-  --fg-motion-fast: 140ms;
-  --fg-motion-normal: 200ms;
-  --fg-motion-panel: 220ms;
-  --fg-motion-ease: cubic-bezier(.2,.8,.2,1);
-}
 @keyframes fg-panel-enter {
   from { opacity: 0; translate: -10px 0; }
   to { opacity: 1; translate: 0 0; }
@@ -51,34 +46,35 @@ html .studio-app .fg-btn:active:not(:disabled) {
 }
 /* Keep graph geometry completely stable; only distinguish an active execution path. */
 html .studio-app .react-flow__edge.running-active .react-flow__edge-path {
-  stroke: #41c9bc !important;
-  stroke-width: 2.6px !important;
-  stroke-dasharray: 6 5 !important;
-  animation: flowEdgePulse 1.15s linear infinite !important;
-  filter: none !important;
+  stroke: #41c9bc;
+  stroke-width: 2.6px;
+  stroke-dasharray: 6 5;
+  animation: flowEdgePulse 1.15s linear infinite;
+  filter: none;
 }
 html .studio-app .react-flow__edge.running-success .react-flow__edge-path {
-  stroke: #35c997 !important;
-  stroke-dasharray: none !important;
-  animation: none !important;
-  filter: none !important;
+  stroke: #35c997;
+  stroke-dasharray: none;
+  animation: none;
+  filter: none;
 }
 /* Edge inspection is a restrained color cue; no persistent animated chase on hover. */
-html .studio-app .react-flow__edge:is(:hover,.edge-light-hovered,.edge-light-incoming,.edge-light-outgoing) .react-flow__edge-path {
-  animation: none !important;
-  filter: none !important;
-  stroke-width: 2.8px !important;
+html .studio-app .react-flow__edge:is(:hover, .edge-light-hovered, .edge-light-incoming, .edge-light-outgoing) .react-flow__edge-path {
+  animation: none;
+  filter: none;
+  stroke-width: 2.8px;
 }
 @media (prefers-reduced-motion: reduce) {
   html .studio-app *,
-  html .studio-app *::before,
-  html .studio-app *::after {
+html .studio-app *::before,
+html .studio-app *::after {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
     scroll-behavior: auto !important;
   }
-  html body :is(.templates-modal-backdrop,.templates-modal-window,.settings-modal-backdrop,.settings-modal-content) {
+  html body :is(.templates-modal-backdrop, .templates-modal-window, .settings-modal-backdrop, .settings-modal-content) {
     animation: none !important;
   }
+}
 }

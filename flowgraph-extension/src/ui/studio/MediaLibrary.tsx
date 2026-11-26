@@ -21,23 +21,76 @@ import {
   type SessionMediaFilter,
 } from './projectMediaUploadUi';
 import { FLOWGRAPH_MEDIA_CLIP, FLOWGRAPH_MEDIA_DRAG } from './studioClipboard';
+import { releaseVideoDecoder } from './media/videoPlaybackCoordinator';
 
-export function MediaLibrary({
-  enabled,
-  disabledReason,
-  state,
-  message,
-  fileName,
-  recent,
-  selectedId,
-  projectName,
-  projectId,
-  onSelect,
-  onPickImageFile,
-  onDropFiles,
-  onAddToCanvas,
-  onClose,
+/**
+ * Viewport-gated video thumbnail for MediaLibrary:
+ * - Only mounts <video> while intersecting the visible grid viewport.
+ * - Never triggers simultaneous currentTime seek storms across dozens of cards.
+ * - Releases native media decoder buffers (removeAttribute('src') + load()) as soon as
+ *   the card scrolls out of view or unmounts.
+ */
+const MediaLibraryVideoThumb = React.memo(function MediaLibraryVideoThumb({
+  src,
+  label,
 }: {
+  src: string;
+  label: string;
+}) {
+  const hostRef = useRef<HTMLSpanElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [visible, setVisible] = useState<boolean>(() => typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        setVisible(entry.isIntersecting);
+      },
+      { rootMargin: '120px 0px', threshold: 0.01 },
+    );
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    const videoEl = videoRef.current;
+    return () => {
+      releaseVideoDecoder(videoEl);
+    };
+  }, [visible, src]);
+
+  return (
+    <span ref={hostRef} className="media-library-video-host" style={{ display: 'block', width: '100%', height: '100%' }}>
+      {visible ? (
+        <video
+          ref={videoRef}
+          src={src}
+          width={160}
+          height={100}
+          preload="metadata"
+          muted
+          playsInline
+          aria-label={label}
+          {...({ loading: 'lazy' } as Record<string, unknown>)}
+        />
+      ) : (
+        <span className="project-upload-thumb" aria-label={label}>
+          <Play size={21} />
+        </span>
+      )}
+    </span>
+  );
+});
+
+export interface MediaLibraryProps {
   enabled: boolean;
   disabledReason?: string;
   state: ProjectUploadState;
@@ -52,7 +105,24 @@ export function MediaLibrary({
   onDropFiles: (files: File[]) => void;
   onAddToCanvas?: (item: RecentProjectUpload) => void;
   onClose?: () => void;
-}) {
+}
+
+function MediaLibraryImpl({
+  enabled,
+  disabledReason,
+  state,
+  message,
+  fileName,
+  recent,
+  selectedId,
+  projectName,
+  projectId,
+  onSelect,
+  onPickImageFile,
+  onDropFiles,
+  onAddToCanvas,
+  onClose,
+}: MediaLibraryProps) {
   const imagePickerRef = useRef<HTMLInputElement>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -95,7 +165,6 @@ export function MediaLibrary({
       setListingState('ready');
 
       // Resolve each unique asset's authoritative type and signed image URL.
-      // The provider listing mixes images and videos; model hints are provisional.
       // Never persist signed URLs or accept results from another project.
       void (async () => {
         const assets = items.filter(item => /^[0-9a-f-]{36}$/i.test(item.mediaId));
@@ -165,7 +234,7 @@ export function MediaLibrary({
 
   const startDragFlow = (event: React.DragEvent, item: RecentProjectUpload) => {
     setDraggingId(item.id);
-    (window as any).__draggedLibraryMedia = item;
+    (window as unknown as Record<string, unknown>).__draggedLibraryMedia = item;
     event.dataTransfer.effectAllowed = 'copy';
     event.dataTransfer.setData(FLOWGRAPH_MEDIA_DRAG, JSON.stringify(item));
     event.dataTransfer.setData(FLOWGRAPH_MEDIA_CLIP, JSON.stringify({ type: FLOWGRAPH_MEDIA_CLIP, item }));
@@ -180,7 +249,7 @@ export function MediaLibrary({
           {projectLabel ? <em className="media-library-project">{projectLabel}</em> : null}
         </div>
         {onClose ? (
-          <button className="sidebar-close-btn" onClick={onClose} title="Thu gọn" aria-label="Thu gọn Media Library">
+          <button className="sidebar-close-btn" onClick={onClose} title="Thu gọn" aria-label="Thu gọn Kho Media">
             <X size={15} />
           </button>
         ) : null}
@@ -223,158 +292,147 @@ export function MediaLibrary({
         </button>
       </div>
 
-          <div className="media-add-panel">
-            <div className="media-add-title">{MEDIA_ADD_TITLE}</div>
-            <div
-              className={`media-add-drop ${enabled ? '' : 'is-disabled'} ${uploading ? 'is-uploading' : ''}`}
-              onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = enabled && !uploading ? 'copy' : 'none'; }}
-              onDrop={(e) => {
-                e.preventDefault();
-                if (!enabled || uploading) return;
-                onDropFiles(Array.from(e.dataTransfer.files));
-              }}
-            >
-              <Upload size={14} />
-              <span>{uploading ? 'Uploading…' : MEDIA_DROP_COPY}</span>
-              {uploading ? <span className="media-add-progress" aria-hidden="true" /> : null}
-            </div>
-            <div className="media-add-actions">
-              <button
-                type="button"
-                className="project-upload-btn"
-                disabled={!enabled || uploading}
-                onClick={() => imagePickerRef.current?.click()}
-              >
-                Image
-              </button>
-              <button type="button" className="project-upload-btn is-disabled" disabled title={PROJECT_UPLOAD_VIDEO_DISABLED}>
-                Video
-              </button>
-            </div>
-            <div className="media-add-notes">
-              <span>{PROJECT_UPLOAD_VIDEO_DISABLED}</span>
-            </div>
-            <input
-              ref={imagePickerRef}
-              type="file"
-              accept="image/png,image/jpeg"
-              className="upload-file-input"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) onPickImageFile(file);
-              }}
-            />
-            {!enabled ? <div className="project-upload-hint">{disabledReason}</div> : null}
-            {state !== 'idle' && !uploading ? (
-              <div className={`project-upload-status is-${state}`}>
-                {fileName ? <span>{fileName}</span> : null}
-                <span>{message}</span>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="media-library-section-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span>MEDIA DỰ ÁN ({visibleFlow.length})</span>
-            <button
-              type="button"
-              className="fg-btn"
-              title="Đồng bộ danh sách ảnh và video từ Google Flow"
-              aria-label="Làm mới media dự án"
-              onClick={() => { setVisibleLimit(36); setRefreshIndex(i => i + 1); }}
-              disabled={listingState === 'loading'}
-              style={{ padding: '4px 6px' }}
-            >
-              <RefreshCw size={13} />
-            </button>
-          </div>
-          {listingState === 'loading' ? (
-            <div className="project-upload-hint" role="status">Đang tải ảnh và video của dự án Google Flow…</div>
-          ) : null}
-          {listingState === 'error' ? (
-            <div className="project-upload-hint" role="alert">
-              Không thể đồng bộ toàn bộ media: {listingError}. Đang hiển thị media đã ghi nhận.
-            </div>
-          ) : null}
-          <div
-            className="media-library-grid nowheel nopan"
-            onWheelCapture={(event) => {
-              // Keep wheel input in the independently scrollable Media panel,
-              // not the ReactFlow canvas zoom/pan handler.
-              event.stopPropagation();
-            }}
+      <div className="media-add-panel">
+        <div className="media-add-title">{MEDIA_ADD_TITLE}</div>
+        <div
+          className={`media-add-drop ${enabled ? '' : 'is-disabled'} ${uploading ? 'is-uploading' : ''}`}
+          onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = enabled && !uploading ? 'copy' : 'none'; }}
+          onDrop={(e) => {
+            e.preventDefault();
+            if (!enabled || uploading) return;
+            onDropFiles(Array.from(e.dataTransfer.files));
+          }}
+        >
+          <Upload size={14} />
+          <span>{uploading ? 'Đang tải lên…' : MEDIA_DROP_COPY}</span>
+          {uploading ? <span className="media-add-progress" aria-hidden="true" /> : null}
+        </div>
+        <div className="media-add-actions">
+          <button
+            type="button"
+            className="project-upload-btn"
+            disabled={!enabled || uploading}
+            onClick={() => imagePickerRef.current?.click()}
           >
-            {visibleFlow.length === 0 ? (
-              listingState === 'loading' ? null : <div className="media-library-empty">
-                <strong>{listingState === 'error' ? 'Chưa có media đã đồng bộ' : 'Dự án chưa có media'}</strong>
-                <span>{listingState === 'error' ? 'Nhấn Làm mới để thử tải lại.' : 'Ảnh và video trong Google Flow sẽ xuất hiện tại đây.'}</span>
-              </div>
-            ) : shownFlow.map((item) => {
-              const label = item.fileName || sessionMediaInspector(item).fileName;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`media-library-card ${selectedId === item.id ? 'is-selected' : ''} ${draggingId === item.id ? 'is-dragging' : ''}`}
-                  data-media-id={item.mediaId}
-                  draggable={/^[0-9a-f-]{36}$/i.test(item.mediaId)}
-                  onClick={() => onSelect(item.id)}
-                  onDoubleClick={() => { if (/^[0-9a-f-]{36}$/i.test(item.mediaId)) onAddToCanvas?.(item); }}
-                  onDragStart={(event) => {
-                    if (!/^[0-9a-f-]{36}$/i.test(item.mediaId)) { event.preventDefault(); return; }
-                    startDragFlow(event, item);
-                  }}
-                  onDragEnd={() => {
-                    setDraggingId(null);
-                    (window as any).__draggedLibraryMedia = null;
-                  }}
-                  title={/^[0-9a-f-]{36}$/i.test(item.mediaId)
-                    ? 'Kéo ra canvas · Nhấp đúp để tạo node'
-                    : 'Phiên bản upscale của Flow — chưa hỗ trợ nối trực tiếp vào node'}
-                >
-                  <span className="media-library-thumb">
-                    {item.previewUrl && item.mediaType === 'IMAGE' ? (
-                      <img src={item.previewUrl} alt={label} loading="lazy" />
-                    ) : item.previewUrl && item.mediaType === 'VIDEO' ? (
-                      <video
-                        src={item.previewUrl}
-                        preload="metadata"
-                        muted
-                        playsInline
-                        onLoadedMetadata={(event) => {
-                          const video = event.currentTarget;
-                          if (Number.isFinite(video.duration) && video.duration > 0.2) {
-                            video.currentTime = Math.min(0.12, video.duration / 2);
-                          }
-                        }}
-                      />
-                    ) : (
-                      <span className="project-upload-thumb" aria-label="Chưa có hình xem trước">
-                        {item.mediaType === 'VIDEO' ? <Play size={21} /> : <ImageIcon size={21} />}
-                      </span>
-                    )}
-                    {item.mediaType === 'VIDEO' ? <Play size={12} className="media-library-play" /> : <ImageIcon size={11} className="media-library-type-icon" />}
-                  </span>
-                  <span className="media-library-card-meta">
-                    <strong>{item.mediaType === 'VIDEO' ? 'Video' : 'Image'}</strong>
-                    <em>{label}</em>
-                  </span>
-                </button>
-              );
-            })}
+            Ảnh
+          </button>
+          <button type="button" className="project-upload-btn is-disabled" disabled title={PROJECT_UPLOAD_VIDEO_DISABLED}>
+            Video
+          </button>
+        </div>
+        <div className="media-add-notes">
+          <span>{PROJECT_UPLOAD_VIDEO_DISABLED}</span>
+        </div>
+        <input
+          ref={imagePickerRef}
+          type="file"
+          accept="image/png,image/jpeg"
+          className="upload-file-input"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) onPickImageFile(file);
+          }}
+        />
+        {!enabled ? <div className="project-upload-hint">{disabledReason}</div> : null}
+        {state !== 'idle' && !uploading ? (
+          <div className={`project-upload-status is-${state}`}>
+            {fileName ? <span>{fileName}</span> : null}
+            <span>{message}</span>
           </div>
+        ) : null}
+      </div>
 
-          {visibleFlow.length > shownFlow.length ? (
-            <button type="button" className="project-upload-btn" onClick={() => setVisibleLimit(n => n + 36)}>
-              Hiển thị thêm ({shownFlow.length}/{visibleFlow.length})
+      <div className="media-library-section-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <span>MEDIA DỰ ÁN ({visibleFlow.length})</span>
+        <button
+          type="button"
+          className="fg-btn"
+          title="Đồng bộ danh sách ảnh và video từ Google Flow"
+          aria-label="Làm mới media dự án"
+          onClick={() => { setVisibleLimit(36); setRefreshIndex(i => i + 1); }}
+          disabled={listingState === 'loading'}
+          style={{ padding: '4px 6px' }}
+        >
+          <RefreshCw size={13} />
+        </button>
+      </div>
+      {listingState === 'loading' ? (
+        <div className="project-upload-hint" role="status">Đang tải ảnh và video của dự án Google Flow…</div>
+      ) : null}
+      {listingState === 'error' ? (
+        <div className="project-upload-hint" role="alert">
+          Không thể đồng bộ toàn bộ media: {listingError}. Đang hiển thị media đã ghi nhận.
+        </div>
+      ) : null}
+      <div
+        className="media-library-grid nowheel nopan"
+        onWheelCapture={(event) => {
+          event.stopPropagation();
+        }}
+      >
+        {visibleFlow.length === 0 ? (
+          listingState === 'loading' ? null : <div className="media-library-empty">
+            <strong>{listingState === 'error' ? 'Chưa có media đã đồng bộ' : 'Dự án chưa có media'}</strong>
+            <span>{listingState === 'error' ? 'Nhấn Làm mới để thử tải lại.' : 'Ảnh và video trong Google Flow sẽ xuất hiện tại đây.'}</span>
+          </div>
+        ) : shownFlow.map((item) => {
+          const label = item.fileName || sessionMediaInspector(item).fileName;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`media-library-card ${selectedId === item.id ? 'is-selected' : ''} ${draggingId === item.id ? 'is-dragging' : ''}`}
+              data-media-id={item.mediaId}
+              draggable={/^[0-9a-f-]{36}$/i.test(item.mediaId)}
+              onClick={() => onSelect(item.id)}
+              onDoubleClick={() => { if (/^[0-9a-f-]{36}$/i.test(item.mediaId)) onAddToCanvas?.(item); }}
+              onDragStart={(event) => {
+                if (!/^[0-9a-f-]{36}$/i.test(item.mediaId)) { event.preventDefault(); return; }
+                startDragFlow(event, item);
+              }}
+              onDragEnd={() => {
+                setDraggingId(null);
+                (window as unknown as Record<string, unknown>).__draggedLibraryMedia = null;
+              }}
+              title={/^[0-9a-f-]{36}$/i.test(item.mediaId)
+                ? 'Kéo ra canvas · Nhấp đúp để tạo node'
+                : 'Phiên bản upscale của Flow — chưa hỗ trợ nối trực tiếp vào node'}
+            >
+              <span className="media-library-thumb">
+                {item.previewUrl && item.mediaType === 'IMAGE' ? (
+                  <img src={item.previewUrl} alt={label} loading="lazy" decoding="async" />
+                ) : item.previewUrl && item.mediaType === 'VIDEO' ? (
+                  <MediaLibraryVideoThumb src={item.previewUrl} label={label} />
+                ) : (
+                  <span className="project-upload-thumb" aria-label="Chưa có hình xem trước">
+                    {item.mediaType === 'VIDEO' ? <Play size={21} /> : <ImageIcon size={21} />}
+                  </span>
+                )}
+                {item.mediaType === 'VIDEO' ? <Play size={12} className="media-library-play" /> : <ImageIcon size={11} className="media-library-type-icon" />}
+              </span>
+              <span className="media-library-card-meta">
+                <strong>{item.mediaType === 'VIDEO' ? 'Video' : 'Ảnh'}</strong>
+                <em>{label}</em>
+              </span>
             </button>
-          ) : null}
-          {listingState === 'ready' ? (
-            <div className="media-storage-footer">
-              <span>{allFlow.filter(item => item.mediaType === 'IMAGE').length} ảnh · {allFlow.filter(item => item.mediaType === 'VIDEO').length} video</span>
-              <span>{allFlow.length} media</span>
-            </div>
-          ) : null}
+          );
+        })}
+      </div>
+
+      {visibleFlow.length > shownFlow.length ? (
+        <button type="button" className="project-upload-btn" onClick={() => setVisibleLimit(n => n + 36)}>
+          Hiển thị thêm ({shownFlow.length}/{visibleFlow.length})
+        </button>
+      ) : null}
+      {listingState === 'ready' ? (
+        <div className="media-storage-footer">
+          <span>{allFlow.filter(item => item.mediaType === 'IMAGE').length} ảnh · {allFlow.filter(item => item.mediaType === 'VIDEO').length} video</span>
+          <span>{allFlow.length} media</span>
+        </div>
+      ) : null}
     </aside>
   );
 }
+
+export const MediaLibrary = React.memo(MediaLibraryImpl);

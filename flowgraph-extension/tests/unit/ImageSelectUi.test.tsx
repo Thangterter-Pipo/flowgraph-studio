@@ -17,8 +17,8 @@ describe('image collection selector UI', () => {
     window.addEventListener('flowgraph:update-config', listener);
     try {
       render(<WorkflowNode {...({ id: n.id, data: n.data, selected: false } as ComponentProps<typeof WorkflowNode>)} />);
-      fireEvent.click(screen.getByRole('combobox', { name: /image index/i }));
-      fireEvent.click(screen.getByRole('option', { name: /image 2/i }));
+      fireEvent.click(screen.getByRole('combobox', { name: /thứ tự ảnh|image index/i }));
+      fireEvent.click(screen.getByRole('option', { name: /ảnh 2|image 2/i }));
       expect(updates).toContainEqual({ nodeId: n.id, key: 'index', value: '1' });
     } finally {
       window.removeEventListener('flowgraph:update-config', listener);

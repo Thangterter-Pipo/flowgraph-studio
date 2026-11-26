@@ -82,6 +82,8 @@ export class PreviewExecutor implements NodeExecutor {
         mediaId: mediaRef.mediaId,
         projectId,
         previewUrl: transientPreviewUrl ?? '',
+        ...(mediaRef.mimeType ? { mimeType: mediaRef.mimeType } : {}),
+        ...(mediaRef.fileName ? { fileName: mediaRef.fileName } : {}),
       },
     };
   }

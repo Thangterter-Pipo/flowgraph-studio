@@ -28,8 +28,15 @@ function safeProjectId(projectId: string): string {
   return projectId;
 }
 function key(projectId: string) { return PREFIX + safeProjectId(projectId); }
+function hasDisallowedControlChar(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x08 || (code >= 0x0b && code <= 0x1f)) return true;
+  }
+  return false;
+}
 const cleanText = (value: unknown, length=1600) => {
-  if (typeof value !== 'string' || value.length > length || /[\u0000-\u0008\u000b-\u001f]/.test(value)) {
+  if (typeof value !== 'string' || value.length > length || hasDisallowedControlChar(value)) {
     throw new Error('INVALID_BIBLE_TEXT');
   }
   return value.trim();
@@ -50,9 +57,11 @@ function validStoredEntry(value: unknown): value is BibleEntry {
     && typeof v.description === 'string' && v.description.length <= 1600
     && (v.referenceMediaId === undefined || (typeof v.referenceMediaId === 'string' && v.referenceMediaId.length <= 150));
 }
-export function readFilmBible(projectId: string, storage: Pick<Storage,'getItem'> = localStorage): FilmBible {
+export function readFilmBible(projectId: string, storage?: Pick<Storage,'getItem'>): FilmBible {
   const empty = blankFilmBible(projectId);
-  const source=storage.getItem(key(projectId));
+  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!st) return empty;
+  const source=st.getItem(key(projectId));
   if (!source) return empty;
   try {
     const raw:unknown = JSON.parse(source);
@@ -76,8 +85,10 @@ export type FilmBiblePatch = {
   fields: Record<string, unknown>;
 };
 export function updateFilmBible(projectId: string, patch: FilmBiblePatch,
-  storage: Pick<Storage,'getItem'|'setItem'> = localStorage): FilmBible {
-  const current=readFilmBible(projectId,storage);
+  storage?: Pick<Storage,'getItem'|'setItem'>): FilmBible {
+  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!st) throw new Error('FILM_BIBLE_STORAGE_UNAVAILABLE');
+  const current=readFilmBible(projectId,st);
   if (!Number.isSafeInteger(patch?.expectedRevision) || patch.expectedRevision !== current.revision)
     throw new Error('STALE_FILM_BIBLE_REVISION');
   if (!patch.fields || typeof patch.fields !== 'object' || Array.isArray(patch.fields))
@@ -115,9 +126,36 @@ export function updateFilmBible(projectId: string, patch: FilmBiblePatch,
   next.updatedAt=Date.now();
   // The revision is rechecked immediately before commit to catch normal
   // interleaved edits; this is best-effort localStorage concurrency.
-  if (readFilmBible(projectId,storage).revision!==current.revision)
+  if (readFilmBible(projectId,st).revision!==current.revision)
     throw new Error('STALE_FILM_BIBLE_REVISION');
-  storage.setItem(key(projectId),JSON.stringify(next));
+  st.setItem(key(projectId),JSON.stringify(next));
+  return next;
+}
+export type FilmBibleDeletePatch = {
+  section: 'characters' | 'locations' | 'shots' | 'decisions';
+  expectedRevision: number;
+  id: string;
+};
+export function deleteFilmBibleEntry(projectId: string, patch: FilmBibleDeletePatch,
+  storage?: Pick<Storage,'getItem'|'setItem'>): FilmBible {
+  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!st) throw new Error('FILM_BIBLE_STORAGE_UNAVAILABLE');
+  const current=readFilmBible(projectId,st);
+  if (!Number.isSafeInteger(patch?.expectedRevision) || patch.expectedRevision !== current.revision)
+    throw new Error('STALE_FILM_BIBLE_REVISION');
+  if (!entrySections.includes(patch.section)) throw new Error('INVALID_FILM_BIBLE_SECTION');
+  if (!patch.id || !/^[a-zA-Z][\w-]{0,63}$/.test(patch.id))
+    throw new Error('INVALID_FILM_BIBLE_ENTRY_ID');
+  const next: FilmBible=structuredClone(current);
+  const list=next[patch.section];
+  const index=list.findIndex(item=>item.id===patch.id);
+  if (index<0) throw new Error('FILM_BIBLE_ENTRY_NOT_FOUND');
+  list.splice(index,1);
+  next.revision++;
+  next.updatedAt=Date.now();
+  if (readFilmBible(projectId,st).revision!==current.revision)
+    throw new Error('STALE_FILM_BIBLE_REVISION');
+  st.setItem(key(projectId),JSON.stringify(next));
   return next;
 }
 export function directorBibleContext(bible: FilmBible): string {

@@ -30,7 +30,7 @@ describe('DirectorWorkflowArchitect — captured Chrome regression',()=>{
  });
  it('rejects ambiguous reference roles before commit, retaining all original canvas nodes and edges',async()=>{
   const s=setup();expect((await s.runner.executeTool('build_workflow',fixture.anchorBatch)).success).toBe(true);
-  const duplicate={nodes:[{alias:'pc',kind:'prompt',config:{prompt:'A second orange cat reference'}},{alias:'im',kind:'t2i',title:'Cat reference',config:{batchCount:'1'}}],edges:[{source:'pc',sourceHandle:'prompt',target:'im',targetHandle:'prompt'}]};
+  const duplicate={mode:'append' as const,nodes:[{alias:'pc',kind:'prompt',config:{prompt:'A second orange cat reference'}},{alias:'im',kind:'t2i',title:'Cat reference',config:{batchCount:'1'}}],edges:[{source:'pc',sourceHandle:'prompt',target:'im',targetHandle:'prompt'}]};
   expect((await s.runner.executeTool('build_workflow',duplicate)).success).toBe(true);
   const before=JSON.stringify([s.nodes,s.edges]);const count=s.commit.mock.calls.length;
   const result=await s.newTurn().executeTool('build_workflow',fixture.failedBatch);

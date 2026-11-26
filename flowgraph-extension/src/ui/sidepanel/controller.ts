@@ -49,7 +49,10 @@ export function createSidepanelController(
   let state: Snapshot = { account: { state: 'CHECKING' }, flow: { state: 'CHECKING' },
     refreshing: false, projects: [], projectsLoading: false, projectsLoaded: false, selecting: false,
     running: false, studioOpen: undefined, logs: [] };
-  let disposed = false, revision = 0, queued = false, logId = 0, runtimeRevision = 0;
+  let disposed = false, revision = 0, accountRevision = 0, queued = false, logId = 0, runtimeRevision = 0;
+  let creatingProject = false;
+  let selectingProjectId: string | undefined;
+  let deferredFlow: FlowStatus | undefined;
   let healthWork: Promise<void> | undefined;
   let projectsWork: Promise<void> | undefined;
   let projectsQueued = false;
@@ -95,6 +98,7 @@ export function createSidepanelController(
           const reloadForSwitch = accountSwitched && health.account.state === 'CONNECTED';
           if (accountSwitched) {
             revision++;
+            accountRevision++;
             publish({ projects: [], projectsLoaded: false, projectsError: undefined,
               pendingCreated: undefined });
             if (projectsWork) projectsQueued = true;
@@ -108,6 +112,7 @@ export function createSidepanelController(
         } catch (error) {
           if (version === revision) {
             revision++;
+            accountRevision++;
             accountIdentity = undefined;
             publish({ account: { state: 'ERROR', error: errorText(error) },
               flow: { state: 'ERROR', error: errorText(error) }, credits: { error: errorText(error) },
@@ -119,6 +124,13 @@ export function createSidepanelController(
     return healthWork;
   }
   function flowChanged(flow: FlowStatus): boolean {
+    if (creatingProject) {
+      deferredFlow = flow;
+      return false;
+    }
+    if (selectingProjectId !== undefined && (flow.projectId === selectingProjectId || flow.state === 'PROJECT_REQUIRED' || flow.state === 'CHECKING')) {
+      return false;
+    }
     // Opening/closing the disposable library tab can broadcast a gate event.
     // Ignore equivalent Flow states so loading cannot loop forever.
     if (state.flow.state === flow.state
@@ -185,6 +197,7 @@ export function createSidepanelController(
       return Promise.resolve();
     }
     publish({ selecting: true, projectsError: undefined });
+    selectingProjectId = projectId;
     selectionWork = (async () => {
       try {
         const version = revision;
@@ -225,7 +238,7 @@ export function createSidepanelController(
         const selectedProject = state.projects.find((project) => project.projectId === projectId);
         if (selectedProject) publishActiveProject(selectedProject);
       } catch (error) { publish({ projectsError: errorText(error) }); }
-    })().finally(() => { selectionWork = undefined; publish({ selecting: false }); });
+    })().finally(() => { selectingProjectId = undefined; selectionWork = undefined; publish({ selecting: false }); });
     return selectionWork;
   }
   async function createProject(title: string): Promise<void> {
@@ -237,17 +250,20 @@ export function createSidepanelController(
     }
     // ponytail: worker requires a title; prompt-based renaming needs a Studio/backend contract.
     const cleanTitle = title.trim() || 'Dự án chưa đặt tên';
+    const consumeDeferredFlow = (): FlowStatus | undefined => { const next = deferredFlow; deferredFlow = undefined; return next; };
     publish({ selecting: true, projectsError: undefined });
+    creatingProject = true;
+    deferredFlow = undefined;
     try {
       const runVersion = runtimeRevision;
-      const accountRevision = revision;
+      const startAccountRevision = accountRevision;
       if (typeof adapter.createProject !== 'function') {
         throw new Error('Chức năng tạo dự án không khả dụng trên adapter hiện tại.');
       }
       const created = await adapter.createProject(cleanTitle);
       if (disposed) return;
-      if (accountRevision !== revision || state.account.state === 'DISCONNECTED' || state.account.state === 'SESSION_EXPIRED') {
-        throw new Error('Tài khoản hoặc dự án đã thay đổi khi đang tạo. Hãy tải lại danh sách hiện tại.');
+      if (startAccountRevision !== accountRevision || state.account.state === 'DISCONNECTED' || state.account.state === 'SESSION_EXPIRED') {
+        throw new Error('Tài khoản đã thay đổi khi đang tạo dự án. Hãy tải lại danh sách hiện tại.');
       }
       if (!created?.projectId) throw new Error('Không nhận được ID dự án từ máy chủ.');
       const newProj = { projectId: created.projectId, projectTitle: created.projectTitle || cleanTitle };
@@ -257,12 +273,22 @@ export function createSidepanelController(
         projectsLoaded: true,
       });
       if (state.running || runVersion !== runtimeRevision) throw new Error('Đã tạo dự án nhưng lượt chạy đã thay đổi. Thử chọn lại dự án đã tạo, không cần tạo mới.');
+      deferredFlow = undefined;
+      creatingProject = false;
       publish({ selecting: false });
       await selectProject(created.projectId);
     } catch (error) {
       publish({ projectsError: errorText(error) });
     } finally {
+      const pendingFlow = consumeDeferredFlow();
+      creatingProject = false;
       publish({ selecting: false });
+      if (pendingFlow && !disposed && (state.flow.state !== pendingFlow.state || (state.flow.projectId || '') !== (pendingFlow.projectId || ''))) {
+        revision++;
+        publish({ flow: pendingFlow, credits: undefined });
+        if (healthWork) queued = true;
+        else void refresh();
+      }
     }
   }
   async function addCustomProject(projectIdOrUrl: string, title?: string): Promise<void> {
@@ -297,6 +323,6 @@ export function createSidepanelController(
   }
   return { getSnapshot: () => state, refresh, flowChanged, loadProjects, selectProject, createProject, addCustomProject, runtimeEvent,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-    dispose() { disposed = true; revision++; queued = false; listeners.clear(); },
+    dispose() { disposed = true; revision++; accountRevision++; queued = false; listeners.clear(); },
   };
 }

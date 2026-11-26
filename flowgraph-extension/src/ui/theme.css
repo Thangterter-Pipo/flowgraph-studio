@@ -1,5 +1,7 @@
 /* FlowGraph Studio — Modular Stylesheet Entrypoint */
-/* Split from monolithic theme.css into domain modules under src/ui/styles/. */
+/* Explicit cascade layers establish predictable priority without !important wars. */
+
+@layer tokens, base, layout, components, utilities;
 
 @import './styles/01-tokens.css';
 @import './styles/02-studio-layout.css';

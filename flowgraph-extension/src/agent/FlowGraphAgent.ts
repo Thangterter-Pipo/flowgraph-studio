@@ -2,11 +2,13 @@ import { AgentClient } from './AgentClient';
 import { CompletionGate } from './CompletionGate';
 import {explicitMasterSignoff} from './MasterSignoff';
 import { composeDirectorContext } from './context/ContextComposer';
+import { isExplicitNoRenderPrompt } from './router/IntentRouter';
+export { isExplicitNoRenderPrompt };
 import { selectToolsForRoute } from './router/toolScoping';
 import { readFilmBible, directorBibleContext } from './filmBible';
 import { AGENT_TOOLS, FlowGraphAgentToolRunner, type ToolExecutionContext } from './FlowGraphAgentTools';
+import { extractYoutubeUrls, fetchYoutubeStoryboardFrames } from './youtube/YoutubeVideoAnalyzer';
 import type {
-  AgentApprovalRequest,
   AgentExecutionOptions,
   AgentChatMessage,
   AgentContentPart,
@@ -83,26 +85,76 @@ export class FlowGraphAgent {
     const projectId = this.toolRunner.getActiveProjectId();
     const bibleContext = projectId ? directorBibleContext(readFilmBible(projectId)) : '';
     const directorContext = composeDirectorContext((currentUserRequest || promptText).trim(), mediaParts.length > 0);
+    const effectiveUserRequest = directorContext.cleanPrompt || (currentUserRequest || promptText).trim();
     const systemPrompt = directorContext.systemPrompt;
-    const savedProduction = directorContext.route==='chat'&&!/tiếp tục|tiep tuc|continue|resume|tiến độ|progress/i.test(promptText) ? '' : this.toolRunner.getProductionContext();
+    const savedProduction = directorContext.route==='chat'&&!/tiếp tục|tiep tuc|continue|resume|tiến độ|progress/i.test(effectiveUserRequest) ? '' : this.toolRunner.getProductionContext();
     this.toolRunner.beginDirectorContext(directorContext.loaded, directorContext.chars);
-    this.emitStep({type:'thought', title:'Director OS · '+directorContext.route, details:directorContext.loaded.length ? 'Skills: '+directorContext.loaded.join(', ') : 'Core only · không nạp skill không liên quan.'});
+    const pinnedTag = directorContext.invokedSkills.length ? ' · Đã ghim: ' + directorContext.invokedSkills.join(' ') : '';
+    const activeNames = [...directorContext.loaded, ...directorContext.customLoaded];
+    this.emitStep({
+      type: 'thought',
+      title: 'Director OS · ' + directorContext.route + pinnedTag,
+      details: activeNames.length ? 'Skills: ' + activeNames.join(', ') : 'Core only · không nạp skill không liên quan.',
+    });
+
+    const ytUrls = extractYoutubeUrls(currentUserRequest || promptText);
+    let effectiveMediaParts = mediaParts;
+    if (ytUrls.length > 0 && mediaParts.length === 0) {
+      try {
+        const sampledFrames = await fetchYoutubeStoryboardFrames(ytUrls[0], signal);
+        if (sampledFrames.length > 0) {
+          effectiveMediaParts = sampledFrames;
+        }
+      } catch {
+        if (signal.aborted) {
+          return { success: false, error: 'Tác vụ đã bị hủy bởi người dùng.' };
+        }
+      }
+    }
+    const youtubeAdvisory = ytUrls.length > 0
+      ? `YOUTUBE LINK DETECTED (${ytUrls[0]}): Call analyze_youtube_video first to read exact duration, aspect ratio, transcript, and feasibility verdict (CAN_BUILD / PARTIAL_BUILD / CANNOT_BUILD). Never build a workflow if verdict is CANNOT_BUILD.`
+      : '';
+
+    const fullAutopilot = this.options.fullAutopilot === true;
+    const noRenderRequested = isExplicitNoRenderPrompt(effectiveUserRequest);
+    const autopilotDirective = fullAutopilot
+      ? (noRenderRequested
+        ? 'FULL AUTOPILOT TOOL ACCESS ENABLED, but the user explicitly requested NOT to render in this message: you may plan, build, and validate the workflow, and MUST NOT call trigger_render.'
+        : 'FULL AUTOPILOT MODE ENABLED: You have full access to all tools and render approvals are auto-confirmed (destructive canvas clears still require explicit user confirmation). For video creation requests, after plan_video_workflow -> build_planned_video -> auto_layout -> validate_graph succeed, immediately call request_render_approval and trigger_render to start video generation in the same turn. For pure Q&A questions, just answer without editing or rendering.')
+      : '';
+    if (fullAutopilot) {
+      this.emitStep({
+        type: 'thought',
+        title: '⚡ Full Autopilot đang bật',
+        details: noRenderRequested
+          ? 'Mở toàn bộ công cụ (giữ nguyên yêu cầu không render từ prompt).'
+          : 'Mở toàn bộ 37 công cụ, tự duyệt canvas và tự kích hoạt render khi dựng xong workflow.',
+      });
+    }
 
     const messages: AgentChatMessage[] = [
       { role: 'system', content: systemPrompt },
+      ...(autopilotDirective ? [{ role: 'system' as const, content: autopilotDirective }] : []),
+      ...(youtubeAdvisory ? [{ role: 'system' as const, content: youtubeAdvisory }] : []),
       ...(bibleContext ? [{ role: 'system' as const, content: bibleContext }] : []),
       ...(savedProduction ? [{role:'system' as const,content:savedProduction}] : []),
-      ...(mediaParts.length
+      ...(effectiveMediaParts.length
         ? [{role:'user' as const,content:[
             {type:'text' as const,text:promptText || 'Phân tích media đính kèm theo yêu cầu người dùng.'},
-            ...mediaParts]}]
+            ...effectiveMediaParts]}]
         : [{role:'user' as const,content:promptText}]),
     ];
 
     // Complex filmmaking plans may require many inspection/build/validation turns.
     const maxTurns = Math.min(80, Math.max(1, this.options.maxTurns ?? 48));
-    const completion=new CompletionGate(currentUserRequest.trim());
-    const activeTools=selectToolsForRoute(directorContext.route,AGENT_TOOLS,{hasMedia:mediaParts.length>0,hasQcIntent:completion.intent.qc,hasMasterIntent:completion.intent.master});
+    const completion=new CompletionGate(effectiveUserRequest);
+    const activeTools = fullAutopilot
+      ? [...AGENT_TOOLS]
+      : selectToolsForRoute(directorContext.route, AGENT_TOOLS, {
+        hasMedia: effectiveMediaParts.length > 0,
+        hasQcIntent: completion.intent.qc,
+        hasMasterIntent: completion.intent.master,
+      });
     let completionRetries=0;
     let turnCount = 0;
     let finalSummary = '';
@@ -113,6 +165,7 @@ export class FlowGraphAgent {
     let builtGraphIdentity: string | undefined;
     let renderStarted = false;
     let unresolvedError = '';
+    let unresolvedErrorTool = '';
     let plannerError = '';
     let buildError = '';
     let failedBuildKey:string|undefined;
@@ -121,7 +174,7 @@ export class FlowGraphAgent {
     const recordToolFailure=(name:string,message:string,args:Record<string,any>={})=>{
       if(name==='plan_video_workflow')plannerError=message;
       else if(isBuildTool(name)){buildError=message;failedBuildKey=buildKey(name,args);}
-      else unresolvedError=message;
+      else {unresolvedError=message;unresolvedErrorTool=name;}
     };
     let approvalDeclined = false;
 
@@ -246,6 +299,7 @@ export class FlowGraphAgent {
             completion.observe(call.function.name,result);
             if(result?.success===true&&!result?.error){
               if(call.function.name==='plan_video_workflow')plannerError='';
+              if(unresolvedError&&unresolvedErrorTool===call.function.name){unresolvedError='';unresolvedErrorTool='';}
               if(isBuildTool(call.function.name)&&result.changed===true&&result.validated===true){
                 const compiled=call.function.name==='build_planned_video'||result.recovery==='COMPILED_PLAN_APPLIED';
                 if(compiled){plannerError='';buildError='';failedBuildKey=undefined;}
@@ -256,14 +310,25 @@ export class FlowGraphAgent {
               if (result?.success === true && result?.changed !== false) {
                 graphEditAttempted = true;
                 builtGraphIdentity=this.toolRunner.getGraphIdentity();
-                // A candidate pass is not a receipt for the committed graph.
-                validatedGraph = call.function.name==='apply_selective_repair' && result?.validated === true;
+                // auto_layout only updates visual x/y positions, not graph structure or node config.
+                if (call.function.name !== 'auto_layout') {
+                  // A candidate pass is not a receipt for the committed graph.
+                  validatedGraph = call.function.name==='apply_selective_repair' && result?.validated === true;
+                }
               }
             }
             if (call.function.name === 'validate_graph') {
-              validatedGraph = result?.valid === true&&(!builtGraphIdentity||builtGraphIdentity===this.toolRunner.getGraphIdentity());
-              if(!validatedGraph)unresolvedError='Đồ thị chưa hợp lệ: '+(result?.errors?.map((issue:{message:string})=>issue.message).join('; ')||'Không có xác nhận hợp lệ.');
-              else if(unresolvedError.startsWith('Đồ thị chưa hợp lệ: '))unresolvedError='';
+              validatedGraph = result?.valid === true;
+              if (validatedGraph) {
+                // Re-anchor builtGraphIdentity to the committed graph just validated so benign
+                // pre-validation UI normalizations (e.g. account serviceTier sync) do not trigger
+                // false WORKFLOW_GRAPH_CHANGED_AFTER_BUILD failures while post-validation edits still do.
+                builtGraphIdentity = this.toolRunner.getGraphIdentity();
+                if (unresolvedError.startsWith('Đồ thị chưa hợp lệ: ')) { unresolvedError = ''; unresolvedErrorTool = ''; }
+              } else {
+                unresolvedError = 'Đồ thị chưa hợp lệ: ' + (result?.errors?.map((issue:{message:string})=>issue.message).join('; ')||'Không có xác nhận hợp lệ.');
+                unresolvedErrorTool = 'validate_graph';
+              }
             }
             if (call.function.name === 'request_render_approval') {
               approvalDeclined = result?.approved !== true;
@@ -273,6 +338,7 @@ export class FlowGraphAgent {
             if (call.function.name === 'trigger_render' && result?.success === true) {
               validatedGraph = true; // trigger_render revalidates before requesting the actual run
               renderStarted = true;
+              builtGraphIdentity = this.toolRunner.getGraphIdentity();
             }
             if (result?.success === false || result?.error) {
               recordToolFailure(call.function.name,String(result?.message || result?.error || 'Công cụ không thành công.'),args);
@@ -308,7 +374,7 @@ export class FlowGraphAgent {
 
       // A chat answer (or a read-only inspection) is not a graph-edit operation.
       // Only mutations and graph-bound operations require a validation receipt.
-      if(graphEditAttempted&&builtGraphIdentity!==this.toolRunner.getGraphIdentity()){validatedGraph=false;buildError=buildError||'WORKFLOW_GRAPH_CHANGED_AFTER_BUILD';}
+      if(graphEditAttempted&&!renderStarted&&builtGraphIdentity!==this.toolRunner.getGraphIdentity()){validatedGraph=false;buildError=buildError||'WORKFLOW_GRAPH_CHANGED_AFTER_BUILD';}
       if (!completedDialogue || (graphEditAttempted && !validatedGraph) || unresolvedError || plannerError || buildError || approvalDeclined) {
         const reason = approvalDeclined
           ? 'Người dùng đã từ chối duyệt render.'

@@ -34,7 +34,7 @@ const FILTER_LABELS: Record<'All' | 'Image' | 'Video' | 'Utility', string> = {
   Utility: 'Tiện ích',
 };
 
-export function NodeLibrary({
+function NodeLibraryImpl({
   search,
   setSearch,
   locked,
@@ -168,3 +168,5 @@ export function NodeLibrary({
     </aside>
   );
 }
+
+export const NodeLibrary = React.memo(NodeLibraryImpl);

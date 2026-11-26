@@ -59,7 +59,7 @@ export function buildExecutors(adapter: GoogleFlowAdapter, poller?: PollManager)
   const executors = new Map<string, NodeExecutor>();
   const geminiAdapter = new GatewayGeminiAdapter();
   if (typeof window !== 'undefined') {
-    (window as any).__geminiAdapter = geminiAdapter;
+    (window as Window & { __geminiAdapter?: GatewayGeminiAdapter }).__geminiAdapter = geminiAdapter;
   }
   for (const executor of [
     new PromptExecutor(),

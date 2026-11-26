@@ -66,8 +66,7 @@ describe('runtime provider safety', () => {
 
   it.each([
     {}, { qualityMode: 'DRAFT' as const }, { transportPreference: 'BATCH_RPC' as const },
-    { flowUiPipeline: true }, { qualityMode: 'DRAFT' as const, flowUiPipeline: true },
-  ])('serializes independent real T2V executors and attributes outputs: %j', async (mode) => {
+  ])('serializes independent real T2V executors when flowUiPipeline is disabled: %j', async (mode) => {
     let active = 0; let peak = 0;
     const generate = vi.fn<GoogleFlowAdapter['generate']>(async (payload) => {
       active++; peak = Math.max(peak, active);
@@ -81,6 +80,87 @@ describe('runtime provider safety', () => {
     expect(generate).toHaveBeenCalledTimes(2);
     expect(peak).toBe(1);
     for (const id of ['a', 'b']) expect(events).toContainEqual(expect.objectContaining({ type: 'node', nodeId: id, state: 'success', result: expect.objectContaining({ mediaId: `video-${id}`, projectId: 'p1' }) }));
+  });
+
+  it.each(['t2v', 'reference', 'i2v'] as const)('pipelines up to 2 independent %s executors with flowUiPipeline enabled and attributes outputs', async (kind) => {
+    let active = 0; let peak = 0;
+    const generate = vi.fn<GoogleFlowAdapter['generate']>(async (payload) => {
+      expect(payload.flowUiPipeline).toBe(true);
+      active++; peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      active--;
+      return { mediaId: `video-${payload.prompt}`, type: 'VIDEO', projectId: payload.projectId, completedViaUi: true };
+    });
+    const runtime = new WorkflowRuntime(adapterWith(generate));
+    const ids = ['a', 'b', 'c'];
+    const usageKey = kind === 'reference' ? 'abra_r2v_5s' : kind === 'i2v' ? 'abra_i2v_5s' : 'veo_omni_flash_5s';
+    const nodes: NodeSpecForValidation[] = [
+      ...(kind === 't2v' ? [] : [{ id: 'img', kind: 'imageInput', config: { mediaId: 'seed-img-1', mediaType: 'IMAGE', projectId: 'p1' }, ...portsForKind('imageInput') }]),
+      ...ids.flatMap((id): NodeSpecForValidation[] => [
+        { id: `p-${id}`, kind: 'prompt', config: { prompt: id }, ...portsForKind('prompt') },
+        { id, kind, config: { model: 'Omni 1.2 Flash', usageKey, duration: '5 seconds', aspectRatio: '9:16 (Portrait)' }, ...portsForKind(kind) },
+      ]),
+    ];
+    const edges = [
+      ...ids.map((id) => ({ id: `pe-${id}`, source: `p-${id}`, sourceHandle: 'prompt', target: id, targetHandle: 'prompt' })),
+      ...(kind === 'reference'
+        ? ids.map((id) => ({ id: `re-${id}`, source: 'img', sourceHandle: 'image', target: id, targetHandle: 'references' }))
+        : kind === 'i2v'
+          ? ids.map((id) => ({ id: `ie-${id}`, source: 'img', sourceHandle: 'image', target: id, targetHandle: 'image' }))
+          : []),
+    ];
+    const events: RuntimeEvent[] = [];
+    await runtime.run(nodes, edges, { ...options, flowUiPipeline: true, concurrency: 4 }, (event) => events.push(event));
+    expect(generate).toHaveBeenCalledTimes(3);
+    expect(peak).toBe(2);
+    for (const id of ids) {
+      expect(events).toContainEqual(expect.objectContaining({
+        type: 'node',
+        nodeId: id,
+        state: 'success',
+        result: expect.objectContaining({ mediaId: `video-${id}`, projectId: 'p1' }),
+      }));
+    }
+  });
+
+  it('pauses cleanly after Stage 1 image anchor when pauseAfterImageStage is true and resumes Stage 2 on continue', async () => {
+    const generate = vi.fn<GoogleFlowAdapter['generate']>(async (payload) => {
+      if (payload.kind === 't2i') return { mediaId: 'anchor-img-1', type: 'IMAGE', projectId: 'p1', completedViaUi: true };
+      return { mediaId: `video-${payload.prompt}`, type: 'VIDEO', projectId: 'p1', completedViaUi: true };
+    });
+    const runtime = new WorkflowRuntime(adapterWith(generate));
+    const nodes: NodeSpecForValidation[] = [
+      { id: 'pa', kind: 'prompt', config: { prompt: 'anchor' }, ...portsForKind('prompt') },
+      { id: 'anc', kind: 't2i', config: { model: '🍌 Nano Banana 2', aspectRatio: '9:16 (Portrait)' }, ...portsForKind('t2i') },
+      { id: 'pv', kind: 'prompt', config: { prompt: 'shot1' }, ...portsForKind('prompt') },
+      { id: 'vid', kind: 'reference', config: { model: 'Omni 1.2 Flash', usageKey: 'abra_r2v_5s', duration: '5 seconds', aspectRatio: '9:16 (Portrait)' }, ...portsForKind('reference') },
+    ];
+    const edges = [
+      { id: 'e1', source: 'pa', sourceHandle: 'prompt', target: 'anc', targetHandle: 'prompt' },
+      { id: 'e2', source: 'pv', sourceHandle: 'prompt', target: 'vid', targetHandle: 'prompt' },
+      { id: 'e3', source: 'anc', sourceHandle: 'image', target: 'vid', targetHandle: 'references' },
+    ];
+    const firstEvents: RuntimeEvent[] = [];
+    await runtime.run(nodes, edges, { ...options, pauseAfterImageStage: true }, (event) => firstEvents.push(event));
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(firstEvents).toContainEqual(expect.objectContaining({ type: 'run', state: 'paused', pausedStage: 1 }));
+    expect(firstEvents.some((e) => e.type === 'node' && e.nodeId === 'vid')).toBe(false);
+
+    const anchorOut = firstEvents.find((e) => e.type === 'node' && e.nodeId === 'anc' && e.state === 'success') as Extract<RuntimeEvent, { type: 'node' }>;
+    const secondEvents: RuntimeEvent[] = [];
+    await runtime.run(nodes, edges, {
+      ...options,
+      pauseAfterImageStage: true,
+      initialCompleted: new Set(['pa', 'anc', 'pv']),
+      initialOutputs: new Map([
+        ['pa', { prompt: { type: 'text', value: 'anchor' } }],
+        ['anc', anchorOut.outputs!],
+        ['pv', { prompt: { type: 'text', value: 'shot1' } }],
+      ]),
+    }, (event) => secondEvents.push(event));
+    expect(generate).toHaveBeenCalledTimes(2);
+    expect(secondEvents).toContainEqual(expect.objectContaining({ type: 'node', nodeId: 'vid', state: 'success' }));
+    expect(secondEvents).toContainEqual(expect.objectContaining({ type: 'run', state: 'success' }));
   });
 
   it.each([NaN, Infinity, -Infinity, 0.5, -1, 2.9])('normalizes worker request %s to safe integers', (requested) => {

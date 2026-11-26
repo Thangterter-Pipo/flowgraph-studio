@@ -30,7 +30,7 @@ describe('Flow Generate response capture', () => {
 describe('video wait loop uses the captured id instead of opening the clip', () => {
   const sw = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
   it('listens to Network events around submit and reads the generate response body', () => {
-    expect(sw).toContain("debuggerSendCommand(target, 'Network.getResponseBody'");
+    expect(sw).toContain("chrome.debugger.sendCommand(target, 'Network.getResponseBody'");
     expect(sw).toContain('extractGeneratedMediaIds(');
     expect(sw).toContain('chrome.debugger.onEvent.removeListener(onGenerateNetwork)');
   });

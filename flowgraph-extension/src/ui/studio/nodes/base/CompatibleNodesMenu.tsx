@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useReactFlow } from '@xyflow/react';
 import {
@@ -10,20 +10,20 @@ import {
   MessageSquare,
   Plus,
   Sparkles,
-  Workflow,
   X,
 } from 'lucide-react';
 import { portsForKind, portTypesCompatible, type PortDataType } from '../../ports';
-import { getPresentationSpec } from '../../nodePresentationSpec';
 import { NodeIcon } from '../../WorkflowNode';
 import type { FlowNode, FlowEdge } from '../../model';
 import { resolveSpawnConnection } from '../../spawnAndConnect';
+import { isImeComposing } from '../../canvasKeyboard';
 
 export interface CompatibleNodesMenuProps {
   side: 'in' | 'out';
   nodeId: string;
   nodeKind: string;
   nodeTitle: string;
+  portId?: string;
   position: { x: number; y: number };
   onClose: () => void;
   onConnect: (source: string, sourceHandle: string, target: string, targetHandle: string) => void;
@@ -42,28 +42,98 @@ interface CompatibleCandidate {
   connectedEdgeId?: string;
 }
 
+export const COMPATIBLE_MENU_MIN_TOP_PX = 64;
+const COMPATIBLE_MENU_VIEWPORT_PAD_PX = 12;
+const COMPATIBLE_MENU_MAX_HEIGHT_PX = 440;
+const COMPATIBLE_MENU_WIDTH_PX = 296;
+
+export function computeCompatibleMenuBounds(
+  side: 'in' | 'out',
+  position: { x: number; y: number },
+  viewport: { width: number; height: number },
+): { left: number; top: number; width: number; maxHeight: number } {
+  const width = Math.min(COMPATIBLE_MENU_WIDTH_PX, Math.max(220, viewport.width - COMPATIBLE_MENU_VIEWPORT_PAD_PX * 2));
+  const rawLeft = side === 'in' ? position.x - width - 12 : position.x + 12;
+  const maxLeft = Math.max(COMPATIBLE_MENU_VIEWPORT_PAD_PX, viewport.width - width - COMPATIBLE_MENU_VIEWPORT_PAD_PX);
+  const left = Math.max(COMPATIBLE_MENU_VIEWPORT_PAD_PX, Math.min(maxLeft, rawLeft));
+
+  const availableHeight = Math.max(
+    180,
+    viewport.height - COMPATIBLE_MENU_MIN_TOP_PX - COMPATIBLE_MENU_VIEWPORT_PAD_PX,
+  );
+  const maxHeight = Math.min(COMPATIBLE_MENU_MAX_HEIGHT_PX, availableHeight);
+  const maxTop = Math.max(
+    COMPATIBLE_MENU_MIN_TOP_PX,
+    viewport.height - maxHeight - COMPATIBLE_MENU_VIEWPORT_PAD_PX,
+  );
+  const top = Math.max(COMPATIBLE_MENU_MIN_TOP_PX, Math.min(maxTop, position.y - 80));
+
+  return { left, top, width, maxHeight };
+}
+
 export function CompatibleNodesMenu({
   side,
   nodeId,
   nodeKind,
   nodeTitle,
+  portId,
   position,
   onClose,
   onConnect,
   onDisconnect,
 }: CompatibleNodesMenuProps) {
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    const handleOutsidePointer = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (menuRef.current?.contains(target)) return;
+      // Clicking the active port trigger itself is handled by WorkflowNode toggle.
+      if (target.closest?.(`.single-port-anchor[data-node-id="${nodeId}"][data-port-side="${side}"]`)) return;
+      onCloseRef.current();
+    };
+
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsidePointer, true);
+    window.addEventListener('keydown', handleGlobalKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsidePointer, true);
+      window.removeEventListener('keydown', handleGlobalKeyDown, true);
+    };
+  }, [nodeId, side]);
+
   const { getNodes, getEdges } = useReactFlow();
   const allNodes = getNodes() as FlowNode[];
   const allEdges = getEdges() as FlowEdge[];
 
   const myPorts = portsForKind(nodeKind);
-  const myInputs = myPorts.inputs.filter((p) => p.connectable !== false);
-  const myOutputs = myPorts.outputs.filter((p) => p.connectable !== false);
+  const allMyInputs = myPorts.inputs.filter((p) => p.connectable !== false);
+  const allMyOutputs = myPorts.outputs.filter((p) => p.connectable !== false);
+
+  const selectedInputPort = side === 'in' && portId ? allMyInputs.find((p) => p.id === portId) : undefined;
+  const selectedOutputPort = side === 'out' && portId ? allMyOutputs.find((p) => p.id === portId) : undefined;
+  const myInputs = selectedInputPort ? [selectedInputPort] : allMyInputs;
+  const myOutputs = selectedOutputPort ? [selectedOutputPort] : allMyOutputs;
+  const activePortDef = selectedInputPort ?? selectedOutputPort;
 
   const candidates: CompatibleCandidate[] = [];
 
   if (side === 'in') {
-    // Tìm các node có thể TRUYỀN DỮ LIỆU VÀO node hiện tại (source -> currentNode)
+    // Tìm mọi cặp cổng tương thích có thể TRUYỀN DỮ LIỆU VÀO node hiện tại (source -> currentNode)
     for (const sourceNode of allNodes) {
       if (sourceNode.id === nodeId) continue;
       const sourceOutputs = portsForKind(sourceNode.data.kind).outputs.filter((p) => p.connectable !== false);
@@ -74,10 +144,13 @@ export function CompatibleNodesMenu({
             const connectedEdge = allEdges.find(
               (e) =>
                 e.source === sourceNode.id &&
-                (e.sourceHandle === outP.id || !e.sourceHandle) &&
+                (e.sourceHandle === outP.id || (!e.sourceHandle && sourceOutputs.length === 1)) &&
                 e.target === nodeId &&
-                (e.targetHandle === inP.id || !e.targetHandle),
+                (e.targetHandle === inP.id || (!e.targetHandle && allMyInputs.length === 1)),
             );
+            const portLabel = allMyInputs.length > 1 || sourceOutputs.length > 1
+              ? `${outP.label} → ${inP.label} (${inP.note || inP.type})`
+              : `${outP.label} · ${outP.type}`;
             candidates.push({
               node: sourceNode,
               pair: {
@@ -85,17 +158,17 @@ export function CompatibleNodesMenu({
                 targetHandle: inP.id,
                 sourceType: outP.type,
                 targetType: inP.type,
-                label: `${outP.type}`,
+                label: portLabel,
               },
               connectedEdgeId: connectedEdge?.id,
             });
-            break; // 1 kết nối đại diện cho mỗi node
           }
         }
       }
     }
   } else {
-    // Tìm các node có thể NHẬN DỮ LIỆU TỪ node hiện tại (currentNode -> targetNode)
+    // Tìm mọi cặp cổng tương thích có thể NHẬN DỮ LIỆU TỪ node hiện tại (currentNode -> targetNode)
+    // Không dùng break cứng để hiển thị đầy đủ các cổng cùng kiểu (VD: Start & End của Interpolation).
     for (const targetNode of allNodes) {
       if (targetNode.id === nodeId) continue;
       const targetInputs = portsForKind(targetNode.data.kind).inputs.filter((p) => p.connectable !== false);
@@ -106,10 +179,13 @@ export function CompatibleNodesMenu({
             const connectedEdge = allEdges.find(
               (e) =>
                 e.source === nodeId &&
-                (e.sourceHandle === outP.id || !e.sourceHandle) &&
+                (e.sourceHandle === outP.id || (!e.sourceHandle && allMyOutputs.length === 1)) &&
                 e.target === targetNode.id &&
-                (e.targetHandle === inP.id || !e.targetHandle),
+                (e.targetHandle === inP.id || (!e.targetHandle && targetInputs.length === 1)),
             );
+            const portLabel = targetInputs.length > 1 || allMyOutputs.length > 1
+              ? `→ ${inP.label} (${inP.note || inP.type})`
+              : `${inP.label} · ${inP.type}`;
             candidates.push({
               node: targetNode,
               pair: {
@@ -117,11 +193,10 @@ export function CompatibleNodesMenu({
                 targetHandle: inP.id,
                 sourceType: outP.type,
                 targetType: inP.type,
-                label: `${outP.type}`,
+                label: portLabel,
               },
               connectedEdgeId: connectedEdge?.id,
             });
-            break; // 1 kết nối đại diện cho mỗi node
           }
         }
       }
@@ -129,39 +204,39 @@ export function CompatibleNodesMenu({
   }
 
   // Danh sách các loại node tương thích có thể TẠO MỚI nhanh
-  const quickSpawnKinds: Array<{ kind: string; label: string; icon: any }> = [];
+  const quickSpawnKinds: Array<{ kind: string; label: string; icon: React.ComponentType<{ size?: number | string }> }> = [];
   if (side === 'in') {
     const acceptsTypes = new Set(myInputs.map((i) => i.type));
     if (acceptsTypes.has('PROMPT') || acceptsTypes.has('TEXT')) {
-      quickSpawnKinds.push({ kind: 'prompt', label: 'Prompt Kịch Bản', icon: MessageSquare });
+      quickSpawnKinds.push({ kind: 'prompt', label: 'Prompt kịch bản', icon: MessageSquare });
       quickSpawnKinds.push({ kind: 'gemini', label: 'Gemini Enhance', icon: Sparkles });
     }
     if (acceptsTypes.has('IMAGE') || acceptsTypes.has('IMAGE_LIST') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
-      quickSpawnKinds.push({ kind: 't2i', label: 'Text to Image (Banana)', icon: ImageIcon });
-      quickSpawnKinds.push({ kind: 'imageInput', label: 'Ảnh Cục Bộ', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 't2i', label: 'Text to Image (Nano Banana)', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'imageInput', label: 'Ảnh cục bộ / Flow', icon: ImageIcon });
     }
     if (acceptsTypes.has('VIDEO') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
-      quickSpawnKinds.push({ kind: 't2v', label: 'Text to Video (Omni 1.2 / Veo 3.1)', icon: Film });
-      quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni 1.2 / Veo 3.1)', icon: Film });
-      quickSpawnKinds.push({ kind: 'videoInput', label: 'Video Cục Bộ', icon: Film });
+      quickSpawnKinds.push({ kind: 't2v', label: 'Text to Video (Omni / Veo 3.1)', icon: Film });
+      quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni / Veo 3.1)', icon: Film });
+      quickSpawnKinds.push({ kind: 'videoInput', label: 'Video Flow có sẵn', icon: Film });
     }
   } else {
     const emitsTypes = new Set(myOutputs.map((o) => o.type));
     if (emitsTypes.has('PROMPT')) {
       quickSpawnKinds.push({ kind: 't2i', label: 'Text to Image (Nano Banana)', icon: ImageIcon });
-      quickSpawnKinds.push({ kind: 't2v', label: 'Text to Video (Omni 1.2 / Veo 3.1)', icon: Film });
+      quickSpawnKinds.push({ kind: 't2v', label: 'Text to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'gemini', label: 'Gemini Enhance', icon: Sparkles });
     }
     if (emitsTypes.has('IMAGE')) {
-      quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni 1.2 / Veo 3.1)', icon: Film });
+      quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'interpolation', label: 'Start - End Frame', icon: Film });
-      quickSpawnKinds.push({ kind: 'imageUpscale', label: 'Nâng Cấp Ảnh (Upscale)', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'imageUpscale', label: 'Nâng cấp ảnh (Upscale)', icon: ImageIcon });
     }
     if (emitsTypes.has('VIDEO')) {
-      quickSpawnKinds.push({ kind: 'extend', label: 'Mở Rộng Video (Extend)', icon: Film });
-      quickSpawnKinds.push({ kind: 'videoConcat', label: 'Ghép Timeline (Stitch)', icon: Film });
-      quickSpawnKinds.push({ kind: 'videoUpscale', label: 'Upscale Video 4K', icon: Film });
-      quickSpawnKinds.push({ kind: 'download', label: 'Xuất Video (Output)', icon: Film });
+      quickSpawnKinds.push({ kind: 'extend', label: 'Mở rộng video (Extend)', icon: Film });
+      quickSpawnKinds.push({ kind: 'videoConcat', label: 'Ghép timeline (Stitch)', icon: Film });
+      quickSpawnKinds.push({ kind: 'videoUpscale', label: 'Nâng cấp video 1080p / 4K', icon: Film });
+      quickSpawnKinds.push({ kind: 'download', label: 'Xuất video', icon: Film });
     }
   }
 
@@ -181,13 +256,19 @@ export function CompatibleNodesMenu({
     onClose();
   };
 
+  const preferredSourceHandle = side === 'out' ? (selectedOutputPort?.id ?? myOutputs[0]?.id) : undefined;
+  const preferredTargetHandle = side === 'in' ? (selectedInputPort?.id ?? myInputs[0]?.id) : undefined;
+
   const spawnableKinds = quickSpawnKinds.filter(({ kind }) => {
-    const anchor = allNodes.find(node => node.id === nodeId);
+    const anchor = allNodes.find((node) => node.id === nodeId);
     if (!anchor) return false;
     return Boolean(resolveSpawnConnection({
-      kind, newId: '__preview_new_node__',
+      kind,
+      newId: '__preview_new_node__',
       sourceNode: side === 'out' ? anchor : undefined,
       targetNode: side === 'in' ? anchor : undefined,
+      sourceHandle: preferredSourceHandle,
+      targetHandle: preferredTargetHandle,
       edges: allEdges,
     }));
   });
@@ -198,41 +279,43 @@ export function CompatibleNodesMenu({
         detail: {
           kind,
           source: side === 'out' ? nodeId : undefined,
-          sourceHandle: side === 'out' ? myOutputs[0]?.id : undefined,
+          sourceHandle: preferredSourceHandle,
           target: side === 'in' ? nodeId : undefined,
-          targetHandle: side === 'in' ? myInputs[0]?.id : undefined,
+          targetHandle: preferredTargetHandle,
         },
       }),
     );
     onClose();
   };
 
-  // Tính toán vị trí hiển thị popover
-  const menuWidth = 290;
-  const leftPos = side === 'in'
-    ? Math.max(10, position.x - menuWidth - 12)
-    : Math.min(window.innerWidth - menuWidth - 10, position.x + 12);
-  const topPos = Math.max(20, Math.min(window.innerHeight - 440, position.y - 80));
+  const bounds = computeCompatibleMenuBounds(side, position, {
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 800,
+  });
 
   return createPortal(
     <div
+      ref={menuRef}
+      role="dialog"
+      aria-label={side === 'in' ? `Gợi ý nối cổng vào cho ${nodeTitle}` : `Gợi ý nối cổng ra cho ${nodeTitle}`}
       className="compatible-nodes-popover-menu nodrag nopan nowheel"
       style={{
         position: 'fixed',
-        left: `${leftPos}px`,
-        top: `${topPos}px`,
-        width: `${menuWidth}px`,
+        left: `${bounds.left}px`,
+        top: `${bounds.top}px`,
+        width: `${bounds.width}px`,
+        maxHeight: `${bounds.maxHeight}px`,
         zIndex: 100000,
       }}
       onMouseDown={(e) => e.stopPropagation()}
-      onMouseLeave={onClose}
     >
       {/* Header */}
       <div className="cmp-menu-header">
         <div className="cmp-menu-title-wrap">
           <span className={`cmp-menu-side-badge ${side}`}>
             {side === 'in' ? <ArrowDownLeft size={12} /> : <ArrowUpRight size={12} />}
-            {side === 'in' ? 'CỔNG VÀO (INPUT)' : 'CỔNG RA (OUTPUT)'}
+            {side === 'in' ? 'CỔNG VÀO' : 'CỔNG RA'}
+            {activePortDef ? ` · ${activePortDef.label}` : ''}
           </span>
           <h4 className="cmp-menu-node-title" title={nodeTitle}>
             {nodeTitle}
@@ -243,6 +326,7 @@ export function CompatibleNodesMenu({
           className="cmp-menu-close-btn"
           onClick={onClose}
           aria-label="Đóng menu"
+          title="Đóng (Esc)"
         >
           <X size={13} />
         </button>
@@ -250,26 +334,30 @@ export function CompatibleNodesMenu({
 
       <div className="cmp-menu-subtitle">
         {side === 'in'
-          ? 'Chọn node trên canvas để truyền dữ liệu vào đây:'
-          : 'Chọn node trên canvas để nhận dữ liệu từ đây:'}
+          ? (activePortDef
+            ? `Chọn node truyền vào cổng ${activePortDef.label} (${activePortDef.note}):`
+            : 'Chọn node trên canvas để truyền dữ liệu vào đây:')
+          : (activePortDef
+            ? `Chọn cổng đích nhận từ ${activePortDef.label} (${activePortDef.note}):`
+            : 'Chọn node trên canvas để nhận dữ liệu từ đây:')}
       </div>
 
       {/* Danh sách Node tương thích trên Canvas */}
       <div className="cmp-menu-section-label">
-        Node Trên Canvas ({candidates.length})
+        Node trên canvas ({candidates.length})
       </div>
 
       <div className="cmp-menu-list">
         {candidates.length === 0 ? (
           <div className="cmp-empty-item">
-            <span>Chưa có node tương thích nào trên Canvas.</span>
+            <span>Chưa có node tương thích nào trên canvas.</span>
           </div>
         ) : (
           candidates.map((cand) => {
-            const spec = getPresentationSpec(cand.node.data.kind);
+            const candidateKey = `${cand.node.id}:${cand.pair.sourceHandle}->${cand.pair.targetHandle}`;
             return (
               <div
-                key={cand.node.id}
+                key={candidateKey}
                 className={`cmp-node-item ${cand.connectedEdgeId ? 'already-connected' : ''}`}
                 onClick={() => handleConnectCandidate(cand)}
                 title={cand.connectedEdgeId ? 'Đã nối — dùng nút Ngắt để tháo dây' : 'Nhấn để tạo dây nối ngay'}
@@ -289,7 +377,7 @@ export function CompatibleNodesMenu({
                     <button
                       type="button"
                       className="cmp-disconnect-btn"
-                      aria-label={`Ngắt kết nối với ${cand.node.data.title || cand.node.data.kind}`}
+                      aria-label={`Ngắt kết nối với ${cand.node.data.title || cand.node.data.kind} (${cand.pair.targetHandle})`}
                       title="Ngắt dây nối này (Ctrl+Z để hoàn tác)"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -302,6 +390,7 @@ export function CompatibleNodesMenu({
                     <button
                       type="button"
                       className="cmp-connect-btn"
+                      aria-label={`Nối ${cand.node.data.title || cand.node.data.kind} (${cand.pair.targetHandle})`}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleConnectCandidate(cand);
@@ -321,7 +410,7 @@ export function CompatibleNodesMenu({
       {spawnableKinds.length > 0 && (
         <>
           <div className="cmp-menu-section-label" style={{ marginTop: 8 }}>
-            Tạo Mới & Nối Tức Thì
+            Tạo mới & nối tức thì
           </div>
           <div className="cmp-quick-spawn-grid">
             {spawnableKinds.map((q) => {

@@ -24,6 +24,7 @@ import {
   type FlowGraphTheme,
 } from '../themeSystem';
 import { getAiApiKey, setAiApiKey } from '../../shared/secretStore';
+import { isImeComposing } from './canvasKeyboard';
 
 export interface FlowGraphSettings {
   // 1. AI & Gateway
@@ -48,6 +49,8 @@ export interface FlowGraphSettings {
   enableDebugLogs: boolean;
   skipExperimentalPrompt: boolean;
   flowUiPipeline?: boolean;
+  pauseAfterImageStage?: boolean;
+  directorFullAutopilot?: boolean;
 }
 
 export const DEFAULT_SETTINGS: FlowGraphSettings = {
@@ -69,6 +72,8 @@ export const DEFAULT_SETTINGS: FlowGraphSettings = {
   enableDebugLogs: true,
   skipExperimentalPrompt: false,
   flowUiPipeline: true,
+  pauseAfterImageStage: false,
+  directorFullAutopilot: false,
 };
 
 // The AI gateway key never lives in localStorage: it is kept in
@@ -108,6 +113,9 @@ export function saveSettings(settings: FlowGraphSettings): void {
     const { aiApiKey: _secret, ...rest } = { ...settings, theme: normalizeTheme(settings.theme) };
     localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify(rest));
     applyTheme(rest.theme);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('flowgraph:settings-updated', { detail: rest }));
+    }
   } catch (e) {
     console.warn('Could not save settings to storage:', e);
   }
@@ -122,14 +130,14 @@ interface SettingsModalProps {
 
 type TabType = 'ai' | 'canvas' | 'runtime';
 
-export async function ensureGatewayHostPermission(baseUrl:string):Promise<{granted:boolean;originPattern?:string;reason?:string}>{
- const trimmed=(baseUrl||'').trim();if(!trimmed)return{granted:true};
- let parsed:URL;try{parsed=new URL(trimmed);}catch{return{granted:false,reason:'INVALID_URL'};}
- if(parsed.protocol!=='https:')return{granted:true};
- const originPattern=parsed.origin+'/*';
- if(typeof chrome==='undefined'||!chrome?.permissions?.contains||!chrome?.permissions?.request)return{granted:true,originPattern};
- try{if(await chrome.permissions.contains({origins:[originPattern]}))return{granted:true,originPattern};const ok=await chrome.permissions.request({origins:[originPattern]});return{granted:Boolean(ok),originPattern,reason:ok?undefined:'PERMISSION_DENIED'};}
- catch(err){return{granted:false,originPattern,reason:err instanceof Error?err.message:String(err)};}
+export async function ensureGatewayHostPermission(baseUrl: string): Promise<{ granted: boolean; originPattern?: string; reason?: string }> {
+  const trimmed = (baseUrl || '').trim(); if (!trimmed) return { granted: true };
+  let parsed: URL; try { parsed = new URL(trimmed); } catch { return { granted: false, reason: 'INVALID_URL' }; }
+  if (parsed.protocol !== 'https:') return { granted: true };
+  const originPattern = parsed.origin + '/*';
+  if (typeof chrome === 'undefined' || !chrome?.permissions?.contains || !chrome?.permissions?.request) return { granted: true, originPattern };
+  try { if (await chrome.permissions.contains({ origins: [originPattern] })) return { granted: true, originPattern }; const ok = await chrome.permissions.request({ origins: [originPattern] }); return { granted: Boolean(ok), originPattern, reason: ok ? undefined : 'PERMISSION_DENIED' }; }
+  catch (err) { return { granted: false, originPattern, reason: err instanceof Error ? err.message : String(err) }; }
 }
 
 export function SettingsModal({ open, onClose, settings, onSave }: SettingsModalProps) {
@@ -191,7 +199,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
         try {
           localStorage.setItem('flowgraph.aiModels.v1', JSON.stringify(list));
           if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('flowgraph:models-updated', { detail: list }));
-        } catch {}
+        } catch { }
         if (showToast) {
           setTestStatus({ testing: false, ok: true, message: `Kết nối thành công! Đã nạp ${list.length} models vào danh sách chọn.` });
         }
@@ -231,6 +239,8 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
       }
     }
   }, [open, settings]);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -239,9 +249,11 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
       dialogRef.current?.querySelector<HTMLElement>('.settings-tab-btn.active, button, input, select, textarea')?.focus();
     }, 0);
     const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
       if (event.key === 'Escape') {
+        if (event.defaultPrevented) return;
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab' || !dialogRef.current) return;
@@ -266,7 +278,7 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
       previousFocusRef.current?.focus();
       previousFocusRef.current = null;
     };
-  }, [open, onClose, settings.theme]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -564,7 +576,17 @@ export function SettingsModal({ open, onClose, settings, onSave }: SettingsModal
                 <label className="checkbox-label">
                   <input type="checkbox" checked={form.flowUiPipeline === true}
                     onChange={(e) => update('flowUiPipeline', e.target.checked)} />
-                  <span>Gửi nối tiếp cảnh T2V độc lập (tối đa 2 cảnh đang render; ô nhập vẫn dùng tuần tự)</span>
+                  <span>Gửi nối tiếp cảnh video độc lập (T2V, Reference, I2V — tối đa 2 cảnh đang render; ô nhập vẫn dùng tuần tự)</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={form.pauseAfterImageStage === true}
+                    onChange={(e) => update('pauseAfterImageStage', e.target.checked)} />
+                  <span>Dừng sau bước tạo ảnh (Stage 1) để duyệt tạo hình Anchor trước khi tạo video</span>
+                </label>
+                <label className="checkbox-label">
+                  <input type="checkbox" checked={form.directorFullAutopilot === true}
+                    onChange={(e) => update('directorFullAutopilot', e.target.checked)} />
+                  <span>AI Director Full Autopilot (mở toàn bộ 37 công cụ, tự duyệt thay thế canvas và tự chạy render tạo video)</span>
                 </label>
                 <p className="section-tip">Theo dõi dung lượng, xóa cache và bật nhật ký chi tiết chuỗi workflow.</p>
 

@@ -223,7 +223,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     const target = new StreamTarget(collector.writable, { chunked: false });
     // Public event is after library staging, before flush: caps extent, not staging allocation peak.
     target.on('write', ({ start, end }) => collector!.range(start, end));
-    const format=await chooseDeliveryFormat(config.outputFormat==='mp4'?'mp4':'webm',async()=>
+    const format=await chooseDeliveryFormat(config.outputFormat==='webm'?'webm':'mp4',async()=>
       await wait(canEncodeVideo('avc',{width,height,frameRate:fps,bitrate:8_000_000})) &&
       await wait(canEncodeAudio('aac',{numberOfChannels:2,sampleRate:48000,bitrate:192_000})));
     check();

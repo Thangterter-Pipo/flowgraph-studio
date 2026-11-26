@@ -1,3 +1,4 @@
+@layer layout {
 /* Side Panel Navigation Tabs */
 .sidepanel-nav-tabs {
   display: grid;
@@ -227,7 +228,7 @@
   }
   /* Collapse the Save/Export labels to icons so the Run control never clips. */
   .studio-topbar .fg-btn:not(.fg-btn-primary):not(.fg-icon-btn) span,
-  .studio-topbar .fg-btn:not(.fg-btn-primary):not(.fg-icon-btn) {
+.studio-topbar .fg-btn:not(.fg-btn-primary):not(.fg-icon-btn) {
     font-size: 12px;
   }
 }
@@ -343,9 +344,9 @@
    ========================================================================== */
 /* Thanh Dock Rail thanh mảnh, trong suốt, nằm gọn sát mép để giữ trọn vẹn navigation (Templates/Logs/Settings...) */
 .studio-nav-dock {
-  background: rgba(10, 15, 26, 0.6) !important;
+  background: rgba(10, 15, 26, 0.6);
   backdrop-filter: blur(12px);
-  border-right: 1px solid rgba(255, 255, 255, 0.06) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.06);
   z-index: 25;
 }
 
@@ -357,13 +358,13 @@
   width: 173px;
   height: 100%;
   max-height: 100%;
-  background: #070b12b8 !important;
+  background: #070b12b8;
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  border: 1px solid rgba(255, 255, 255, .05) !important;
-  border-left: none !important;
+  border: 1px solid rgba(255, 255, 255, .05);
+  border-left: none;
   border-radius: 0 12px 12px 0;
-  box-shadow: none !important;
+  box-shadow: none;
   z-index: 20;
   padding: 10px 12px;
   display: flex;
@@ -373,18 +374,18 @@
 
 /* Ẩn hoàn toàn Controls mặc định của React Flow ở góc dưới bên trái */
 .react-flow__controls {
-  display: none !important;
+  display: none;
 }
 
 /* Giữ attribution theo giấy phép React Flow; không che watermark bằng CSS. */
 .react-flow__attribution {
-  background: rgba(7, 11, 18, .78) !important;
-  color: var(--muted) !important;
+  background: rgba(7, 11, 18, .78);
+  color: var(--muted);
   border: 1px solid rgba(36, 49, 72, .8);
   border-radius: 5px;
   padding: 2px 5px;
 }
-.react-flow__attribution a { color: var(--muted) !important; }
+.react-flow__attribution a { color: var(--muted); }
 
 /* Canvas chiếm trọn vẹn toàn bộ vùng làm việc */
 .studio-main {
@@ -401,7 +402,7 @@
 /* 1. Giữ palette nhẹ trên canvas: ẩn header/filter nhưng giữ search để thư viện scale được. */
 .sidebar-modern-header,
 .sidebar-filter-pills {
-  display: none !important;
+  display: none;
 }
 
 .sidebar-modern-search {
@@ -535,15 +536,15 @@
 .palette-node.compact {
   width: auto;
   min-height: 28px;
-  display: flex !important;
+  display: flex;
   align-items: center;
   gap: 10px;
   padding: 4px 8px;
   margin: 0;
   border-radius: 4px;
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
+  background: transparent;
+  border: none;
+  box-shadow: none;
   cursor: grab;
   user-select: none;
   text-align: left;
@@ -551,7 +552,7 @@
 }
 
 .palette-node.compact:hover {
-  background: rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.08);
   transform: translateX(4px);
 }
 
@@ -579,7 +580,7 @@
 }
 
 .palette-node.compact .palette-copy span {
-  display: none !important; /* Ẩn subtitle mô tả để chỉ còn Biểu tượng + Chữ */
+  display: none; /* Ẩn subtitle mô tả để chỉ còn Biểu tượng + Chữ */
 }
 
 .sidebar-category-title {
@@ -721,18 +722,18 @@
 .palette-node.compact.tone-blue,
 .palette-node.compact.tone-green,
 .palette-node.compact.tone-orange {
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .palette-node.compact.tone-purple:hover,
 .palette-node.compact.tone-blue:hover,
 .palette-node.compact.tone-green:hover,
 .palette-node.compact.tone-orange:hover {
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: none !important;
-  box-shadow: none !important;
+  background: rgba(255, 255, 255, 0.08);
+  border: none;
+  box-shadow: none;
   transform: translateX(4px);
 }
 
@@ -767,30 +768,30 @@
 
 .studio-center { min-width:0; min-height:0; display:grid; grid-template-rows:minmax(0,1fr); height:100%; }
 .canvas-wrap { position:relative; min-height:0; height:100%; overflow:hidden; background:var(--bg); }
-.canvas-toolbar { position:absolute; z-index:30; right:16px !important; bottom:16px !important; left:auto !important; top:auto !important; display:flex; gap:4px; background:var(--panel-2); border:1px solid var(--line); border-radius:9px; padding:4px; box-shadow:var(--shadow); }
+.canvas-toolbar { position:absolute; z-index:30; right:16px; bottom:16px; left:auto; top:auto; display:flex; gap:4px; background:var(--panel-2); border:1px solid var(--line); border-radius:9px; padding:4px; box-shadow:var(--shadow); }
 .canvas-state-actions { position:absolute; z-index:10; right:12px; top:11px; display:flex; gap:5px; }
 .demo-chip { min-height:29px; padding:0 9px; border-radius:7px; border:1px solid var(--line); background:var(--panel); font-size:9px; cursor:pointer; color:var(--muted); }
 .demo-chip.active { color:#d7c3ff; border-color:var(--purple-2); background:var(--panel-3); }
 .react-flow__background { background:var(--bg); }
-.react-flow__controls { background:var(--panel-2) !important; border:1px solid var(--line) !important; border-radius:9px !important; overflow:hidden; box-shadow:var(--shadow) !important; }
-.react-flow__controls-button { background:var(--panel-2) !important; border-color:var(--line) !important; fill:var(--muted) !important; }
-.react-flow__controls-button:hover { background:var(--panel-3) !important; fill:var(--text) !important; }
-.react-flow__minimap { background:var(--panel) !important; border:1px solid var(--line); border-radius:9px; overflow:hidden; }
+.react-flow__controls { background:var(--panel-2); border:1px solid var(--line); border-radius:9px; overflow:hidden; box-shadow:var(--shadow); }
+.react-flow__controls-button { background:var(--panel-2); border-color:var(--line); fill:var(--muted); }
+.react-flow__controls-button:hover { background:var(--panel-3); fill:var(--text); }
+.react-flow__minimap { background:var(--panel); border:1px solid var(--line); border-radius:9px; overflow:hidden; }
 .react-flow__edges {
-  z-index: 0 !important;
+  z-index: 0;
 }
 .react-flow__nodes {
-  z-index: 1 !important;
+  z-index: 1;
 }
 .react-flow__node {
   overflow: visible !important;
 }
 .react-flow__node:has(.custom-combobox-wrap.is-open) {
-  z-index: 10000 !important;
+  z-index: 10000;
 }
 .react-flow__edge-path {
   stroke-width: 2.4;
   transition: stroke 0.3s ease, stroke-width 0.3s ease;
 }
 .react-flow__connection-path { stroke:var(--purple-2); stroke-width:2.4; }
-
+}

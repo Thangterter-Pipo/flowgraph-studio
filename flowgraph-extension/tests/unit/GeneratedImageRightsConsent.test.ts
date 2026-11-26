@@ -46,4 +46,14 @@ describe('scoped generated-image rights dialog confirmation', () => {
     expect(inline()).toBe('confirmed');
     expect(clicked).toHaveBeenCalledTimes(1);
   });
+  it('confirms when heading is absent and dialog text starts with the exact rights prompt followed by punctuation', () => {
+    document.body.innerHTML = '<div role="dialog"><p>Rights to use this image. Make sure that you have necessary rights.</p><button>Cancel</button><button>I agree</button></div>';
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const buttons = dialog.querySelectorAll('button');
+    vi.spyOn(dialog, 'getBoundingClientRect').mockReturnValue({ width: 300, height: 200 } as DOMRect);
+    for (const b of buttons) vi.spyOn(b, 'getBoundingClientRect').mockReturnValue({ width: 90, height: 30 } as DOMRect);
+    const click = vi.spyOn(buttons[1], 'click').mockImplementation(() => { dialog.remove(); });
+    expect(confirmGeneratedImageRightsDialog()).toBe('confirmed');
+    expect(click).toHaveBeenCalledTimes(1);
+  });
 });

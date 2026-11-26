@@ -1,6 +1,6 @@
 import {describe,it,expect,vi,beforeEach,afterEach} from 'vitest';
-import {FlowGraphAgent} from '../../src/agent/FlowGraphAgent';
-import type {ToolExecutionContext} from '../../src/agent/FlowGraphAgentTools';
+import {FlowGraphAgent,isExplicitNoRenderPrompt} from '../../src/agent/FlowGraphAgent';
+import {AGENT_TOOLS,type ToolExecutionContext} from '../../src/agent/FlowGraphAgentTools';
 import type {FlowNode,FlowEdge} from '../../src/ui/studio/model';
 import fixture from '../fixtures/director-workflow-missing-ref-20261115.json';
 
@@ -78,5 +78,127 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   expect(result.success).toBe(false);
   expect(result.error).toContain('validate_graph');
   expect(s.render).not.toHaveBeenCalled();
+ });
+ it('clears recoverable non-build tool error (e.g. update_film_bible) once a subsequent retry succeeds',async()=>{
+  const s=setup();
+  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
+   .mockResolvedValueOnce(tool('update_film_bible',{section:'project',expectedRevision:999,fields:{title:'Wrong Rev'}},'u1'))
+   .mockResolvedValueOnce(tool('update_film_bible',{section:'project',expectedRevision:0,fields:{title:'Right Rev'}},'u2'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockResolvedValueOnce(done);
+  const result=await s.agent.runPrompt('Tạo video hoạt hình 30 giây');
+  expect(result.success,result.error).toBe(true);
+  expect(s.agent.getStatus()).toBe('success');
+ });
+ it('applies effectiveServiceTier on build and re-anchors identity on validate_graph without false WORKFLOW_GRAPH_CHANGED_AFTER_BUILD',async()=>{
+  let nodes:FlowNode[]=[],edges:FlowEdge[]=[];
+  const ctx:ToolExecutionContext={
+   getNodes:()=>nodes,setNodes:f=>{nodes=f(nodes)},
+   getEdges:()=>edges,setEdges:f=>{edges=f(edges)},
+   getActiveProject:()=>({projectId:'fixture-project'}),
+   getEffectiveServiceTier:()=>'SERVICE_TIER_ADVANCED',
+   onRequestApproval:vi.fn().mockResolvedValue(true),
+   onRunWorkflow:vi.fn(),
+  };
+  const agent=new FlowGraphAgent(ctx,{maxTurns:10});
+  const chat=vi.spyOn((agent as any).client,'chat')
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
+   .mockResolvedValueOnce(tool('auto_layout',{},'l'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockResolvedValueOnce(done);
+  const result=await agent.runPrompt('Tạo video hoạt hình 30 giây');
+  expect(chat).toHaveBeenCalled();
+  expect(result.success,result.error).toBe(true);
+  expect(nodes.some(n=>n.data.config.serviceTier==='SERVICE_TIER_ADVANCED')).toBe(true);
+ });
+ it('allows chat and run-status inspection while workflow is running but blocks canvas mutations',async()=>{
+  let nodes:FlowNode[]=[],edges:FlowEdge[]=[];
+  const ctx:ToolExecutionContext={
+   getNodes:()=>nodes,setNodes:f=>{nodes=f(nodes)},
+   getEdges:()=>edges,setEdges:f=>{edges=f(edges)},
+   getActiveProject:()=>({projectId:'fixture-project'}),
+   getRunStatus:()=>'running',
+   getRunFeedback:()=>'Đang render shot 1/3',
+   onRequestApproval:vi.fn().mockResolvedValue(false),
+  };
+  const agent=new FlowGraphAgent(ctx,{maxTurns:6});
+  vi.spyOn((agent as any).client,'chat')
+   .mockResolvedValueOnce(tool('get_run_status',{},'s1'))
+   .mockResolvedValueOnce({message:{role:'assistant',content:'Workflow đang render shot 1/3.'}});
+  const chatRes=await agent.runPrompt('Tiến độ thế nào rồi?');
+  expect(chatRes.success,chatRes.error).toBe(true);
+  expect(chatRes.summary).toContain('shot 1/3');
+  const blocked=await (agent as any).toolRunner.executeTool('add_node',{kind:'prompt'});
+  expect(blocked).toMatchObject({success:false,error:'WORKFLOW_RUNTIME_BUSY'});
+ });
+ it('ignores post-validation serviceTier sync and config key reordering while still failing closed on real config edits',async()=>{
+  let nodes:FlowNode[]=[],edges:FlowEdge[]=[];
+  const ctx:ToolExecutionContext={
+   getNodes:()=>nodes,setNodes:f=>{nodes=f(nodes)},
+   getEdges:()=>edges,setEdges:f=>{edges=f(edges)},
+   getActiveProject:()=>({projectId:'fixture-project'}),
+   onRequestApproval:vi.fn().mockResolvedValue(true),
+   onRunWorkflow:vi.fn(),
+  };
+  const agent=new FlowGraphAgent(ctx,{maxTurns:10});
+  vi.spyOn((agent as any).client,'chat')
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockImplementationOnce(async()=>{
+    // Simulate background Studio entitlement sync changing serviceTier and key order after validate_graph.
+    nodes=nodes.map(n=>{
+     const entries=Object.entries(n.data.config).reverse();
+     return {...n,data:{...n.data,config:{...Object.fromEntries(entries),serviceTier:'SERVICE_TIER_ADVANCED'}}};
+    });
+    return done;
+   });
+  const okRes=await agent.runPrompt('Tạo video hoạt hình 30 giây');
+  expect(okRes.success,okRes.error).toBe(true);
+
+  const agent2=new FlowGraphAgent(ctx,{maxTurns:10});
+  nodes=[];edges=[];
+  vi.spyOn((agent2 as any).client,'chat')
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p2'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b2'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v2'))
+   .mockImplementationOnce(async()=>{
+    // Real post-validation mutation must still fail closed.
+    nodes=nodes.map((n,i)=>i===0?{...n,data:{...n.data,config:{...n.data.config,prompt:'mutated externally'}}}:n);
+    return done;
+   });
+  const failRes=await agent2.runPrompt('Tạo video hoạt hình 30 giây');
+  expect(failRes.success).toBe(false);
+  expect(failRes.error).toBe('WORKFLOW_GRAPH_CHANGED_AFTER_BUILD');
+ });
+ it('exposes all AGENT_TOOLS and completes build -> validate -> approval -> trigger_render when fullAutopilot is enabled',async()=>{
+  expect(isExplicitNoRenderPrompt('Tạo workflow 15s, không render')).toBe(true);
+  expect(isExplicitNoRenderPrompt('Tạo video 15s và chạy luôn')).toBe(false);
+  let nodes:FlowNode[]=[],edges:FlowEdge[]=[];
+  const onRunWorkflow=vi.fn().mockResolvedValue(undefined);
+  const onRequestApproval=vi.fn().mockResolvedValue(true);
+  const ctx:ToolExecutionContext={
+   getNodes:()=>nodes,setNodes:f=>{nodes=f(nodes)},
+   getEdges:()=>edges,setEdges:f=>{edges=f(edges)},
+   getActiveProject:()=>({projectId:'fixture-project'}),
+   onRequestApproval,
+   onRunWorkflow,
+  };
+  const agent=new FlowGraphAgent(ctx,{maxTurns:10,fullAutopilot:true});
+  const chat=vi.spyOn((agent as any).client,'chat')
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockResolvedValueOnce(tool('request_render_approval',{title:'Auto render',summary:'Run all shots',scenes:[{index:1,title:'Shot 1',prompt:'Cat'}]},'a'))
+   .mockResolvedValueOnce(tool('trigger_render',{mode:'continue'},'r'))
+   .mockResolvedValueOnce(done);
+  const res=await agent.runPrompt('Tạo video hoạt hình 30 giây và render luôn');
+  expect(res.success,res.error).toBe(true);
+  const passedTools=chat.mock.calls[0]?.[1]??[];
+  expect(passedTools).toHaveLength(AGENT_TOOLS.length);
+  expect(onRequestApproval).toHaveBeenCalledTimes(1);
+  expect(onRunWorkflow).toHaveBeenCalledWith('continue');
  });
 });

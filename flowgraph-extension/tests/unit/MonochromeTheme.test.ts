@@ -5,10 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { THEME_DEFINITIONS } from '../../src/ui/themeSystem';
 
 const themeText = readFileSync(resolve(__dirname, '../../src/ui/theme.css'), 'utf8');
-const theme = parse(themeText);
+const tokens = parse(readFileSync(resolve(__dirname, '../../src/ui/styles/01-tokens.css'), 'utf8'));
 const sidepanel = parse(readFileSync(resolve(__dirname, '../../src/ui/sidepanel/sidepanel.css'), 'utf8'));
 const workspace = parse(readFileSync(resolve(__dirname, '../../src/ui/studio/professional-workspace.css'), 'utf8'));
-const light = parse(readFileSync(resolve(__dirname, '../../src/ui/studio/flowgraph-light.css'), 'utf8'));
 
 function declarations(root: Root, selector: string) {
   const values: Record<string, string> = {};
@@ -50,10 +49,11 @@ describe('FlowGraph two-mode color contract', () => {
 
   it('offers only the Dark and Light workspace with chromatic accents', () => {
     expect(THEME_DEFINITIONS).toHaveLength(2);
-    const darkTokens = declarations(workspace, 'html:not([data-theme*="light"]) .studio-app');
-    const lightTokens = declarations(light, 'html[data-theme="modern-minimal-light"] .studio-app');
+    const darkTokens = declarations(tokens, ':root,\n  html[data-theme="modern-minimal-dark"]');
+    const lightTokens = declarations(tokens, 'html[data-theme="modern-minimal-light"]');
     expect(darkTokens['--accent']).toBe('#598dff');
     expect(lightTokens['--accent']).toBe('#356be6');
+    expect(lightTokens['--text-muted']).toBe('#52627A');
   });
 
   it('does not force the entire theme into monochrome or remove every shadow', () => {
@@ -62,7 +62,7 @@ describe('FlowGraph two-mode color contract', () => {
     expect(themeText).not.toContain('--accent: #d4d4d4;');
   });
 
-  it('preserves the Studio logo glow and semantic states in Side Panel', () => {
+  it('preserves the Studio logo mark and semantic states in Side Panel', () => {
     const styles = readFileSync(resolve(__dirname, '../../src/ui/sidepanel/workspace-polish.css'), 'utf8');
     expect(sidepanel.toString()).not.toContain('.sp-app * { box-shadow: none !important');
     expect(styles).toContain('.sp-logo .fg-symbol');
@@ -74,9 +74,9 @@ describe('FlowGraph two-mode color contract', () => {
   it('uses the exact Studio Dark/Light workspace colors for the Side Panel', () => {
     const sideCss = parse(readFileSync(resolve(__dirname, '../../src/ui/sidepanel/workspace-polish.css'), 'utf8'));
     const dark = declarations(sideCss, 'html[data-theme="modern-minimal-dark"]');
-    const lightSide = declarations(sideCss, 'html[data-theme="modern-minimal-light"]');
-    const darkStudio = declarations(workspace, 'html:not([data-theme*="light"]) .studio-app');
-    const lightStudio = declarations(light, 'html[data-theme="modern-minimal-light"] .studio-app');
+    const lightSide = declarations(sideCss, ':root,\n  html[data-theme="modern-minimal-light"]');
+    const darkStudio = declarations(tokens, ':root,\n  html[data-theme="modern-minimal-dark"]');
+    const lightStudio = declarations(tokens, 'html[data-theme="modern-minimal-light"]');
     for (const [side, studio] of [[dark, darkStudio], [lightSide, lightStudio]]) {
       expect(side['--sp-bg']).toBe(studio['--bg']);
       expect(side['--sp-text']).toBe(studio['--text']);

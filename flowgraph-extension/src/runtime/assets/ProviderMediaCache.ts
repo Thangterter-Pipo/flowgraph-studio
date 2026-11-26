@@ -1,13 +1,62 @@
 // ProviderMediaCache.ts — Persistent IndexedDB cache for generated Flow images & videos
-// so closing and reopening Studio restores every shot instantly without re-fetching Flow.
+// with bounded in-memory LRU Blob URL management and automatic URL.revokeObjectURL() cleanup.
 const DB_NAME = 'flowgraph-provider-media-cache-v1';
 const STORE_NAME = 'media';
 const MAX_ENTRIES = 60;
+const DEFAULT_MAX_MEM_URLS = 24;
 
 interface CachedRecord { key: string; projectId: string; mediaId: string; blob: Blob; savedAt: number; }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+let maxMemUrls = DEFAULT_MAX_MEM_URLS;
+// Map preserves insertion order; oldest entry sits at head for O(1) LRU eviction.
 const memUrls = new Map<string, string>();
+let pageHideAttached = false;
+
+function safeRevokeObjectUrl(url: string | undefined): void {
+  if (!url || !url.startsWith('blob:')) return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // ignore in non-browser or already-revoked contexts
+  }
+}
+
+function ensurePageHideCleanup(): void {
+  if (pageHideAttached || typeof window === 'undefined') return;
+  pageHideAttached = true;
+  window.addEventListener('pagehide', () => {
+    clearCachedProviderMediaUrls();
+  });
+}
+
+function touchMemUrl(key: string): string | undefined {
+  const existing = memUrls.get(key);
+  if (!existing) return undefined;
+  // Move to MRU tail.
+  memUrls.delete(key);
+  memUrls.set(key, existing);
+  return existing;
+}
+
+function putMemUrl(key: string, url: string): void {
+  ensurePageHideCleanup();
+  const previous = memUrls.get(key);
+  if (previous && previous !== url) {
+    safeRevokeObjectUrl(previous);
+    memUrls.delete(key);
+  } else if (previous) {
+    memUrls.delete(key);
+  }
+  memUrls.set(key, url);
+  while (memUrls.size > maxMemUrls) {
+    const oldestKey = memUrls.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestUrl = memUrls.get(oldestKey);
+    memUrls.delete(oldestKey);
+    safeRevokeObjectUrl(oldestUrl);
+  }
+}
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
@@ -32,7 +81,7 @@ const cacheKey = (projectId: string, mediaId: string) => `${projectId}:${mediaId
 export async function readCachedProviderMediaUrl(projectId?: string, mediaId?: string): Promise<string | null> {
   if (!projectId || !mediaId || mediaId.startsWith('stitch-idb:')) return null;
   const key = cacheKey(projectId, mediaId);
-  const existing = memUrls.get(key);
+  const existing = touchMemUrl(key);
   if (existing) return existing;
   try {
     const db = await openDb();
@@ -44,7 +93,7 @@ export async function readCachedProviderMediaUrl(projectId?: string, mediaId?: s
     });
     if (!record?.blob || record.blob.size === 0) return null;
     const url = URL.createObjectURL(record.blob);
-    memUrls.set(key, url);
+    putMemUrl(key, url);
     return url;
   } catch {
     return null;
@@ -54,6 +103,12 @@ export async function readCachedProviderMediaUrl(projectId?: string, mediaId?: s
 export async function saveCachedProviderMedia(projectId?: string, mediaId?: string, blob?: Blob): Promise<void> {
   if (!projectId || !mediaId || !blob || blob.size === 0 || mediaId.startsWith('stitch-idb:')) return;
   const key = cacheKey(projectId, mediaId);
+  // Revoke any stale in-memory Blob URL for this key so callers read fresh bytes.
+  const staleUrl = memUrls.get(key);
+  if (staleUrl) {
+    memUrls.delete(key);
+    safeRevokeObjectUrl(staleUrl);
+  }
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
@@ -68,14 +123,26 @@ export async function saveCachedProviderMedia(projectId?: string, mediaId?: stri
           const cur = os.index('savedAt').openCursor();
           cur.onsuccess = () => {
             const c = cur.result;
-            if (c && left > 0) { c.delete(); left -= 1; c.continue(); }
+            if (c && left > 0) {
+              const recordKey = (c.value as CachedRecord | undefined)?.key;
+              if (recordKey && memUrls.has(recordKey)) {
+                const evictedUrl = memUrls.get(recordKey);
+                memUrls.delete(recordKey);
+                safeRevokeObjectUrl(evictedUrl);
+              }
+              c.delete();
+              left -= 1;
+              c.continue();
+            }
           };
         }
       };
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-  } catch {}
+  } catch {
+    // ignore storage quota/availability errors
+  }
 }
 
 export function cacheProviderMediaFromUrl(projectId?: string, mediaId?: string, url?: string): void {
@@ -85,4 +152,41 @@ export function cacheProviderMediaFromUrl(projectId?: string, mediaId?: string, 
       return saveCachedProviderMedia(projectId, mediaId, b);
     }
   }).catch(() => undefined);
+}
+
+export function revokeCachedProviderMediaUrl(projectId?: string, mediaId?: string): void {
+  if (!projectId || !mediaId) return;
+  const key = cacheKey(projectId, mediaId);
+  const existing = memUrls.get(key);
+  if (!existing) return;
+  memUrls.delete(key);
+  safeRevokeObjectUrl(existing);
+}
+
+export function clearCachedProviderMediaUrls(): void {
+  for (const url of memUrls.values()) {
+    safeRevokeObjectUrl(url);
+  }
+  memUrls.clear();
+}
+
+export function getCachedProviderMediaUrlCount(): number {
+  return memUrls.size;
+}
+
+export function setProviderMediaMemLimitForTests(limit: number): void {
+  maxMemUrls = Math.max(1, Math.floor(limit));
+  while (memUrls.size > maxMemUrls) {
+    const oldestKey = memUrls.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestUrl = memUrls.get(oldestKey);
+    memUrls.delete(oldestKey);
+    safeRevokeObjectUrl(oldestUrl);
+  }
+}
+
+export function resetProviderMediaCacheForTests(): void {
+  clearCachedProviderMediaUrls();
+  maxMemUrls = DEFAULT_MAX_MEM_URLS;
+  dbPromise = null;
 }

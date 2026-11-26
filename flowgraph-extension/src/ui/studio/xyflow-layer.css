@@ -1,0 +1,4 @@
+/* Isolate @xyflow/react default styles in the lowest cascade layer so Studio
+   tokens, layout, components, and utilities override cleanly without !important. */
+@layer vendor, tokens, base, layout, components, utilities;
+@import '@xyflow/react/dist/style.css' layer(vendor);

@@ -7,6 +7,9 @@ import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
 import { generateCancellable } from './generateCancellable';
+import { parseOptionalInt, parseOptionalSeed } from './modelKeyPolicy';
+import { isImageArtifact } from '../image/ImageArtifactStore';
+import { resolveFlowUpscaleInput } from './ImageToVideoExecutor';
 
 export interface InterpolationExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -76,6 +79,15 @@ export class InterpolationExecutor implements NodeExecutor {
     }
 
     const modelKey = String(context.config.usageKey ?? (String(context.config.model ?? '').includes('Quality') ? 'veo_3_1_quality' : 'veo_3_1_interpolation'));
+    const resolveImageId = async (mediaId: string): Promise<string> => {
+      if (!isImageArtifact(mediaId)) return mediaId;
+      if (!this.adapter.uploadImage) {
+        throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local upscale image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
+      }
+      return resolveFlowUpscaleInput(this.adapter, mediaId, projectId, context, abortSignal);
+    };
+    const startImageId = await resolveImageId(start.mediaId);
+    const endImageId = await resolveImageId(end.mediaId);
 
     let ref;
     try {
@@ -86,14 +98,14 @@ export class InterpolationExecutor implements NodeExecutor {
         modelKey,
         modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
         aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        durationSeconds: context.config.duration !== undefined ? Number.parseInt(String(context.config.duration), 10) : undefined,
+        durationSeconds: parseOptionalInt(context.config.duration),
         targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
           ? String(context.config.targetResolution ?? context.config.resolution)
           : undefined,
-        batchCount: context.config.batchCount !== undefined ? Number.parseInt(String(context.config.batchCount).replace(/^x/i, ''), 10) : undefined,
-        seed: context.config.seed !== undefined ? Number(context.config.seed) : undefined,
-        startImage: { mediaId: start.mediaId },
-        endImage: { mediaId: end.mediaId },
+        batchCount: parseOptionalInt(context.config.batchCount),
+        seed: parseOptionalSeed(context.config.seed),
+        startImage: { mediaId: startImageId },
+        endImage: { mediaId: endImageId },
       }, context.context, abortSignal);
     } catch (error) {
       throw toRuntime(error, context.nodeId);

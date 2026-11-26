@@ -444,6 +444,7 @@ export async function handleProjectCreate(projectTitle: string): Promise<Project
   if (flowPage.hostname !== 'flow.google.com' || flowPage.protocol !== 'https:' || /^\/404(?:\/|$)/.test(flowPage.pathname)) {
     throw bridgeError('FLOW_ACCOUNT_UNVERIFIED', 'Open Google Flow with the intended account before creating a project.', false);
   }
+  const previousProjectId = flowPage.pathname.match(/\/project\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i)?.[1]?.toLowerCase();
   const accountSlot = flowPage.pathname.match(/^\/u\/(\d+)(?:\/|$)/)?.[1];
   const libraryUrl = `https://flow.google.com/${accountSlot === undefined ? '' : `u/${accountSlot}/`}`;
   if (flowPage.pathname !== new URL(libraryUrl).pathname) {
@@ -487,7 +488,7 @@ export async function handleProjectCreate(projectTitle: string): Promise<Project
     const freshTab = await chrome.tabs.get(tabId).catch(() => null);
     const url = freshTab?.url || '';
     const match = url.match(/\/project\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
-    if (match) {
+    if (match && match[1].toLowerCase() !== previousProjectId) {
       createdProjectId = match[1];
       break;
     }

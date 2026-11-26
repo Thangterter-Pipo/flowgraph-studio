@@ -18,7 +18,6 @@ import {
   type RequestType,
 } from '../../shared/bridge';
 import type { FlowSyncEvent } from '../../shared/sync/FlowSyncTypes';
-import type { SyncStateData } from '../../shared/bridge';
 import { DOWNLOAD_BRIDGE_CEILING_MS, GENERATE_BRIDGE_CEILING_MS } from '../../shared/timeouts';
 import { raceWithSignal } from '../../runtime/ExecutionContext';
 import { ABORT_GENERATE_TYPE, applyGenerateProgress } from '../../shared/generationAbort';
