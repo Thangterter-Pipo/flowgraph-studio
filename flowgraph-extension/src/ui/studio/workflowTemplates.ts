@@ -722,13 +722,13 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     ],
   },
 
-  // 9. STORYBOARD 9-GRID & SCENE CONTAINER PIPELINE (Theo phong cách LibTV)
+  // 9. STORYBOARD 9-GRID PIPELINE (Theo phong cách LibTV)
   {
     id: 'tpl-libtv-storyboard-grid',
-    title: 'Storyboard 9-Grid & Scene Pipeline (LibTV Style)',
-    description: 'Quy trình điện ảnh chuẩn LibTV: Prompt Grid → T2I 3x3 → Storyboard Splitter → Scene Group Containers → I2V → Final Concat.',
+    title: 'Storyboard 9-Grid Pipeline (LibTV Style)',
+    description: 'Quy trình điện ảnh chuẩn LibTV: Prompt Grid → T2I 3x3 → Storyboard Splitter → I2V → Final Concat.',
     category: 'cinematic',
-    tags: ['Storyboard', 'LibTV', '9-Grid', 'SceneGroup', 'I2V', 'Continuity'],
+    tags: ['Storyboard', 'LibTV', '9-Grid', 'I2V', 'Continuity'],
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-libtv-storyboard-grid.mp4',
@@ -749,27 +749,19 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
         title: 'Storyboard 9-Grid Splitter',
         config: { gridFormat: '3x3', cleanBorders: 'true' },
       }),
-      node('sb-grp1', 'sceneGroup', 1720, 40, {
-        title: 'Phân Cảnh 1: Thiết lập',
-        config: { sceneName: 'Scene 1: Đêm mưa Bưu điện 17', description: 'Góc máy toàn cảnh và trung cảnh nhân vật An nhìn ra cửa sổ.' },
-      }),
-      node('sb-i2v-1', 'i2v', 2160, 40, {
+      node('sb-i2v-1', 'i2v', 1720, 80, {
         title: 'Shot 1: Toàn Cảnh Mưa',
         config: { model: 'Omni 1.2 Flash', prompt: 'Cinematic slow dolly forward through the rainy window.' },
       }),
-      node('sb-grp2', 'sceneGroup', 1720, 520, {
-        title: 'Phân Cảnh 2: Bưu thiếp',
-        config: { sceneName: 'Scene 2: Ký ức thời gian', description: 'Góc quay cận cảnh bàn tay An cầm bức bưu thiếp phát sáng.' },
-      }),
-      node('sb-i2v-2', 'i2v', 2160, 520, {
+      node('sb-i2v-2', 'i2v', 1720, 460, {
         title: 'Shot 2: Cận Cảnh Thư',
         config: { model: 'Omni 1.2 Flash', prompt: 'Close up on An holding the postcard, fingers trembling gently.' },
       }),
-      node('sb-concat', 'videoConcat', 2560, 260, {
+      node('sb-concat', 'videoConcat', 2140, 260, {
         title: 'Stitch / Timeline',
         config: { transition: 'crossfade' },
       }),
-      node('sb-dl', 'download', 2920, 260, {
+      node('sb-dl', 'download', 2500, 260, {
         title: 'Export Master Film',
         config: { format: 'Original media', fileName: 'storyboard-grid-master-film' },
       }),
@@ -777,10 +769,8 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     edges: [
       edge('sb-e-p-t2i', 'sb-p1', 'prompt', 'sb-t2i', 'prompt', W_PROMPT),
       edge('sb-e-t2i-split', 'sb-t2i', 'image', 'sb-split', 'image', W_IMAGE),
-      edge('sb-e-split-grp1', 'sb-split', 'shot1', 'sb-grp1', 'imageIn', W_IMAGE),
-      edge('sb-e-grp1-i2v1', 'sb-grp1', 'imageOut', 'sb-i2v-1', 'image', W_IMAGE),
-      edge('sb-e-split-grp2', 'sb-split', 'shot2', 'sb-grp2', 'imageIn', W_IMAGE),
-      edge('sb-e-grp2-i2v2', 'sb-grp2', 'imageOut', 'sb-i2v-2', 'image', W_IMAGE),
+      edge('sb-e-split-i2v1', 'sb-split', 'shot1', 'sb-i2v-1', 'image', W_IMAGE),
+      edge('sb-e-split-i2v2', 'sb-split', 'shot2', 'sb-i2v-2', 'image', W_IMAGE),
       edge('sb-e-i2v1-concat', 'sb-i2v-1', 'video', 'sb-concat', 'videos', W_VIDEO),
       edge('sb-e-i2v2-concat', 'sb-i2v-2', 'video', 'sb-concat', 'videos', W_VIDEO),
       edge('sb-e-concat-dl', 'sb-concat', 'video', 'sb-dl', 'media', W_VIDEO),

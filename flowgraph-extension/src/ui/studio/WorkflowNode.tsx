@@ -1116,53 +1116,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   <span>Hủy tác vụ</span>
                 </button>
               </div>
-            ) : data.kind === 'sceneGroup' ? (
-              <div className="compact-scenegroup-body" style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-                  <span style={{ fontSize: '11px', fontWeight: 600, color: 'var(--sp-text, #0f172a)', letterSpacing: '0.04em' }}>
-                    PHÂN CẢNH
-                  </span>
-                  <span style={{ fontSize: '10px', padding: '2px 6px', background: 'rgba(154, 82, 248, 0.1)', color: '#9a52f8', borderRadius: '4px', fontWeight: 600 }}>
-                    SCENE GROUP
-                  </span>
-                </div>
-                <input
-                  type="text"
-                  aria-label="Tên phân cảnh"
-                  className="scenegroup-title-input nodrag nopan"
-                  style={{
-                    width: '100%',
-                    padding: '6px 8px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--line, #e2e8f0)',
-                    fontSize: '12px',
-                    fontWeight: 600,
-                    background: 'var(--card-bg, #ffffff)',
-                    color: 'var(--text, #0f172a)'
-                  }}
-                  value={data.config.sceneName || 'Scene 1'}
-                  onChange={(e) => dispatchUpdate('sceneName', e.target.value)}
-                  placeholder="Tên phân cảnh..."
-                />
-                <textarea
-                  aria-label="Mô tả phân cảnh"
-                  className="scenegroup-desc-input nodrag nopan"
-                  style={{
-                    width: '100%',
-                    minHeight: '42px',
-                    padding: '6px 8px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--line, #e2e8f0)',
-                    fontSize: '11px',
-                    background: 'var(--card-bg, #ffffff)',
-                    color: 'var(--text-muted, #64748b)',
-                    resize: 'none'
-                  }}
-                  value={data.config.description || ''}
-                  onChange={(e) => dispatchUpdate('description', e.target.value)}
-                  placeholder="Ghi chú bối cảnh, phục trang..."
-                />
-              </div>
             ) : (
               <div className="compact-utility-body">
                 <span className="utility-label">{data.title || data.kind}</span>

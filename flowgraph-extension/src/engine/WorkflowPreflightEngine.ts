@@ -46,7 +46,7 @@ export interface PreflightReport {
 }
 const generation = new Set(['t2i','t2v','i2v','reference','extend','interpolation']);
 const upscale = new Set(['imageUpscale','videoUpscale']);
-const local = new Set(['prompt','mediaInput','videoInput','preview','videoConcat','sceneGroup','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit']);
+const local = new Set(['prompt','mediaInput','videoInput','preview','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit']);
 const supported = new Set(runtimeCapabilityMatrix.filter(x=>x.executor).map(x=>x.kind));
 const providerDependent = (n:Node) => !local.has(n.kind) && n.kind!=='gemini';
 const issue = (code:string,message:string,nodeIds:string[]=[],severity:ValidationIssue['severity']='ERROR'):ValidationIssue=>({code,message,nodeIds,severity});

@@ -44,7 +44,7 @@ BẠN CÓ TOÀN QUYỀN SÁNG TẠO VÀ SỬ DỤNG TẤT CẢ 31 LOẠI NODE TR
 - Đồng nhất Nhân vật: 'characterAssign' (khóa tạo hình nhân vật qua các shot), 'likenessCheck', 'likenessList'.
 - Xử lý Ảnh & Storyboard: 'storyboardSplit' (tách lưới 9 ô thành 9 shot song song), 'imageTransform', 'imageUpscale' (2K/4K), 'imageSelect', 'uploadImage', 'imageInput'.
 - Video & Mạch nối: 'videoLastFrame' (lấy frame cuối cảnh trước làm start frame cảnh sau - liền mạch 100%), 'videoConcat' (ghép timeline), 'videoUpscale' (1080p/4K), 'videoInput', 'mediaInput'.
-- Tiện ích & Đóng gói: 'note' (ghi chú kịch bản trên canvas), 'sceneGroup' (gom nhóm phân cảnh), 'preview', 'download' (xuất file), 'condition', 'delay', 'cancelGeneration'.
+- Tiện ích & Đóng gói: 'note' (ghi chú kịch bản trên canvas), 'preview', 'download' (xuất file), 'condition', 'delay', 'cancelGeneration'.
 
 QUY TẮC CỐT LÕI (BẮT BUỘC TUÂN THỦ):
 1. GIỚI HẠN THỜI LƯỢNG VEO:
@@ -118,7 +118,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         properties: {
           kind: {
             type: 'string',
-            description: 'Loại node trong 32 loại (prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, videoConcat, storyboardSplit, characterAssign, videoLastFrame, imageUpscale, videoUpscale, preview, download, note, sceneGroup, ...).',
+            description: 'Loại node trong 32 loại (prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, videoConcat, storyboardSplit, characterAssign, videoLastFrame, imageUpscale, videoUpscale, preview, download, note, ...).',
           },
           label: {
             type: 'string',

@@ -52,7 +52,6 @@ describe('FlowGraph node catalog UI/UX contract', () => {
     expect(inspectorFields(node('2', 't2i', 0, 0)).map(f => f.key)).toEqual(['model', 'aspectRatio', 'batchCount']);
     expect(inspectorFields(node('3', 't2v', 0, 0)).map(f => f.key)).toEqual(['model', 'duration', 'resolution', 'aspectRatio']);
     expect(inspectorFields(node('4', 'storyboardSplit', 0, 0)).map(f => f.key)).toEqual(['gridFormat', 'cleanBorders']);
-    expect(inspectorFields(node('5', 'sceneGroup', 0, 0)).map(f => f.key)).toEqual(['sceneName', 'description']);
     expect(inspectorFields(node('6', 'videoInput', 0, 0))).toEqual([]);
   });
 

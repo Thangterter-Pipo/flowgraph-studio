@@ -64,7 +64,7 @@ export const GRAPH_TOOL_DEFS: AgentTool[] = [
         properties: {
           kind: {
             type: 'string',
-            description: 'Loại node trong toàn bộ 32 loại được hỗ trợ: Tạo sinh (prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, creationAgent), Nhân vật (characterAssign, likenessCheck, likenessList), Xử lý ảnh (storyboardSplit, imageTransform, imageUpscale, imageSelect, uploadImage, imageInput), Video & Ghép (videoConcat, videoLastFrame, videoUpscale, videoInput, mediaInput), Tiện ích (note, sceneGroup, preview, download, condition, delay, cancelGeneration).',
+            description: 'Loại node trong toàn bộ 32 loại được hỗ trợ: Tạo sinh (prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, creationAgent), Nhân vật (characterAssign, likenessCheck, likenessList), Xử lý ảnh (storyboardSplit, imageTransform, imageUpscale, imageSelect, uploadImage, imageInput), Video & Ghép (videoConcat, videoLastFrame, videoUpscale, videoInput, mediaInput), Tiện ích (note, preview, download, condition, delay, cancelGeneration).',
           },
           title: {
             type: 'string',

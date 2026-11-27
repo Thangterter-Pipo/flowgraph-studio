@@ -23,7 +23,7 @@ const CATEGORIES = [
   { id: 'video',     name: 'VIDEO',            kinds: ['t2v', 'i2v', 'interpolation', 'extend', 'reference', 'videoUpscale', 'videoWatermarkRemove', 'videoLastFrame', 'videoConcat'] },
   { id: 'character', name: 'NHÂN VẬT',         kinds: ['characterAssign', 'likenessCheck', 'likenessList'] },
   { id: 'output',    name: 'ĐẦU RA',           kinds: ['preview', 'download'] },
-  { id: 'logic',     name: 'LOGIC & ĐIỀU KHIỂN', kinds: ['condition', 'delay', 'note', 'cancelGeneration', 'sceneGroup'] },
+  { id: 'logic',     name: 'LOGIC & ĐIỀU KHIỂN', kinds: ['condition', 'delay', 'note', 'cancelGeneration'] },
 ];
 
 // Filter keys stay as logic values; these are the Vietnamese display labels.

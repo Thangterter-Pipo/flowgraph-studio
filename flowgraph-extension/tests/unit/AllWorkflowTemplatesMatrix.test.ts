@@ -3,8 +3,6 @@ import { BUILTIN_TEMPLATES } from '../../src/ui/studio/workflowTemplates';
 import { validateWorkflowGraph } from '../../src/ui/studio/runWorkflowExecution';
 import { planGraph } from '../../src/runtime/GraphPlanner';
 import { deriveRegistryConfig, durationOptions, modelFamilyOptions } from '../../src/ui/studio/flowModelRegistry';
-import { SceneGroupExecutor } from '../../src/runtime/executors/SceneGroupExecutor';
-import { mediaValue } from '../../src/runtime/RuntimeValue';
 
 describe('All built-in FlowGraph workflow templates — automated acceptance matrix', () => {
   it('has unique, non-empty template ids and titles', () => {
@@ -25,7 +23,7 @@ describe('All built-in FlowGraph workflow templates — automated acceptance mat
   });
 });
 
-describe('Template-mode fixes and typed Scene Group passthrough', () => {
+describe('Template-mode fixes', () => {
   it('preserves 6s Reference selection while offering the new 3..15s Length slider', () => {
     const config = deriveRegistryConfig('reference', { model: 'Omni 1.2 Flash', duration: '6s', aspectRatio: '16:9' });
     expect(durationOptions('reference', config)).toEqual(Array.from({length:13}, (_,n)=> (n+3)+' seconds'));
@@ -39,23 +37,5 @@ describe('Template-mode fixes and typed Scene Group passthrough', () => {
     expect(config.model).toBe('Veo 3.1 - Lite');
     expect(config.duration).toBe('8 seconds');
     expect(config.usageKey).toBe('veo_3_1_extension_lite');
-  });
-
-  it('passes the precise image MediaRef through Scene Group without a MEDIA downcast', async () => {
-    const ref = mediaValue({ provider: 'GOOGLE_FLOW', type: 'IMAGE', projectId: 'project', mediaId: 'real-id' });
-    const result = await new SceneGroupExecutor().execute({
-      nodeId: 'scene-1', config: { sceneName: 'Shot 1' }, inputs: { imageIn: ref },
-    } as any);
-    expect(result.outputs.imageOut).toEqual(ref);
-    expect(result.outputs.mediaOut).toBeUndefined();
-    expect(result.result?.mediaId).toBe('real-id');
-    expect(result.result?.type).toBe('image');
-  });
-
-  it('rejects VIDEO runtime values on the typed imageIn port', async () => {
-    const ref = mediaValue({ provider: 'GOOGLE_FLOW', type: 'VIDEO', projectId: 'project', mediaId: 'real-id' });
-    await expect(new SceneGroupExecutor().execute({
-      nodeId: 'scene-1', config: {}, inputs: { imageIn: ref },
-    } as any)).rejects.toThrow('IMAGE runtime value');
   });
 });

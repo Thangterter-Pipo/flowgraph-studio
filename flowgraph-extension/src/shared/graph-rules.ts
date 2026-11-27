@@ -39,7 +39,6 @@ export const NODE_PORTS: Record<NodeKind, { accepts: readonly EdgeKind[]; emits:
   condition: { accepts: [], emits: null },
   delay: { accepts: [], emits: null },
   note: { accepts: [], emits: null },
-  sceneGroup: { accepts: [], emits: null },
 };
 
 export function canConnect(source: NodeKind, edge: EdgeKind, target: NodeKind): boolean {

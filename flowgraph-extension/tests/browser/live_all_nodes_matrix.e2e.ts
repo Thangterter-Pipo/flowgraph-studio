@@ -867,22 +867,6 @@ window.__liveAllNodesMatrix = {
         ),
       );
     }
-
-    // 5.7 Scene Group Node
-    reportItem(
-      await runNode(
-        executors,
-        'A',
-        '5. Utility & Character',
-        'sceneGroup',
-        'Scene Group Node: Gom nhóm cảnh',
-        projectId,
-        account,
-        flow,
-        { sceneName: 'Scene 1 — Opening' },
-        {},
-      ),
-    );
     } // end if (runLayerA)
 
     if (mode === 'part1') {

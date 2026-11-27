@@ -158,16 +158,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('shot9', 'Shot 9', 'IMAGE', 'Cảnh 9 kết thúc'),
     ],
   },
-  sceneGroup: {
-    inputs: [
-      p('mediaIn', 'Vào', 'MEDIA', 'Đầu vào phân cảnh'),
-      p('imageIn', 'Ảnh', 'IMAGE', 'Ảnh đầu vào phân cảnh'),
-    ],
-    outputs: [
-      p('mediaOut', 'Ra', 'MEDIA', 'Đầu ra phân cảnh'),
-      p('imageOut', 'Ảnh', 'IMAGE', 'Ảnh ra giữ kiểu'),
-    ],
-  },
   cancelGeneration: {
     inputs: [p('media', 'Task', 'MEDIA', 'Tác vụ đang chạy', { required: true })],
     outputs: [p('canceled', 'Canceled', 'BOOLEAN', 'Đã hủy')],

@@ -49,7 +49,7 @@ describe('Node connection rules (portTypesCompatible)', () => {
     expect(portTypesCompatible('IMAGE', 'IMAGE')).toBe(true);
     expect(portTypesCompatible('VIDEO', 'VIDEO')).toBe(true);
     expect(portTypesCompatible('PROMPT', 'PROMPT')).toBe(true);
-    // Any media output feeds a MEDIA consumer (download/preview/sceneGroup).
+    // Any media output feeds a MEDIA consumer (download/preview).
     expect(portTypesCompatible('IMAGE', 'MEDIA')).toBe(true);
     expect(portTypesCompatible('VIDEO', 'MEDIA')).toBe(true);
     expect(portTypesCompatible('AUDIO', 'MEDIA')).toBe(true);
@@ -112,8 +112,9 @@ describe('Node combination matrix — real catalog', () => {
     // Frame bridge: videoLastFrame image → t2i references / i2v image
     expect(can('videoLastFrame', 'image', 'i2v', 'image')).toBe(true);
     expect(can('videoLastFrame', 'image', 't2i', 'references')).toBe(true);
-    // Storyboard shot → scene group (IMAGE → MEDIA)
-    expect(can('storyboardSplit', 'shot1', 'sceneGroup', 'mediaIn')).toBe(true);
+    // Storyboard shot → I2V / Preview
+    expect(can('storyboardSplit', 'shot1', 'i2v', 'image')).toBe(true);
+    expect(can('storyboardSplit', 'shot1', 'preview', 'media')).toBe(true);
     // Original character portrait feeds the next scene directly.
     expect(can('t2i', 'image', 't2i', 'references')).toBe(true);
   });
@@ -134,7 +135,7 @@ describe('Node combination matrix — real catalog', () => {
     expect(cannot('i2v', 'video', 'i2v', 'image')).toBe(false);
     expect(cannot('t2i', 'image', 'videoConcat', 'videos')).toBe(false);
     // A generic MEDIA source cannot be forced into a concrete IMAGE/VIDEO input.
-    expect(cannot('sceneGroup', 'mediaOut', 'i2v', 'image')).toBe(false);
+    expect(cannot('mediaInput', 'media', 'i2v', 'image')).toBe(false);
     expect(cannot('mediaInput', 'media', 'videoConcat', 'videos')).toBe(false);
   });
 

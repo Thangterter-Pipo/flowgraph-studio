@@ -43,8 +43,7 @@ export type NodeKind =
   | 'preview'
   | 'condition'
   | 'delay'
-  | 'note'
-  | 'sceneGroup';
+  | 'note';
 
 export type EdgeKind = 'PROMPT' | 'IMAGE' | 'VIDEO';
 

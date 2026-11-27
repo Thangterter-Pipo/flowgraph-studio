@@ -368,14 +368,6 @@ const allPaletteSpecs: PaletteSpec[] = [
     group: 'Utility',
     config: { note: 'Add workflow documentation here.' },
   },
-  {
-    kind: 'sceneGroup',
-    title: 'Scene Container',
-    subtitle: 'Gom nhóm điều phối phân cảnh',
-    tone: 'purple',
-    group: 'Utility',
-    config: { sceneName: 'Scene 1', description: 'Phân cảnh điện ảnh' },
-  },
 ];
 
 const runnableKinds = new Set(

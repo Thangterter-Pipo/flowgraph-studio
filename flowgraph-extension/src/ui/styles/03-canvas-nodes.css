@@ -122,21 +122,12 @@
   border-bottom: 1px solid var(--line);
 }
 
-/* Định dạng chuyên biệt cho Storyboard 9-Grid và Scene Group */
+/* Định dạng chuyên biệt cho Storyboard 9-Grid */
 .flow-card-stitch.storyboardSplit {
   width: 320px;
 }
 .flow-card-stitch.storyboardSplit .media-preview-container {
   height: auto;
-}
-.flow-card-stitch.sceneGroup {
-  width: 380px;
-}
-.flow-card-stitch.sceneGroup .card-title {
-  max-width: 310px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .flow-card-stitch .flow-card-footer {

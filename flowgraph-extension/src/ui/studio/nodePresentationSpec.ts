@@ -361,17 +361,6 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
     controls: [],
     width: 280,
   },
-  sceneGroup: {
-    kind: 'sceneGroup',
-    archetype: 'utility',
-    icon: Layers,
-    category: 'LOGIC',
-    defaultTone: 'purple',
-    isMediaHolder: false,
-    isVideoMedia: false,
-    controls: [],
-    width: 320,
-  },
 };
 
 export function getPresentationSpec(kind: string): NodePresentationSpec {

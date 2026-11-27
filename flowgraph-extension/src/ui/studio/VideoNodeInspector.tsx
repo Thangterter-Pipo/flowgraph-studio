@@ -26,13 +26,12 @@ const labels: Record<string, string> = {
   transitionDuration: 'Độ dài chuyển cảnh', fps: 'Khung hình/giây',
   gridFormat: 'Bố cục lưới', cleanBorders: 'Khử viền',
   prompt: 'Nội dung Prompt', note: 'Nội dung ghi chú',
-  sceneName: 'Tên phân cảnh', description: 'Mô tả phân cảnh',
   conditionExpression: 'Điều kiện', delaySeconds: 'Thời gian chờ (giây)',
   displayName: 'Tên nhân vật', fileName: 'Tên file xuất',
   style: 'Phong cách AI', index: 'Chọn ảnh trong batch',
 };
 const textual: Record<string, string[]> = {
-  prompt: ['prompt'], note: ['note'], sceneGroup: ['sceneName', 'description'],
+  prompt: ['prompt'], note: ['note'],
   condition: ['conditionExpression'], delay: ['delaySeconds'],
   download: ['fileName'],
 };
