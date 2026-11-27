@@ -48,6 +48,7 @@ import {
   stitchArtifactUrl,
 } from '../../runtime/stitch/StitchArtifactStore';
 import { getMediaBlob, setMediaBlob } from './mediaStorage';
+import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 
 const FOLDER_DB_NAME = 'flowgraph_project_folders_v1';
 const FOLDER_STORE_NAME = 'handles';
@@ -398,6 +399,26 @@ async function defaultResolveNodeMediaBlob(
     const blob = await fetchUrlAsBlob(result.previewUrl);
     if (blob) return { blob };
   }
+  if (mediaId && typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+    const adapter = new RealGoogleFlowAdapter();
+    if (!isVideo) {
+      try {
+        const captured = await adapter.captureImageBytes(mediaId, projectId, result?.previewUrl);
+        if (captured?.dataUrl?.startsWith('data:image/')) {
+          const blob = await fetchUrlAsBlob(captured.dataUrl);
+          if (blob) return { blob };
+        }
+      } catch { /* unavailable or offline */ }
+    } else if (/^[0-9a-f-]{36}$/i.test(mediaId)) {
+      try {
+        const captured = await adapter.captureStitchVideo(mediaId, projectId);
+        if (captured?.dataUrl?.startsWith('data:video/mp4;base64,')) {
+          const blob = await fetchUrlAsBlob(captured.dataUrl);
+          if (blob) return { blob };
+        }
+      } catch { /* unavailable or offline */ }
+    }
+  }
   return null;
 }
 
@@ -561,6 +582,14 @@ export async function syncProjectToDirectory(
     } else {
       const cachedUrl = await readCachedProviderMediaUrl(args.projectId, ch.referenceMediaId);
       if (cachedUrl) charBlob = await fetchUrlAsBlob(cachedUrl);
+      if ((!charBlob || charBlob.size === 0) && /^[0-9a-f-]{36}$/i.test(ch.referenceMediaId) && typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function') {
+        try {
+          const captured = await new RealGoogleFlowAdapter().captureImageBytes(ch.referenceMediaId, args.projectId, cachedUrl || undefined);
+          if (captured?.dataUrl?.startsWith('data:image/')) {
+            charBlob = await fetchUrlAsBlob(captured.dataUrl);
+          }
+        } catch { /* ignore offline capture miss */ }
+      }
     }
     if (!charBlob || charBlob.size === 0) continue;
 

@@ -19,6 +19,7 @@ html:not([data-theme*="light"]) .studio-app {
 html:not([data-theme*="light"]) body .studio-nav-dock {
   width: 72px;
   background: #181e27;
+  -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border-color: #303d4f;
   padding-top: 16px;
@@ -54,6 +55,7 @@ html:not([data-theme*="light"]) body .node-library.modern-sidebar {
   border: 0;
   border-right: 1px solid #344155;
   border-radius: 0;
+  -webkit-backdrop-filter: none;
   backdrop-filter: none;
   box-shadow: 8px 0 22px rgba(0, 0, 0, .12);
 }
@@ -1009,8 +1011,8 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
   color: var(--text);
   border: 1px solid var(--line);
   box-shadow: none;
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .studio-topbar .fg-btn.project-folder-trigger .fg-btn-label,
@@ -1064,8 +1066,8 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
   background: var(--panel);
   color: var(--text);
   box-shadow: var(--shadow-panel, 0 8px 24px rgba(0, 0, 0, 0.22));
-  backdrop-filter: none;
   -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   display: flex;
   flex-direction: column;
   gap: 4px;

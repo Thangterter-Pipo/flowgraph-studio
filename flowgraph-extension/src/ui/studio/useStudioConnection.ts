@@ -96,7 +96,7 @@ export interface StudioConnection {
   refreshAccount: () => Promise<void>;
   refreshFlow: () => Promise<void>;
   refreshProjects: () => Promise<void>;
-  createProject: (title: string) => Promise<ActiveProjectState>;
+  createProject: (title?: string) => Promise<ActiveProjectState>;
   selectProject: (projectId: string) => Promise<ActiveProjectState>;
   isCanvasUnlocked: boolean;
   runBlockReason: RunBlockReason | null;
@@ -251,7 +251,7 @@ export function useStudioConnection(): StudioConnection {
     return selected;
   }, [projects]);
 
-  const createProject = useCallback(async (title: string): Promise<ActiveProjectState> => {
+  const createProject = useCallback(async (title = ''): Promise<ActiveProjectState> => {
     const created = await adapter().createProject(title);
     const selected: ActiveProjectState = {
       projectId: created.projectId,

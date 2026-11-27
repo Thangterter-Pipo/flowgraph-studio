@@ -5,7 +5,7 @@ import { asMedia, mediaValue } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { isImageArtifact, loadImageArtifact, saveImageArtifact, imageArtifactUrl } from '../image/ImageArtifactStore';
 
-type ImageAdapter = Pick<GoogleFlowAdapter, 'resolvePreviewUrl'>;
+type ImageAdapter = Pick<GoogleFlowAdapter, 'resolvePreviewUrl'> & Partial<Pick<GoogleFlowAdapter, 'captureImageBytes'>>;
 
 /** Image watermark restoration runs locally; output is durable IDB media, not
  * a forged Google Flow mediaId. Explicit upload is a separate provider action. */
@@ -39,13 +39,22 @@ export class ImageWatermarkRemoveExecutor implements NodeExecutor {
       if (isImageArtifact(input.mediaId)) {
         source = await loadImageArtifact(input.mediaId, projectId);
       } else {
-        const url = input.previewUrl || await this.adapter.resolvePreviewUrl(input.mediaId, projectId, 'IMAGE');
-        if (!url || !/^(https:\/\/|blob:|data:image\/)/.test(url)) {
-          throw Error('No verified image source URL.');
+        const url = input.previewUrl || await this.adapter.resolvePreviewUrl(input.mediaId, projectId, 'IMAGE').catch(() => '');
+        let fetchedBlob: Blob | undefined;
+        if (url && /^(https:\/\/|blob:|data:image\/)/.test(url)) {
+          try {
+            const response = await fetch(url, { signal });
+            if (response.ok) fetchedBlob = await response.blob();
+          } catch { /* cross-origin /asb/ or authenticated CDN may need Flow tab capture */ }
         }
-        const response = await fetch(url, { signal });
-        if (!response.ok) throw Error('Image fetch rejected.');
-        source = await response.blob();
+        if (!fetchedBlob && this.adapter.captureImageBytes) {
+          const captured = await this.adapter.captureImageBytes(input.mediaId, projectId, url || undefined);
+          if (captured.dataUrl?.startsWith('data:image/')) {
+            fetchedBlob = await fetch(captured.dataUrl, { signal }).then((r) => r.blob());
+          }
+        }
+        if (!fetchedBlob) throw Error('No verified image source URL.');
+        source = fetchedBlob;
       }
       if (!source.size || source.size > 45_000_000) throw Error('Image source exceeds size budget.');
       bitmap = await createImageBitmap(source);

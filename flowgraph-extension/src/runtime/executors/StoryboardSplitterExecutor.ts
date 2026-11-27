@@ -54,7 +54,14 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
     const clean = context.config.cleanBorders !== false && context.config.cleanBorders !== 'false';
     const count = format === '2x2' ? 4 : 9;
 
-    const url = image.previewUrl || (await adapter.resolvePreviewUrl(image.mediaId, projectId, 'IMAGE'));
+    let url = image.previewUrl || (await adapter.resolvePreviewUrl(image.mediaId, projectId, 'IMAGE').catch(() => undefined));
+    const captureBytes = (adapter as { captureImageBytes?: (id: string, proj: string, hint?: string) => Promise<{ dataUrl: string }> }).captureImageBytes;
+    if ((!url || /\/asb\//i.test(url)) && captureBytes && !this.options?.imageSlicer) {
+      try {
+        const captured = await captureBytes.call(adapter, image.mediaId, projectId, url);
+        if (captured?.dataUrl?.startsWith('data:image/')) url = captured.dataUrl;
+      } catch { /* keep resolved url */ }
+    }
     if (!url) {
       throw new RuntimeError('MEDIA_FAILED', 'Storyboard source has no playable image URL; reopen or resolve this image in Flow.', { nodeId: context.nodeId });
     }
@@ -63,8 +70,17 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
     try {
       crops = await (this.options?.imageSlicer ?? sliceStoryboardImage)(url, format, clean, signal);
     } catch (error) {
-      if (error instanceof RuntimeError) throw error;
-      throw new RuntimeError('MEDIA_FAILED', error instanceof Error ? error.message : 'Storyboard image cannot be cropped.', { nodeId: context.nodeId });
+      if (captureBytes && !this.options?.imageSlicer && /^https:/i.test(url)) {
+        try {
+          const captured = await captureBytes.call(adapter, image.mediaId, projectId, url);
+          crops = await sliceStoryboardImage(captured.dataUrl, format, clean, signal);
+        } catch (retryErr) {
+          throw new RuntimeError('MEDIA_FAILED', retryErr instanceof Error ? retryErr.message : 'Storyboard image cannot be cropped.', { nodeId: context.nodeId });
+        }
+      } else {
+        if (error instanceof RuntimeError) throw error;
+        throw new RuntimeError('MEDIA_FAILED', error instanceof Error ? error.message : 'Storyboard image cannot be cropped.', { nodeId: context.nodeId });
+      }
     }
     if (crops.length !== count || crops.some((crop) => !/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(crop))) {
       throw new RuntimeError('MEDIA_FAILED', 'Storyboard crop was not a complete set of real JPEG images.', { nodeId: context.nodeId });

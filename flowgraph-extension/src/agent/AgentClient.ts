@@ -33,25 +33,80 @@ function sanitizeLogUrl(rawUrl: string): string {
 export const DIRECTOR_REQUIRED_TOKEN_BUDGETS = [32768, 16384, 8192, 4096] as const;
 
 export class AgentClient {
-  private baseUrl: string;
-  private bearerToken: string;
-  private model: string;
+  private baseUrl!: string;
+  private bearerToken!: string;
+  private model!: string;
+  private readonly customConfig?: AgentClientConfig;
 
   constructor(customConfig?: AgentClientConfig) {
+    this.customConfig = customConfig;
+    this.refreshConfig();
+  }
+
+  private refreshConfig(): void {
     const settings = loadSettings();
-    this.baseUrl = (customConfig?.baseUrl || settings.aiGatewayUrl || 'http://localhost:20128/v1').replace(/\/$/, '');
-    const userDefinedToken = customConfig?.token !== undefined ? customConfig.token : settings.aiApiKey;
+    this.baseUrl = (this.customConfig?.baseUrl || settings.aiGatewayUrl || 'http://localhost:20128/v1').replace(/\/$/, '');
+    const userDefinedToken = this.customConfig?.token !== undefined ? this.customConfig.token : settings.aiApiKey;
     // Fail closed: never ship a baked-in credential. Local gateways still need
     // an explicit Settings → AI API key (can be any shared secret the gateway expects).
     this.bearerToken = (userDefinedToken || '').trim();
-    this.model = customConfig?.model || settings.aiModel || 'cx/gpt-5.6-luna';
+    this.model = this.customConfig?.model || settings.aiModel || 'cx/gpt-5.6-luna';
   }
 
   public getConfig(): { baseUrl: string; model: string; hasToken: boolean } {
+    this.refreshConfig();
     return {
       baseUrl: sanitizeLogUrl(this.baseUrl),
       model: this.model,
       hasToken: Boolean(this.bearerToken),
+    };
+  }
+
+  private parseSsePayload(raw: string): any | null {
+    if (!/^data:\s*/m.test(raw)) return null;
+    let content = '';
+    let finishReason: string | undefined;
+    let usage: any;
+    let parsedAny = false;
+    const calls = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
+    for (const line of raw.split(/\r?\n/)) {
+      const m = line.match(/^data:\s*(.*)$/);
+      if (!m) continue;
+      const frame = m[1].trim();
+      if (!frame || frame === '[DONE]') continue;
+      try {
+        const chunk = JSON.parse(frame);
+        parsedAny = true;
+        if (chunk?.usage) usage = chunk.usage;
+        const ch = chunk?.choices?.[0];
+        if (!ch) continue;
+        if (ch.finish_reason) finishReason = ch.finish_reason;
+        const delta = ch.delta || ch.message || {};
+        if (typeof delta.content === 'string') content += delta.content;
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = Number.isInteger(tc.index) ? tc.index : 0;
+            const entry = calls.get(idx) ?? { id: tc.id || '', type: 'function' as const, function: { name: '', arguments: '' } };
+            if (tc.id) entry.id = tc.id;
+            if (tc.function?.name) entry.function.name += tc.function.name;
+            if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
+            calls.set(idx, entry);
+          }
+        }
+      } catch { /* ignore malformed SSE event */ }
+    }
+    if (!parsedAny) return null;
+    const orderedCalls = [...calls.entries()].sort(([a], [b]) => a - b).map(([, v]) => v);
+    return {
+      choices: [{
+        message: {
+          role: 'assistant',
+          content: content || null,
+          ...(orderedCalls.length ? { tool_calls: orderedCalls } : {}),
+        },
+        finish_reason: finishReason || (orderedCalls.length ? 'tool_calls' : 'stop'),
+      }],
+      ...(usage ? { usage } : {}),
     };
   }
 
@@ -66,6 +121,8 @@ export class AgentClient {
     try {
       return JSON.parse(clean);
     } catch {
+      const sseObj = this.parseSsePayload(text || '');
+      if (sseObj) return sseObj;
       const first = clean.indexOf('{');
       const last = clean.lastIndexOf('}');
       if (first !== -1 && last !== -1 && last > first) {
@@ -142,6 +199,7 @@ export class AgentClient {
   public async analyzeImages(request: {
     systemPrompt:string;userText:string;imageDataUrls:string[];signal?:AbortSignal;
   }): Promise<{text:string;model:string}> {
+    this.refreshConfig();
     if(!this.bearerToken)throw new Error('Chưa cấu hình AI Gateway token để đánh giá ảnh.');
     if(request.imageDataUrls.length<1||request.imageDataUrls.length>4
       ||request.imageDataUrls.some(src=>!src.startsWith('data:image/jpeg;base64,')||src.length>400000))
@@ -154,7 +212,7 @@ export class AgentClient {
           {type:'text',text:request.userText},
           ...request.imageDataUrls.map(url=>({type:'image_url',image_url:{url,detail:'low'}})),
         ]},
-      ],temperature:0.15,
+      ],temperature:0.15,stream:false,
     });
     const url=this.baseUrl+'/chat/completions';
     const response=await this.executeFetch(url,{
@@ -172,6 +230,7 @@ export class AgentClient {
     signal?: AbortSignal,
     onStream?: (snapshot:AgentStreamSnapshot)=>void
   ): Promise<ChatCompletionResponse> {
+    this.refreshConfig();
     if (!this.bearerToken) {
       throw new Error('Chưa thiết lập AI Token. Vui lòng mở Settings và kiểm tra cấu hình.');
     }
@@ -201,7 +260,7 @@ export class AgentClient {
 
     const request = (modelName:string,budget?:number)=>onStream
       ? fetchDirectorStream(url,headers,makePayload(modelName,budget),signal,onStream)
-      : this.executeFetch(url,headers,JSON.stringify(makePayload(modelName,budget)),signal);
+      : this.executeFetch(url,headers,JSON.stringify({...makePayload(modelName,budget),stream:false}),signal);
     const requestWithBudgetFallback = async (modelName: string): Promise<string> => {
       try {
         return await request(modelName);

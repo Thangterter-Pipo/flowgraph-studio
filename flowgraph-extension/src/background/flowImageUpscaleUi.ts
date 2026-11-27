@@ -69,7 +69,7 @@ export async function selectImageUpscaleFromEditor(
     return { status: 'editor-changed' };
   }
   const header = document.querySelector<HTMLElement>(
-    'flow-editor-header button[aria-label="Download media"][aria-haspopup="menu"]',
+    'flow-editor-header button[aria-label="Download media"][aria-haspopup="menu"], flow-editor-header button[aria-label="Tải nội dung nghe nhìn xuống"][aria-haspopup="menu"], flow-editor-header button[aria-label="Tải xuống"][aria-haspopup="menu"]',
   );
   if (!header || !header.getBoundingClientRect().width) return { status: 'header-missing' };
   if (header.getAttribute('aria-expanded') !== 'true') header.click();
@@ -168,6 +168,14 @@ export function uploadedImageIdentity(fileName: string, oldIds: string[]): strin
       return url.protocol === 'https:' && url.hostname === 'flow-content.google' ? url.pathname.match(/^\/image\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i)?.[1] : undefined;
     } catch { return undefined; }
   }).filter((id): id is string => Boolean(id)));
+  if (ids.size === 0) {
+    for (const img of images) {
+      const attrId = img.getAttribute('data-media-id') || img.closest('[data-media-id]')?.getAttribute('data-media-id') || '';
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attrId)) {
+        ids.add(attrId);
+      }
+    }
+  }
   if (ids.size !== 1) return '';
   const id = [...ids][0];
   return old.has(id) ? '' : id;

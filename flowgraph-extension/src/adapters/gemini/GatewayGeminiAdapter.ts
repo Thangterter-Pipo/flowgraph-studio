@@ -11,39 +11,61 @@ export class GatewayGeminiAdapter implements GeminiAdapter {
   private baseUrl: string;
   private apiKey: string;
   private defaultModel: string;
+  private explicitBaseUrl?: string;
+  private explicitApiKey?: string;
+  private explicitModel?: string;
 
   constructor(options: GatewayClientOptions = {}) {
-    const defaultModel = options.defaultModel || (typeof window !== 'undefined' ? (() => {
+    this.explicitBaseUrl = options.baseUrl;
+    this.explicitApiKey = options.apiKey;
+    this.explicitModel = options.defaultModel;
+    this.baseUrl = 'http://localhost:20128/v1';
+    this.apiKey = '';
+    this.defaultModel = 'cx/gpt-5.6-luna';
+    this.refreshConfig();
+  }
+
+  private readStoredSettings(): { aiGatewayUrl?: string; aiModel?: string; aiApiKey?: string } {
+    if (typeof window === 'undefined') return {};
+    for (const key of ['flowgraph_settings', 'flowgraph.settings.v1']) {
       try {
-        const raw = localStorage.getItem('flowgraph.settings.v1');
-        return raw ? JSON.parse(raw).aiModel : undefined;
-      } catch { return undefined; }
-    })() : undefined) || 'cx/gpt-5.6-luna';
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw) as { aiGatewayUrl?: string; aiModel?: string; aiApiKey?: string };
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      } catch { /* ignore malformed settings */ }
+    }
+    return {};
+  }
 
-    const baseUrl = options.baseUrl || (typeof window !== 'undefined' ? (() => {
-      try {
-        const raw = localStorage.getItem('flowgraph.settings.v1');
-        return raw ? JSON.parse(raw).aiGatewayUrl : undefined;
-      } catch { return undefined; }
-    })() : undefined) || 'http://localhost:20128/v1';
-
-    const configuredKey = options.apiKey !== undefined ? options.apiKey : getAiApiKey();
-    // Fail closed: never ship a baked-in credential. Configure aiApiKey in Studio
-    // settings; enhancePrompt throws if the key is still empty.
-    const apiKey = String(configuredKey ?? '').trim();
-
-    this.baseUrl = baseUrl.replace(/\/$/, '');
-    this.apiKey = apiKey;
+  private refreshConfig(): void {
+    const settings = this.readStoredSettings();
+    const baseUrl = this.explicitBaseUrl || settings.aiGatewayUrl || this.baseUrl || 'http://localhost:20128/v1';
+    const configuredKey = this.explicitApiKey !== undefined ? this.explicitApiKey : (getAiApiKey() || settings.aiApiKey);
+    const defaultModel = this.explicitModel || settings.aiModel || this.defaultModel || 'cx/gpt-5.6-luna';
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+    this.apiKey = String(configuredKey ?? '').trim();
     this.defaultModel = defaultModel;
   }
 
   updateConfig(options: GatewayClientOptions): void {
-    if (options.baseUrl) this.baseUrl = options.baseUrl.replace(/\/$/, '');
-    if (options.apiKey !== undefined) this.apiKey = options.apiKey;
-    if (options.defaultModel) this.defaultModel = options.defaultModel;
+    if (options.baseUrl) {
+      this.explicitBaseUrl = options.baseUrl;
+      this.baseUrl = options.baseUrl.replace(/\/+$/, '');
+    }
+    if (options.apiKey !== undefined) {
+      this.explicitApiKey = options.apiKey;
+      this.apiKey = options.apiKey;
+    }
+    if (options.defaultModel) {
+      this.explicitModel = options.defaultModel;
+      this.defaultModel = options.defaultModel;
+    }
   }
 
   async enhancePrompt(prompt: string, options?: GeminiEnhanceOptions): Promise<string> {
+    this.refreshConfig();
     const style = options?.style || 'AUTO';
     const custom = options?.customInstruction ? ` Additional instructions: ${options.customInstruction}` : '';
     const styleClause = style === 'AUTO' 
@@ -62,7 +84,8 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
         { role: 'user', content: prompt }
       ],
       temperature: 0.7,
-      max_tokens: 1000
+      max_tokens: 1000,
+      stream: false,
     };
 
     const url = `${this.baseUrl}/chat/completions`;
@@ -78,6 +101,35 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
     interface ChatCompletionResponse {
       choices?: Array<{ message?: { content?: string | null } }>;
     }
+    const parseCompletionOrSse = (rawText: string): ChatCompletionResponse | null => {
+      const trimmed = (rawText ?? '').trim();
+      if (!trimmed) return null;
+      try {
+        return JSON.parse(trimmed) as ChatCompletionResponse | null;
+      } catch {
+        if (!/^data:\s*/m.test(trimmed)) {
+          throw new Error('AI Gateway trả về dữ liệu không phải JSON. Kiểm tra cấu hình model và nhật ký gateway.');
+        }
+        let content = '';
+        let parsedAny = false;
+        for (const line of trimmed.split(/\r?\n/)) {
+          const m = line.match(/^data:\s*(.*)$/);
+          if (!m) continue;
+          const frame = m[1].trim();
+          if (!frame || frame === '[DONE]') continue;
+          try {
+            const chunk = JSON.parse(frame) as { choices?: Array<{ delta?: { content?: string | null }; message?: { content?: string | null } }> };
+            parsedAny = true;
+            const deltaText = chunk?.choices?.[0]?.delta?.content ?? chunk?.choices?.[0]?.message?.content;
+            if (typeof deltaText === 'string') content += deltaText;
+          } catch { /* skip malformed SSE frame */ }
+        }
+        if (!parsedAny) {
+          throw new Error('AI Gateway trả về dữ liệu không phải JSON. Kiểm tra cấu hình model và nhật ký gateway.');
+        }
+        return { choices: [{ message: { content } }] };
+      }
+    };
     let resData: ChatCompletionResponse | null = null;
 
     // Cloudflare 524 means the origin did not respond before the proxy timeout.
@@ -129,11 +181,7 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
       if (!response?.ok) {
         throw providerFailure(response?.status, response?.text || response?.statusText);
       }
-      try {
-        resData = JSON.parse(response.text ?? 'null') as ChatCompletionResponse | null;
-      } catch {
-        throw new Error('AI Gateway trả về dữ liệu không phải JSON. Kiểm tra cấu hình model và nhật ký gateway.');
-      }
+      resData = parseCompletionOrSse(response.text ?? '');
     } else {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 4000);
@@ -147,7 +195,8 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
         const errText = await res.text().catch(() => '');
         throw providerFailure(res.status, errText || res.statusText);
       }
-      resData = (await res.json()) as ChatCompletionResponse | null;
+      const rawText = await res.text();
+      resData = parseCompletionOrSse(rawText);
     }
 
     const content = resData?.choices?.[0]?.message?.content?.trim();

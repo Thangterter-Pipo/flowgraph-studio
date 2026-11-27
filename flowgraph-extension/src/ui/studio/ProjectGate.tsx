@@ -64,7 +64,6 @@ function flowPillLabel(state: string, projectId?: string): string {
 export function ProjectDropdown({ connection, runLocked = false }: { connection: StudioConnection; runLocked?: boolean }) {
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [newTitle, setNewTitle] = useState('');
   const [actionError, setActionError] = useState<string>();
   const busy = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -90,12 +89,9 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
 
   async function createAndSelect() {
     if (runLocked || busy.current) return;
-    const title = newTitle.trim();
-    if (!title) return;
     busy.current = true; setCreating(true); setActionError(undefined);
     try {
-      await connection.createProject(title);
-      setNewTitle('');
+      await connection.createProject('');
       close();
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
@@ -152,19 +148,14 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
             ))}
           </div>
           <div className="project-create-row">
-            <input
-              className="form-control"
-              placeholder="Nhập tên dự án mới…"
-              value={newTitle}
+            <button
+              type="button"
+              className="fg-btn fg-btn-primary"
+              style={{ width: '100%', justifyContent: 'center' }}
+              onClick={() => void createAndSelect()}
               disabled={runLocked || creating}
-              onChange={(event) => setNewTitle(event.target.value)}
-              onKeyDown={(event) => {
-                if (isImeComposing(event)) return;
-                if (event.key === 'Enter') { event.preventDefault(); void createAndSelect(); }
-              }}
-            />
-            <button className="fg-btn fg-btn-primary" onClick={() => void createAndSelect()} disabled={runLocked || creating || !newTitle.trim()}>
-              <Plus size={12} /> {creating ? 'Đang tạo…' : 'Tạo dự án'}
+            >
+              <Plus size={13} /> {creating ? 'Đang tạo…' : 'Tạo dự án mới'}
             </button>
           </div>
         </div>
@@ -179,9 +170,30 @@ export function ProjectGateOverlay({ connection, onOfflineBypassChange, children
   children: React.ReactNode;
 }) {
   const [localBypass, setLocalBypass] = useState(false);
+  const [gateCreating, setGateCreating] = useState(false);
+  const [gateError, setGateError] = useState<string>();
   const block = connection.runBlockReason;
   const isMismatch = block?.code === 'PROJECT_MISMATCH';
   const effectiveOfflineBypass = localBypass && !isMismatch && !connection.isCanvasUnlocked;
+  const canQuickCreate =
+    connection.account.state === 'CONNECTED'
+    && connection.flow.state !== 'DISCONNECTED'
+    && connection.flow.state !== 'ERROR'
+    && Boolean(connection.flow.url)
+    && !isMismatch;
+
+  const handleGateCreate = async () => {
+    if (gateCreating) return;
+    setGateCreating(true);
+    setGateError(undefined);
+    try {
+      await connection.createProject('');
+    } catch (err) {
+      setGateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setGateCreating(false);
+    }
+  };
 
   useEffect(() => {
     onOfflineBypassChange?.(effectiveOfflineBypass);
@@ -197,11 +209,22 @@ export function ProjectGateOverlay({ connection, onOfflineBypassChange, children
       <div className="canvas-project-required" role="status" aria-live="polite">
         <FolderKanban size={32} style={{ opacity: 0.6, marginBottom: 8 }} />
         <strong>Chưa có dự án</strong>
-        <span>Chọn hoặc tạo dự án trong Sidepanel, hoặc làm việc ở chế độ Cục bộ để tạo đồ thị và dùng Thư viện Media máy tính.</span>
+        <span>Chọn hoặc tạo dự án trên Google Flow, hoặc làm việc ở chế độ Cục bộ để tạo đồ thị và dùng Thư viện Media máy tính.</span>
+        {gateError && <p role="alert" style={{ color: 'var(--danger-text)', marginTop: 8 }}>{gateError}</p>}
         <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
+          {canQuickCreate && (
+            <button
+              type="button"
+              className="fg-btn fg-btn-primary"
+              disabled={gateCreating}
+              onClick={() => void handleGateCreate()}
+            >
+              <Plus size={14} /> {gateCreating ? 'Đang tạo dự án…' : 'Tạo dự án mới'}
+            </button>
+          )}
           <button
             type="button"
-            className="fg-btn fg-btn-primary"
+            className={canQuickCreate ? 'fg-btn' : 'fg-btn fg-btn-primary'}
             onClick={() => setLocalBypass(true)}
           >
             Làm việc Cục bộ (Offline)
@@ -282,13 +305,24 @@ export function ProjectGateOverlay({ connection, onOfflineBypassChange, children
           <FolderKanban size={30} />
           <h2 id="canvas-gate-title">{getTitle()}</h2>
           <p id="canvas-gate-description" role="status" aria-live="polite">{getExplanation()}</p>
+          {gateError && <p role="alert" style={{ color: 'var(--danger-text)', marginTop: 8 }}>{gateError}</p>}
           <div className="canvas-gate-actions">
+            {canQuickCreate && (
+              <button
+                type="button"
+                className="fg-btn fg-btn-primary"
+                disabled={gateCreating}
+                onClick={() => void handleGateCreate()}
+              >
+                <Plus size={14} /> {gateCreating ? 'Đang tạo dự án…' : 'Tạo dự án mới'}
+              </button>
+            )}
             <ProjectDropdown connection={connection} />
             <button type="button" className="fg-btn" onClick={() => { void connection.refreshFlow(); void connection.refreshAccount(); }}>
               Làm mới trạng thái
             </button>
             {!isMismatch && (
-              <button type="button" className="fg-btn fg-btn-primary" onClick={() => setLocalBypass(true)}>
+              <button type="button" className={canQuickCreate ? 'fg-btn' : 'fg-btn fg-btn-primary'} onClick={() => setLocalBypass(true)}>
                 Làm việc Cục bộ (Offline)
               </button>
             )}

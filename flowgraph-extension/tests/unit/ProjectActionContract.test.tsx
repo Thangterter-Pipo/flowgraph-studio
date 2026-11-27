@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import React from 'react';
+import '@testing-library/jest-dom/vitest';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectDropdown, ProjectGateOverlay } from '../../src/ui/studio/ProjectGate';
@@ -75,7 +76,7 @@ describe('project UI async boundaries', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('create failed'); expect(form).toHaveAttribute('aria-busy', 'false');
     fireEvent.keyDown(dialog, { key: 'Escape' }); expect(onClose).toHaveBeenCalledTimes(1);
   });
-  it('retries opening the created project after closing and reopening the dialog', async () => {
+  it('retries opening the created project without creating another one on 1-click Tạo mới', async () => {
     const createProject = vi.fn().mockResolvedValue({ projectId: 'created', projectTitle: 'New film' });
     const selectProject = vi.fn().mockResolvedValue({ projectId: 'created', selectedAt: 'now' });
     const controller = createSidepanelController({ healthCheck: mocks.healthCheck, listProjects: async () => ({ projects: [], source: 'runtime' }), createProject, selectProject }, async () => false);
@@ -84,11 +85,8 @@ describe('project UI async boundaries', () => {
     mocks.healthCheck.mockResolvedValue({ ...health, flow: { ...health.flow, projectId: 'created' } });
     mocks.openStudio.mockRejectedValueOnce(new Error('window opening failed')).mockResolvedValue(undefined);
     fireEvent.click(screen.getByRole('button', { name: 'Tạo mới' }));
-    fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('window opening failed'));
-    fireEvent.click(screen.getByRole('button', { name: 'Đóng hộp thoại' }));
     fireEvent.click(screen.getByRole('button', { name: 'Tạo mới' }));
-    fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
     await waitFor(() => expect(mocks.openStudio).toHaveBeenCalledTimes(2));
     expect(createProject).toHaveBeenCalledTimes(1);
     expect(mocks.openStudio).toHaveBeenLastCalledWith('created', 'New film');
@@ -117,14 +115,15 @@ describe('project UI async boundaries', () => {
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument(); expect(trigger).toHaveFocus();
   });
-  it('catches create failure, isolates Enter and prevents duplicate submission', async () => {
-    const pending = deferred<typeof old>(); const createProject = vi.fn().mockReturnValue(pending.promise); const outer = vi.fn();
-    render(<div onKeyDown={outer}><ProjectDropdown connection={connection({ createProject })} /></div>);
-    fireEvent.click(screen.getByRole('button', { name: 'Old' })); const input = screen.getByPlaceholderText('Nhập tên dự án mới…');
-    fireEvent.change(input, { target: { value: 'Film' } }); fireEvent.keyDown(input, { key: 'Enter' }); fireEvent.keyDown(input, { key: 'Enter' });
-    expect(createProject).toHaveBeenCalledTimes(1); expect(outer).not.toHaveBeenCalled();
+  it('catches create failure and prevents duplicate 1-click submission', async () => {
+    const pending = deferred<typeof old>(); const createProject = vi.fn().mockReturnValue(pending.promise);
+    render(<ProjectDropdown connection={connection({ createProject })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Old' }));
+    const btn = screen.getByRole('button', { name: /Tạo dự án mới/i });
+    fireEvent.click(btn); fireEvent.click(btn);
+    expect(createProject).toHaveBeenCalledTimes(1);
     await act(async () => pending.reject(new Error('creation denied')));
-    expect(screen.getByRole('alert')).toHaveTextContent('creation denied'); expect(input).toHaveValue('Film');
+    expect(screen.getByRole('alert')).toHaveTextContent('creation denied');
   });
   it('explains a Flow project 404 without claiming workflow loss', () => {
     render(<ProjectGateOverlay connection={connection({ flow: { state: 'PROJECT_REQUIRED', url: 'https://flow.google.com/404?reason=project' } })}><div /></ProjectGateOverlay>);

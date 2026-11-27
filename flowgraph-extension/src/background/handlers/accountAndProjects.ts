@@ -207,7 +207,8 @@ export async function handleCredits(): Promise<CreditsData> {
               const fsid = wiz?.FdrFJe || '';
               const hl = wiz?.eptZe || 'vi';
               const reqid = String(100000 + Math.floor(Math.random() * 899999));
-              const url = `/_/AiSandboxAngularFrontend/data/batchexecute?rpcids=nzlxg&source-path=${encodeURIComponent(location.pathname)}&bl=${encodeURIComponent(bl)}&f.sid=${encodeURIComponent(fsid)}&hl=${encodeURIComponent(hl)}&_reqid=${reqid}&rt=c`;
+              const accountPrefix = /^\/u\/\d+(?=\/|$)/.exec(location.pathname)?.[0] ?? '';
+              const url = `${accountPrefix}/_/AiSandboxAngularFrontend/data/batchexecute?rpcids=nzlxg&source-path=${encodeURIComponent(location.pathname)}&bl=${encodeURIComponent(bl)}&f.sid=${encodeURIComponent(fsid)}&hl=${encodeURIComponent(hl)}&_reqid=${reqid}&rt=c`;
               const body = new URLSearchParams({
                 'f.req': JSON.stringify([[['nzlxg', '[]', null, 'generic']]]),
                 at,
@@ -422,18 +423,30 @@ export async function handleLegacyProjectList(): Promise<ProjectListData> {
   return { projects, source: 'runtime' };
 }
 
-export async function handleProjectCreate(projectTitle: string): Promise<ProjectCreateData> {
-  const { fxApiPost, findFlowTab, setActiveProjectId, bridgeError } = deps;
-  try {
-    const json = await fxApiPost('trpc/project.createProject', buildCreateProjectRequest(projectTitle));
-    const result = unwrapTrpc(json) as { projectId?: string; projectInfo?: { projectTitle?: string } } | null;
-    if (result?.projectId) {
-      setActiveProjectId(result.projectId);
-      return { projectId: result.projectId, projectTitle: result.projectInfo?.projectTitle ?? projectTitle };
-    }
-  } catch {}
+function formatDefaultFlowProjectTitle(now = new Date()): string {
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${months[now.getMonth()]} ${pad(now.getDate())} - ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
 
+export async function handleProjectCreate(projectTitle = ''): Promise<ProjectCreateData> {
+  const { fxApiPost, findFlowTab, setActiveProjectId, bridgeError } = deps;
   const tab = await findFlowTab();
+  const explicitTitle = projectTitle.trim();
+  const isGenericPlaceholder = !explicitTitle || explicitTitle === 'Dự án chưa đặt tên';
+  const effectiveLegacyTitle = !isGenericPlaceholder ? explicitTitle : formatDefaultFlowProjectTitle();
+
+  if (!tab?.url || !isFlowGoogleOrigin(tab.url)) {
+    try {
+      const json = await fxApiPost('trpc/project.createProject', buildCreateProjectRequest(effectiveLegacyTitle));
+      const result = unwrapTrpc(json) as { projectId?: string; projectInfo?: { projectTitle?: string } } | null;
+      if (result?.projectId) {
+        setActiveProjectId(result.projectId);
+        return { projectId: result.projectId, projectTitle: result.projectInfo?.projectTitle ?? effectiveLegacyTitle };
+      }
+    } catch {}
+  }
+
   if (!tab || tab.id === undefined) {
     throw bridgeError('NO_FLOW_TAB', 'Chưa mở tab Google Flow. Hãy mở https://flow.google.com/ rồi thử lại.', false);
   }
@@ -483,6 +496,7 @@ export async function handleProjectCreate(projectTitle: string): Promise<Project
   }
 
   let createdProjectId: string | undefined;
+  let detectedFlowTitle: string | undefined;
   for (let attempt = 0; attempt < 25; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 400));
     const freshTab = await chrome.tabs.get(tabId).catch(() => null);
@@ -490,6 +504,20 @@ export async function handleProjectCreate(projectTitle: string): Promise<Project
     const match = url.match(/\/project\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
     if (match && match[1].toLowerCase() !== previousProjectId) {
       createdProjectId = match[1];
+      const cleaned = (freshTab?.title || '').replace(/^Google Flow\s*[–—-]\s*/i, '').trim();
+      if (cleaned && !/^Google Flow$/i.test(cleaned)) {
+        detectedFlowTitle = cleaned.slice(0, 300);
+      }
+      // Give document.title a brief settle window when Flow is still switching from generic English/default tab title.
+      for (let settle = 0; settle < 6 && (!detectedFlowTitle || /^[A-Z][a-z]{2}\s+\d{1,2}\s+-\s+\d{1,2}:\d{2}$/.test(detectedFlowTitle)); settle++) {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const settledTab = await chrome.tabs.get(tabId).catch(() => null);
+        const settledTitle = (settledTab?.title || '').replace(/^Google Flow\s*[–—-]\s*/i, '').trim();
+        if (settledTitle && !/^Google Flow$/i.test(settledTitle)) {
+          detectedFlowTitle = settledTitle.slice(0, 300);
+          if (!/^[A-Z][a-z]{2}\s+\d{1,2}\s+-\s+\d{1,2}:\d{2}$/.test(detectedFlowTitle)) break;
+        }
+      }
       break;
     }
   }
@@ -499,6 +527,8 @@ export async function handleProjectCreate(projectTitle: string): Promise<Project
   }
 
   setActiveProjectId(createdProjectId);
-  const finalTitle = projectTitle.trim() || 'Dự án mới';
+  const finalTitle = (!isGenericPlaceholder ? explicitTitle : undefined)
+    || detectedFlowTitle
+    || formatDefaultFlowProjectTitle();
   return { projectId: createdProjectId, projectTitle: finalTitle };
 }

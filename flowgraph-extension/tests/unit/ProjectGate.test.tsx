@@ -141,7 +141,7 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
 });
 
 describe('ProjectDropdown — create flow', () => {
-  it('disables the create button until a non-empty title is entered', () => {
+  it('creates a new project in 1 click without requiring a title input', () => {
     const createProject = vi.fn();
     const connection = makeConnection({ createProject });
     render(<ProjectDropdown connection={connection} />);
@@ -149,13 +149,31 @@ describe('ProjectDropdown — create flow', () => {
     // Open the dropdown.
     fireEvent.click(screen.getByText('My Project'));
 
-    const createBtn = screen.getByRole('button', { name: /Tạo dự án/i });
-    expect(createBtn).toBeDisabled();
-
-    fireEvent.change(screen.getByPlaceholderText('Nhập tên dự án mới…'), {
-      target: { value: 'New Film' },
-    });
+    expect(screen.queryByPlaceholderText(/Nhập tên dự án/i)).not.toBeInTheDocument();
+    const createBtn = screen.getByRole('button', { name: /Tạo dự án mới/i });
     expect(createBtn).not.toBeDisabled();
+
+    fireEvent.click(createBtn);
+    expect(createProject).toHaveBeenCalledWith('');
+  });
+
+  it('exposes 1-click Tạo dự án mới directly on ProjectGateOverlay when Flow is connected', () => {
+    const createProject = vi.fn();
+    render(
+      <ProjectGateOverlay
+        connection={makeConnection({
+          isCanvasUnlocked: false,
+          flow: { state: 'PROJECT_REQUIRED', url: 'https://flow.google.com/' } as StudioConnection['flow'],
+          createProject,
+        })}
+      >
+        <div />
+      </ProjectGateOverlay>,
+    );
+
+    const createBtn = screen.getByRole('button', { name: /Tạo dự án mới/i });
+    fireEvent.click(createBtn);
+    expect(createProject).toHaveBeenCalledWith('');
   });
 
   it('does not open the menu while a run is locked', () => {

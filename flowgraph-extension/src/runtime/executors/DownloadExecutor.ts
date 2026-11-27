@@ -124,17 +124,44 @@ export class DownloadExecutor implements NodeExecutor {
     let savedFilename = fileName;
 
     if (autoDownload) {
-      const result = await this.adapter.downloadMedia({
-        mediaId: media.mediaId,
-        projectId: media.projectId,
-        fileName,
-        mediaType: media.type,
-        url: media.previewUrl,
-      });
-      if (!result.ok) {
-        throw new RuntimeError('MEDIA_FAILED', result.error ?? 'Download failed.', { nodeId: context.nodeId });
+      try {
+        const result = await this.adapter.downloadMedia({
+          mediaId: media.mediaId,
+          projectId: media.projectId,
+          fileName,
+          mediaType: media.type,
+          url: media.previewUrl,
+        });
+        if (!result.ok) {
+          throw new RuntimeError('MEDIA_FAILED', result.error ?? 'Download failed.', { nodeId: context.nodeId });
+        }
+        if (result.filename) savedFilename = result.filename;
+      } catch (err) {
+        if (media.type === 'IMAGE' && this.adapter.captureImageBytes && typeof chrome !== 'undefined' && chrome.downloads?.download) {
+          const captured = await this.adapter.captureImageBytes(media.mediaId, media.projectId, media.previewUrl);
+          const ext = captured.mimeType === 'image/webp' ? '.webp' : captured.mimeType === 'image/png' ? '.png' : '.jpg';
+          const safeName = fileName.replace(/[\\/:*?"<>|]/g, '_').replace(/\.(?:png|jpe?g|webp)$/i, '') + ext;
+          const id = await chrome.downloads.download({
+            url: captured.dataUrl,
+            filename: safeName,
+            saveAs: false,
+            conflictAction: 'uniquify',
+          });
+          if (!Number.isSafeInteger(id) || id <= 0) throw err;
+          const started = Date.now();
+          let completed: string | undefined;
+          while (Date.now() - started < 90_000) {
+            context.context.throwIfAborted();
+            const [item] = await chrome.downloads.search({ id });
+            if (item?.state === 'complete') { completed = item.filename || safeName; break; }
+            if (item?.state === 'interrupted') throw new RuntimeError('MEDIA_FAILED', item.error || 'Image download interrupted.', { nodeId: context.nodeId });
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          savedFilename = completed || safeName;
+        } else {
+          throw err;
+        }
       }
-      if (result.filename) savedFilename = result.filename;
     }
 
     return {

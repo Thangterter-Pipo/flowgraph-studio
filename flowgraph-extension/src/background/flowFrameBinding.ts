@@ -49,7 +49,7 @@ export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slo
   var parseSource = function (value) {
     try {
       var url = new URL(value, location.href);
-      return url.protocol === 'https:' && (url.hostname === 'flow-content.google' || url.hostname === 'flow.google.com') ? url : null;
+      return url.protocol === 'https:' && (url.hostname === 'flow-content.google' || url.hostname === 'flow.google.com' || url.hostname === 'lh3.googleusercontent.com') ? url : null;
     } catch (_) { return null; }
   };
   var parsed = parseSource(src);
@@ -58,8 +58,13 @@ export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slo
   if (directId && directId !== mediaId) return { ok: false, reason: 'conflicting-media-id' };
   if (parsed.pathname === '/image/' + mediaId) return { ok: true };
 
-  // Compare the complete proxy path, never a token prefix or query value.
-  if (!/^\\/asb\\/[A-Za-z0-9_-]+$/.test(parsed.pathname)) {
+  // Compare the complete proxy path (allowing optional FIFE sizing suffix like =s1600-rw), never a query value.
+  var asbBase = function (p) {
+    var m = /^(\\/asb\\/[A-Za-z0-9_-]+)(?:=[A-Za-z0-9_-]+)?$/.exec(String(p || ''));
+    return m ? m[1] : null;
+  };
+  var slotBase = asbBase(parsed.pathname);
+  if (!slotBase) {
     return { ok: false, reason: 'no-asb-or-direct-match' };
   }
 
@@ -69,7 +74,9 @@ export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slo
     if (promptBox.contains(tile)) return false;
     return tileMedia.some(function (m) {
       var mSrc = parseSource(String(m.currentSrc || m.src || m.getAttribute('src') || ''));
-      return mSrc && mSrc.origin === parsed.origin && mSrc.pathname === parsed.pathname;
+      if (!mSrc) return false;
+      if (mSrc.origin === parsed.origin && mSrc.pathname === parsed.pathname) return true;
+      return asbBase(mSrc.pathname) === slotBase;
     });
   });
 

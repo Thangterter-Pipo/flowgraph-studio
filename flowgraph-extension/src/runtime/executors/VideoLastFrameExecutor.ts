@@ -14,7 +14,7 @@ export interface DecodedLastFrame {
 export type DecodeLastFrame = (url: string, signal?: AbortSignal) => Promise<DecodedLastFrame>;
 
 export interface VideoLastFrameOptions {
-  adapter: Pick<GoogleFlowAdapter, 'waitForMedia' | 'uploadImage'>;
+  adapter: Pick<GoogleFlowAdapter, 'waitForMedia' | 'uploadImage'> & Partial<Pick<GoogleFlowAdapter, 'captureStitchVideo'>>;
   decodeFrame?: DecodeLastFrame;
 }
 
@@ -80,12 +80,22 @@ export class VideoLastFrameExecutor implements NodeExecutor {
 
     context.context.throwIfAborted();
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
-    let frame: DecodedLastFrame;
+    let frame: DecodedLastFrame | undefined;
     try {
       frame = await (this.options.decodeFrame ?? decodeActualLastFrame)(url, signal);
     } catch (error) {
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
-      throw new RuntimeError('MEDIA_FAILED', 'Could not decode the real ending video frame: ' + (error instanceof Error ? error.message : String(error)), { nodeId: context.nodeId });
+      if (!isStitchArtifact(source.mediaId) && !this.options.decodeFrame && this.options.adapter.captureStitchVideo) {
+        try {
+          const captured = await this.options.adapter.captureStitchVideo(source.mediaId, projectId);
+          if (captured.mediaId === source.mediaId && captured.projectId === projectId && captured.dataUrl?.startsWith('data:video/mp4;base64,')) {
+            frame = await decodeActualLastFrame(captured.dataUrl, signal);
+          }
+        } catch { /* fall through to original decode error */ }
+      }
+      if (!frame) {
+        throw new RuntimeError('MEDIA_FAILED', 'Could not decode the real ending video frame: ' + (error instanceof Error ? error.message : String(error)), { nodeId: context.nodeId });
+      }
     }
     context.context.throwIfAborted();
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
@@ -144,7 +154,7 @@ export async function decodeActualLastFrame(url: string, signal?: AbortSignal): 
   if (typeof document === 'undefined') throw new Error('An active browser document is required.');
   if (signal?.aborted) throw new Error('Aborted');
   const video = document.createElement('video');
-  video.crossOrigin = 'anonymous';
+  if (!/^(?:data|blob):/i.test(url)) video.crossOrigin = 'anonymous';
   video.preload = 'auto';
   video.muted = true;
   video.playsInline = true;

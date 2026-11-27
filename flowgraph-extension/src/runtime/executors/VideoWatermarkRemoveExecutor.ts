@@ -172,7 +172,27 @@ export class VideoWatermarkRemoveExecutor implements NodeExecutor {
       }
       if (signal?.aborted) throw Error('Cancelled');
       stage = 'process-video';
-      const processed = await this.processVideo(source, signal);
+      let processed: Blob;
+      try {
+        processed = await this.processVideo(source, signal);
+      } catch (procErr) {
+        const msg = procErr instanceof Error ? procErr.message : String(procErr);
+        if (/检测置信度偏低|confidence.*low|no.*watermark/i.test(msg)) {
+          const unchanged = { ...input, previewUrl: input.previewUrl || '' };
+          return {
+            outputs: { video: mediaValue(unchanged) },
+            result: {
+              type: 'video',
+              mediaId: input.mediaId,
+              projectId,
+              previewUrl: input.previewUrl || '',
+              mimeType: 'video/mp4',
+              fileName: 'original-unchanged.mp4',
+            },
+          };
+        }
+        throw procErr;
+      }
       context.context.throwIfAborted();
       if (signal?.aborted) throw Error('Cancelled');
       if (!processed.size || processed.type !== 'video/mp4') throw Error('Engine did not return a real MP4.');

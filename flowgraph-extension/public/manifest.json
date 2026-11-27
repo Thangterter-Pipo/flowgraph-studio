@@ -15,6 +15,9 @@
   "host_permissions": [
     "https://labs.google/*",
     "https://flow.google.com/*",
+    "https://flow-content.google/*",
+    "https://lh3.googleusercontent.com/*",
+    "https://storage.googleapis.com/*",
     "https://aisandbox-pa.googleapis.com/*",
     "https://gateway.thangterter.online/*",
     "https://api.openai.com/*",

@@ -151,6 +151,8 @@ export function normalizeFlowModelLabel(value: string): string {
     .replace(/🍌/g, ' ')
     .replace(/arrow_drop_down/gi, ' ')
     .replace(/volume_up/gi, ' ')
+    .replace(/\s*sẽ ngừng hoạt động vào ngày[^]*$/i, '')
+    .replace(/\s*(?:will be )?deprecated\b[^]*$/i, '')
     .replace(/[–—]/g, '-')
     .replace(/\s+/g, ' ')
     .trim()
@@ -158,7 +160,9 @@ export function normalizeFlowModelLabel(value: string): string {
 }
 
 function canonicalizeFlowModelLabel(value: string): string {
-  return normalizeFlowModelLabel(value).replace(/\bomni 1\.1 flash\b/g, 'omni flash');
+  return normalizeFlowModelLabel(value)
+    .replace(/\bomni 1\.[12] flash\b/g, 'omni flash')
+    .replace(/\bnano banana 2\.1\b/g, 'nano banana 2');
 }
 
 /**

@@ -404,7 +404,8 @@ async function resolveMediaUrl(mediaId: string, mediaType?: 'IMAGE' | 'VIDEO', e
       world: 'MAIN',
       args: [mediaId, expectedProjectId ?? projectIdFromUrl(tab.url ?? '')],
       func: async (id: string, projectId?: string) => {
-        if (!projectId || !location.pathname.startsWith(`/project/${projectId}/`) && location.pathname !== `/project/${projectId}`) return { ok: false };
+        const cleanProj = String(projectId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+        if (!cleanProj || !new RegExp(`^(?:/u/\\d+)?/project/${cleanProj}(?:/|$)`).test(location.pathname)) return { ok: false };
         // Images: the [data-media-id] element (or its child img) already points at the asb proxy.
         const el = document.querySelector(`[data-media-id="${id}"]`);
         if (el) {
@@ -1210,7 +1211,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
     // Lưu ý: Nút download nằm ở thanh action bar của trang /edit/, không nằm trong 'flow-video-tile button'
     const downloadBtnXY = () =>
       evalOnPage<{ x: number; y: number } | null>(
-        `(()=>{if(!location.pathname.endsWith(${JSON.stringify('/edit/' + mediaId)}))return null;const visible=[...document.querySelectorAll('button')].filter(b=>{const r=b.getBoundingClientRect();return r.width>2&&r.height>2&&!b.disabled});const icon=b=>(b.querySelector('mat-icon,i,.google-symbols')?.textContent||'').trim();const exact=visible.find(b=>b.getAttribute('aria-label')==='Download media');const b=${captureForStitch}?exact:(exact||visible.find(b=>b.getAttribute('aria-label')==='Download')||visible.find(b=>icon(b)==='download')||visible.find(b=>icon(b)==='more_vert'));if(!b)return null;const r=b.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`,
+        `(()=>{if(!location.pathname.endsWith(${JSON.stringify('/edit/' + mediaId)}))return null;const visible=[...document.querySelectorAll('button')].filter(b=>{const r=b.getBoundingClientRect();return r.width>2&&r.height>2&&!b.disabled});const icon=b=>(b.querySelector('mat-icon,i,.google-symbols')?.textContent||'').trim();const isDlAria=a=>a==='Download media'||a==='Tải nội dung nghe nhìn xuống';const exact=visible.find(b=>b.closest('flow-editor-header')&&isDlAria(b.getAttribute('aria-label')))||visible.find(b=>isDlAria(b.getAttribute('aria-label')));const b=${captureForStitch}?exact:(exact||visible.find(b=>b.getAttribute('aria-label')==='Download')||visible.find(b=>icon(b)==='download')||visible.find(b=>icon(b)==='more_vert'));if(!b)return null;const r=b.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`,
       );
     const waitForButton = async (ms: number) => {
       const deadline = Date.now() + ms;
@@ -1451,8 +1452,10 @@ async function resolveVideoUrlViaDebuggerExclusive(
             const fallback=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[mediaId],func:(id:string)=>{
               if(!location.pathname.endsWith('/edit/'+id))return false;
               if(Array.from(document.querySelectorAll('[role=menuitem]')).some(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2}))return true;
-              const bs=Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Download media"]')).filter(b=>!b.disabled&&b.getBoundingClientRect().width>2&&b.getBoundingClientRect().height>2);
-              if(bs.length!==1)return false;bs[0].click();return true;
+              const bs=Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Download media"],button[aria-label="Tải nội dung nghe nhìn xuống"]')).filter(b=>!b.disabled&&b.getBoundingClientRect().width>2&&b.getBoundingClientRect().height>2);
+              const scoped=bs.filter(b=>Boolean(b.closest('flow-editor-header')));
+              const pick=scoped.length===1?scoped[0]:bs.length===1?bs[0]:null;
+              if(!pick)return false;pick.click();return true;
             }});
             captureTrace.push('open-dom:'+String(fallback?.[0]?.result===true));
           }
@@ -1463,9 +1466,9 @@ async function resolveVideoUrlViaDebuggerExclusive(
           const expression = "(()=>{const label=" + JSON.stringify(label)
             + ";const upscale=" + JSON.stringify(expectUpscale)
             + ";const items=[...document.querySelectorAll('[role=menuitem]')];"
-            + "const matching=items.filter(x=>{const r=x.getBoundingClientRect();"
-            + "return r.width>2&&r.height>2&&(x.innerText||'').trim().toLowerCase().startsWith(label.toLowerCase())"
-            + "&&(upscale?/Upscaled|Nâng cấp/i:/Original size|Kích thước gốc/i).test(x.innerText||'')});"
+            + "const matching=items.filter(x=>{const r=x.getBoundingClientRect();const txt=(x.innerText||'').normalize('NFC').trim();"
+            + "return r.width>2&&r.height>2&&txt.toLowerCase().startsWith(label.toLowerCase())"
+            + "&&(upscale?/Upscaled|Nâng cấp|Đã tăng độ phân giải/i:/Original size|Kích thước gốc/i).test(txt)});"
             + "if(matching.length!==1)return null;const x=matching[0];"
             + "if(x.hasAttribute('disabled')||x.getAttribute('aria-disabled')==='true')return {disabled:true};"
             + "const r=x.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()";
@@ -1486,7 +1489,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
           // stale coordinates after a React menu reflow. No Generate action.
           const chosen=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[mediaId,label,expectUpscale],func:(id:string,label:string,upscale:boolean)=>{
             if(!location.pathname.endsWith('/edit/'+id))return false;
-            const matches=Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).filter(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2&&(x.innerText||'').trim().toLowerCase().startsWith(label.toLowerCase())&&(upscale?/Upscaled|Nâng cấp/i:/Original size|Kích thước gốc/i).test(x.innerText||'')&&!x.hasAttribute('disabled')&&x.getAttribute('aria-disabled')!=='true';});
+            const matches=Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).filter(x=>{const r=x.getBoundingClientRect();const txt=(x.innerText||'').normalize('NFC').trim();return r.width>2&&r.height>2&&txt.toLowerCase().startsWith(label.toLowerCase())&&(upscale?/Upscaled|Nâng cấp|Đã tăng độ phân giải/i:/Original size|Kích thước gốc/i).test(txt)&&!x.hasAttribute('disabled')&&x.getAttribute('aria-disabled')!=='true';});
             if(matches.length!==1)return false;matches[0].click();return true;
           }});
           if(chosen?.[0]?.result!==true){captureTrace.push('exact-menu-selection-failed');return false;}
@@ -1934,34 +1937,91 @@ async function generateImageUpscaleViaFlowUi(
     };
 
     throwIfGenerationAborted(requestId);
-    const here = await evaluate<string>('location.href');
-    if (!sameEditorUrl(here || '', editorUrl)) {
-      throwIfGenerationAborted(requestId);
-      await debuggerSendCommand(target, 'Page.navigate', { url: editorUrl });
+    const projectPathname = new URL(projectUrl).pathname.replace(/\/$/, '');
+    let activeEditorUrl = editorUrl;
+    const isActiveEditorWithMedia = (urlStr: string) =>
+      sameEditorUrl(urlStr, activeEditorUrl)
+      || (() => {
+        try {
+          const u = new URL(urlStr);
+          return u.origin === new URL(projectUrl).origin && u.pathname.startsWith(projectPathname + '/edit/');
+        } catch { return false; }
+      })();
+
+    const here = await evaluate<string>('location.href') || '';
+    const hasHeaderInHere = await evaluate<boolean>(`Boolean(document.querySelector('flow-editor-header') && document.querySelector('[data-media-id=${JSON.stringify(mediaId)}]'))`).catch(() => false);
+    if (!isActiveEditorWithMedia(here) || !hasHeaderInHere) {
+      if (!here.startsWith(projectUrl) || here.includes('/edit/')) {
+        throwIfGenerationAborted(requestId);
+        await debuggerSendCommand(target, 'Page.navigate', { url: projectUrl });
+        await waitFor(() => evaluate<boolean>(`Boolean(location.href.startsWith(${JSON.stringify(projectUrl)}) && !location.pathname.includes('/edit/'))`), Boolean, 15_000);
+      }
+      const tileCenter = await waitFor(
+        () => evaluate<{ x: number; y: number } | null>(`(()=>{const el=document.querySelector('[data-media-id=${JSON.stringify(mediaId)}]');if(!el)return null;const tile=el.closest('flow-image-tile,flow-tile-container,[role="button"]')||el;tile.scrollIntoView({block:'center',inline:'center'});const r=el.getBoundingClientRect();return r.width>8&&r.height>8?{x:r.left+r.width/2,y:r.top+r.height/2}:null})()`),
+        (v) => Boolean(v),
+        12_000,
+      );
+      if (tileCenter) {
+        await cdpClickAt(target, tileCenter.x, tileCenter.y, 60);
+        const openedEditor = await waitFor(
+          () => evaluate<string | null>(`(()=>{const p=location.pathname;if(!p.startsWith(${JSON.stringify(projectPathname + '/edit/')}))return null;return document.querySelector('flow-editor-header')?location.href:null})()`),
+          (v) => Boolean(v),
+          15_000,
+        );
+        if (openedEditor) activeEditorUrl = openedEditor;
+      } else {
+        throwIfGenerationAborted(requestId);
+        await debuggerSendCommand(target, 'Page.navigate', { url: editorUrl });
+      }
+    } else {
+      activeEditorUrl = here;
     }
-    const editorReady = await waitFor(() => evaluate<string>('location.href'), (url) => sameEditorUrl(url || '', editorUrl), 20_000);
-    if (!sameEditorUrl(editorReady || '', editorUrl)) throw bridgeError('PROJECT_MISMATCH', 'Exact image editor was not available.', false);
+
+    const editorReady = await waitFor(() => evaluate<string>('location.href'), (url) => isActiveEditorWithMedia(url || ''), 20_000);
+    if (!isActiveEditorWithMedia(editorReady || '')) throw bridgeError('PROJECT_MISMATCH', 'Exact image editor was not available.', false);
+    if (editorReady) activeEditorUrl = editorReady;
     const assertEditor = async () => {
       throwIfGenerationAborted(requestId);
       const current = await evaluate<string>('location.href') || '';
-      if (sameEditorUrl(current, editorUrl)) return;
+      if (sameEditorUrl(current, activeEditorUrl)) return;
       if (current === projectUrl) {
         throwIfGenerationAborted(requestId);
-        await debuggerSendCommand(target, 'Page.navigate', { url: editorUrl });
-        const recovered = await waitFor(() => evaluate<string>('location.href'), (url) => sameEditorUrl(url || '', editorUrl), 20_000);
-        if (sameEditorUrl(recovered || '', editorUrl)) return;
+        await debuggerSendCommand(target, 'Page.navigate', { url: activeEditorUrl });
+        const recovered = await waitFor(() => evaluate<string>('location.href'), (url) => sameEditorUrl(url || '', activeEditorUrl), 20_000);
+        if (sameEditorUrl(recovered || '', activeEditorUrl)) return;
       }
       throw bridgeError('PROJECT_MISMATCH', 'Image editor changed during upscale.', false);
     };
     const sourceUrl = await waitFor(
-      () => evaluate<string>(`(()=>{const id=${JSON.stringify(mediaId)};const image=[...document.querySelectorAll('img[src*="/image/"]')].find((img)=>{try{return new URL(img.currentSrc||img.src).pathname==='/image/'+id}catch{return false}});return image?.currentSrc||image?.src||''})()`),
+      () => evaluate<string>(`(()=>{const id=${JSON.stringify(mediaId)};const image=[...document.querySelectorAll('img[src*="/image/"]')].find((img)=>{try{return new URL(img.currentSrc||img.src).pathname==='/image/'+id}catch{return false}});if(image?.currentSrc||image?.src)return image.currentSrc||image.src;const attr=document.querySelector('[data-media-id="'+id+'"]');const attrImg=(attr?.tagName==='IMG'?attr:attr?.querySelector('img'));if(attrImg?.currentSrc||attrImg?.src)return attrImg.currentSrc||attrImg.src;return ''})()`),
       (url) => Boolean(url),
       20_000,
     ) || await resolveRedirectSafe(mediaId, 'IMAGE');
     if (!sourceUrl) throw bridgeError('MEDIA_FAILED', 'Source image bytes could not be resolved.', false);
-    const sourceResponse = await fetch(sourceUrl);
-    if (!sourceResponse.ok) throw bridgeError('MEDIA_FAILED', 'Source image bytes could not be read.', false);
-    const sourceRaster = await decodeImageFile(await sourceResponse.blob());
+    let sourceBlob: Blob;
+    const directRes = await fetch(sourceUrl).catch(() => null);
+    if (directRes?.ok) {
+      sourceBlob = await directRes.blob();
+    } else {
+      const pageBytes = await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        args: [sourceUrl],
+        func: async (u: string) => {
+          const resp = await fetch(u, { credentials: 'include' });
+          if (!resp.ok) return { ok: false, status: resp.status };
+          const blob = await resp.blob();
+          const buf = new Uint8Array(await blob.arrayBuffer());
+          const chunks: string[] = [];
+          for (let i = 0; i < buf.length; i += 32768) chunks.push(String.fromCharCode(...buf.subarray(i, i + 32768)));
+          return { ok: true, mimeType: blob.type || 'image/png', base64: btoa(chunks.join('')) };
+        },
+      });
+      const fetched = pageBytes?.[0]?.result as { ok?: boolean; mimeType?: string; base64?: string } | undefined;
+      if (!fetched?.ok || !fetched.base64) throw bridgeError('MEDIA_FAILED', 'Source image bytes could not be read.', false);
+      sourceBlob = await (await fetch(`data:${fetched.mimeType};base64,${fetched.base64}`)).blob();
+    }
+    const sourceRaster = await decodeImageFile(sourceBlob);
     const _action = async (name: 'more' | 'download' | '2K' | '4K') => {
       await assertEditor();
       throwIfGenerationAborted(requestId);
@@ -1971,9 +2031,9 @@ async function generateImageUpscaleViaFlowUi(
     // Capture only the exact image Blob emitted by the selected Flow upscale
     // action. Global download history has no reliable media-id provenance.
     const hook = await chrome.scripting.executeScript({
-      target: { tabId }, world: 'MAIN', args: [mediaId],
-      func: (id: string) => {
-        if (!location.pathname.endsWith('/edit/' + id)) return false;
+      target: { tabId }, world: 'MAIN', args: [mediaId, projectPathname],
+      func: (id: string, projPath: string) => {
+        if (!location.pathname.endsWith('/edit/' + id) && !(location.pathname.startsWith(projPath + '/edit/') && Boolean(document.querySelector('[data-media-id="' + id + '"]')))) return false;
         type Capture = { id: string; original: typeof URL.createObjectURL; blobs: Blob[] };
         const host = window as typeof window & { __fgImageUpscaleCapture?: Capture };
         if (host.__fgImageUpscaleCapture) return false;
@@ -1994,11 +2054,12 @@ async function generateImageUpscaleViaFlowUi(
       throw bridgeError('MEDIA_FAILED', 'Cannot capture upscale output from exact image editor.', false);
     }
     imageHookInstalled = true;
-    await escape();
+    const hasOpenOverlay = await evaluate<boolean>(`Boolean([...document.querySelectorAll(".cdk-overlay-pane")].some(p => p.getBoundingClientRect().width > 0))`).catch(() => false);
+    if (hasOpenOverlay) await escape();
     // The whole click happens within one Flow-page task. Separate CDP awaits
     // previously let Angular close/rebuild the Download menu between checks.
     // This routine clicks exactly once and never retries a submitted action.
-    const editorPath = new URL(editorUrl).pathname;
+    const editorPath = new URL(activeEditorUrl).pathname;
     const selected = await evaluate<{ status: string }>(
       `(${selectImageUpscaleFromEditor.toString()})("${targetResolution}", ${JSON.stringify(editorPath)}, 16000)`,
     );
@@ -2849,7 +2910,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           };
           const mediaEl = candidates.find(matchesMediaId);
           if (!mediaEl) return { ok: false, reason: 'source-media-not-found' };
-          const tile = mediaEl.closest?.('[role="button"]') || mediaEl.parentElement;
+          const tile = mediaEl.closest?.('flow-image-tile, flow-tile-container, [role="button"]') || mediaEl.parentElement?.parentElement || mediaEl.parentElement;
           if (!tile) return { ok: false, reason: 'source-media-not-clickable' };
           tile.scrollIntoView?.({ block: 'center', inline: 'center' });
           const rect = tile.getBoundingClientRect();
@@ -2887,10 +2948,11 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           };
           const mediaEl = candidates.find(matchesMediaId);
           if (!mediaEl) return { ok: false, reason: 'source-media-not-found' };
-          const tile = mediaEl.closest?.('[role="button"]') || mediaEl.parentElement;
+          const tile = mediaEl.closest?.('flow-image-tile, flow-tile-container, [role="button"]') || mediaEl.parentElement?.parentElement || mediaEl.parentElement;
           if (!tile) return { ok: false, reason: 'source-media-not-clickable' };
-          const btn = Array.from(tile.querySelectorAll('button'))
-            .find((b) => (b.innerText || '').includes('Khác') || (b.textContent || '').includes('more_vert'));
+          const scopes = [tile, tile.parentElement].filter(Boolean);
+          const btn = scopes.flatMap((s) => Array.from(s.querySelectorAll('button')))
+            .find((b) => (b.innerText || '').includes('Khác') || (b.textContent || '').includes('more_vert') || /tuỳ chọn khác|tùy chọn khác|more options/i.test(b.getAttribute('aria-label') || ''));
           if (!btn) return { ok: false, reason: 'tile-menu-button-not-found' };
           const rect = btn.getBoundingClientRect();
           if (!rect.width || !rect.height) return { ok: false, reason: 'tile-menu-button-not-visible' };
@@ -4779,6 +4841,12 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     if (target && interceptEnabled) {
       await debuggerSendCommand(target, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => undefined);
     }
+    if (target && attachedHere) {
+      await debuggerSendCommand(target, 'Runtime.evaluate', {
+        expression: `(() => { const dlg = [...document.querySelectorAll('[role="dialog"],mat-dialog-container')].find(el => el.getBoundingClientRect().width > 0 && /rights to use this image|quyền sử dụng hình ảnh này/i.test(el.textContent || '')); if (!dlg) return false; const cancel = [...dlg.querySelectorAll('button')].find(b => /^(cancel|hủy|huỷ)$/i.test((b.textContent || '').trim())); cancel?.click(); return Boolean(cancel); })()`,
+        returnByValue: true,
+      }).catch(() => undefined);
+    }
     if (target) await debuggerSendCommand(target, 'Runtime.releaseObjectGroup', { objectGroup }).catch(() => undefined);
     if (target && attachedHere) {
       await chrome.debugger.detach(target).catch(() => undefined);
@@ -4881,9 +4949,9 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
         return makeResponse(request.requestId, parseProviderProjectMediaListing(payload, projectId));
       }
       case 'FLOWGRAPH_PROJECT_CREATE': {
-        const payload = request.payload as { projectTitle?: string };
-        if (!payload?.projectTitle?.trim()) throw bridgeError('INVALID_INPUT', 'Project name is required', false);
-        return makeResponse(request.requestId, await handleProjectCreate(payload.projectTitle.trim()));
+        const payload = (request.payload ?? {}) as { projectTitle?: string };
+        const rawTitle = typeof payload.projectTitle === 'string' ? payload.projectTitle.trim().slice(0, 100) : '';
+        return makeResponse(request.requestId, await handleProjectCreate(rawTitle));
       }
       case 'FLOWGRAPH_PROJECT_SELECT': {
         const payload = request.payload as { projectId?: string };
@@ -5038,6 +5106,82 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
         }
         return makeResponse(request.requestId, {
           mediaId: payload.mediaId, projectId: payload.projectId, mimeType: 'video/mp4', dataUrl,
+        });
+      }
+      case 'FLOWGRAPH_IMAGE_CAPTURE': {
+        const payload = request.payload as { mediaId?: string; projectId?: string; url?: string };
+        if (!payload || !/^[0-9a-f-]{36}$/i.test(payload.mediaId ?? '') || !payload.projectId) {
+          throw bridgeError('INVALID_INPUT', 'Image capture requires exact project and IMAGE media IDs.', false);
+        }
+        const tab = await findFlowTab(payload.projectId);
+        if (!tab?.id || projectIdFromUrl(tab.url ?? '') !== payload.projectId) {
+          throw bridgeError('PROJECT_MISMATCH', 'Image capture must stay in the correct Flow project.', false);
+        }
+        const pageRes = await timeoutable(
+          chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            world: 'MAIN',
+            args: [payload.mediaId!, payload.projectId, payload.url || ''],
+            func: async (id: string, expectedProject: string, hintUrl: string) => {
+              const cleanProj = expectedProject.replace(/[^a-zA-Z0-9_-]/g, '');
+              if (!new RegExp(`^(?:/u/\\d+)?/project/${cleanProj}(?:/|$)`).test(location.pathname)) {
+                return { ok: false, error: 'Project route mismatch during image capture.' };
+              }
+              const el = document.querySelector(`[data-media-id="${id}"]`);
+              const img = (el?.tagName === 'IMG' ? el : el?.querySelector('img')) as HTMLImageElement | null;
+              let candidate = (img?.currentSrc || img?.src || '').trim();
+              if (!candidate && hintUrl) {
+                try {
+                  const u = new URL(hintUrl);
+                  if (u.protocol === 'https:' && (u.hostname === 'flow.google.com' || u.hostname === 'lh3.googleusercontent.com' || u.hostname === 'flow-content.google') && (u.pathname.startsWith('/asb/') || u.pathname === `/image/${id}`)) {
+                    candidate = hintUrl;
+                  }
+                } catch { /* ignore */ }
+              }
+              if (!candidate) return { ok: false, error: 'No verified Flow image URL found on active tab.' };
+              try {
+                const resp = await fetch(candidate, { credentials: 'include' });
+                if (!resp.ok) return { ok: false, status: resp.status, error: `HTTP ${resp.status}` };
+                const blob = await resp.blob();
+                if (!blob.size || blob.size > 45_000_000 || !/^image\//i.test(blob.type || 'image/png')) {
+                  return { ok: false, error: 'Captured image blob invalid or unsupported.' };
+                }
+                const bytes = new Uint8Array(await blob.arrayBuffer());
+                const chunks: string[] = [];
+                for (let i = 0; i < bytes.length; i += 32768) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
+                const mimeType = blob.type || 'image/png';
+                return { ok: true, mimeType, dataUrl: `data:${mimeType};base64,${btoa(chunks.join(''))}` };
+              } catch (err) {
+                return { ok: false, error: err instanceof Error ? err.message : String(err) };
+              }
+            },
+          }),
+          DOWNLOAD_TIMEOUT_MS,
+        );
+        let captured = pageRes?.[0]?.result as { ok?: boolean; mimeType?: string; dataUrl?: string; error?: string } | undefined;
+        if (!captured?.ok && payload.url) {
+          try {
+            const u = new URL(payload.url);
+            if (u.protocol === 'https:' && (u.hostname === 'lh3.googleusercontent.com' || u.hostname === 'flow-content.google' || u.hostname === 'storage.googleapis.com')) {
+              const swResp = await fetch(payload.url, { credentials: 'include' });
+              if (swResp.ok) {
+                const blob = await swResp.blob();
+                if (blob.size > 0 && blob.size <= 45_000_000 && /^image\//i.test(blob.type || 'image/png')) {
+                  const bytes = new Uint8Array(await blob.arrayBuffer());
+                  const chunks: string[] = [];
+                  for (let i = 0; i < bytes.length; i += 32768) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 32768)));
+                  const mimeType = blob.type || 'image/png';
+                  captured = { ok: true, mimeType, dataUrl: `data:${mimeType};base64,${btoa(chunks.join(''))}` };
+                }
+              }
+            }
+          } catch { /* preserve error */ }
+        }
+        if (!captured?.ok || !captured.dataUrl?.startsWith('data:image/')) {
+          throw bridgeError('MEDIA_FAILED', captured?.error || 'Could not capture Flow image bytes.', false);
+        }
+        return makeResponse(request.requestId, {
+          mediaId: payload.mediaId, projectId: payload.projectId, mimeType: captured.mimeType || 'image/png', dataUrl: captured.dataUrl,
         });
       }
       case 'FLOWGRAPH_CANCEL':
@@ -5415,10 +5559,10 @@ async function bindRealtimeStartImage(
       if (!startSlot.ok) {
         // If composer is in plain Video or Components mode, switch Settings to "Khung hình" (Frames) first.
         const settingsPos = await evaluate<{ x: number; y: number } | null>(`(() => {
-          const b = document.querySelector('button.settings-trigger-button');
+          const b = [...document.querySelectorAll('button.settings-trigger-button')].find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
           if (!b) return null;
           const r = b.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         })()`);
         if (settingsPos) {
           await clickAt(settingsPos.x, settingsPos.y);
@@ -6339,9 +6483,28 @@ async function bindRealtimeMode(
   };
   const clickAt = (x: number, y: number) => cdpClickAt(target, x, y);
   const readChip = () => evaluate<string>(`(() => {
-    const button = document.querySelector('button.settings-trigger-button');
+    const button = [...document.querySelectorAll('button.settings-trigger-button')].find((b) => {
+      const r = b.getBoundingClientRect();
+      return r.width > 8 && r.height > 8;
+    });
     return button ? (button.innerText || '').replace(/\\s+/g, ' ').trim() : '';
   })()`);
+  const ensureClassicComposerExposed = async () => {
+    if (await readChip()) return;
+    await evaluate<void>(`(() => {
+      const backBtn = document.querySelector('flow-agent-panel button[aria-label="Quay lại"], flow-agent-panel button[aria-label="Back"]');
+      if (backBtn && backBtn.getBoundingClientRect().width > 0) backBtn.click();
+      const closeBtn = [...document.querySelectorAll('flow-agent-panel button')].find((b) =>
+        /right_panel_close/i.test(b.innerText || '') || /^(đóng|close)$/i.test((b.getAttribute('aria-label') || '').trim()),
+      );
+      if (closeBtn && closeBtn.getBoundingClientRect().width > 0) closeBtn.click();
+      const agentSwitch = [...document.querySelectorAll('button.switch, button[aria-label*="Tác nhân"], button[aria-label*="Flow Agent" i]')].find((b) =>
+        (b.classList.contains('checked') || b.getAttribute('aria-checked') === 'true') && b.getBoundingClientRect().width > 0,
+      );
+      if (agentSwitch) agentSwitch.click();
+    })()`).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 450));
+  };
   const closeOverlays = async () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const count = await evaluate<number>(`document.querySelectorAll('.cdk-overlay-pane, [role="menu"][data-state="open"]').length`).catch(() => 0);
@@ -6372,13 +6535,18 @@ async function bindRealtimeMode(
     }
     await ensureInputReachable(target);
     await closeOverlays();
+    await ensureClassicComposerExposed();
 
     let chip = await readChip();
     if (modeMatches(chip)) return { ok: true, value: requested };
 
     for (let attempt = 0; attempt < 3; attempt += 1) {
+      await ensureClassicComposerExposed();
       const trigger = await evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
-        const button = document.querySelector('button.settings-trigger-button');
+        const button = [...document.querySelectorAll('button.settings-trigger-button')].find((b) => {
+          const r = b.getBoundingClientRect();
+          return r.width > 8 && r.height > 8;
+        });
         if (!button) return { ok: false };
         button.scrollIntoView({ block: 'center', inline: 'center' });
         const r = button.getBoundingClientRect();
@@ -6393,9 +6561,12 @@ async function bindRealtimeMode(
       await clickAt(trigger.x, trigger.y);
       await new Promise((resolve) => setTimeout(resolve, 350));
 
-      // Target only the actual Angular Material Mode radio group.
+      // Target only the actual Angular Material Mode radio group (localized EN/VI).
       const targetMode = await evaluate<{ ok: boolean; x?: number; y?: number; options?: string[] }>(`(() => {
-        const group = document.querySelector('flow-toggles[aria-label="Mode"]');
+        const group = document.querySelector('flow-toggles[aria-label="Mode"], flow-toggles[aria-label="Chế độ"]')
+          || [...document.querySelectorAll('flow-toggles')].find((g) =>
+            [...g.querySelectorAll('button[role="radio"]')].some((c) => /^(video|image|hình ảnh)$/i.test((c.querySelector('.toggle-text')?.textContent || '').trim())),
+          );
         const controls = group ? [...group.querySelectorAll('button[role="radio"]')] : [];
         const label = (control) => (control.querySelector('.toggle-text')?.textContent || '').trim().toLowerCase();
         const wanted = controls.find((control) => label(control) === (${requested === 'VIDEO'} ? 'video' : 'image') ||
@@ -6416,7 +6587,10 @@ async function bindRealtimeMode(
       // Wait for Angular to commit the selected radio before dismissing settings.
       for (let verify = 0; verify < 12; verify += 1) {
         const checked = await evaluate<boolean>(`(() => {
-          const group = document.querySelector('flow-toggles[aria-label="Mode"]');
+          const group = document.querySelector('flow-toggles[aria-label="Mode"], flow-toggles[aria-label="Chế độ"]')
+            || [...document.querySelectorAll('flow-toggles')].find((g) =>
+              [...g.querySelectorAll('button[role="radio"]')].some((c) => /^(video|image|hình ảnh)$/i.test((c.querySelector('.toggle-text')?.textContent || '').trim())),
+            );
           const selected = group?.querySelector('button[role="radio"][aria-checked="true"] .toggle-text');
           const value = (selected?.textContent || '').trim().toLowerCase();
           return value === (${requested === 'VIDEO'} ? 'video' : 'image') ||

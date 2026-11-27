@@ -102,7 +102,7 @@ describe('Wave 1 — IME composition guard (isComposing & keyCode 229)', () => {
     await waitFor(() => expect(agentMock.calls).toHaveLength(1));
   });
 
-  it('blocks premature Enter creation in ProjectDropdown when keyCode is 229', () => {
+  it('creates a new project in 1 click in ProjectDropdown without requiring a text input', () => {
     const createProject = vi.fn().mockResolvedValue(undefined);
     const conn = {
       activeProject: { projectId: 'p1', projectName: 'Project 1' },
@@ -114,13 +114,9 @@ describe('Wave 1 — IME composition guard (isComposing & keyCode 229)', () => {
     } as unknown as StudioConnection;
     render(<ProjectDropdown connection={conn} />);
     fireEvent.click(screen.getByText('Project 1'));
-    const input = screen.getByPlaceholderText('Nhập tên dự án mới…');
-    fireEvent.change(input, { target: { value: 'Phim mới' } });
-    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
-    expect(createProject).not.toHaveBeenCalled();
-
-    fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });
-    expect(createProject).toHaveBeenCalledWith('Phim mới');
+    expect(screen.queryByPlaceholderText(/Nhập tên dự án/i)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Tạo dự án mới/i }));
+    expect(createProject).toHaveBeenCalledWith('');
   });
 
   it('blocks premature Enter in AiSkillsPanel GitHub import when keyCode is 229', () => {
