@@ -1,13 +1,44 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Check, CloudDownload, Copy, ExternalLink, FolderOpen, Image, LoaderCircle, Plus, RefreshCcw, Search, ArrowDownWideNarrow, Sparkles, Video, Workflow, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, CloudDownload, Coins, Copy, ExternalLink, FolderOpen, Image, LoaderCircle, Moon, Plus, RefreshCcw, Search, ArrowDownWideNarrow, Sun, Video, Workflow, X } from 'lucide-react';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { formatProjectDisplayName, formatProjectCreationDate } from '../projectNameFormat';
+import {
+  applyTheme,
+  getPairedTheme,
+  isLightTheme,
+  readStoredTheme,
+  THEME_SETTINGS_STORAGE_KEY,
+  type FlowGraphTheme,
+} from '../themeSystem';
 import { createSidepanelController } from './controller';
 import { bindSidepanel } from './lifecycle';
 import { openFlow, openStudio, studioIsOpen } from './navigation';
 import { formatCreditsResetLabel } from '../../background/flowCreditsRpc';
 
 import { creditsView, HISTORY_KEY, LEGACY_HISTORY_KEY, readLastRun, runStatusText, type LastRun } from './state';
+
+function syncMetaColorScheme(theme: FlowGraphTheme): void {
+  if (typeof document === 'undefined') return;
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) meta.setAttribute('content', isLightTheme(theme) ? 'light' : 'dark');
+}
+
+export function toggleSidepanelTheme(current: FlowGraphTheme): FlowGraphTheme {
+  const next = getPairedTheme(current);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(THEME_SETTINGS_STORAGE_KEY);
+      const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+      delete parsed.aiApiKey;
+      localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify({ ...parsed, theme: next }));
+    }
+  } catch {
+    // Ignore storage errors; still apply theme immediately.
+  }
+  applyTheme(next);
+  syncMetaColorScheme(next);
+  return next;
+}
 
 export function formatTruncatedUuid(id: string): string {
   if (!id || id.length <= 12) return id;
@@ -148,21 +179,15 @@ function setCachedThumbnailBlob(sourceUrl: string, objectUrl: string): void {
   }
 }
 
-function ProjectThumbnail({ url, title, hue }: { url?: string; title: string; hue: number }) {
-  const [blobUrl, setBlobUrl] = useState<string | null>(() => (url ? getCachedThumbnailBlob(url) : null));
-  const [failed, setFailed] = useState(false);
+function useThumbnailBlobUrl(url?: string): {
+  blobUrl: string | null;
+  failed: boolean;
+  markFailed: () => void;
+} {
+  const [fetched, setFetched] = useState<{ sourceUrl: string; blobUrl: string | null; failed: boolean } | null>(null);
 
   useEffect(() => {
-    if (!url) {
-      setBlobUrl(null);
-      setFailed(false);
-      return;
-    }
-    const cached = getCachedThumbnailBlob(url);
-    if (cached) {
-      setBlobUrl(cached);
-      return;
-    }
+    if (!url || getCachedThumbnailBlob(url)) return;
     let cancelled = false;
     fetch(url)
       .then((res) => {
@@ -173,10 +198,10 @@ function ProjectThumbnail({ url, title, hue }: { url?: string; title: string; hu
         if (cancelled) return;
         const objectUrl = URL.createObjectURL(blob);
         setCachedThumbnailBlob(url, objectUrl);
-        setBlobUrl(objectUrl);
+        setFetched({ sourceUrl: url, blobUrl: objectUrl, failed: false });
       })
       .catch(() => {
-        if (!cancelled) setFailed(true);
+        if (!cancelled) setFetched({ sourceUrl: url, blobUrl: null, failed: true });
       });
 
     return () => {
@@ -184,14 +209,31 @@ function ProjectThumbnail({ url, title, hue }: { url?: string; title: string; hu
     };
   }, [url]);
 
+  const cached = url ? getCachedThumbnailBlob(url) : null;
+  const match = url && fetched?.sourceUrl === url ? fetched : null;
+  return {
+    blobUrl: cached ?? match?.blobUrl ?? null,
+    failed: Boolean(match?.failed),
+    markFailed: () => {
+      if (url) setFetched({ sourceUrl: url, blobUrl: null, failed: true });
+    },
+  };
+}
+
+function ProjectThumbnail({ url, title, hue, variant = 'default' }: {
+  url?: string; title: string; hue: number; variant?: 'default' | 'compact' | 'cover';
+}) {
+  const { blobUrl, failed, markFailed } = useThumbnailBlobUrl(url);
+  const coverClass = variant === 'cover' ? ' is-cover' : '';
+
   if (blobUrl && !failed) {
     return (
-      <span className="sp-thumbnail has-image" aria-hidden="true">
+      <span className={`sp-thumbnail has-image${coverClass}`} aria-hidden="true">
         <img
           src={blobUrl}
           alt={title}
           className="sp-thumbnail-img"
-          onError={() => setFailed(true)}
+          onError={markFailed}
         />
       </span>
     );
@@ -200,7 +242,7 @@ function ProjectThumbnail({ url, title, hue }: { url?: string; title: string; hu
   const initials = title.trim().split(/\s+/u).filter(Boolean)
     .slice(0, 2).map(part => Array.from(part)[0]?.toLocaleUpperCase('vi-VN') ?? '').join('') || 'FG';
   return (
-    <span className="sp-thumbnail sp-project-logo" style={{ '--project-hue': hue } as React.CSSProperties}
+    <span className={`sp-thumbnail sp-project-logo${coverClass}`} style={{ '--project-hue': hue } as React.CSSProperties}
       aria-hidden="true" title={title}>
       <span className="sp-project-logo-mark">{initials}</span>
     </span>
@@ -213,10 +255,25 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
   const [actionError, setActionError] = useState<string>();
   const [opening, setOpening] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [showCreate, setShowCreate] = useState(false);
   const [projectQuery, setProjectQuery] = useState('');
   const [projectSort, setProjectSort] = useState<'newest' | 'oldest' | 'name'>('newest');
   const [selectedProjectId, setSelectedProjectId] = useState<string>(state.flow.projectId ?? '');
+  const [theme, setTheme] = useState<FlowGraphTheme>(() => readStoredTheme());
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_SETTINGS_STORAGE_KEY) {
+        const synced = readStoredTheme();
+        applyTheme(synced);
+        syncMetaColorScheme(synced);
+        setTheme(synced);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  const lightTheme = isLightTheme(theme);
 
   const actionBusy = useRef(false);
   // If window opening fails after creation, retry opening the same project.
@@ -254,6 +311,10 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
   // PROJECT_REQUIRED is a connected Flow landing page: allow the first project to be created.
   const connected = state.account.state === 'CONNECTED'
     && (['READY', 'CONNECTED', 'PROJECT_REQUIRED'].includes(state.flow.state) || state.selecting);
+  const { blobUrl: ambientBlobUrl, failed: ambientFailed } = useThumbnailBlobUrl(
+    connected ? currentProject?.thumbnailUrl : undefined,
+  );
+  const hasAmbientHeader = Boolean(connected && ambientBlobUrl && !ambientFailed);
   async function action(work: () => Promise<unknown>) {
     if (actionBusy.current) return;
     actionBusy.current = true;
@@ -276,80 +337,187 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
       }
       setSelectedProjectId(projectId);
       await openStudio(projectId, title);
+      createdForOpen.current = undefined;
     });
   }
+  async function handleInstantCreateAndOpen() {
+    if (creating || projectLocked) return;
+    setActionError(undefined);
+    setCreating(true);
+    try {
+      if (!createdForOpen.current) {
+        await controller.createProject('');
+        const snap = controller.getSnapshot();
+        if (snap.projectsError) throw new Error(snap.projectsError);
+        const nextId = snap.flow.projectId;
+        if (!nextId || snap.flow.state !== 'READY') throw new Error('Google Flow chưa xác nhận dự án đã tạo.');
+        const resolvedTitle =
+          snap.projects.find((project) => project.projectId === nextId)?.projectTitle
+          || 'Dự án mới';
+        createdForOpen.current = { projectId: nextId, title: resolvedTitle };
+      }
+      const created = createdForOpen.current;
+      setSelectedProjectId(created.projectId);
+      await openStudio(created.projectId, created.title);
+      createdForOpen.current = undefined;
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setCreating(false);
+    }
+  }
   return <main className="sp-app" data-screen={checking ? 'connecting' : connected ? 'projects' : 'welcome'}>
-    <header className="sp-header">
-      <h1><span className="sp-logo" aria-label="FlowGraph logo"><span className="fg-symbol" aria-hidden="true"><i className="stem" /><i className="branch top" /><i className="branch mid" /><i className="point a" /><i className="point b" /><i className="point c" /><i className="point d" /></span></span>FlowGraph</h1>
+    <header className={`sp-header${hasAmbientHeader ? ' has-ambient' : ''}`}>
+      {hasAmbientHeader && ambientBlobUrl && <>
+        <div className="sp-header-ambient" aria-hidden="true">
+          <img src={ambientBlobUrl} alt="" className="sp-header-ambient-img" />
+        </div>
+        <div className="sp-header-ambient-scrim" aria-hidden="true" />
+      </>}
+      <div className="sp-header-top">
+        <h1><span className="sp-logo" aria-label="FlowGraph logo"><span className="fg-symbol" aria-hidden="true"><i className="stem" /><i className="branch top" /><i className="branch mid" /><i className="point a" /><i className="point b" /><i className="point c" /><i className="point d" /></span></span><span>Flow<span className="sp-brand-accent">Graph</span></span></h1>
+        <div className="sp-header-actions">
+          <button type="button" className="sp-icon-button sp-theme-toggle"
+            aria-label={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
+            title={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
+            onClick={() => setTheme((prev) => toggleSidepanelTheme(prev))}>
+            {lightTheme ? <Moon size={15} aria-hidden="true" /> : <Sun size={15} aria-hidden="true" />}
+          </button>
+          <button type="button" className="sp-icon-button" aria-label="Làm mới kết nối" title="Làm mới kết nối và dự án"
+            disabled={state.refreshing || state.projectsLoading}
+            onClick={() => void Promise.all([controller.refresh(), controller.loadProjects()])}>
+            <RefreshCcw size={15} className={state.refreshing ? 'sp-spin' : ''} aria-hidden="true" /></button>
+          {connected && <button type="button" className="sp-primary sp-new" aria-label="Tạo mới" disabled={projectLocked} onClick={() => void handleInstantCreateAndOpen()}>
+            {creating ? <LoaderCircle size={14} className="sp-spin" aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}Tạo mới</button>}
+        </div>
+      </div>
+      {connected && <div className="sp-account" title={state.account.email}><span className="sp-dot" aria-hidden="true" />
+        <span className="sp-account-email">{state.account.email || 'Tài khoản đã kết nối'}</span>
+        {(credits.state === 'known' || credits.state === 'zero') && (
+          <span className="sp-credits-pill" title={creditTooltip}><Coins size={11} aria-hidden="true" />{credits.text} cr</span>
+        )}
+        <span className="sp-account-label">Đã kết nối</span></div>}
       {connected && studioProjectId && <div className="sp-header-project" title={currentProjectName}
         aria-label={`Dự án đang mở: ${currentProjectName}`}>
         <ProjectThumbnail url={currentProject?.thumbnailUrl} title={currentProjectName} hue={currentProjectHue} />
+        <span className="sp-header-project-tag">Đang mở</span>
         <span className="sp-header-project-name">{formatProjectDisplayName(currentProjectName)}</span>
       </div>}
-      <div className="sp-header-actions">
-        <button type="button" className="sp-icon-button" aria-label="Làm mới kết nối" title="Làm mới kết nối và dự án"
-          disabled={state.refreshing || state.projectsLoading}
-          onClick={() => void Promise.all([controller.refresh(), controller.loadProjects()])}>
-          <RefreshCcw size={17} className={state.refreshing ? 'sp-spin' : ''} aria-hidden="true" /></button>
-        {connected && <button type="button" className="sp-primary sp-new" disabled={projectLocked} onClick={() => setShowCreate(true)}>
-          <Plus size={16} aria-hidden="true" />Tạo mới</button>}
-      </div>
-      {connected && <div className="sp-account" title={state.account.email}><span className="sp-dot" />
-        <span>{state.account.email || 'Tài khoản đã kết nối'}</span>
-        {(credits.state === 'known' || credits.state === 'zero') && (
-          <span className="sp-credits-pill" title={creditTooltip}>{credits.text} cr</span>
-        )}
-        <span className="sp-account-label">Đã kết nối</span></div>}
     </header>
     <div className="sp-content">
-      {(state.account.error || state.flow.error) && <p className="sp-error" role="alert">{state.account.error || state.flow.error}</p>}
-      {actionError && <p className="sp-error" role="alert">{actionError}</p>}
-      {latestError && <p role="alert" className="sp-error">{latestError.text}</p>}
+      {(checking || connected) && <>
+        {(state.account.error || state.flow.error) && <p className="sp-error" role="alert">{state.account.error || state.flow.error}</p>}
+        {actionError && <p className="sp-error" role="alert">{actionError}</p>}
+        {latestError && <p role="alert" className="sp-error">{latestError.text}</p>}
+      </>}
       {checking ? <section className="sp-hero" role="status" aria-live="polite">
-        <div className="sp-radar" aria-hidden="true"><span /><Workflow size={32} /></div>
+        <div className="sp-radar" aria-hidden="true"><span /><Workflow size={30} /></div>
         <span className="sp-eyebrow">KẾT NỐI KHÔNG GIAN SÁNG TẠO</span>
         <h2>Đang kết nối Google Flow...</h2><p>Đang phát hiện tab Google Flow và phiên làm việc...</p>
         <div className="sp-connection-line"><LoaderCircle size={14} className="sp-spin" aria-hidden="true" />Đang đồng bộ phiên làm việc</div>
-      </section> : !connected ? <section className="sp-hero sp-welcome">
-        <div className="sp-browser-art" aria-hidden="true"><div className="sp-browser-bar"><i /><i /><i /><span>Google Flow</span></div>
-          <div className="sp-art-canvas"><span className="sp-art-node"><Image size={22} /></span><span className="sp-art-wire" />
-            <span className="sp-art-node sp-art-main"><Workflow size={30} /></span><span className="sp-art-wire" /><span className="sp-art-node"><Video size={22} /></span></div>
-          <div className="sp-art-caption"><Sparkles size={13} />Ý tưởng của bạn. Kết nối thành quả.</div></div>
-        <span className="sp-eyebrow">Ý TƯỞNG CỦA BẠN, KHÔNG GIỚI HẠN</span>
-        <h2>Workflow AI trực quan cho Google Flow</h2>
-        <p>Kết nối Google Flow để biến ý tưởng thành ảnh và video với quy trình trực quan.</p>
-        <div className="sp-pills"><span><Image size={13} aria-hidden="true" />Tạo ảnh AI</span><span><Video size={13} aria-hidden="true" />Tạo video</span><span><Workflow size={13} aria-hidden="true" />Workflow trực quan</span></div>
-        <button type="button" className="sp-primary sp-wide" disabled={opening} onClick={() => void action(openFlow)}>Mở Google Flow<ArrowUpRight size={18} aria-hidden="true" /></button>
-        <p className="sp-hint">Mở Flow và đăng nhập tài khoản Google để bắt đầu.</p>
+      </section> : !connected ? <section className="sp-hero sp-welcome sp-welcome-poster">
+        <div className="sp-poster-stage">
+          <img src="./sidepanel-hero.jpg" alt="" className="sp-poster-img" decoding="async" />
+          <div className="sp-poster-fade" aria-hidden="true" />
+          {(state.account.error || state.flow.error || actionError || latestError) && (
+            <div className="sp-poster-alerts">
+              {(state.account.error || state.flow.error) && (
+                <p className="sp-error" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" />{state.account.error || state.flow.error}</p>
+              )}
+              {actionError && (
+                <p className="sp-error" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" />{actionError}</p>
+              )}
+              {latestError && (
+                <p className="sp-error" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" />{latestError.text}</p>
+              )}
+            </div>
+          )}
+          <div className="sp-poster-pipeline" aria-hidden="true">
+            <span className="sp-pipe-chip"><Image size={13} />Keyframe</span>
+            <span className="sp-pipe-wire" />
+            <span className="sp-pipe-chip is-accent"><Workflow size={13} />Veo 3.1</span>
+            <span className="sp-pipe-wire" />
+            <span className="sp-pipe-chip"><Video size={13} />Master</span>
+          </div>
+        </div>
+        <div className="sp-welcome-body">
+          <h2>Workflow AI trực quan cho Google Flow</h2>
+          <p>Kết nối Google Flow để biến ý tưởng thành ảnh và video với quy trình trực quan.</p>
+          <div className="sp-pills"><span><Image size={13} aria-hidden="true" />Tạo ảnh AI</span><span><Video size={13} aria-hidden="true" />Tạo video</span><span><Workflow size={13} aria-hidden="true" />Workflow trực quan</span></div>
+          <button type="button" className="sp-primary sp-wide sp-welcome-cta" disabled={opening} onClick={() => void action(openFlow)}>Mở Google Flow<ArrowUpRight size={17} aria-hidden="true" /></button>
+          <p className="sp-hint">Mở Flow và đăng nhập tài khoản Google để bắt đầu.</p>
+        </div>
       </section> : <>
-        <div className="sp-section-heading"><div><span className="sp-eyebrow">KHÔNG GIAN LÀM VIỆC</span><h2>Dự án của bạn</h2></div>
-          <span className="sp-count" aria-label={`${state.projects.length} dự án`}>{state.projects.length}</span></div>
-        <div className="sp-project-controls"><label className="sp-search"><Search size={15} aria-hidden="true" /><input type="search" aria-label="Tìm dự án theo tên hoặc ID" placeholder="Tìm dự án..." value={projectQuery} onChange={event => setProjectQuery(event.target.value)} /></label><label className="sp-sort"><ArrowDownWideNarrow size={15} aria-hidden="true" /><select aria-label="Sắp xếp dự án" value={projectSort} onChange={event => setProjectSort(event.target.value as 'newest' | 'oldest' | 'name')}><option value="newest">Mới nhất</option><option value="oldest">Cũ nhất</option><option value="name">Tên A–Z</option></select></label></div>
-        <div className="sp-status" role="status" aria-live="polite">{state.running ? 'Đang chạy — không thể đổi dự án.' : state.selecting ? 'Đang chọn và xác nhận dự án…'
+        <div className="sp-section-heading">
+          <div className="sp-section-title-group">
+            <h2>Dự án của bạn</h2>
+            <span className="sp-count" aria-label={`${state.projects.length} dự án`}>{state.projects.length}</span>
+          </div>
+          {projectQuery.trim() && <span className="sp-filter-meta">Hiển thị {visibleProjects.length}/{state.projects.length}</span>}
+        </div>
+        <div className="sp-project-controls">
+          <label className="sp-search">
+            <Search size={14} aria-hidden="true" />
+            <input type="search" aria-label="Tìm dự án theo tên hoặc ID" placeholder="Tìm tên hoặc ID dự án..." value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
+            {projectQuery && <button type="button" className="sp-search-clear" aria-label="Xóa từ khóa tìm kiếm" title="Xóa từ khóa tìm kiếm" onClick={() => setProjectQuery('')}><X size={13} aria-hidden="true" /></button>}
+          </label>
+          <label className="sp-sort">
+            <ArrowDownWideNarrow size={14} aria-hidden="true" />
+            <select aria-label="Sắp xếp dự án" value={projectSort} onChange={event => setProjectSort(event.target.value as 'newest' | 'oldest' | 'name')}>
+              <option value="newest">Mới nhất</option>
+              <option value="oldest">Cũ nhất</option>
+              <option value="name">Tên A–Z</option>
+            </select>
+            <ChevronDown size={13} className="sp-sort-chevron" aria-hidden="true" />
+          </label>
+        </div>
+        <div className="sp-status" role="status" aria-live="polite" data-running={state.running ? 'true' : undefined}>{state.running ? 'Đang chạy — không thể đổi dự án.' : state.selecting ? 'Đang chọn và xác nhận dự án…'
           : state.projectsLoading ? 'Đang tải danh sách dự án…' : !state.projectsLoaded && !state.projectsError ? 'Chưa tải danh sách dự án. Bấm làm mới để tải.' : ''}</div>
         {state.projectsError && !state.projects.length && <div className="sp-error" role="alert"><p>{state.projectsError}</p>
           <button type="button" disabled={state.projectsLoading} onClick={() => void controller.loadProjects()}>Thử tải lại dự án</button></div>}
         {state.projectsLoading && !state.projectsLoaded && !state.projects.length ? <div className="sp-skeleton-list" role="status" aria-label="Đang tải dự án">{[0, 1, 2, 3].map(i => <div className="sp-skeleton-card" key={i}><span className="sp-skeleton-thumb" /><span className="sp-skeleton-lines"><i /><i /></span></div>)}</div> : !state.projects.length && state.projectsLoaded && !state.projectsLoading && !state.projectsError ? <section className="sp-hero sp-empty">
-          <div className="sp-empty-icon"><FolderOpen size={38} strokeWidth={1.3} aria-hidden="true" /><span><Plus size={13} /></span></div>
+          <div className="sp-empty-icon"><FolderOpen size={36} strokeWidth={1.3} aria-hidden="true" /><span><Plus size={12} /></span></div>
           <h2>Chưa có dự án nào</h2><p>Tạo dự án đầu tiên để bắt đầu tạo ảnh và video bằng FlowGraph Studio.</p>
-          <button type="button" className="sp-primary" disabled={projectLocked} onClick={() => setShowCreate(true)}><Plus size={17} aria-hidden="true" />Tạo dự án</button>
-        </section> : !visibleProjects.length && state.projects.length ? <section className="sp-search-empty" role="status"><Search size={24} aria-hidden="true" /><strong>Không tìm thấy dự án</strong><p>Hãy thử từ khóa khác hoặc xóa bộ lọc.</p><button type="button" onClick={() => setProjectQuery('')}>Xóa tìm kiếm</button></section> : <ul className="sp-project-list" aria-label="Danh sách dự án" aria-busy={state.projectsLoading}>
+          <button type="button" className="sp-primary" disabled={projectLocked} onClick={() => void handleInstantCreateAndOpen()}>
+            {creating ? <LoaderCircle size={15} className="sp-spin" aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}Tạo dự án</button>
+        </section> : !visibleProjects.length && state.projects.length ? <section className="sp-search-empty" role="status"><Search size={22} aria-hidden="true" /><strong>Không tìm thấy dự án</strong><p>Hãy thử từ khóa khác hoặc xóa bộ lọc.</p><button type="button" onClick={() => setProjectQuery('')}>Xóa tìm kiếm</button></section> : <ul className="sp-project-list" aria-label="Danh sách dự án" aria-busy={state.projectsLoading}>
           {visibleProjects.map((project) => {
             const selected = project.projectId === state.flow.projectId;
             const title = project.projectTitle || 'Dự án chưa đặt tên';
             const date = project.creationTime ? new Date(project.creationTime) : undefined;
             const hue = Array.from(project.projectId).reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 0);
             return <li className={`sp-project-card${selected ? ' is-selected' : ''}`} key={project.projectId}>
-              <button type="button" className="sp-project-select" disabled={projectLocked} aria-label={`Chọn dự án ${title}`} aria-pressed={selected}
+              <button type="button" className={`sp-project-select${selected ? ' is-cover-select' : ''}`} disabled={projectLocked} aria-label={`Chọn dự án ${title}`} aria-pressed={selected}
                 onClick={() => void selectAndOpen(project.projectId, title)}>
-                <ProjectThumbnail url={project.thumbnailUrl} title={title} hue={hue} />
-                <span className="sp-project-info"><strong title={title}>{formatProjectDisplayName(title)}</strong>{selected && <span className="sp-selected"><Check size={11} aria-hidden="true" />Đang chọn</span>}
-                  {date && Number.isFinite(date.getTime()) && <span className="sp-meta">Tạo {formatProjectCreationDate(date)}</span>}</span>
-                <span className="sp-open-studio-btn" title={`Mở Studio cho ${title}`}>
-                  <Workflow size={13} aria-hidden="true" />
-                  <span>Mở Studio</span>
-                  <ArrowUpRight size={12} aria-hidden="true" />
-                </span>
+                {selected ? <span className="sp-project-cover">
+                  <ProjectThumbnail url={project.thumbnailUrl} title={title} hue={hue} variant="cover" />
+                  <span className="sp-cover-scrim" aria-hidden="true" />
+                  <span className="sp-cover-top">
+                    <span className="sp-selected"><Check size={10} aria-hidden="true" />Đang chọn</span>
+                    <span className="sp-open-studio-btn" title={`Mở Studio cho ${title}`}>
+                      <Workflow size={12} aria-hidden="true" />
+                      <span>Mở Studio</span>
+                      <ArrowUpRight size={12} aria-hidden="true" />
+                    </span>
+                  </span>
+                  <span className="sp-project-info sp-cover-info">
+                    <strong title={title}>{formatProjectDisplayName(title)}</strong>
+                    {date && Number.isFinite(date.getTime()) && <span className="sp-meta">Tạo {formatProjectCreationDate(date)}</span>}
+                  </span>
+                </span> : <>
+                  <ProjectThumbnail url={project.thumbnailUrl} title={title} hue={hue} />
+                  <span className="sp-project-info">
+                    <span className="sp-project-title-row">
+                      <strong title={title}>{formatProjectDisplayName(title)}</strong>
+                    </span>
+                    {date && Number.isFinite(date.getTime()) && <span className="sp-meta">Tạo {formatProjectCreationDate(date)}</span>}
+                  </span>
+                  <span className="sp-open-studio-btn" title={`Mở Studio cho ${title}`}>
+                    <Workflow size={12} aria-hidden="true" />
+                    <span>Mở Studio</span>
+                    <ArrowUpRight size={12} aria-hidden="true" />
+                  </span>
+                </>}
               </button>
               <div className="sp-card-footer"><code title={project.projectId}>ID · {formatTruncatedUuid(project.projectId)}</code><CopyButton text={project.projectId} label="Sao chép ID" /></div>
             </li>;
@@ -359,34 +527,13 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
       </>}
     </div>
     {connected && !checking ? <footer className="sp-bottom-actions">
-      <button type="button" className="sp-studio sp-wide" disabled={projectLocked || !studioProjectId} title={!studioProjectId ? 'Chọn hoặc tạo dự án trước khi mở Studio' : undefined} onClick={() => void selectAndOpen(studioProjectId, state.projects.find(project => project.projectId === studioProjectId)?.projectTitle)}><Workflow size={19} aria-hidden="true" />Mở Studio<ArrowUpRight size={17} aria-hidden="true" /></button>
-      <div className="sp-utilities"><button type="button" disabled={opening} onClick={() => void action(openFlow)}><ExternalLink size={15} aria-hidden="true" />Trang Flow</button>
+      <button type="button" className="sp-studio sp-wide" disabled={projectLocked || !studioProjectId} title={!studioProjectId ? 'Chọn hoặc tạo dự án trước khi mở Studio' : undefined} onClick={() => void selectAndOpen(studioProjectId, state.projects.find(project => project.projectId === studioProjectId)?.projectTitle)}><Workflow size={18} aria-hidden="true" />Mở Studio<ArrowUpRight size={16} aria-hidden="true" /></button>
+      <div className="sp-utilities"><button type="button" disabled={opening} onClick={() => void action(openFlow)}><ExternalLink size={14} aria-hidden="true" />Trang Flow</button>
         <button type="button" disabled={opening} onClick={() => void action(async () => {
           if (typeof chrome === 'undefined' || !chrome.downloads?.showDefaultFolder) throw new Error('Không mở được thư mục tải xuống.');
           await chrome.downloads.showDefaultFolder();
-        })}><CloudDownload size={16} aria-hidden="true" />Tệp đã tải</button></div>
+        })}><CloudDownload size={15} aria-hidden="true" />Tệp đã tải</button></div>
     </footer> : <footer className="sp-brand-footer">FLOWGRAPH STUDIO <span>Không gian sáng tạo của bạn</span></footer>}
-    {showCreate && <CreateProjectDialog busy={creating} locked={projectLocked} error={state.projectsError} createdProject={createdForOpen.current ? { projectId: createdForOpen.current.projectId, projectTitle: createdForOpen.current.title } : state.pendingCreated}
-      onClose={() => { setShowCreate(false); }} onCreate={async title => {
-        if (creating || projectLocked) return;
-        setCreating(true);
-        try {
-          if (!createdForOpen.current) {
-            await controller.createProject(title);
-            const snap = controller.getSnapshot();
-            if (snap.projectsError) throw new Error(snap.projectsError);
-            const nextId = snap.flow.projectId;
-            if (!nextId || snap.flow.state !== 'READY') throw new Error('Google Flow chưa xác nhận dự án đã tạo.');
-            createdForOpen.current = { projectId: nextId, title: snap.projects.find(project => project.projectId === nextId)?.projectTitle || title };
-          }
-          const created = createdForOpen.current;
-          setSelectedProjectId(created.projectId);
-          await openStudio(created.projectId, created.title);
-          createdForOpen.current = undefined;
-          setShowCreate(false);
-        }
-        finally { setCreating(false); }
-      }} />}
   </main>;
 }
 

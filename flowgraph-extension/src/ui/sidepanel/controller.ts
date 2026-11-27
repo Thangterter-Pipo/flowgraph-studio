@@ -241,7 +241,7 @@ export function createSidepanelController(
     })().finally(() => { selectingProjectId = undefined; selectionWork = undefined; publish({ selecting: false }); });
     return selectionWork;
   }
-  async function createProject(title: string): Promise<void> {
+  async function createProject(title = ''): Promise<void> {
     if (disposed || state.running || state.selecting) return;
     if (state.pendingCreated) return selectProject(state.pendingCreated.projectId);
     if (title.length > 100) {
