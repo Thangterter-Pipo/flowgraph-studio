@@ -232,10 +232,9 @@ describe('Director chat follow & content UX', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa hội thoại' }));
   expect(screen.queryByText('Tạo 3 cảnh phim')).toBeNull();
 
-  // Contextual empty-state starter chip populates textarea
-  const starterChip = screen.getByRole('button', { name: 'Lên kịch bản & dựng chuỗi cảnh' });
-  fireEvent.click(starterChip);
-  expect(ta.value).toContain('Hãy lên bảng phân cảnh chi tiết');
+  // Empty state stays clean without quick-suggestion starter chips
+  expect(container.querySelector('.director-empty-suggestions')).toBeNull();
+  expect(container.querySelector('.director-starter-chip')).toBeNull();
 
   // Locked banner renders clearly when canvas is locked
   rerender(

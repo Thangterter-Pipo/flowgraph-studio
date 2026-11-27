@@ -1413,51 +1413,6 @@ function FloatingCopilotDockImpl({
     items[next]?.focus();
   };
 
-  const emptySuggestions = useMemo(() => {
-    if (nodes.length === 0) {
-      return [
-        {
-          label: 'Lên kịch bản & dựng chuỗi cảnh',
-          prompt: 'Hãy lên bảng phân cảnh chi tiết và dựng workflow video cho ý tưởng: ',
-        },
-        {
-          label: 'Biến ảnh thành chuỗi video',
-          prompt: 'Biến ảnh đính kèm thành chuỗi cảnh video điện ảnh mượt mà: ',
-        },
-        {
-          label: 'Phân tích video YouTube',
-          prompt: 'Hãy phân tích cấu trúc nhịp điệu và góc máy của video YouTube này: ',
-        },
-        {
-          label: 'Thiết lập Hồ sơ Nhân vật',
-          prompt: '/character-consistency ',
-        },
-      ];
-    }
-    const list: Array<{ label: string; prompt: string }> = [];
-    if (nodes.some((n) => n.data.status === 'failed')) {
-      list.push({
-        label: 'Chẩn đoán & sửa cảnh lỗi',
-        prompt: 'Hãy kiểm tra các node đang bị lỗi trên canvas và đề xuất phương án sửa.',
-      });
-    }
-    list.push(
-      {
-        label: 'Kiểm tra & tối ưu toàn bộ prompt',
-        prompt: 'Hãy đọc đồ thị hiện tại và tối ưu hóa điện ảnh cho toàn bộ prompt.',
-      },
-      {
-        label: 'Thêm cảnh tiếp nối mạch truyện',
-        prompt: 'Hãy thiết kế và nối thêm cảnh tiếp theo khớp mạch truyện hiện tại: ',
-      },
-      {
-        label: 'Kiểm tra QC & ghép Master',
-        prompt: 'Hãy kiểm tra chất lượng workflow và hướng dẫn ghép bản Master hoàn chỉnh.',
-      },
-    );
-    return list;
-  }, [nodes]);
-
   const { lastAssistantIndex, lastUserBeforeLastAssistant } = useMemo(() => {
     let assistantIdx = -1;
     for (let i = chatHistory.length - 1; i >= 0; i -= 1) {
@@ -1700,19 +1655,6 @@ function FloatingCopilotDockImpl({
                     <Sparkles size={20} aria-hidden="true" />
                     <strong>AI Director</strong>
                     <p>Giao mục tiêu, tạo workflow hoặc kiểm tra chất lượng dự án.</p>
-                    <div className="director-empty-suggestions" role="group" aria-label="Gợi ý nhanh">
-                      {emptySuggestions.map((item) => (
-                        <button
-                          key={item.label}
-                          type="button"
-                          className="director-starter-chip"
-                          disabled={Boolean(isCanvasLocked || isAiBusy)}
-                          onClick={() => applyPromptAndFocus(item.prompt)}
-                        >
-                          <span>{item.label}</span>
-                        </button>
-                      ))}
-                    </div>
                   </div>
                 )}
                 {chatHistory.map((message, msgIndex) => (
