@@ -1,37 +1,44 @@
 import type {ChatCompletionResponse} from './AgentClient';
 import type {AgentStreamSnapshot} from './streamTypes';
+import { redactSensitiveText } from '../shared/security';
 type PartialCall={id:string;name:string;args:string};
 const MAX_BYTES=4*1024*1024;
+const isRecord=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
 export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:AbortSignal,onSnapshot?:(snapshot:AgentStreamSnapshot)=>void):Promise<ChatCompletionResponse>{
  const reader=body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
  let bytes=0,buffer='',data:string[]=[],done=false,finish:string|undefined,content='';
  let usage:ChatCompletionResponse['usage'];
  const calls=new Map<number,PartialCall>();
- const fail=(code:string):never=>{throw Error('EVAL_SSE_'+code);};
+ function fail(code:string):never{throw Error('EVAL_SSE_'+code);}
  const event=()=>{
   if(!data.length)return;const raw=data.join('\n');data=[];
   if(done)fail('AFTER_DONE');
   if(raw.trim()==='[DONE]'){done=true;return;}
-  let p:any;try{p=JSON.parse(raw);}catch{fail('INVALID_JSON');}
-  if(!p||typeof p!=='object'||p.error||!Array.isArray(p.choices))fail('INVALID_EVENT');
-  if(p.usage&&typeof p.usage==='object'){const u=p.usage;const hasAny=u.prompt_tokens!==undefined||u.completion_tokens!==undefined||u.total_tokens!==undefined;if(hasAny){const pt=u.prompt_tokens??0,ct=u.completion_tokens??0,tt=u.total_tokens??(pt+ct);if([pt,ct,tt].every(n=>Number.isSafeInteger(n)&&n>=0))usage={promptTokens:pt,completionTokens:ct,totalTokens:tt};else fail('INVALID_USAGE');}}
-  for(const choice of p.choices){
-   if(choice.index!==0)fail('UNSUPPORTED_CHOICE');
-   const d=choice.delta??{};
-   const rawFinish=choice.finish_reason==='end_turn'?'stop':choice.finish_reason==='function_call'?'tool_calls':choice.finish_reason;
+  let p:unknown;try{p=JSON.parse(raw);}catch{fail('INVALID_JSON');}
+  if(!isRecord(p)||p.error||!Array.isArray(p.choices))fail('INVALID_EVENT');
+  const payload=p as Record<string,unknown>&{choices:unknown[]};
+  if(isRecord(payload.usage)){const u=payload.usage;const hasAny=u.prompt_tokens!==undefined||u.completion_tokens!==undefined||u.total_tokens!==undefined;if(hasAny){const pt=u.prompt_tokens??0,ct=u.completion_tokens??0,tt=u.total_tokens??(Number(pt)+Number(ct));if(typeof pt==='number'&&typeof ct==='number'&&typeof tt==='number'&&[pt,ct,tt].every(n=>Number.isSafeInteger(n)&&n>=0))usage={promptTokens:pt,completionTokens:ct,totalTokens:tt};else fail('INVALID_USAGE');}}
+  for(const choice of payload.choices){
+   if(!isRecord(choice)||choice.index!==0)fail('UNSUPPORTED_CHOICE');
+   const cObj=choice as Record<string,unknown>;
+   const d:Record<string,unknown>=isRecord(cObj.delta)?cObj.delta:{};
+   const rawFinish=cObj.finish_reason==='end_turn'?'stop':cObj.finish_reason==='function_call'?'tool_calls':typeof cObj.finish_reason==='string'?cObj.finish_reason:undefined;
    const hasContent=d.content!=null&&d.content!=='';
    const hasTools=Array.isArray(d.tool_calls)&&d.tool_calls.length>0;
    if(finish){if(hasContent||hasTools||(rawFinish!=null&&rawFinish!==finish))fail('AFTER_FINISH');continue;}
    if(d.role!==undefined&&d.role!==null&&d.role!==''&&d.role!=='assistant')fail('ROLE');
    if(d.content!=null){if(typeof d.content!=='string')fail('CONTENT');content+=d.content;}
    if(d.tool_calls!==undefined){
-    if(!Array.isArray(d.tool_calls))fail('TOOL_CALLS');
-    for(const c of d.tool_calls){
-     if(!Number.isSafeInteger(c.index)||c.index<0||c.index>=40||(c.type!==undefined&&c.type!=='function'))fail('TOOL_INDEX');
-     const x=calls.get(c.index)??{id:'',name:'',args:''};
-     for(const [key,v] of [['id',c.id],['name',c.function?.name],['args',c.function?.arguments]] as const){if(v!==undefined){if(typeof v!=='string')fail('TOOL_FRAGMENT');x[key]+=v;}}
+    const toolCalls=d.tool_calls;
+    if(!Array.isArray(toolCalls))return fail('TOOL_CALLS');
+    for(const tc of toolCalls){
+     if(!isRecord(tc)||!Number.isSafeInteger(tc.index)||Number(tc.index)<0||Number(tc.index)>=40||(tc.type!==undefined&&tc.type!=='function'))fail('TOOL_INDEX');
+     const tcIdx=Number(tc.index);
+     const fn=isRecord(tc.function)?tc.function:undefined;
+     const x=calls.get(tcIdx)??{id:'',name:'',args:''};
+     for(const [key,v] of [['id',tc.id],['name',fn?.name],['args',fn?.arguments]] as const){if(v!==undefined){if(typeof v!=='string')fail('TOOL_FRAGMENT');x[key]+=v;}}
      if(x.args.length>200000||x.id.length>160||x.name.length>96)fail('TOOL_LIMIT');
-     calls.set(c.index,x);
+     calls.set(tcIdx,x);
     }
    }
    if(rawFinish!=null){if(!['stop','tool_calls','length'].includes(rawFinish))fail('FINISH_REASON');finish=rawFinish;}
@@ -71,10 +78,11 @@ export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:Abort
 // complete object, never raw prompts, credentials, URLs or arbitrary strings.
 function previewFields(args:string):Record<string,unknown>{
  try{
-  const o=JSON.parse(args);if(!o||typeof o!=='object'||Array.isArray(o))return {};
+  const o:unknown=JSON.parse(args);if(!isRecord(o))return {};
   const out:Record<string,unknown>={};
+  const cfg=isRecord(o.config)?o.config:undefined;
   for(const k of ['kind','mode','nodeId','sourceNodeId','targetNodeId','sourceHandle','targetHandle','resolution','duration','aspectRatio','model','batchCount','estimatedCredits']){
-   const v=o[k]??(o.config&&typeof o.config==='object'?o.config[k]:undefined);
+   const v=o[k]??cfg?.[k];
    if(typeof v==='number'&&Number.isFinite(v)||typeof v==='boolean')out[k]=v;
    else if(typeof v==='string'&&/^[\w .:-]{1,80}$/.test(v)&&!/(?:sk-|bearer|token|secret|password|api.?key)/i.test(v)&&!['model','nodeId','sourceNodeId','targetNodeId'].includes(k))out[k]=v;
   }
@@ -84,17 +92,25 @@ function previewFields(args:string):Record<string,unknown>{
  }catch{return {};}
 }
 
+export function assertSafeGatewayEndpoint(url:string,errorCode='AI_STREAM_ENDPOINT_INVALID'):void{
+ let endpoint:URL;
+ try{endpoint=new URL(url);}catch{throw Error(errorCode);}
+ const isLocalHttp=endpoint.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname);
+ if(endpoint.username||endpoint.password||endpoint.hash||endpoint.search||!(endpoint.protocol==='https:'||isLocalHttp)){
+  throw Error(errorCode);
+ }
+}
+
 /** A Studio extension page already has gateway host permission. Fetch directly
  * so abort cancels the HTTP body itself (not only a message bridge callback).
  * No automatic retry after any response has been accepted. */
 export async function fetchDirectorStream(url:string,headers:Record<string,string>,payload:Record<string,unknown>,signal:AbortSignal|undefined,onSnapshot:(snapshot:AgentStreamSnapshot)=>void):Promise<string>{
- const endpoint=new URL(url);
- if(endpoint.username||endpoint.password||endpoint.hash||endpoint.search||!(endpoint.protocol==='https:'||(endpoint.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname))))throw Error('AI_STREAM_ENDPOINT_INVALID');
+ assertSafeGatewayEndpoint(url,'AI_STREAM_ENDPOINT_INVALID');
  const controller=new AbortController();const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  const timeout=setTimeout(abort,180000);
  try{
   const res=await fetch(url,{method:'POST',redirect:'error',headers:{...headers,Accept:'text/event-stream, application/json'},body:JSON.stringify({...payload,stream:true,stream_options:{include_usage:true}}),signal:controller.signal});
-  if(!res.ok){const e=Error('AI Gateway error HTTP '+res.status) as Error&{status?:number;responseText?:string};e.status=res.status;e.responseText=(await res.text()).slice(0,1200);throw e;}
+  if(!res.ok){const e=Error('AI Gateway error HTTP '+res.status) as Error&{status?:number;responseText?:string};e.status=res.status;e.responseText=redactSensitiveText((await res.text()).slice(0,1200));throw e;}
   const ct=res.headers.get('content-type')?.toLowerCase()??'';
   if(ct.includes('text/event-stream')){
    if(!res.body)throw Error('AI_STREAM_EMPTY_BODY');

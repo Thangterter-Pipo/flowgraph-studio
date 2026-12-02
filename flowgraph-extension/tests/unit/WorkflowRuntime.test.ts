@@ -11,8 +11,6 @@ import type { GoogleFlowAdapter } from '../../src/adapters/google-flow/GoogleFlo
 import type { NodeSpecForValidation } from '../../src/runtime/GraphValidator';
 import { mediaValue } from '../../src/runtime/RuntimeValue';
 
-const supported = new Set(['prompt', 't2i', 'i2v', 't2v', 'download']);
-
 function spec(kind: string, id: string, config: Record<string, string> = {}): NodeSpecForValidation {
   const ports = {
     prompt: {
@@ -33,10 +31,6 @@ function spec(kind: string, id: string, config: Record<string, string> = {}): No
     t2v: {
       inputs: [{ id: 'prompt', label: 'Prompt', type: 'PROMPT' as const, required: true }],
       outputs: [{ id: 'video', label: 'Video', type: 'VIDEO' as const }],
-    },
-    preview: {
-      inputs: [{ id: 'media', label: 'Media', type: 'MEDIA' as const, required: true }],
-      outputs: [{ id: 'media', label: 'Media', type: 'MEDIA' as const }],
     },
     download: {
       inputs: [{ id: 'media', label: 'Media', type: 'MEDIA' as const, required: true }],
@@ -369,7 +363,7 @@ describe('WorkflowRuntime', () => {
   it('replays cache hits without calling the provider (CACHE HIT, FG-0902)', async () => {
     const adapter = mockAdapter();
     const runtime = new WorkflowRuntime(adapter);
-    const { events, emit } = collect();
+    const { emit } = collect();
     // First run populates the cache.
     await runtime.run(V1_NODES, V1_EDGES, { workflowId: 'wf-1', activeProject: PROJECT, account: ACCOUNT, flow: FLOW }, emit);
     expect(adapter.generate).toHaveBeenCalledTimes(2);
@@ -387,7 +381,7 @@ describe('WorkflowRuntime', () => {
     expect(adapter.downloadMedia).toHaveBeenCalledTimes(1);
   });
 
-  it('does not cache Preview/Download sinks; generation still cache-hits', async () => {
+  it('does not cache Download sinks; generation still cache-hits', async () => {
     const adapter = mockAdapter({
       resolvePreviewUrl: vi.fn(async () => 'https://cdn.example/fresh-preview'),
     });
@@ -395,13 +389,11 @@ describe('WorkflowRuntime', () => {
     const nodes = [
       spec('prompt', '1', { prompt: 'A paper boat on a lake' }),
       spec('t2i', '2', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
-      spec('preview', 'prev'),
       spec('download', 'dl', { fileName: 'boat', autoDownload: 'true' }),
     ];
     const edges = [
       { id: 'e1', source: '1', sourceHandle: 'prompt', target: '2', targetHandle: 'prompt' },
-      { id: 'e2', source: '2', sourceHandle: 'image', target: 'prev', targetHandle: 'media' },
-      { id: 'e3', source: 'prev', sourceHandle: 'media', target: 'dl', targetHandle: 'media' },
+      { id: 'e2', source: '2', sourceHandle: 'image', target: 'dl', targetHandle: 'media' },
     ];
     await runtime.run(nodes, edges, { workflowId: 'wf-sinks', activeProject: PROJECT, account: ACCOUNT, flow: FLOW }, collect().emit);
     (adapter.generate as ReturnType<typeof vi.fn>).mockClear();
@@ -413,14 +405,10 @@ describe('WorkflowRuntime', () => {
 
     expect(adapter.generate).not.toHaveBeenCalled();
     expect(adapter.downloadMedia).toHaveBeenCalledTimes(1);
-    // Preview is a pass-through sink: it re-runs (no cache) but never waits on preview resolution.
     expect(adapter.resolvePreviewUrl).not.toHaveBeenCalled();
     const cacheHits = second.events.filter((event): event is Extract<RuntimeEvent, { type: 'node' }> => event.type === 'node' && Boolean(event.cacheHit));
     expect(cacheHits.some((event) => event.nodeId === '2')).toBe(true);
-    expect(cacheHits.some((event) => event.nodeId === 'prev' || event.nodeId === 'dl')).toBe(false);
-    const previewSuccess = second.events.find((event) => event.type === 'node' && event.nodeId === 'prev' && event.state === 'success');
-    expect(previewSuccess && previewSuccess.type === 'node' ? previewSuccess.cacheHit : true).toBeFalsy();
-    expect(previewSuccess && previewSuccess.type === 'node' ? previewSuccess.result?.previewUrl : '').not.toBe('https://cdn.example/fresh-preview');
+    expect(cacheHits.some((event) => event.nodeId === 'dl')).toBe(false);
   });
 
   it('does not cache-collide T2I nodes fed by different connected prompts', async () => {
@@ -590,7 +578,7 @@ describe('WorkflowRuntime', () => {
     expect(events.some((event) => event.type === 'run' && event.state === 'cancelled')).toBe(true);
   });
 
-  it('stages independent T2I in one batch, delays video, runs Prompt immediately, Preview/Download last', async () => {
+  it('stages independent T2I in one batch, delays video, runs Prompt immediately, Download last', async () => {
     const adapter = mockAdapter();
     const runtime = new WorkflowRuntime(adapter);
     const nodes = [
@@ -600,7 +588,7 @@ describe('WorkflowRuntime', () => {
       spec('t2i', 'img1', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
       spec('t2i', 'img2', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
       spec('t2v', 'vid', { model: 'Veo 3.1 - Lite', usageKey: 'veo_3_1_t2v_lite' }),
-      spec('preview', 'prev'),
+      spec('download', 'dl-start', { fileName: 'start', autoDownload: 'true' }),
       spec('download', 'dl', { fileName: 'out', autoDownload: 'true' }),
       spec('download', 'dl-img', { fileName: 'frame', autoDownload: 'true' }),
     ];
@@ -608,7 +596,7 @@ describe('WorkflowRuntime', () => {
       { id: 'a', source: 'p1', sourceHandle: 'prompt', target: 'img1', targetHandle: 'prompt' },
       { id: 'b', source: 'p2', sourceHandle: 'prompt', target: 'img2', targetHandle: 'prompt' },
       { id: 'c', source: 'p3', sourceHandle: 'prompt', target: 'vid', targetHandle: 'prompt' },
-      { id: 'd', source: 'img1', sourceHandle: 'image', target: 'prev', targetHandle: 'media' },
+      { id: 'd', source: 'img1', sourceHandle: 'image', target: 'dl-start', targetHandle: 'media' },
       { id: 'e', source: 'vid', sourceHandle: 'video', target: 'dl', targetHandle: 'media' },
       { id: 'f', source: 'img2', sourceHandle: 'image', target: 'dl-img', targetHandle: 'media' },
     ];
@@ -624,13 +612,13 @@ describe('WorkflowRuntime', () => {
 
     expect(imageBatch).toBeDefined();
     expect(imageBatch).not.toContain('vid');
-    expect(imageBatch).not.toContain('prev');
+    expect(imageBatch).not.toContain('dl-start');
     expect(imageBatch).not.toContain('dl');
     expect(idx('p1')).toBeGreaterThanOrEqual(0);
     expect(idx('p3')).toBeLessThan(idx('img1'));
     expect(idx('p3')).toBeLessThan(idx('vid'));
     expect(Math.max(idx('img1'), idx('img2'))).toBeLessThan(idx('vid'));
-    expect(idx('vid')).toBeLessThan(idx('prev'));
+    expect(idx('vid')).toBeLessThan(idx('dl-start'));
     expect(idx('vid')).toBeLessThan(idx('dl'));
     expect(idx('vid')).toBeLessThan(idx('dl-img'));
     expect(events.some((event) => event.type === 'run' && event.state === 'success')).toBe(true);
@@ -815,47 +803,49 @@ describe('WorkflowRuntime', () => {
     expect(adapter.cancel).not.toHaveBeenCalled();
   });
 
-  it('does not generate stray branches when a download sink exists', async () => {
+  it('runs independent processing branches alongside download sinks while skipping unconnected passive leaves', async () => {
     const adapter = mockAdapter();
     const runtime = new WorkflowRuntime(adapter);
     const nodes = [
       spec('prompt', 'p-out', { prompt: 'Keep' }),
       spec('t2i', 'img-out', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
       spec('download', 'dl', { fileName: 'keep', autoDownload: 'true' }),
-      spec('prompt', 'p-stray', { prompt: 'Stray video' }),
-      spec('t2v', 'vid-stray', { model: 'Veo 3.1 - Lite', usageKey: 'veo_3_1_t2v_lite' }),
+      spec('prompt', 'p-branch', { prompt: 'Active video branch' }),
+      spec('t2v', 'vid-branch', { model: 'Veo 3.1 - Lite', usageKey: 'veo_3_1_t2v_lite' }),
+      spec('prompt', 'p-stray', { prompt: 'Unused passive prompt' }),
     ];
     const edges = [
       { id: 'a', source: 'p-out', sourceHandle: 'prompt', target: 'img-out', targetHandle: 'prompt' },
       { id: 'b', source: 'img-out', sourceHandle: 'image', target: 'dl', targetHandle: 'media' },
-      { id: 'c', source: 'p-stray', sourceHandle: 'prompt', target: 'vid-stray', targetHandle: 'prompt' },
+      { id: 'c', source: 'p-branch', sourceHandle: 'prompt', target: 'vid-branch', targetHandle: 'prompt' },
     ];
     const { events, emit } = collect();
-    await runtime.run(nodes, edges, { workflowId: 'wf-orphan', activeProject: PROJECT, account: ACCOUNT, flow: FLOW }, emit);
+    await runtime.run(nodes, edges, { workflowId: 'wf-active-branches', activeProject: PROJECT, account: ACCOUNT, flow: FLOW }, emit);
 
     const kinds = (adapter.generate as ReturnType<typeof vi.fn>).mock.calls.map(([payload]) => payload.kind);
-    expect(kinds).toEqual(['t2i']);
-    expect(events.some((event) => event.type === 'node' && event.nodeId === 'vid-stray' && event.state === 'skipped')).toBe(true);
-    expect(events.some((event) => event.type === 'node' && event.nodeId === 'vid-stray' && event.state === 'success')).toBe(false);
+    expect(kinds.sort()).toEqual(['t2i', 't2v']);
+    expect(events.some((event) => event.type === 'node' && event.nodeId === 'vid-branch' && event.state === 'success')).toBe(true);
+    expect(events.some((event) => event.type === 'node' && event.nodeId === 'p-stray' && event.state === 'skipped')).toBe(true);
+    expect(events.some((event) => event.type === 'node' && event.nodeId === 'p-stray' && event.state === 'success')).toBe(false);
     expect(events.some((event) => event.type === 'run' && event.state === 'success')).toBe(true);
   });
 
-  it('runs the union of ancestors when multiple sinks exist', async () => {
+  it('runs the union of ancestors across multiple download branches', async () => {
     const adapter = mockAdapter();
     const runtime = new WorkflowRuntime(adapter);
     const nodes = [
       spec('prompt', 'p1', { prompt: 'A' }),
       spec('t2i', 'img1', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
-      spec('preview', 'prev'),
+      spec('download', 'dl1', { fileName: 'a', autoDownload: 'true' }),
       spec('prompt', 'p2', { prompt: 'B' }),
       spec('t2i', 'img2', { model: 'Nano Banana 2', usageKey: 'NARWHAL' }),
-      spec('download', 'dl', { fileName: 'b', autoDownload: 'true' }),
+      spec('download', 'dl2', { fileName: 'b', autoDownload: 'true' }),
     ];
     const edges = [
       { id: 'a', source: 'p1', sourceHandle: 'prompt', target: 'img1', targetHandle: 'prompt' },
-      { id: 'b', source: 'img1', sourceHandle: 'image', target: 'prev', targetHandle: 'media' },
+      { id: 'b', source: 'img1', sourceHandle: 'image', target: 'dl1', targetHandle: 'media' },
       { id: 'c', source: 'p2', sourceHandle: 'prompt', target: 'img2', targetHandle: 'prompt' },
-      { id: 'd', source: 'img2', sourceHandle: 'image', target: 'dl', targetHandle: 'media' },
+      { id: 'd', source: 'img2', sourceHandle: 'image', target: 'dl2', targetHandle: 'media' },
     ];
     const { events, emit } = collect();
     await runtime.run(nodes, edges, { workflowId: 'wf-sinks', activeProject: PROJECT, account: ACCOUNT, flow: FLOW }, emit);
@@ -865,7 +855,7 @@ describe('WorkflowRuntime', () => {
       .filter((event): event is Extract<RuntimeEvent, { type: 'node' }> => event.type === 'node' && event.state === 'success')
       .map((event) => event.nodeId)
       .sort())
-      .toEqual(['dl', 'img1', 'img2', 'p1', 'p2', 'prev']);
+      .toEqual(['dl1', 'dl2', 'img1', 'img2', 'p1', 'p2']);
   });
 });
 
@@ -877,7 +867,6 @@ describe('execution stage policy', () => {
     ['i2', { id: 'i2', kind: 't2i' }],
     ['v', { id: 'v', kind: 't2v' }],
     ['i2v', { id: 'i2v', kind: 'i2v' }],
-    ['prev', { id: 'prev', kind: 'preview' }],
     ['dl', { id: 'dl', kind: 'download' }],
   ]);
 
@@ -895,10 +884,10 @@ describe('execution stage policy', () => {
     expect(executionStage('prompt')).toBeLessThan(executionStage('t2v'));
   });
 
-  it('runs Preview and Download only after video/image stages', () => {
-    expect(selectReadyStage(['v', 'dl', 'prev'], byId)).toEqual(['v']);
-    expect(selectReadyStage(['dl', 'prev'], byId).sort()).toEqual(['dl', 'prev']);
+  it('runs Download only after video/image stages', () => {
+    expect(selectReadyStage(['v', 'dl'], byId)).toEqual(['v']);
+    expect(selectReadyStage(['dl'], byId)).toEqual(['dl']);
     expect(executionStage('download')).toBeGreaterThan(executionStage('t2v'));
-    expect(executionStage('preview')).toBeGreaterThan(executionStage('t2i'));
+    expect(executionStage('download')).toBeGreaterThan(executionStage('t2i'));
   });
 });

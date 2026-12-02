@@ -35,6 +35,65 @@ export function configureMediaDownloadDeps(nextDeps: MediaDownloadDeps): void {
 
 export async function downloadMedia(payload: MediaDownloadPayload): Promise<MediaDownloadData> {
   const { findFlowTab, resolveVideoUrlViaDebugger, resolveMediaUrl, flowBatch } = deps;
+  // Local helpers inside downloadMedia keep source-slicing unit tests (new Function) self-contained.
+  const hasControlChars = (value: string): boolean => {
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+    }
+    return false;
+  };
+  const isAllowedDownloadHost = (host: string): boolean => (
+    host === 'flow-content.google'
+    || host === 'flow.google.com'
+    || host === 'labs.google'
+    || host === 'googleusercontent.com'
+    || host.endsWith('.googleusercontent.com')
+    || host === 'googleapis.com'
+    || host.endsWith('.googleapis.com')
+    || host === 'gstatic.com'
+    || host.endsWith('.gstatic.com')
+  );
+  const isAllowedDownloadUrl = (rawUrl: string): boolean => {
+    const candidate = rawUrl.trim();
+    if (!candidate || hasControlChars(candidate)) return false;
+    if (candidate.startsWith('blob:')) {
+      if (/\s/.test(candidate)) return false;
+      try {
+        const inner = new URL(candidate.slice(5));
+        return (inner.protocol === 'https:' || inner.protocol === 'chrome-extension:')
+          && !inner.username
+          && !inner.password;
+      } catch {
+        return false;
+      }
+    }
+    if (candidate.startsWith('data:')) {
+      return /^data:(?:image\/(?:png|jpeg|jpg|webp|gif|avif)|video\/(?:mp4|webm));base64,[A-Za-z0-9+/=]+$/i.test(candidate);
+    }
+    try {
+      const parsed = new URL(candidate);
+      return parsed.protocol === 'https:'
+        && !parsed.username
+        && !parsed.password
+        && !parsed.port
+        && isAllowedDownloadHost(parsed.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
+  const sanitizeDownloadBaseName = (rawName: unknown): string => {
+    if (typeof rawName !== 'string') return '';
+    const leaf = rawName.replace(/[\\/]/g, '/').split('/').pop() ?? '';
+    let noCtrl = '';
+    for (let i = 0; i < leaf.length; i += 1) {
+      const code = leaf.charCodeAt(i);
+      if (code > 0x1f && (code < 0x7f || code > 0x9f)) noCtrl += leaf[i];
+    }
+    const clean = noCtrl.replace(/[<>:"/\\|?*]/g, '_').replace(/^\.+/, '').trim().slice(0, 120);
+    return clean === '.' || clean === '..' ? '' : clean;
+  };
+
   let url = payload.url;
   if (!url) {
     try {
@@ -86,12 +145,16 @@ export async function downloadMedia(payload: MediaDownloadPayload): Promise<Medi
       return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
   }
+  if (!isAllowedDownloadUrl(url)) {
+    return { ok: false, error: 'Blocked untrusted or non-HTTPS media download URL.' };
+  }
+  const safeBaseName = sanitizeDownloadBaseName(payload.fileName);
   const isVideo = payload.mediaType === 'VIDEO' || /video|\.mp4/i.test(url);
-  const filename = payload.fileName ? `${payload.fileName}.${isVideo ? 'mp4' : 'jpg'}` : undefined;
+  const filename = safeBaseName ? `${safeBaseName}.${isVideo ? 'mp4' : 'jpg'}` : undefined;
   return timeoutable(
     (async (): Promise<MediaDownloadData> => {
       const downloadId = await chrome.downloads.download({
-        url,
+        url: url.trim(),
         filename,
         saveAs: false,
         conflictAction: 'uniquify',

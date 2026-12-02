@@ -47,10 +47,30 @@ describe('background provider focus policy', () => {
   it('surfaces focus telemetry in Studio realtime debug logs', () => {
     const studio = studioSource();
     const drawer = debugDrawerSource();
+    const telemetry = readFileSync(resolve(__dirname, '../../src/background/swFocusTelemetry.ts'), 'utf8');
     expect(studio).toContain("message?.type === 'FLOWGRAPH_FOCUS_TELEMETRY'");
     expect(studio).toContain("kind: 'focus:steal'");
     expect(studio).toContain("status: 'warning'");
     expect(drawer).toContain("evt.kind?.includes('focus:steal')");
     expect(drawer).toContain('realtime-event-detail');
+    // Diagnostic telemetry and handled sync desyncs must not use console.warn with raw objects,
+    // which Chrome's chrome://extensions Error console surfaces as "[object Object]" errors.
+    expect(telemetry).not.toContain("console.warn('[FlowGraph Focus Telemetry]'");
+    expect(studio).not.toContain("console.warn('[FlowGraph Focus Telemetry]'");
+    expect(studio).not.toContain('console.warn(`[FlowGraph Sync]');
+    expect(studio).toContain('JSON.stringify(telemetry');
+    expect(studio).toContain('JSON.stringify(failureDetail)');
+  });
+
+  it('skips passive outbound sync while a run is active and fails fast on /edit/ or /scene/ sub-views', () => {
+    const studio = studioSource();
+    const worker = workerSource();
+    expect(studio).toContain('(writeError as { retryable?: boolean }).retryable !== false');
+    expect(studio).toContain('if (runGenerationRef.current)');
+    const forwardStart = worker.indexOf('async function forwardSyncWrite(');
+    const forwardEnd = worker.indexOf("if (request.type === 'FLOWGRAPH_SYNC_SET_MODE')", forwardStart);
+    const forwardHead = worker.slice(forwardStart, forwardEnd);
+    expect(forwardHead).toContain("includes('/edit/')");
+    expect(forwardHead).toContain("includes('/scene/')");
   });
 });

@@ -30,6 +30,5 @@ export const nodeTypes: Record<string, React.ComponentType<NodeProps>> = {
   reference: asRenderer(ReferenceVideoNode),
   videoConcat: asRenderer(WorkflowNode),
   download: asRenderer(WorkflowNode),
-  preview: asRenderer(WorkflowNode),
   gemini: asRenderer(WorkflowNode),
 };

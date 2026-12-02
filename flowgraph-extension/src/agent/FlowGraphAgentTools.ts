@@ -13,7 +13,13 @@ import { collectDownstreamNodeIds, resetRuntimeStateForNodes } from '../ui/studi
 
 import type { SkillId } from './skills/registry';
 import { compileVideoIntent } from './planner/WorkflowPlanner';
-import { validateWorkflowDefinitions, validateNewRequiredInputs, isLegacyPlanChunk, autoWireReferenceInputs } from './DirectorWorkflowArchitect';
+import {
+  validateWorkflowDefinitions,
+  validateNewRequiredInputs,
+  isLegacyPlanChunk,
+  autoWireReferenceInputs,
+  validateSourcePortForConfig,
+} from './DirectorWorkflowArchitect';
 import { productionContext, saveProductionCheckpoint, type ProductionDescriptor } from './memory/ProductionStateStore';
 import { evaluateContinueSafety } from './policies/RecoveryPolicy';
 import type { QcSnapshot } from './evaluation/AutonomousVisualQc';
@@ -58,6 +64,251 @@ export interface ToolExecutionContext {
 }
 
 function aliasesHasId(aliases: Map<string, string>, id: string): boolean { return [...aliases.values()].includes(id); }
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+const DISALLOWED_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeNodeConfig(
+  raw: unknown,
+  allowUndefined: boolean,
+  aliasLabel = 'node',
+):
+  | { ok: true; config: Record<string, string> }
+  | { ok: false; error: 'INVALID_NODE_CONFIG' | 'INVALID_CONFIG_VALUE'; message: string } {
+  if (raw === undefined) {
+    return allowUndefined
+      ? { ok: true, config: {} }
+      : { ok: false, error: 'INVALID_NODE_CONFIG', message: `config phải là object ở ${aliasLabel}` };
+  }
+  if (!isPlainObject(raw)) {
+    return { ok: false, error: 'INVALID_NODE_CONFIG', message: `config phải là object ở ${aliasLabel}` };
+  }
+  const config: Record<string, string> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (DISALLOWED_CONFIG_KEYS.has(key)) {
+      return {
+        ok: false,
+        error: 'INVALID_CONFIG_VALUE',
+        message: `config.${key} không được phép ở ${aliasLabel}`,
+      };
+    }
+    if (
+      typeof value !== 'string' &&
+      typeof value !== 'boolean' &&
+      !(typeof value === 'number' && Number.isFinite(value))
+    ) {
+      return {
+        ok: false,
+        error: 'INVALID_CONFIG_VALUE',
+        message: `config.${key} không phải giá trị đơn giản ở ${aliasLabel}`,
+      };
+    }
+    config[key] = String(value);
+  }
+  return { ok: true, config };
+}
+
+interface BuildWorkflowNodeInput {
+  alias: string;
+  kind: string;
+  title?: string;
+  config?: Record<string, unknown>;
+  x?: number;
+  y?: number;
+}
+
+interface BuildWorkflowEdgeInput {
+  source: string;
+  sourceHandle: string;
+  target: string;
+  targetHandle: string;
+}
+
+interface BuildWorkflowResult {
+  success: boolean;
+  changed?: boolean;
+  validated?: boolean;
+  cancelled?: boolean;
+  requiresApproval?: boolean;
+  error?: string;
+  reason?: string;
+  mode?: 'reconcile' | 'append' | 'replace';
+  productionMemory?: unknown;
+  addedNodes?: number;
+  addedEdges?: number;
+  reconciliation?: {
+    added: number;
+    removed: string[];
+    reused: string[];
+    updated: string[];
+    edgeAdds: number;
+    edgeRemoves: string[];
+  };
+  autoWiredRefCount?: number;
+  referenceRepairs?: ReturnType<typeof autoWireReferenceInputs>['repairs'];
+  aliases?: Record<string, string>;
+  errors?: Array<{ code: string; message: string; nodeIds: string[] }>;
+  warnings?: ValidationReport['warnings'];
+  message?: string;
+}
+
+interface AvailableNodesResult {
+  availableNodes: Array<{
+    kind: string;
+    title: string;
+    description: string;
+    group: string;
+    maturity: string;
+    runtime: string;
+    runnable: boolean;
+    experimental: boolean;
+    limits: string;
+    inputs: Array<{
+      id: string;
+      type: string;
+      required: boolean;
+      multiple: boolean;
+      connectable: boolean;
+      configKey?: string;
+      note?: string;
+    }>;
+    outputs: Array<{
+      id: string;
+      type: string;
+      connectable: boolean;
+      note?: string;
+    }>;
+    configKeys: string[];
+    defaultConfig: Record<string, string>;
+  }>;
+  unavailableNodes: Array<{
+    kind: string;
+    status: string;
+    description: string;
+    reason: string;
+  }>;
+  totalKinds: number;
+  note: string;
+  practicalRules: string[];
+}
+
+interface CurrentGraphResult {
+  nodeCount: number;
+  edgeCount: number;
+  nodes: Array<{
+    id: string;
+    kind: string;
+    title: string;
+    position: FlowNode['position'];
+    config: Record<string, string>;
+    status: string;
+  }>;
+  edges: Array<{
+    id: string;
+    source: string;
+    sourceHandle?: string | null;
+    target: string;
+    targetHandle?: string | null;
+  }>;
+}
+
+type AddNodeResult =
+  | {
+      success: true;
+      node: {
+        id: string;
+        kind: string;
+        title: string;
+        position: FlowNode['position'];
+        config: Record<string, string>;
+      };
+    }
+  | { success: false; error: string; message: string };
+
+type UpdateNodeConfigResult =
+  | {
+      success: true;
+      nodeId: string;
+      updatedConfig: Record<string, string>;
+      invalidatedNodeIds: string[];
+      mediaState: 'invalidated_pending_new_render' | 'unchanged';
+    }
+  | { success: false; error: string; message: string };
+
+interface ConnectNodesResult {
+  success: true;
+  edge: FlowEdge;
+}
+
+interface DisconnectEdgeResult {
+  success: true;
+  removedEdgeId: string;
+}
+
+interface RemoveNodeResult {
+  success: true;
+  removedNodeId: string;
+}
+
+interface ClearCanvasResult {
+  success: boolean;
+  changed?: boolean;
+  cancelled?: boolean;
+  requiresApproval?: boolean;
+  stale?: boolean;
+  error?: string;
+  message: string;
+  removedNodeCount?: number;
+  removedEdgeCount?: number;
+}
+
+interface AutoLayoutResult {
+  success: true;
+  strategy: string;
+  layersCount: number;
+  nodePositions: Record<string, { x: number; y: number }>;
+}
+
+interface RenderApprovalResult {
+  success?: false;
+  error?: string;
+  nodeIds?: string[];
+  approvalCompleted: boolean;
+  approved: boolean;
+  mode?: 'continue' | 'restart';
+  message: string;
+}
+
+interface TriggerRenderResult {
+  success: boolean;
+  requiresApproval?: boolean;
+  error?: string;
+  nodeIds?: string[];
+  errors?: ValidationReport['errors'];
+  mode?: 'continue' | 'restart';
+  status?: string;
+  message: string;
+}
+
+interface RunStatusResult {
+  status: string;
+  feedback: string;
+  stats: {
+    total: number;
+    idle: number;
+    running: number;
+    success: number;
+    error: number;
+  };
+}
+
+interface CancelRenderResult {
+  success: boolean;
+  message: string;
+}
 
 export class FlowGraphAgentToolRunner {
   private ctx: ToolExecutionContext;
@@ -200,7 +451,11 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  public async executeTool(name: string, args: Record<string, any>, signal?: AbortSignal): Promise<any> {
+  /**
+   * Dynamic 37-tool JSON-RPC dispatcher. Uses `Promise<any>` at this boundary
+   * because legacy unit tests access variant fields directly without narrowing.
+   */
+  public async executeTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
     if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
     if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
     if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
@@ -241,7 +496,7 @@ export class FlowGraphAgentToolRunner {
         if (!projectId || projectId !== this.initialProjectId) return { success: false, error: 'PROJECT_REQUIRED_OR_CHANGED' };
         try {
           const effectiveTier = this.getValidEffectiveServiceTier();
-          const planIntent = effectiveTier && args.intent && typeof args.intent === 'object' && !Array.isArray(args.intent) && !args.intent.serviceTier
+          const planIntent = effectiveTier && isPlainObject(args.intent) && !args.intent.serviceTier
             ? { ...args.intent, serviceTier: effectiveTier }
             : args.intent;
           const plan = compileVideoIntent(planIntent, projectId, this.ctx.getNodes(), this.ctx.getEdges(), { allowMissingReferenceFallback: true, allowPendingReferenceSource: true });
@@ -272,10 +527,10 @@ export class FlowGraphAgentToolRunner {
         // A pending compiled video plan is authoritative for this build. Do not
         // let legacy manual chunks silently omit the planner's reference edges.
         if (this.directorPlan) {
-          if (!Array.isArray(args?.nodes) || !args.nodes.length || !Array.isArray(args?.edges)) return { success: false, error: 'INVALID_WORKFLOW_SIZE' };
+          if (!Array.isArray(args.nodes) || !args.nodes.length || !Array.isArray(args.edges)) return { success: false, error: 'INVALID_WORKFLOW_SIZE' };
           const saved = this.directorPlan;
           if (!isLegacyPlanChunk(args, saved.plan, true)) return { success: false, error: 'PLAN_APPLICATION_REQUIRED', planId: saved.id, message: 'Apply the compiled plan via build_planned_video; do not rebuild unrelated manual chunks.' };
-          const result = await this.executeTool('build_planned_video', { planId: saved.id, mode: args?.mode ?? 'reconcile' }, signal);
+          const result = await this.executeTool('build_planned_video', { planId: saved.id, mode: args.mode ?? 'reconcile' }, signal);
           return { ...result, ...(result.success === true ? { recovery: 'COMPILED_PLAN_APPLIED', planId: saved.id } : {}) };
         }
         // A repeated legacy chunk after applying a plan is not another build.
@@ -283,35 +538,35 @@ export class FlowGraphAgentToolRunner {
         if (this.appliedPlan) {
           const applied = this.appliedPlan;
           if (applied.graph !== this.planEvidenceIdentity()) return { success: false, error: 'STALE_APPLIED_PLAN', message: 'Canvas changed; create a new plan before building.' };
-          if ((args?.mode ?? 'reconcile') !== applied.mode) return { success: false, error: 'PLAN_MODE_CHANGED', message: 'Create a new plan before changing build mode.' };
+          if ((args.mode ?? 'reconcile') !== applied.mode) return { success: false, error: 'PLAN_MODE_CHANGED', message: 'Create a new plan before changing build mode.' };
           if (!isLegacyPlanChunk(args, applied.plan, false)) return { success: false, error: 'PLAN_ALREADY_APPLIED_REPLAN_REQUIRED', message: 'Additional work needs a new plan.' };
           return { success: true, changed: false, validated: true, atomic: true, alreadyApplied: true, planId: applied.id, recovery: 'PLAN_ALREADY_APPLIED', message: 'Compiled plan already committed; this manual chunk was not applied. Replan for additional work.' };
         }
         this.workflowBuildInFlight = true;
-        try { return await this.toolBuildWorkflow(args as any, undefined, undefined, signal); } finally { this.workflowBuildInFlight = false; }
+        try { return await this.toolBuildWorkflow(args, undefined, undefined, signal); } finally { this.workflowBuildInFlight = false; }
       }
       case 'get_current_graph':
         return this.toolGetCurrentGraph();
       case 'add_node':
-        return this.toolAddNode(args as any);
+        return this.toolAddNode(args);
       case 'update_node_config':
-        return this.toolUpdateNodeConfig(args as any);
+        return this.toolUpdateNodeConfig(args);
       case 'connect_nodes':
-        return this.toolConnectNodes(args as any);
+        return this.toolConnectNodes(args);
       case 'disconnect_edge':
-        return this.toolDisconnectEdge(args as any);
+        return this.toolDisconnectEdge(args);
       case 'remove_node':
-        return this.toolRemoveNode(args as any);
+        return this.toolRemoveNode(args);
       case 'clear_canvas':
         return this.toolClearCanvas();
       case 'auto_layout':
-        return this.toolAutoLayout(args?.strategy);
+        return this.toolAutoLayout(args.strategy);
       case 'validate_graph':
         return this.toolValidateGraph();
       case 'request_render_approval':
-        return this.toolRequestRenderApproval(args as any);
+        return this.toolRequestRenderApproval(args);
       case 'trigger_render':
-        return this.toolTriggerRender(args as any);
+        return this.toolTriggerRender(args);
       case 'get_run_status':
         return this.toolGetRunStatus();
       case 'cancel_render':
@@ -321,7 +576,7 @@ export class FlowGraphAgentToolRunner {
     }
   }
 
-  private toolGetAvailableNodes(): any {
+  private toolGetAvailableNodes(): AvailableNodesResult {
     // Runtime/palette registry is the single source of truth. Never suggest
     // deprecated/removed kinds, non-connectable ports or unsupported executor
     // paths as production-ready.
@@ -354,11 +609,6 @@ export class FlowGraphAgentToolRunner {
         description: paletteSpecForKind(row.kind)?.subtitle || row.note,
         reason: row.note
       }));
-    // imageSelect has a palette specification, but no executable runtime row.
-    unavailableNodes.push({
-      kind: 'imageSelect', status: 'COMING_SOON',
-      description: 'Batch image selector', reason: 'No registered executable selector for IMAGE_LIST.'
-    });
     return {
       availableNodes: list,
       unavailableNodes,
@@ -377,22 +627,25 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private async toolBuildWorkflow(args: {
-    mode?: 'reconcile' | 'append' | 'replace';
-    nodes?: Array<{ alias: string; kind: string; title?: string; config?: Record<string, unknown>; x?: number; y?: number }>;
-    edges?: Array<{ source: string; sourceHandle: string; target: string; targetHandle: string }>;
-  }, expectedPlanEvidence?: string, productionDescriptor?: ProductionDescriptor, signal?: AbortSignal): Promise<any> {
+  private async toolBuildWorkflow(
+    args: Record<string, unknown>,
+    expectedPlanEvidence?: string,
+    productionDescriptor?: ProductionDescriptor,
+    signal?: AbortSignal,
+  ): Promise<BuildWorkflowResult> {
     if (this.getActiveProjectId() !== this.initialProjectId) return { success: false, error: 'PROJECT_CHANGED' };
     if (this.ctx.getRunStatus?.() === 'running' || this.ctx.getNodes().some(n => n.data.status === 'running' || n.data.status === 'queued')) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY' };
-    const inputNodes = args?.nodes;
-    const inputEdges = args?.edges;
-    if (!Array.isArray(inputNodes) || !inputNodes.length || inputNodes.length > 100
-      || !Array.isArray(inputEdges) || inputEdges.length > 300) {
+    const rawNodes = args.nodes;
+    const rawEdges = args.edges;
+    if (!Array.isArray(rawNodes) || !rawNodes.length || rawNodes.length > 100
+      || !Array.isArray(rawEdges) || rawEdges.length > 300) {
       return { success: false, error: 'INVALID_WORKFLOW_SIZE', message: 'Kế hoạch phải có 1–100 node và 0–300 dây nối.' };
     }
     if (args.mode !== undefined && args.mode !== 'reconcile' && args.mode !== 'append' && args.mode !== 'replace') return { success: false, error: 'INVALID_BUILD_MODE' };
-    const definitions = validateWorkflowDefinitions(inputNodes, inputEdges);
+    const definitions = validateWorkflowDefinitions(rawNodes, rawEdges);
     if (definitions.length) return { success: false, validated: false, error: 'INVALID_WORKFLOW_DEFINITION', errors: definitions, message: 'Kế hoạch có node/edge không hợp lệ; canvas được giữ nguyên.' };
+    const inputNodes = rawNodes as BuildWorkflowNodeInput[];
+    const inputEdges = rawEdges as BuildWorkflowEdgeInput[];
     const mode = args.mode ?? 'reconcile';
     const previousNodes = this.ctx.getNodes();
     const previousEdges = this.ctx.getEdges();
@@ -414,16 +667,11 @@ export class FlowGraphAgentToolRunner {
       if (!runnable.has(entry.kind)) return {
         success: false, error: 'UNSUPPORTED_NODE_KIND', message: 'Node ' + String(entry.kind) + ' chưa có executor hoạt động hoặc đã ẩn. Hãy chọn node từ get_available_nodes.',
       };
-      if (entry.config && (typeof entry.config !== 'object' || Array.isArray(entry.config))) {
-        return { success: false, error: 'INVALID_NODE_CONFIG', message: 'config phải là object ở ' + entry.alias };
+      const parsedConfig = sanitizeNodeConfig(entry.config, true, entry.alias);
+      if (!parsedConfig.ok) {
+        return { success: false, error: parsedConfig.error, message: parsedConfig.message };
       }
-      const config: Record<string, string> = {};
-      for (const [key, value] of Object.entries(entry.config || {})) {
-        if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') {
-          return { success: false, error: 'INVALID_CONFIG_VALUE', message: 'config.' + key + ' không phải giá trị đơn giản ở ' + entry.alias };
-        }
-        config[key] = String(value);
-      }
+      const config = parsedConfig.config;
       let id = String(next++);
       while (existingIds.has(id) || aliasesHasId(aliases, id)) id = String(next++);
       aliases.set(entry.alias, id);
@@ -490,9 +738,9 @@ export class FlowGraphAgentToolRunner {
         const deletedIds = new Set(removed.map(n => n.id));
         for (const e of previousEdges) if (!edgeIds.has(e.id) && (deletedIds.has(e.source) || deletedIds.has(e.target))) { staged.edges.push(e); edgeIds.add(e.id); }
         const plannedOutSources = new Set(newEdges.map(e => e.source));
-        const liveOutputIds = planned.filter(n => ['preview', 'download'].includes(n.data.kind) || !plannedOutSources.has(n.id)).map(n => delta.nodeIdMap[n.id] ?? n.id);
+        const liveOutputIds = planned.filter(n => ['download'].includes(n.data.kind) || !plannedOutSources.has(n.id)).map(n => delta.nodeIdMap[n.id] ?? n.id);
         const prevOutSources = new Set(previousEdges.map(e => e.source));
-        const protectedOldOutputs = previousNodes.filter(n => (['preview', 'download'].includes(n.data.kind) || !prevOutSources.has(n.id)) && !ownedIds.has(n.id)).map(n => n.id);
+        const protectedOldOutputs = previousNodes.filter(n => (['download'].includes(n.data.kind) || !prevOutSources.has(n.id)) && !ownedIds.has(n.id)).map(n => n.id);
         const gc = new WorkflowReconciler({ preserveNodesWithMedia: true, managedNodeIds: [...ownedIds, ...planned.map(n => delta.nodeIdMap[n.id] ?? n.id).filter(id => !existingIds.has(id))], sinkNodeIds: [...new Set([...liveOutputIds, ...protectedOldOutputs])] });
         const cleaned = liveOutputIds.length ? gc.pruneOrphanNodes(staged).cleanedGraph : staged;
         candidateNodes = cleaned.nodes; candidateEdges = cleaned.edges;
@@ -586,7 +834,7 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private toolGetCurrentGraph(): any {
+  private toolGetCurrentGraph(): CurrentGraphResult {
     const nodes = this.ctx.getNodes().map((n) => ({
       id: n.id,
       kind: n.data.kind,
@@ -610,34 +858,32 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private toolAddNode(args: {
-    kind: string;
-    title?: string;
-    x?: number;
-    y?: number;
-    config?: Record<string, string>;
-  }): any {
-    const kind = args.kind;
+  private toolAddNode(args: Record<string, unknown>): AddNodeResult {
+    const kind = typeof args.kind === 'string' ? args.kind : '';
     const spec = paletteSpecForKind(kind);
     if (!spec) {
-      throw new Error(`Loại node "${kind}" không tồn tại trong hệ thống.`);
+      throw new Error(`Loại node "${String(args.kind)}" không tồn tại trong hệ thống.`);
+    }
+    const parsedConfig = sanitizeNodeConfig(args.config, true, kind);
+    if (!parsedConfig.ok) {
+      return { success: false, error: parsedConfig.error, message: parsedConfig.message };
     }
 
     const currentNodes = this.ctx.getNodes();
     const id = String(this.nextNodeIdCounter++);
 
-    let x = args.x;
-    let y = args.y;
-    if (x === undefined || y === undefined) {
-      // Tự động tính toán vị trí nối tiếp
-      const count = currentNodes.length;
-      x = 80 + (count % 4) * 320;
-      y = 120 + Math.floor(count / 4) * 260;
-    }
+    const hasValidCoords =
+      typeof args.x === 'number' &&
+      Number.isFinite(args.x) &&
+      typeof args.y === 'number' &&
+      Number.isFinite(args.y);
+    const count = currentNodes.length;
+    const x = hasValidCoords ? (args.x as number) : 80 + (count % 4) * 320;
+    const y = hasValidCoords ? (args.y as number) : 120 + Math.floor(count / 4) * 260;
 
     const extra: Partial<FlowNodeData> = {};
-    if (args.title) extra.title = args.title;
-    if (args.config) extra.config = args.config;
+    if (typeof args.title === 'string' && args.title) extra.title = args.title.slice(0, 120);
+    if (args.config !== undefined) extra.config = parsedConfig.config;
 
     const newNode = this.applyEffectiveServiceTier(node(id, kind, x, y, extra));
     this.ctx.onBeforeGraphMutation?.('add_node');
@@ -655,26 +901,27 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private toolUpdateNodeConfig(args: {
-    nodeId: string;
-    title?: string;
-    expectedPrompt?: string;
-    config: Record<string, string>;
-  }): any {
+  private toolUpdateNodeConfig(args: Record<string, unknown>): UpdateNodeConfigResult {
+    const nodeId = typeof args.nodeId === 'string' ? args.nodeId : '';
     const currentNodes = this.ctx.getNodes();
-    const target = currentNodes.find((n) => n.id === args.nodeId);
+    const target = currentNodes.find((n) => n.id === nodeId);
     if (!target) {
-      throw new Error(`Không tìm thấy node có ID "${args.nodeId}".`);
+      throw new Error(`Không tìm thấy node có ID "${String(args.nodeId)}".`);
     }
 
-    if (args.expectedPrompt !== undefined && target.data.config.prompt !== args.expectedPrompt) {
+    const expectedPrompt = args.expectedPrompt !== undefined ? String(args.expectedPrompt) : undefined;
+    if (expectedPrompt !== undefined && target.data.config.prompt !== expectedPrompt) {
       return {
         success: false, error: 'STALE_NODE_PROMPT',
         message: 'Prompt của node đã thay đổi; không ghi đè bằng đề xuất QC cũ.'
       };
     }
-    if (args.expectedPrompt !== undefined && typeof args.config?.prompt === 'string') {
-      const styleError = rejectQcStyleDrift(args.expectedPrompt, args.config.prompt);
+    const parsedConfig = sanitizeNodeConfig(args.config, false, nodeId);
+    if (!parsedConfig.ok) {
+      return { success: false, error: parsedConfig.error, message: parsedConfig.message };
+    }
+    if (expectedPrompt !== undefined && typeof parsedConfig.config.prompt === 'string') {
+      const styleError = rejectQcStyleDrift(expectedPrompt, parsedConfig.config.prompt);
       if (styleError) return {
         success: false, error: styleError,
         message: 'Đề xuất QC làm thay đổi phong cách hình ảnh gốc. Giữ style cũ và chỉ sửa lỗi được quan sát.'
@@ -683,22 +930,23 @@ export class FlowGraphAgentToolRunner {
 
     const updatedConfig = deriveRegistryConfig(target.data.kind, {
       ...target.data.config,
-      ...args.config,
+      ...parsedConfig.config,
     });
     const configChanged = JSON.stringify(target.data.config) !== JSON.stringify(updatedConfig);
     const affected = configChanged
-      ? collectDownstreamNodeIds([args.nodeId], this.ctx.getEdges())
+      ? collectDownstreamNodeIds([nodeId], this.ctx.getEdges())
       : new Set<string>();
 
+    const nextTitle = typeof args.title === 'string' && args.title ? args.title : undefined;
     this.ctx.onBeforeGraphMutation?.('update_node_config');
     this.ctx.setNodes((prev) => {
       const patched = prev.map((n) => {
-        if (n.id !== args.nodeId) return n;
+        if (n.id !== nodeId) return n;
         return {
           ...n,
           data: {
             ...n.data,
-            title: args.title || n.data.title,
+            title: nextTitle || n.data.title,
             config: updatedConfig,
           },
         };
@@ -711,25 +959,25 @@ export class FlowGraphAgentToolRunner {
 
     return {
       success: true,
-      nodeId: args.nodeId,
+      nodeId,
       updatedConfig,
       invalidatedNodeIds: [...affected],
       mediaState: configChanged ? 'invalidated_pending_new_render' : 'unchanged',
     };
   }
 
-  private toolConnectNodes(args: {
-    sourceNodeId: string;
-    sourceHandle: string;
-    targetNodeId: string;
-    targetHandle: string;
-  }): any {
-    const nodes = this.ctx.getNodes();
-    const sourceNode = nodes.find((n) => n.id === args.sourceNodeId);
-    const targetNode = nodes.find((n) => n.id === args.targetNodeId);
+  private toolConnectNodes(args: Record<string, unknown>): ConnectNodesResult {
+    const sourceNodeId = typeof args.sourceNodeId === 'string' ? args.sourceNodeId : '';
+    const sourceHandle = typeof args.sourceHandle === 'string' ? args.sourceHandle : '';
+    const targetNodeId = typeof args.targetNodeId === 'string' ? args.targetNodeId : '';
+    const targetHandle = typeof args.targetHandle === 'string' ? args.targetHandle : '';
 
-    if (!sourceNode) throw new Error(`Node nguồn ID "${args.sourceNodeId}" không tồn tại.`);
-    if (!targetNode) throw new Error(`Node đích ID "${args.targetNodeId}" không tồn tại.`);
+    const nodes = this.ctx.getNodes();
+    const sourceNode = nodes.find((n) => n.id === sourceNodeId);
+    const targetNode = nodes.find((n) => n.id === targetNodeId);
+
+    if (!sourceNode) throw new Error(`Node nguồn ID "${String(args.sourceNodeId)}" không tồn tại.`);
+    if (!targetNode) throw new Error(`Node đích ID "${String(args.targetNodeId)}" không tồn tại.`);
 
     const sourceSpec = nodePortCatalog[sourceNode.data.kind];
     const targetSpec = nodePortCatalog[targetNode.data.kind];
@@ -737,18 +985,64 @@ export class FlowGraphAgentToolRunner {
     if (!sourceSpec) throw new Error(`Không tìm thấy cấu hình cổng cho loại node "${sourceNode.data.kind}".`);
     if (!targetSpec) throw new Error(`Không tìm thấy cấu hình cổng cho loại node "${targetNode.data.kind}".`);
 
-    const sourcePort = sourceSpec.outputs.find((p) => p.id === args.sourceHandle);
-    const targetPort = targetSpec.inputs.find((p) => p.id === args.targetHandle);
+    const sourcePort = sourceSpec.outputs.find((p) => p.id === sourceHandle && p.connectable !== false);
+    const targetPort = targetSpec.inputs.find((p) => p.id === targetHandle && p.connectable !== false);
 
     if (!sourcePort) {
-      throw new Error(`Cổng ra "${args.sourceHandle}" không có trên node "${sourceNode.data.title}" (${sourceNode.data.kind}). Các cổng ra hợp lệ: ${sourceSpec.outputs.map((p) => p.id).join(', ')}`);
+      throw new Error(`Cổng ra "${sourceHandle}" không hợp lệ hoặc không thể nối trên node "${sourceNode.data.title}" (${sourceNode.data.kind}). Các cổng ra hợp lệ: ${sourceSpec.outputs.filter((p) => p.connectable !== false).map((p) => p.id).join(', ')}`);
     }
     if (!targetPort) {
-      throw new Error(`Cổng vào "${args.targetHandle}" không có trên node "${targetNode.data.title}" (${targetNode.data.kind}). Các cổng vào hợp lệ: ${targetSpec.inputs.map((p) => p.id).join(', ')}`);
+      throw new Error(`Cổng vào "${targetHandle}" không hợp lệ hoặc không thể nối trên node "${targetNode.data.title}" (${targetNode.data.kind}). Các cổng vào hợp lệ: ${targetSpec.inputs.filter((p) => p.connectable !== false).map((p) => p.id).join(', ')}`);
+    }
+
+    if (sourceNodeId === targetNodeId) {
+      throw new Error('Không thể nối một node vào chính nó.');
+    }
+
+    const portIssue = validateSourcePortForConfig(sourceNode.data.kind, sourceNode.data.config, sourceHandle);
+    if (portIssue?.code === 'BATCH_OUTPUT_PORT_MISMATCH') {
+      throw new Error(`T2I batchCount=${portIssue.batchCount} chỉ xuất cổng "${portIssue.validHandle}", không thể nối "${sourceHandle}".`);
+    }
+    if (portIssue?.code === 'STORYBOARD_2X2_HANDLE_UNSUPPORTED') {
+      throw new Error(`Storyboard 2x2 chỉ có shot1..shot4, không có cổng "${sourceHandle}".`);
+    }
+
+    const existingEdges = this.ctx.getEdges();
+    if (
+      existingEdges.some(
+        (e) =>
+          e.source === sourceNodeId &&
+          e.sourceHandle === sourceHandle &&
+          e.target === targetNodeId &&
+          e.targetHandle === targetHandle,
+      )
+    ) {
+      throw new Error('Đường nối này đã tồn tại giữa hai cổng đã chọn.');
+    }
+    if (!targetPort.multiple && existingEdges.some((e) => e.target === targetNodeId && e.targetHandle === targetHandle)) {
+      throw new Error(`Cổng vào "${targetHandle}" của node "${targetNode.data.title}" chỉ nhận 1 dây nối và đã được kết nối.`);
+    }
+    if (targetNode.data.kind === 'reference' && targetHandle === 'references'
+      && existingEdges.filter((e) => e.target === targetNodeId && e.targetHandle === 'references').length >= 3) {
+      throw new Error('Reference Video chỉ nhận tối đa 3 ảnh tham chiếu.');
+    }
+    const seen = new Set<string>([targetNodeId]);
+    const queue = [targetNodeId];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (cur === sourceNodeId) {
+        throw new Error('Kết nối này tạo vòng lặp (cycle) trong workflow.');
+      }
+      for (const e of existingEdges) {
+        if (e.source === cur && !seen.has(e.target)) {
+          seen.add(e.target);
+          queue.push(e.target);
+        }
+      }
     }
 
     if (!portTypesCompatible(sourcePort.type, targetPort.type)) {
-      throw new Error(`Không tương thích kiểu dữ liệu: Cổng ra "${args.sourceHandle}" (${sourcePort.type}) không thể nối vào cổng vào "${args.targetHandle}" (${targetPort.type}).`);
+      throw new Error(`Không tương thích kiểu dữ liệu: Cổng ra "${sourceHandle}" (${sourcePort.type}) không thể nối vào cổng vào "${targetHandle}" (${targetPort.type}).`);
     }
 
     const strokeColor =
@@ -760,14 +1054,14 @@ export class FlowGraphAgentToolRunner {
             ? '#3ad39c'
             : '#888888';
 
-    const edgeId = `e_${args.sourceNodeId}_${args.sourceHandle}__${args.targetNodeId}_${args.targetHandle}`;
+    const edgeId = `e_${sourceNodeId}_${sourceHandle}__${targetNodeId}_${targetHandle}`;
 
     const newEdge: FlowEdge = {
       id: edgeId,
-      source: args.sourceNodeId,
-      sourceHandle: args.sourceHandle,
-      target: args.targetNodeId,
-      targetHandle: args.targetHandle,
+      source: sourceNodeId,
+      sourceHandle,
+      target: targetNodeId,
+      targetHandle,
       type: 'default',
       animated: false,
       style: { stroke: strokeColor },
@@ -785,20 +1079,22 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private toolDisconnectEdge(args: { edgeId: string }): any {
+  private toolDisconnectEdge(args: Record<string, unknown>): DisconnectEdgeResult {
+    const edgeId = typeof args.edgeId === 'string' ? args.edgeId : '';
     this.ctx.onBeforeGraphMutation?.('disconnect_edge');
-    this.ctx.setEdges((prev) => prev.filter((e) => e.id !== args.edgeId));
-    return { success: true, removedEdgeId: args.edgeId };
+    this.ctx.setEdges((prev) => prev.filter((e) => e.id !== edgeId));
+    return { success: true, removedEdgeId: edgeId };
   }
 
-  private toolRemoveNode(args: { nodeId: string }): any {
+  private toolRemoveNode(args: Record<string, unknown>): RemoveNodeResult {
+    const nodeId = typeof args.nodeId === 'string' ? args.nodeId : '';
     this.ctx.onBeforeGraphMutation?.('remove_node');
-    this.ctx.setNodes((prev) => prev.filter((n) => n.id !== args.nodeId));
-    this.ctx.setEdges((prev) => prev.filter((e) => e.source !== args.nodeId && e.target !== args.nodeId));
-    return { success: true, removedNodeId: args.nodeId };
+    this.ctx.setNodes((prev) => prev.filter((n) => n.id !== nodeId));
+    this.ctx.setEdges((prev) => prev.filter((e) => e.source !== nodeId && e.target !== nodeId));
+    return { success: true, removedNodeId: nodeId };
   }
 
-  private async toolClearCanvas(): Promise<any> {
+  private async toolClearCanvas(): Promise<ClearCanvasResult> {
     const nodes = this.ctx.getNodes();
     const edges = this.ctx.getEdges();
 
@@ -872,7 +1168,8 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private toolAutoLayout(strategy: string = 'pipeline'): any {
+  private toolAutoLayout(strategyArg: unknown = 'pipeline'): AutoLayoutResult {
+    const strategy = typeof strategyArg === 'string' && strategyArg ? strategyArg : 'pipeline';
     const nodes = this.ctx.getNodes();
     const edges = this.ctx.getEdges();
 
@@ -984,13 +1281,7 @@ export class FlowGraphAgentToolRunner {
     return undefined;
   }
 
-  private async toolRequestRenderApproval(args: {
-    title: string;
-    summary: string;
-    scenes: SceneSummary[];
-    estimatedCredits?: string;
-    mode?: 'continue' | 'restart';
-  }): Promise<any> {
+  private async toolRequestRenderApproval(args: Record<string, unknown>): Promise<RenderApprovalResult> {
     this.approvedRender = null;
     const mode = args.mode === 'restart' ? 'restart' : 'continue';
     const safety = this.renderPreflight(mode);
@@ -1001,18 +1292,21 @@ export class FlowGraphAgentToolRunner {
     const validation = this.toolValidateGraph();
 
     const genNodes = nodes.filter((n) =>
-      ['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extendVideo', 'videoUpscale', 'imageUpscale'].includes(n.data.kind),
+      ['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend', 'videoUpscale', 'imageUpscale'].includes(n.data.kind),
     );
-    const enrichedScenes: SceneSummary[] = (args.scenes || []).map((scene, idx) => {
-      const matched = genNodes[idx];
-      const model = scene.model || (typeof matched?.data?.config?.model === 'string' ? matched.data.config.model : undefined);
-      const duration = scene.duration || (typeof matched?.data?.config?.duration === 'string' ? matched.data.config.duration : undefined);
-      return {
-        ...scene,
-        ...(model ? { model } : {}),
-        ...(duration ? { duration } : {}),
-      };
-    });
+    const rawScenes = Array.isArray(args.scenes) ? args.scenes : [];
+    const enrichedScenes: SceneSummary[] = rawScenes
+      .filter((s): s is SceneSummary => isPlainObject(s))
+      .map((scene, idx) => {
+        const matched = genNodes[idx];
+        const model = scene.model || (typeof matched?.data?.config?.model === 'string' ? matched.data.config.model : undefined);
+        const duration = scene.duration || (typeof matched?.data?.config?.duration === 'string' ? matched.data.config.duration : undefined);
+        return {
+          ...scene,
+          ...(model ? { model } : {}),
+          ...(duration ? { duration } : {}),
+        };
+      });
 
     const approvalRequest: AgentApprovalRequest = {
       id: `apr_${Date.now()}`,
@@ -1020,14 +1314,14 @@ export class FlowGraphAgentToolRunner {
       mode,
       graphValid: validation.valid,
       validationErrorCount: validation.errors.length,
-      title: args.title,
-      summary: args.summary + (mode === 'restart'
+      title: typeof args.title === 'string' ? args.title : '',
+      summary: (typeof args.summary === 'string' ? args.summary : '') + (mode === 'restart'
         ? ' | Chạy lại từ đầu: các bước đã hoàn thành có thể được tạo lại và tiêu thêm credit.'
         : ' | Chạy tiếp: ưu tiên tái sử dụng kết quả đã hoàn thành.'),
       scenes: enrichedScenes,
       nodeCount: nodes.length,
       edgeCount: edges.length,
-      estimatedCredits: args.estimatedCredits?.trim() || 'Chưa xác định',
+      estimatedCredits: (typeof args.estimatedCredits === 'string' ? args.estimatedCredits.trim() : '') || 'Chưa xác định',
       graphSnapshot: { nodes, edges },
     };
 
@@ -1046,7 +1340,7 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private async toolTriggerRender(args?: { mode?: 'continue' | 'restart' }): Promise<any> {
+  private async toolTriggerRender(args?: Record<string, unknown>): Promise<TriggerRenderResult> {
     const mode = args?.mode === 'restart' ? 'restart' : 'continue';
     const identity = this.planEvidenceIdentity();
     if (this.renderDispatchInFlight) {
@@ -1085,7 +1379,7 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private toolGetRunStatus(): any {
+  private toolGetRunStatus(): RunStatusResult {
     const status = this.ctx.getRunStatus?.() || 'idle';
     const feedback = this.ctx.getRunFeedback?.() || '';
     const nodes = this.ctx.getNodes();
@@ -1103,7 +1397,7 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private toolCancelRender(): any {
+  private toolCancelRender(): CancelRenderResult {
     if (this.ctx.onCancelRun) {
       this.ctx.onCancelRun();
       return { success: true, message: 'Đã gửi lệnh hủy tiến trình render tới Google Flow.' };

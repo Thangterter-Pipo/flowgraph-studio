@@ -24,7 +24,7 @@ function executorMap(runtime: WorkflowRuntime) {
 }
 
 describe('runtime provider safety', () => {
-  it.each(['imageInput', 'uploadImage', 'download', 'prompt', 'preview'])('only parallelizes provider-independent %s operations', async (kind) => {
+  it.each(['imageInput', 'uploadImage', 'download', 'prompt'])('only parallelizes provider-independent %s operations', async (kind) => {
     const runtime = new WorkflowRuntime(adapterWith(vi.fn()));
     // Instrument scheduling independently of upload storage and browser download.
     vi.spyOn(runtime, 'validate').mockReturnValue({ valid: true, errors: [], warnings: [] });
@@ -37,7 +37,7 @@ describe('runtime provider safety', () => {
     const nodes = ['a', 'b'].map((id) => ({ id, kind, config: {}, inputs: [], outputs: [] }));
     await runtime.run(nodes, [], options, () => {});
     expect(calls).toBe(2);
-    expect(peak).toBe(kind === 'prompt' || kind === 'preview' ? 2 : 1);
+    expect(peak).toBe(kind === 'prompt' ? 2 : 1);
   });
 
   it.each(['retryNode', 'retryFailed'] as const)('preserves graph/project/cancel guards at %s', async (entry) => {

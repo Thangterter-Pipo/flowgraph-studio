@@ -51,8 +51,13 @@ export class UploadImageExecutor implements NodeExecutor {
     return { valid: errors.length === 0, errors };
   }
 
-  async execute(context: NodeExecutionContext): Promise<NodeExecutorOutput> {
-    context.context.throwIfAborted();
+  async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
+    const signal = abortSignal ?? context.context?.abortSignal;
+    const checkAborted = () => {
+      context.context?.throwIfAborted?.();
+      if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Image upload cancelled.', { nodeId: context.nodeId });
+    };
+    checkAborted();
     const mediaId = String(context.config.mediaId ?? '').trim();
     const projectId = context.context.activeProject.projectId;
     if (!mediaId) {
@@ -63,7 +68,7 @@ export class UploadImageExecutor implements NodeExecutor {
     }
 
     if (isLocalMediaKey(mediaId)) {
-      return this.uploadLocalImage(context, mediaId, projectId);
+      return this.uploadLocalImage(context, mediaId, projectId, checkAborted);
     }
 
     const provenance = trustedProjectIdForProviderMedia({
@@ -86,8 +91,10 @@ export class UploadImageExecutor implements NodeExecutor {
     context: NodeExecutionContext,
     mediaId: string,
     projectId: string,
+    checkAborted: () => void,
   ): Promise<NodeExecutorOutput> {
     const dataUrl = await getMediaBlob(mediaId);
+    checkAborted();
     if (!dataUrl) {
       throw new RuntimeError(
         'INVALID_INPUT',
@@ -113,7 +120,11 @@ export class UploadImageExecutor implements NodeExecutor {
       if (error instanceof RuntimeError) throw error;
       throw new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error), { nodeId: context.nodeId });
     }
-    context.context.throwIfAborted();
+    checkAborted();
+    if (!ref?.mediaId || !String(ref.mediaId).trim() || isLocalMediaKey(ref.mediaId)
+      || ref.projectId !== projectId || ref.type !== 'IMAGE') {
+      throw new RuntimeError('MEDIA_FAILED', 'Google Flow did not confirm a verified project IMAGE upload.', { nodeId: context.nodeId });
+    }
 
     let previewUrl = '';
     try {
@@ -121,6 +132,7 @@ export class UploadImageExecutor implements NodeExecutor {
     } catch {
       // Preview resolution is cosmetic — the uploaded mediaId is what downstream nodes need.
     }
+    checkAborted();
 
     const media = mediaRefFromPayload({ ...ref, previewUrl: previewUrl || undefined });
     return {

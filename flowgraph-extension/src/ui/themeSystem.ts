@@ -82,7 +82,12 @@ export function applyTheme(theme: unknown): FlowGraphTheme {
     // surface may keep the previous family's color until the page is foregrounded.
     root.classList.add('flowgraph-theme-switching');
     root.setAttribute('data-theme', normalized);
-    root.style.colorScheme = isLightTheme(normalized) ? 'light' : 'dark';
+    const colorScheme = isLightTheme(normalized) ? 'light' : 'dark';
+    root.style.colorScheme = colorScheme;
+    const colorSchemeMeta = document.querySelector('meta[name="color-scheme"]');
+    if (colorSchemeMeta) {
+      colorSchemeMeta.setAttribute('content', colorScheme);
+    }
 
     const finishThemeSwitch = () => {
       if (epoch === themeApplyEpoch) root.classList.remove('flowgraph-theme-switching');

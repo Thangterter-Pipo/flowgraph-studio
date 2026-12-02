@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolveExtendRequestModel, EXTEND_DEFAULT_USAGE_KEY, EXTEND_DEFAULT_MODEL_LABEL } from '../../src/shared/extendModelPolicy';
 import { ExtendVideoExecutor } from '../../src/runtime/executors/ExtendVideoExecutor';
-import { PreviewExecutor } from '../../src/runtime/executors/PreviewExecutor';
 import type { NodeExecutionContext } from '../../src/engine/execution/NodeExecutor';
 
 const PROJECT = '729eaa19-1c85-4cfc-89c3-5f86de2dffc5';
@@ -37,22 +36,5 @@ describe('Extend request model maps to Flow\'s Lite extension model', () => {
     expect(payload.modelKey).toBe('veo_3_1_extension_lite');
     expect(payload.modelLabel).toMatch(/Lite/);
     expect(payload.videoInput).toEqual({ mediaId: SOURCE });
-  });
-});
-
-describe('Preview never waits or fails', () => {
-  it('passes media through immediately even when preview resolution would hang', async () => {
-    const adapter = { resolvePreviewUrl: vi.fn(() => new Promise(() => {})) } as any;
-    const executor = new PreviewExecutor({ adapter });
-    const ctx = {
-      runId: 'r', nodeId: 'pv',
-      inputs: { media: { type: 'video', value: { mediaId: SOURCE, projectId: PROJECT, type: 'VIDEO' } } },
-      config: {},
-      context: { activeProject: { projectId: PROJECT }, throwIfAborted: vi.fn() },
-    } as unknown as NodeExecutionContext;
-    const out = await executor.execute(ctx);
-    expect(adapter.resolvePreviewUrl).not.toHaveBeenCalled();
-    expect((out.outputs.media.value as any).mediaId).toBe(SOURCE);
-    expect(out.result).toMatchObject({ type: 'video', mediaId: SOURCE, projectId: PROJECT });
   });
 });

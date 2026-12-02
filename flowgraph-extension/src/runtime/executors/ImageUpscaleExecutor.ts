@@ -6,6 +6,7 @@ import { mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { generateCancellable } from './generateCancellable';
 import { isImageArtifact, imageArtifactUrl } from '../image/ImageArtifactStore';
+import { resolveFlowUpscaleInput } from './ImageToVideoExecutor';
 import { admitUpscaleMedia, checkUpscaleAbort, upscaleError, upscaleInput, upscaleMediaLease } from './upscaleBoundary';
 
 export interface ImageUpscaleExecutorOptions {
@@ -71,12 +72,19 @@ export class ImageUpscaleExecutor implements NodeExecutor {
 
     const lease = upscaleMediaLease(context.context);
     try {
+      let inputMediaId = refImage.mediaId;
+      if (isImageArtifact(inputMediaId)) {
+        if (!this.adapter.uploadImage) {
+          throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
+        }
+        inputMediaId = await resolveFlowUpscaleInput(this.adapter, inputMediaId, projectId, context, abortSignal);
+      }
       const result = await generateCancellable(this.adapter, {
         kind: 'imageUpscale',
         projectId,
         modelKey,
         targetResolution,
-        imageRefs: [{ mediaId: refImage.mediaId }],
+        imageRefs: [{ mediaId: inputMediaId }],
       }, context.context, abortSignal, lease.track);
 
       checkUpscaleAbort(context, abortSignal ?? context.context.abortSignal);

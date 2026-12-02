@@ -1,5 +1,6 @@
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
+import { raceWithSignal } from '../ExecutionContext';
 import { asMedia, mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { isStitchArtifact, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
@@ -47,8 +48,9 @@ export class VideoLastFrameExecutor implements NodeExecutor {
     return { valid: errors.length === 0, errors };
   }
 
-  async execute(context: NodeExecutionContext, signal?: AbortSignal): Promise<NodeExecutorOutput> {
-    context.context.throwIfAborted();
+  async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
+    const signal = abortSignal ?? context.context?.abortSignal;
+    context.context?.throwIfAborted?.();
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
     const checked = this.validate(context);
     if (!checked.valid) throw new RuntimeError('INVALID_INPUT', checked.errors.join(' '), { nodeId: context.nodeId });
@@ -61,9 +63,11 @@ export class VideoLastFrameExecutor implements NodeExecutor {
     if (isStitchArtifact(source.mediaId)) {
       const lease=await acquireStitchArtifactUrl(source.mediaId,projectId,'last-frame');release=lease.release;url=lease.url;
     } else if (!/^https:\/\//i.test(url) || isPosterUrl(url)) {
-      const status = await this.options.adapter.waitForMedia({
+      const waitPromise = this.options.adapter.waitForMedia({
         mediaId: source.mediaId, projectId, playbackRecovery: true, mediaType: 'VIDEO',
       });
+      waitPromise.catch(() => undefined);
+      const status = await raceWithSignal(waitPromise, signal);
       if (status.status !== 'SUCCESSFUL'
         || status.media?.mediaId !== source.mediaId
         || status.media?.projectId !== projectId
@@ -78,20 +82,26 @@ export class VideoLastFrameExecutor implements NodeExecutor {
       throw new RuntimeError('MEDIA_FAILED', 'Source video has no supported playback URL.', { nodeId: context.nodeId });
     }
 
-    context.context.throwIfAborted();
+    context.context?.throwIfAborted?.();
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
     let frame: DecodedLastFrame | undefined;
     try {
       frame = await (this.options.decodeFrame ?? decodeActualLastFrame)(url, signal);
     } catch (error) {
+      context.context?.throwIfAborted?.();
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
       if (!isStitchArtifact(source.mediaId) && !this.options.decodeFrame && this.options.adapter.captureStitchVideo) {
         try {
-          const captured = await this.options.adapter.captureStitchVideo(source.mediaId, projectId);
+          const capturePromise = this.options.adapter.captureStitchVideo(source.mediaId, projectId);
+          capturePromise.catch(() => undefined);
+          const captured = await raceWithSignal(capturePromise, signal);
           if (captured.mediaId === source.mediaId && captured.projectId === projectId && captured.dataUrl?.startsWith('data:video/mp4;base64,')) {
             frame = await decodeActualLastFrame(captured.dataUrl, signal);
           }
-        } catch { /* fall through to original decode error */ }
+        } catch {
+          context.context?.throwIfAborted?.();
+          if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
+        }
       }
       if (!frame) {
         throw new RuntimeError('MEDIA_FAILED', 'Could not decode the real ending video frame: ' + (error instanceof Error ? error.message : String(error)), { nodeId: context.nodeId });
@@ -111,6 +121,7 @@ export class VideoLastFrameExecutor implements NodeExecutor {
     try {
       uploaded = await this.options.adapter.uploadImage({
         projectId, imageBytesBase64: frame.imageBytesBase64, mimeType: frame.mimeType, fileName,
+        autoConfirmGeneratedImageRights: true,
       });
     } catch (error) {
       throw new RuntimeError('MEDIA_FAILED', 'Ending frame upload failed: ' + (error instanceof Error ? error.message : String(error)), { nodeId: context.nodeId });
@@ -149,18 +160,98 @@ export class VideoLastFrameExecutor implements NodeExecutor {
   }
 }
 
+async function fetchDecodeBlob(url: string, signal?: AbortSignal): Promise<Blob | undefined> {
+  if (typeof fetch !== 'function' || !/^(?:https:|blob:|data:)/i.test(url)) return undefined;
+  try {
+    const res = await fetch(url, { signal });
+    if (!res.ok) return undefined;
+    const blob = await res.blob();
+    if (!blob.size || blob.size > 128 * 1024 * 1024) return undefined;
+    return blob;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return undefined;
+  }
+}
+
+async function decodeLastFrameViaWebCodecs(blob: Blob, signal?: AbortSignal): Promise<DecodedLastFrame | undefined> {
+  const { Input, BlobSource, MP4, WEBM, VideoSampleSink } = await import('mediabunny');
+  const input = new Input({ formats: [MP4, WEBM], source: new BlobSource(blob) });
+  try {
+    const track = await input.getPrimaryVideoTrack();
+    if (!track) return undefined;
+    const duration = await track.computeDuration();
+    if (!Number.isFinite(duration) || duration <= 0) return undefined;
+    const sink = new VideoSampleSink(track);
+    type DecodedSample = {
+      timestamp: number;
+      displayWidth: number;
+      displayHeight: number;
+      draw: (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => void;
+      close: () => void;
+    };
+    let lastSample: DecodedSample | undefined;
+    try {
+      for await (const sample of sink.samples(Math.max(0, duration - 0.5))) {
+        if (signal?.aborted) {
+          sample.close();
+          throw new Error('Aborted');
+        }
+        lastSample?.close();
+        lastSample = sample as DecodedSample;
+      }
+      if (!lastSample) return undefined;
+      const w = lastSample.displayWidth;
+      const h = lastSample.displayHeight;
+      if (!w || !h) return undefined;
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return undefined;
+      lastSample.draw(ctx, 0, 0, w, h);
+      const jpeg = canvas.toDataURL('image/jpeg', 0.93);
+      if (!jpeg.startsWith('data:image/jpeg;base64,')) return undefined;
+      return {
+        imageBytesBase64: jpeg.slice('data:image/jpeg;base64,'.length),
+        mimeType: 'image/jpeg',
+        sourceTimeSeconds: Number.isFinite(lastSample.timestamp) ? lastSample.timestamp : Math.max(0, duration - 0.001),
+      };
+    } finally {
+      lastSample?.close();
+    }
+  } finally {
+    input.dispose();
+  }
+}
+
 /** Seek to the last presentable frame, decode it, and read actual pixels. */
 export async function decodeActualLastFrame(url: string, signal?: AbortSignal): Promise<DecodedLastFrame> {
   if (typeof document === 'undefined') throw new Error('An active browser document is required.');
   if (signal?.aborted) throw new Error('Aborted');
+  let objectUrl: string | undefined;
   const video = document.createElement('video');
-  if (!/^(?:data|blob):/i.test(url)) video.crossOrigin = 'anonymous';
-  video.preload = 'auto';
-  video.muted = true;
-  video.playsInline = true;
-  video.setAttribute('playsinline', '');
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
+    let playbackUrl = url;
+    const prefetchedBlob = await fetchDecodeBlob(url, signal);
+    if (prefetchedBlob) {
+      try {
+        const webCodecsFrame = await decodeLastFrameViaWebCodecs(prefetchedBlob, signal);
+        if (webCodecsFrame) return webCodecsFrame;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+      }
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        objectUrl = URL.createObjectURL(prefetchedBlob);
+        playbackUrl = objectUrl;
+      }
+    }
+    if (!/^(?:data|blob):/i.test(playbackUrl)) video.crossOrigin = 'anonymous';
+    video.preload = 'auto';
+    video.muted = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
     const sourceTimeSeconds = await new Promise<number>((resolve, reject) => {
       let settled = false;
       const finish = (error?: Error, time?: number) => {
@@ -197,7 +288,7 @@ export async function decodeActualLastFrame(url: string, signal?: AbortSignal): 
       video.addEventListener('seeked', onSeeked);
       video.addEventListener('error', onError);
       signal?.addEventListener('abort', onAbort, { once: true });
-      video.src = url;
+      video.src = playbackUrl;
       video.load();
     });
 
@@ -238,6 +329,9 @@ export async function decodeActualLastFrame(url: string, signal?: AbortSignal): 
     };
   } finally {
     if (timeout) clearTimeout(timeout);
+    if (objectUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(objectUrl);
+    }
     video.pause();
     video.removeAttribute('src');
     video.load();

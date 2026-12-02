@@ -20,18 +20,35 @@ export interface CompiledGraph {
   disconnected: string[];   // nodes excluded from execution scope
 }
 
-const OUTPUT_SINK_KINDS = new Set(['download', 'preview']);
+// Chỉ bỏ qua các node nguồn/chú thích thụ động đứng lẻ loi (không nối tới bước chạy nào).
+// Mọi node tạo/xử lý/tải kết quả ở cuối nhánh (videoUpscale, videoLastFrame, extend,
+// t2v, i2v, t2i, download, ...) đều nằm trong executionScope để không nhánh nào bị bỏ qua oan.
+const PASSIVE_LEAF_KINDS = new Set([
+  'note',
+  'prompt',
+  'imageInput',
+  'videoInput',
+  'mediaInput',
+  'imageSelect',
+]);
 
 export function executionScope(nodes: PlanNode[], edges: PlanEdge[]): Set<string> {
-  const sinks = nodes.filter((node) => OUTPUT_SINK_KINDS.has(node.kind)).map((node) => node.id);
-  if (!sinks.length) return new Set(nodes.map((node) => node.id));
   const nodeIds = new Set(nodes.map((node) => node.id));
   const incoming = new Map<string, string[]>();
-  for (const id of nodeIds) incoming.set(id, []);
+  const outdegree = new Map<string, number>();
+  for (const id of nodeIds) {
+    incoming.set(id, []);
+    outdegree.set(id, 0);
+  }
   for (const edge of edges) {
     if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) continue;
     incoming.get(edge.target)?.push(edge.source);
+    outdegree.set(edge.source, (outdegree.get(edge.source) ?? 0) + 1);
   }
+  const sinks = nodes
+    .filter((node) => (outdegree.get(node.id) ?? 0) === 0 && !PASSIVE_LEAF_KINDS.has(node.kind))
+    .map((node) => node.id);
+  if (!sinks.length) return nodeIds;
   const scope = new Set<string>();
   const stack = [...sinks];
   while (stack.length) {
@@ -70,7 +87,7 @@ export function planGraph(nodes: PlanNode[], edges: PlanEdge[]): CompiledGraph {
     }
   }
 
-  if (order.length === nodes.length) {
+  if (order.length === nodeIds.size) {
     const scope = executionScope(nodes, edges);
     const disconnected = nodes.map((node) => node.id).filter((id) => !scope.has(id));
     const scopedOrder = disconnected.length ? order.filter((id) => scope.has(id)) : order;

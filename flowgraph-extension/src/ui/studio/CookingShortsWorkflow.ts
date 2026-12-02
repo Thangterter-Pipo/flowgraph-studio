@@ -153,8 +153,30 @@ export function buildCookingShortsWorkflow(spec:CookingShortsSpec=EGG_FRIED_RICE
   if(!report.valid)throw Error('Cooking Shorts graph is invalid: '+report.errors.map(e=>e.code+': '+e.message).join('; '));
   return {
     id:'tpl-professional-cooking-shorts-'+spec.slug,title:'Cooking Shorts · '+spec.title,
-    description:spec.stages.length+' food tutorial stages; '+duration+'s vertical 9:16 edit with variable step timings, original cooking audio and zero missing stages. Each shot generated as 10s source. Subtitles, mix and MP4 delivery after QC.',
-    category:'cinematic',tags:['Cooking','Food','Shorts','9:16','SmartTimeline','NativeAudio'],
+    description:spec.stages.length+' công đoạn nấu ăn dọc 9:16 ('+duration+'s cắt thông minh từ clip nguồn 10s, giữ âm thanh bếp thật). Có thể đổi nhanh món ăn, đầu bếp, bối cảnh bếp và công thức thời lượng.',
+    category:'cinematic',templateKind:'workflow',tags:['Cooking','Food','Shorts','9:16','SmartTimeline','NativeAudio'],
+    variables:['nhân_vật','bối_cảnh','câu_chuyện','phong_cách_hình_ảnh','thời_lượng','tỷ_lệ'],
+    defaultValues:{
+      'nhân_vật':'Đầu bếp gia đình tạp dề xanh đậm (quay cận đôi tay chế biến)',
+      'bối_cảnh':'Căn bếp Việt hiện đại sáng sạch, mặt đá be, chảo gang đen và thớt gỗ óc chó',
+      'câu_chuyện':spec.title+': '+spec.stages.map((s)=>s.title).join(' → '),
+      'phong_cách_hình_ảnh':'Photoreal commercial food cinematography, warm window light',
+      'thời_lượng':duration+'s',
+      'tỷ_lệ':'9:16',
+    },
+    durationFormula:{
+      mode:'multi-scene-concat',
+      shotCount:spec.stages.length,
+      secondsPerShot:10,
+      totalSeconds:duration,
+      extendStages:0,
+      formulaLabel:spec.stages.length+' công đoạn cắt thông minh = '+duration+'s (từ '+spec.stages.length+'×10s)',
+      presets:[
+        {label:'35s (7×5s)',totalDuration:'35s',formula:'7 công đoạn × 5s = 35s'},
+        {label:'40s (Cắt chuẩn)',totalDuration:'40s',formula:'7 công đoạn cắt nhịp = 40s'},
+        {label:'56s (7×8s)',totalDuration:'56s',formula:'7 công đoạn × 8s = 56s'},
+      ],
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-professional-cooking-shorts-egg-fried-rice.mp4',

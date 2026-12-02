@@ -56,7 +56,22 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
   const [drawerHeight, setDrawerHeight] = useState(380);
   const resizeControllerRef = useRef<AbortController | null>(null);
-  useEffect(() => () => resizeControllerRef.current?.abort(), []);
+  const copyTimerRef = useRef<number | null>(null);
+  const clearTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const clearCancelRef = useRef<HTMLButtonElement | null>(null);
+  const wasClearConfirmOpenRef = useRef(false);
+  useEffect(() => () => {
+    resizeControllerRef.current?.abort();
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  }, []);
+  useEffect(() => {
+    if (clearConfirmOpen) {
+      clearCancelRef.current?.focus();
+    } else if (wasClearConfirmOpenRef.current) {
+      clearTriggerRef.current?.focus();
+    }
+    wasClearConfirmOpenRef.current = clearConfirmOpen;
+  }, [clearConfirmOpen]);
   const clampHeight = (height: number) => Math.max(190, Math.min(height, window.innerHeight - 90));
   const beginResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -120,9 +135,13 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
   };
 
   const handleCopy = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
+    void navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedId(id);
-    setTimeout(() => setCopiedId(''), 2000);
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedId('');
+    }, 2000);
   };
 
   if (!open) return null;
@@ -142,56 +161,85 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
         }}>
         <span aria-hidden="true" />
       </div>
-      <div className="debug-log-header">
-        <div className="debug-header-title">
-          <Terminal size={16} className="text-purple" />
-          <span>Nhật ký chạy workflow</span>
-          <span className="debug-run-count">{runs.length} lượt</span>
-          <div className="debug-mode-toggles">
+      <div className="debug-log-header" style={{ gap: 10 }}>
+        <div className="debug-header-title" style={{ minWidth: 0, flex: '1 1 auto' }}>
+          <Terminal size={16} className="text-purple" aria-hidden="true" style={{ flexShrink: 0 }} />
+          <span style={{ whiteSpace: 'nowrap' }}>Nhật ký chạy workflow</span>
+          <span className="debug-run-count" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0, whiteSpace: 'nowrap' }}>
+            {runs.length} lượt
+          </span>
+          <div className="debug-mode-toggles" style={{ flexShrink: 0 }}>
             <button
+              type="button"
               className={`debug-mode-btn ${activeTab === 'realtime' ? 'active' : ''}`}
+              aria-pressed={activeTab === 'realtime'}
+              style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
               onClick={() => setActiveTab('realtime')}
             >
-              <span className="live-dot" /> Trực tiếp ({activeLiveEvents.length})
+              <span className="live-dot" aria-hidden="true" /> Trực tiếp ({activeLiveEvents.length})
             </button>
             <button
+              type="button"
               className={`debug-mode-btn ${activeTab === 'history' ? 'active' : ''}`}
+              aria-pressed={activeTab === 'history'}
+              style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}
               onClick={() => setActiveTab('history')}
             >
               Lịch sử ({runs.length})
             </button>
           </div>
         </div>
-        <div className="debug-header-actions">
-          <button className="debug-icon-btn" onClick={loadHistory} title="Làm mới log">
-            <RefreshCw size={13} />
+        <div className="debug-header-actions" style={{ flexShrink: 0 }}>
+          <button type="button" className="debug-icon-btn" onClick={loadHistory} title="Làm mới log" aria-label="Làm mới log">
+            <RefreshCw size={13} aria-hidden="true" />
           </button>
-          <button className="debug-icon-btn" onClick={() => setClearConfirmOpen(true)} title="Xóa lịch sử" aria-label="Xóa lịch sử chạy">
-            <Trash2 size={13} />
+          <button
+            ref={clearTriggerRef}
+            type="button"
+            className="debug-icon-btn"
+            disabled={runs.length === 0}
+            onClick={() => setClearConfirmOpen(true)}
+            title={runs.length === 0 ? 'Chưa có lịch sử chạy để xóa' : 'Xóa lịch sử'}
+            aria-label="Xóa lịch sử chạy"
+          >
+            <Trash2 size={13} aria-hidden="true" />
           </button>
-          <button className="debug-close-btn" onClick={onClose} title="Đóng bảng">
+          <button type="button" className="debug-close-btn" onClick={onClose} title="Đóng bảng" aria-label="Đóng bảng nhật ký">
             ✕
           </button>
         </div>
       </div>
 
       {clearConfirmOpen && (
-        <div className="debug-clear-confirm" role="alertdialog" aria-modal="true" aria-label="Xác nhận xóa lịch sử chạy">
+        <div
+          className="debug-clear-confirm"
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Xác nhận xóa lịch sử chạy"
+          onKeyDown={(event) => {
+            if (isImeComposing(event)) return;
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              setClearConfirmOpen(false);
+            }
+          }}
+        >
           <span>Xóa toàn bộ lịch sử chạy đã lưu trên máy?</span>
-          <button type="button" className="fg-btn" onClick={() => setClearConfirmOpen(false)}>Hủy</button>
+          <button ref={clearCancelRef} type="button" className="fg-btn" onClick={() => setClearConfirmOpen(false)}>Hủy</button>
           <button type="button" className="fg-btn fg-btn-danger" onClick={clearHistory}>Xóa</button>
         </div>
       )}
 
       <div className="debug-log-body">
         {activeTab === 'realtime' ? (
-          <div className="debug-realtime-view">
+          <div className="debug-realtime-view" style={{ minWidth: 0 }}>
             <div className="debug-realtime-toolbar">
               <div className="debug-realtime-status">
-                <span className={`realtime-pulse ${liveStatus === 'running' ? 'active' : ''}`} />
+                <span className={`realtime-pulse ${liveStatus === 'running' ? 'active' : ''}`} aria-hidden="true" />
                 <span>Trạng thái luồng: <strong>{liveStatus === 'running' ? 'Đang chạy' : 'Sẵn sàng'}</strong></span>
               </div>
-              <div className="debug-realtime-meta">
+              <div className="debug-realtime-meta" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 <span>Sự kiện: {activeLiveEvents.length}</span>
               </div>
             </div>
@@ -206,7 +254,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                   const nodeTitle = nodeTitles[evt.nodeId] || evt.nodeId || 'System';
                   return (
                     <div key={idx} className={`realtime-event-row ${isErr ? 'event-error' : isWarn ? 'event-warning' : isSuccess ? 'event-success' : 'event-info'}`}>
-                      <span className="realtime-time">
+                      <span className="realtime-time" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
                         {(() => {
                           const d = new Date(evt.timestamp || Date.now());
                           const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -214,16 +262,22 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                           return `${timeStr}.${ms}`;
                         })()}
                       </span>
-                      <span className="realtime-kind">[{evt.kind || evt.type || 'NODE'}]</span>
-                      <strong className="realtime-node">{nodeTitle}</strong>
-                      <span className={`realtime-badge ${evt.status || 'running'}`}>{(evt.status || 'running').toUpperCase()}</span>
+                      <span className="realtime-kind" style={{ flexShrink: 0 }}>[{evt.kind || evt.type || 'NODE'}]</span>
+                      <strong
+                        className="realtime-node"
+                        title={nodeTitle}
+                        style={{ minWidth: 0, maxWidth: '45%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        {nodeTitle}
+                      </strong>
+                      <span className={`realtime-badge ${evt.status || 'running'}`} style={{ flexShrink: 0 }}>{(evt.status || 'running').toUpperCase()}</span>
                       {evt.error && (
-                        <div className="realtime-err-detail">
+                        <div className="realtime-err-detail" style={{ overflowWrap: 'anywhere' }}>
                           <code>{evt.error.code}</code>: {evt.error.message}
                         </div>
                       )}
                       {evt.message && !evt.error && (
-                        <div className="realtime-event-detail">
+                        <div className="realtime-event-detail" style={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
                           {evt.telemetry?.code && <><code>{evt.telemetry.code}</code>: </>}
                           {evt.message}
                           {evt.telemetry?.requestId && <> · request <code>{evt.telemetry.requestId}</code></>}
@@ -233,7 +287,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                         </div>
                       )}
                       {evt.result?.mediaId && (
-                        <div className="realtime-media-detail">
+                        <div className="realtime-media-detail" style={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
                           Media ID: <code>{evt.result.mediaId}</code> ({evt.result.type})
                         </div>
                       )}
@@ -246,7 +300,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
         ) : (
           <>
             {/* Cột trái: Danh sách các phiên chạy */}
-            <div className="debug-runs-sidebar">
+            <div className="debug-runs-sidebar" style={{ flexShrink: 0 }}>
               <div className="debug-section-label">LỊCH SỬ PHIÊN CHẠY</div>
               {runs.length === 0 ? (
                 <div className="debug-empty">Chưa có dữ liệu phiên chạy nào. Bấm Chạy workflow để bắt đầu.</div>
@@ -258,6 +312,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                     const successCount = r.nodeRuns?.filter((n) => n.status === 'success').length || 0;
                     const totalCount = r.nodeRuns?.length || 0;
                     const timeStr = new Date(r.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                    const runName = r.workflowName || 'Workflow';
 
                     return (
                       <div
@@ -274,12 +329,12 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                           }
                         }}
                       >
-                        <div className="debug-run-top">
-                          <span className={`debug-status-dot ${r.status}`} />
-                          <strong className="debug-run-name">{r.workflowName || 'Workflow'}</strong>
-                          <span className="debug-run-time">{timeStr}</span>
+                        <div className="debug-run-top" style={{ minWidth: 0 }}>
+                          <span className={`debug-status-dot ${r.status}`} aria-hidden="true" />
+                          <strong className="debug-run-name" title={runName} style={{ minWidth: 0 }}>{runName}</strong>
+                          <span className="debug-run-time" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>{timeStr}</span>
                         </div>
-                        <div className="debug-run-stats">
+                        <div className="debug-run-stats" style={{ fontVariantNumeric: 'tabular-nums' }}>
                           <span>Đạt: {successCount}/{totalCount} nodes</span>
                           <span className={`debug-badge ${r.status}`}>{RUN_STATUS_LABELS[r.status] ?? r.status}</span>
                         </div>
@@ -291,31 +346,33 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
             </div>
 
             {/* Cột phải: Chi tiết từng node của phiên đang chọn */}
-            <div className="debug-details-view">
+            <div className="debug-details-view" style={{ minWidth: 0 }}>
               {!currentRun ? (
                 <div className="debug-empty-detail">Chọn một phiên chạy để xem chi tiết từng bước.</div>
               ) : (
                 <>
-                  <div className="debug-run-banner">
-                    <div className="debug-banner-main">
-                      <h3>{currentRun.workflowName}</h3>
-                      <div className="debug-banner-meta">
-                        <span>ID: <code>{currentRun.runId.slice(0, 8)}</code></span>
+                  <div className="debug-run-banner" style={{ gap: 12 }}>
+                    <div className="debug-banner-main" style={{ minWidth: 0, flex: '1 1 auto' }}>
+                      <h3 style={{ overflowWrap: 'anywhere' }}>{currentRun.workflowName}</h3>
+                      <div className="debug-banner-meta" style={{ fontVariantNumeric: 'tabular-nums', flexWrap: 'wrap' }}>
+                        <span>ID: <code title={currentRun.runId}>{currentRun.runId.slice(0, 8)}</code></span>
                         <span>Bắt đầu: {new Date(currentRun.startedAt).toLocaleTimeString()}</span>
                         <span>Kết thúc: {new Date(currentRun.finishedAt).toLocaleTimeString()}</span>
                       </div>
                     </div>
-                    <div className={`debug-run-outcome ${currentRun.status}`}>
+                    <div className={`debug-run-outcome ${currentRun.status}`} style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
                       {currentRun.status === 'success' ? (
-                        <><CheckCircle2 size={16} /> HOÀN THÀNH TOÀN DIỆN</>
+                        <><CheckCircle2 size={16} aria-hidden="true" /> HOÀN THÀNH TOÀN DIỆN</>
                       ) : (
-                        <><AlertTriangle size={16} /> CÓ LỖI XẢY RA</>
+                        <><AlertTriangle size={16} aria-hidden="true" /> CÓ LỖI XẢY RA</>
                       )}
                     </div>
                   </div>
 
                   <div className="debug-nodes-container">
-                    <div className="debug-section-label">TIẾN TRÌNH CHI TIẾT TỪNG NODE ({currentRun.nodeRuns?.length || 0} nodes)</div>
+                    <div className="debug-section-label" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                      TIẾN TRÌNH CHI TIẾT TỪNG NODE ({currentRun.nodeRuns?.length || 0} nodes)
+                    </div>
                     <div className="debug-node-list">
                       {currentRun.nodeRuns?.map((node, idx) => {
                         const nodeTitle = nodeTitles[node.nodeId] || node.nodeId;
@@ -324,19 +381,38 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
 
                         return (
                           <div key={`${node.nodeId}-${idx}`} className={`debug-node-card ${node.status}`}>
-                            <div className="debug-node-card-top">
-                              <div className="debug-node-title-wrap">
+                            <div className="debug-node-card-top" style={{ gap: 8 }}>
+                              <div className="debug-node-title-wrap" style={{ minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
                                 {isSuccess ? (
-                                  <CheckCircle2 size={14} className="icon-success" />
+                                  <CheckCircle2 size={14} className="icon-success" aria-hidden="true" style={{ flexShrink: 0 }} />
                                 ) : isError ? (
-                                  <XCircle size={14} className="icon-failed" />
+                                  <XCircle size={14} className="icon-failed" aria-hidden="true" style={{ flexShrink: 0 }} />
                                 ) : (
-                                  <Clock size={14} className="icon-skipped" />
+                                  <Clock size={14} className="icon-skipped" aria-hidden="true" style={{ flexShrink: 0 }} />
                                 )}
-                                <span className="debug-node-title">{nodeTitle}</span>
-                                <code className="debug-node-id">({node.nodeId})</code>
+                                <span
+                                  className="debug-node-title"
+                                  title={nodeTitle}
+                                  style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                >
+                                  {nodeTitle}
+                                </span>
+                                <code
+                                  className="debug-node-id"
+                                  title={node.nodeId}
+                                  style={{
+                                    minWidth: 0,
+                                    maxWidth: 160,
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  ({node.nodeId})
+                                </code>
                               </div>
-                              <span className={`debug-pill ${node.status}`}>
+                              <span className={`debug-pill ${node.status}`} style={{ flexShrink: 0 }}>
                                 {node.status.toUpperCase()}
                               </span>
                             </div>
@@ -344,13 +420,15 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                             {/* Nếu có lỗi thì bung hộp thoại phân tích lỗi chi tiết */}
                             {isError && (
                               <div className="debug-error-box">
-                                <div className="debug-error-head">
+                                <div className="debug-error-head" style={{ gap: 8, flexWrap: 'wrap' }}>
                                   <span className="debug-error-code">Mã lỗi: {node.errorCode || 'RUNTIME_ERROR'}</span>
                                   {node.diagnosticId && (
-                                    <span className="debug-diag-id">Diag ID: {node.diagnosticId}</span>
+                                    <span className="debug-diag-id" style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                      Diag ID: {node.diagnosticId}
+                                    </span>
                                   )}
                                 </div>
-                                <div className="debug-error-msg">
+                                <div className="debug-error-msg" style={{ overflowWrap: 'anywhere' }}>
                                   {node.errorMessage || 'Không nhận được thông điệp lỗi cụ thể từ executor.'}
                                 </div>
                               </div>
@@ -358,15 +436,33 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
 
                             {/* Nếu thành công và có sản phẩm mediaId thì hiển thị */}
                             {isSuccess && node.result?.mediaId && (
-                              <div className="debug-success-box">
-                                <span className="debug-media-label">Kết quả ({node.result.type?.toUpperCase()}):</span>
-                                <code className="debug-media-id">{node.result.mediaId}</code>
+                              <div className="debug-success-box" style={{ minWidth: 0 }}>
+                                <span className="debug-media-label" style={{ flexShrink: 0 }}>
+                                  Kết quả ({node.result.type?.toUpperCase()}):
+                                </span>
+                                <code
+                                  className="debug-media-id"
+                                  title={node.result.mediaId}
+                                  style={{
+                                    minWidth: 0,
+                                    flex: '1 1 auto',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  {node.result.mediaId}
+                                </code>
                                 <button
+                                  type="button"
                                   className="debug-copy-btn"
+                                  style={{ flexShrink: 0 }}
                                   onClick={() => handleCopy(node.result!.mediaId!, node.nodeId)}
                                   title="Sao chép Media ID"
+                                  aria-label="Sao chép Media ID"
                                 >
-                                  {copiedId === node.nodeId ? <Check size={12} className="text-green" /> : <Copy size={12} />}
+                                  {copiedId === node.nodeId ? <Check size={12} className="text-green" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                                 </button>
                               </div>
                             )}

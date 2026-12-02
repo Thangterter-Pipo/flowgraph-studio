@@ -1,3 +1,5 @@
+import type { FlowEdge, FlowNode } from '../ui/studio/model';
+
 export type AgentStatus =
   | 'idle'
   | 'running'
@@ -81,8 +83,8 @@ export interface AgentApprovalRequest {
   graphValid?: boolean;
   validationErrorCount?: number;
   graphSnapshot?: {
-    nodes: any[];
-    edges: any[];
+    nodes: FlowNode[];
+    edges: FlowEdge[];
   };
 }
 

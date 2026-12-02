@@ -9,9 +9,28 @@ import { generateCancellable } from './generateCancellable';
 import { admitUpscaleMedia, checkUpscaleAbort, upscaleError, upscaleInput, upscaleMediaLease } from './upscaleBoundary';
 import { raceWithSignal } from '../ExecutionContext';
 import { saveStitchArtifact, stitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import { BlobSource, Input, MP4, WEBM } from 'mediabunny';
 
 async function inspectUpscaledVideo(blob: Blob, signal?: AbortSignal): Promise<{ duration: number; width: number; height: number }> {
-  if (typeof document === 'undefined' || !blob.size || blob.type !== 'video/mp4') {
+  if (!blob.size || blob.type !== 'video/mp4') {
+    throw new RuntimeError('MEDIA_FAILED', 'Upscaled video cannot be decoded.');
+  }
+  let mbInput: Input | undefined;
+  try {
+    mbInput = new Input({ source: new BlobSource(blob), formats: [MP4, WEBM] });
+    const track = await mbInput.getPrimaryVideoTrack();
+    const duration = await mbInput.computeDuration();
+    const width = track?.displayWidth || track?.codedWidth || 0;
+    const height = track?.displayHeight || track?.codedHeight || 0;
+    if (Number.isFinite(duration) && duration > 0 && width > 0 && height > 0) {
+      return { duration, width, height };
+    }
+  } catch {
+    // Fall back to HTMLVideoElement metadata probe (preserves synthetic Blob unit tests).
+  } finally {
+    mbInput?.dispose?.();
+  }
+  if (typeof document === 'undefined') {
     throw new RuntimeError('MEDIA_FAILED', 'Upscaled video cannot be decoded.');
   }
   const url = URL.createObjectURL(blob);
@@ -124,22 +143,25 @@ export class VideoUpscaleExecutor implements NodeExecutor {
         // Live Flow 2026-11-13: 1080p Upscaled is available from the exact
         // video's Download menu, while the legacy labs.google upsample API
         // fails AUTH_EXPIRED. Never submit a second Generate as fallback.
-        const captured = await raceWithSignal(
-          this.adapter.captureUpscaledVideo(refVideo.mediaId, projectId, targetResolution as '270p' | '720p' | '1080p' | '4K'),
-          signal,
+        const capturePromise = this.adapter.captureUpscaledVideo(
+          refVideo.mediaId,
+          projectId,
+          targetResolution as '270p' | '720p' | '1080p' | '4K',
         );
+        capturePromise.catch(() => undefined);
+        const captured = await raceWithSignal(capturePromise, signal);
         checkUpscaleAbort(context, signal);
         if (captured?.mediaId !== refVideo.mediaId || captured?.projectId !== projectId
           || captured?.mimeType !== 'video/mp4'
           || !captured.dataUrl?.startsWith('data:video/mp4;base64,')) {
           throw new RuntimeError('MEDIA_FAILED', 'Video upscale returned an unverified source identity.', { nodeId: context.nodeId });
         }
-        const blob = await (await fetch(captured.dataUrl)).blob();
-        if (!blob.size || blob.size > 24 * 1024 * 1024 || blob.type !== 'video/mp4') {
+        const blob = await (await fetch(captured.dataUrl, { signal })).blob();
+        if (!blob.size || blob.size > 128 * 1024 * 1024 || blob.type !== 'video/mp4') {
           throw new RuntimeError('MEDIA_FAILED', 'Video upscale MP4 is invalid or too large.', { nodeId: context.nodeId });
         }
         const metadata = await inspectUpscaledVideo(blob, signal);
-        const requiredLongEdge = is4k ? 3840 : targetResolution === '1080p' ? 1920 : targetResolution === '720p' ? 1280 : 480;
+        const requiredLongEdge = is4k ? 3840 : (targetResolution === '1080p' || targetResolution === 'UPSAMPLE1080') ? 1920 : targetResolution === '720p' ? 1280 : 480;
         if (Math.max(metadata.width, metadata.height) < requiredLongEdge) {
           throw new RuntimeError('MEDIA_FAILED', 'Video upscale output did not reach the requested resolution.', { nodeId: context.nodeId });
         }

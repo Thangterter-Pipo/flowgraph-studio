@@ -19,6 +19,7 @@ import { extractSafeCanvasPreview } from '../../src/ui/studio/templatePreviewMed
 import { TemplatesModal } from '../../src/ui/studio/TemplatesModal';
 import { validateWorkflowGraph } from '../../src/ui/studio/runWorkflowExecution';
 import { routeDirectorIntent } from '../../src/agent/router/IntentRouter';
+import { node, type FlowNode } from '../../src/ui/studio/model';
 
 beforeEach(() => localStorage.clear());
 afterEach(() => cleanup());
@@ -167,15 +168,15 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
       expect(manualToggle.getAttribute('aria-expanded')).toBe('true');
       expect(container.querySelectorAll('.tpl-var-field')).toHaveLength(17);
 
-      // Filter by Video mẫu & verify video cards render
+      // Filter by Video mẫu & verify un-extended standard Google Flow video cards render
       fireEvent.click(getByRole('button', { name: /Video mẫu/i }));
       const videoCards = [...container.querySelectorAll<HTMLElement>('.tpl-card-showcase')];
-      expect(videoCards).toHaveLength(2);
+      expect(videoCards).toHaveLength(5);
 
       // Switch back to Nhân vật filter & click Tạo bằng AI (tự điền mẫu)
       fireEvent.click(getByRole('button', { name: /Nhân vật/i }));
       const charCards = [...container.querySelectorAll<HTMLElement>('.tpl-card-showcase')];
-      expect(charCards).toHaveLength(2);
+      expect(charCards).toHaveLength(3);
       const studioBrief = getByLabelText('Mô tả ngắn cho AI tự điền mẫu') as HTMLTextAreaElement;
       fireEvent.change(studioBrief, {
         target: { value: 'Nữ đầu bếp Naya 26 tuổi, tóc búi cao nâu đậm, áo thun coral' },
@@ -277,40 +278,52 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
     // Select video template & verify <video> renders with src and poster in Inspector
     fireEvent.click(getByRole('button', { name: /Video mẫu/i }));
     const inspectorVideo = container.querySelector<HTMLVideoElement>('.tpl-inspector-media video');
-    expect(inspectorVideo?.getAttribute('src')).toContain('tpl-video-template-story-3act.mp4');
-    expect(inspectorVideo?.getAttribute('poster')).toContain('tpl-video-template-story-3act.jpg');
+    expect(inspectorVideo?.getAttribute('src')).toContain('tpl-video-template-short-t2v.mp4');
+    expect(inspectorVideo?.getAttribute('poster')).toContain('tpl-video-template-short-t2v.jpg');
   });
 
   it('extractSafeCanvasPreview keeps local data URLs and rejects signed provider https URLs', () => {
-    const withDataUrl: any[] = [
-      { id: 'n1', data: { kind: 't2i', title: 'Ảnh 1', result: { previewUrl: 'data:image/png;base64,AAAA' } } },
+    const withDataUrl: FlowNode[] = [
+      node('n1', 't2i', 0, 0, {
+        title: 'Ảnh 1',
+        result: { type: 'image', previewUrl: 'data:image/png;base64,AAAA' },
+      }),
     ];
     expect(extractSafeCanvasPreview(withDataUrl)?.src).toBe('data:image/png;base64,AAAA');
 
-    const withSignedHttps: any[] = [
-      { id: 'n2', data: { kind: 't2i', title: 'Ảnh Flow', result: { previewUrl: 'https://storage.googleapis.com/signed-secret-url' } } },
+    const withSignedHttps: FlowNode[] = [
+      node('n2', 't2i', 0, 0, {
+        title: 'Ảnh Flow',
+        result: { type: 'image', previewUrl: 'https://storage.googleapis.com/signed-secret-url' },
+      }),
     ];
     expect(extractSafeCanvasPreview(withSignedHttps)).toBeUndefined();
   });
 
   it('sanitizes transient signed URLs, runReceipt, status, and project provenance when saving custom templates', () => {
-    const dirtyNode: any = {
-      id: 'n-t2i',
-      type: 'flowNode',
-      position: { x: 0, y: 0 },
-      data: {
+    const baseNode = node('n-t2i', 't2i', 0, 0, {
+      title: 'Hero Image',
+      tone: 'blue',
+      status: 'success',
+      cacheHit: true,
+      runReceipt: {
+        runId: 'run-1',
+        nodeId: 'n-t2i',
         kind: 't2i',
-        title: 'Hero Image',
-        tone: 'blue',
-        status: 'success',
-        cacheHit: true,
-        runReceipt: { signature: 'sig-1', outputs: {} },
-        result: {
-          type: 'image',
-          mediaId: '11111111-1111-4111-8111-111111111111',
-          projectId: 'proj-secret',
-          previewUrl: 'https://storage.googleapis.com/signed-secret-token-url',
-        },
+        status: 'succeeded',
+        completedAt: '2026-12-01T00:00:00Z',
+      },
+      result: {
+        type: 'image',
+        mediaId: '11111111-1111-4111-8111-111111111111',
+        projectId: 'proj-secret',
+        previewUrl: 'https://storage.googleapis.com/signed-secret-token-url',
+      },
+    });
+    const dirtyNode: FlowNode = {
+      ...baseNode,
+      data: {
+        ...baseNode.data,
         config: {
           model: 'Nano Banana 2',
           aspectRatio: '16:9',

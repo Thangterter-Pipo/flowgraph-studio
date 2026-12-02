@@ -1,5 +1,28 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#101827"/>
-  <path d="M18 20h12v12H18zm16 16h12v12H34zM34 20h12v12H34zM18 36h12v12H18z" fill="#8d4df7"/>
-  <path d="M30 26h4m-4 12h4m12-6v4M24 32v4" stroke="#b46cff" stroke-width="4"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <style>
+    .fg-badge { fill: url(#fgBgLight); stroke: #bfd3f7; }
+    .fg-logo-f { stroke: #1d2a3d; }
+    .fg-logo-g { stroke: #2563eb; }
+    .fg-point { fill: #ffffff; stroke: #0891b2; }
+    @media (prefers-color-scheme: dark) {
+      .fg-badge { fill: url(#fgBgDark); stroke: #4b6ba6; }
+      .fg-logo-f { stroke: #f1f4fb; }
+      .fg-logo-g { stroke: #598dff; }
+      .fg-point { fill: #121b2e; stroke: #38d5f5; }
+    }
+  </style>
+  <defs>
+    <linearGradient id="fgBgLight" x1="0" y1="0" x2="0" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#eaf1ff"/>
+    </linearGradient>
+    <linearGradient id="fgBgDark" x1="0" y1="0" x2="0" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1c2b47"/>
+      <stop offset="100%" stop-color="#121b2e"/>
+    </linearGradient>
+  </defs>
+  <rect class="fg-badge" x="2" y="2" width="60" height="60" rx="15" stroke-width="1.6"/>
+  <path class="fg-logo-f" d="M14 47V21.5Q14 17 18.5 17H27.8M14 32H24.8" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="fg-logo-g" d="M49.6 21.6C48 18.2 45.2 17 41.4 17H40.4C35.8 17 33.5 19.8 33.5 24.4V39.6C33.5 44.2 35.8 47 40.4 47H43.8C48 47 50 44.5 50 40.2V32H42.5" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle class="fg-point" cx="42.5" cy="32" r="2.9" stroke-width="2.1"/>
 </svg>

@@ -122,13 +122,13 @@ export function populateCharacterDna(config: Record<string, unknown>): string {
   const characterId = String(config.characterId || 'CHAR_001');
   const characterName = String(config.displayName || config.name || 'Character');
 
-  template = template.replace('[CHARACTER_ID]', characterId);
-  template = template.replace('[CHARACTER_NAME]', characterName);
+  template = template.replace('[CHARACTER_ID]', () => characterId);
+  template = template.replace('[CHARACTER_NAME]', () => characterName);
 
-  if (config.gender) template = template.replace('[GENDER]', String(config.gender));
-  if (config.age) template = template.replace('[AGE]', String(config.age));
-  if (config.ethnicity) template = template.replace('[ETHNICITY]', String(config.ethnicity));
-  if (config.height) template = template.replace('[HEIGHT]', String(config.height));
+  if (config.gender) template = template.replace('[GENDER]', () => String(config.gender));
+  if (config.age) template = template.replace('[AGE]', () => String(config.age));
+  if (config.ethnicity) template = template.replace('[ETHNICITY]', () => String(config.ethnicity));
+  if (config.height) template = template.replace('[HEIGHT]', () => String(config.height));
 
   return template;
 }

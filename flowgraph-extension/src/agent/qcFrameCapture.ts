@@ -5,8 +5,8 @@ export class FrameCaptureError extends Error {
 }
 const LIMIT=400000;
 const TIMEOUT=18000;
-function loadWithTimeout<T>(work:(ok:(value:T)=>void,bad:(error:unknown)=>void)=>void):Promise<T>{
- return new Promise<T>((resolve,reject)=>{const timeout=setTimeout(()=>reject(new FrameCaptureError('MEDIA_TIMEOUT','Media không phản hồi kịp thời.')),TIMEOUT);
+function loadWithTimeout<T>(work:(ok:(value:T)=>void,bad:(error:unknown)=>void)=>void,onTimeout?:()=>void):Promise<T>{
+ return new Promise<T>((resolve,reject)=>{const timeout=setTimeout(()=>{onTimeout?.();reject(new FrameCaptureError('MEDIA_TIMEOUT','Media không phản hồi kịp thời.'));},TIMEOUT);
  work(value=>{clearTimeout(timeout);resolve(value);},error=>{clearTimeout(timeout);reject(error);});});
 }
 function frame(element:HTMLImageElement|HTMLVideoElement,label:string):VisualFrame{
@@ -28,45 +28,48 @@ function frame(element:HTMLImageElement|HTMLVideoElement,label:string):VisualFra
 function sourceCheck(src:string,type:'image'|'video'){
  if(!src||src.length>2000000||!(/^(https:\/\/|http:\/\/localhost[:/]|http:\/\/127\.0\.0\.1[:/]|blob:|data:image\/)/i.test(src)))
   throw new FrameCaptureError('UNSUPPORTED_URL','URL media không được hỗ trợ để đọc frame.');
- if(type==='video'&&src.startsWith('data:'))throw new FrameCaptureError('UNSUPPORTED_VIDEO_URL','Chưa hỗ trợ data URL video.');
+ if(type==='video'&&/^data:/i.test(src))throw new FrameCaptureError('UNSUPPORTED_VIDEO_URL','Chưa hỗ trợ data URL video.');
 }
 export async function captureVisualFrames(src:string,type:'image'|'video',signal?:AbortSignal):Promise<VisualFrame[]>{
  sourceCheck(src,type);
  if(signal?.aborted)throw new FrameCaptureError('ABORTED','Đã hủy kiểm tra.');
  if(type==='image'){
+  let cleanup=()=>{};
   return loadWithTimeout<VisualFrame[]>((resolve,reject)=>{
    const img=new Image();img.crossOrigin='anonymous';let finished=false;
-   const cleanup=()=>{img.onload=null;img.onerror=null;signal?.removeEventListener('abort',abort);};
+   cleanup=()=>{img.onload=null;img.onerror=null;signal?.removeEventListener('abort',abort);};
    const abort=()=>{if(finished)return;finished=true;cleanup();img.src='';reject(new FrameCaptureError('ABORTED','Đã hủy kiểm tra.'));};
    signal?.addEventListener('abort',abort,{once:true});
    img.onload=()=>{if(finished)return;finished=true;cleanup();try{resolve([frame(img,'Ảnh đầu ra')]);}catch(e){reject(e);}};
    img.onerror=()=>{if(finished)return;finished=true;cleanup();reject(new FrameCaptureError('IMAGE_LOAD_FAILED','Không thể tải ảnh đầu ra.'));};
    img.src=src;
-  });
+  },()=>{cleanup();});
  }
  const video=document.createElement('video');video.crossOrigin='anonymous';video.preload='auto';video.muted=true;video.playsInline=true;
  try{
+  let cleanupLoad=()=>{};
   await loadWithTimeout<void>((resolve,reject)=>{
-   const cleanup=()=>{video.onloadedmetadata=null;video.onerror=null;signal?.removeEventListener('abort',abort);};
-   const abort=()=>{cleanup();reject(new FrameCaptureError('ABORTED','Đã hủy kiểm tra.'));};
+   cleanupLoad=()=>{video.onloadedmetadata=null;video.onerror=null;signal?.removeEventListener('abort',abort);};
+   const abort=()=>{cleanupLoad();reject(new FrameCaptureError('ABORTED','Đã hủy kiểm tra.'));};
    signal?.addEventListener('abort',abort,{once:true});
-   video.onloadedmetadata=()=>{cleanup();resolve();};
-   video.onerror=()=>{cleanup();reject(new FrameCaptureError('VIDEO_LOAD_FAILED','Không thể tải video.'));};
+   video.onloadedmetadata=()=>{cleanupLoad();resolve();};
+   video.onerror=()=>{cleanupLoad();reject(new FrameCaptureError('VIDEO_LOAD_FAILED','Không thể tải video.'));};
    video.src=src;video.load();
-  });
+  },()=>{cleanupLoad();});
   if(!Number.isFinite(video.duration)||video.duration<=0)throw new FrameCaptureError('INVALID_DURATION','Video không có thời lượng hợp lệ.');
   const frames:VisualFrame[]=[];
   for(const [i,fraction] of [.1,.5,.9].entries()){
    if(signal?.aborted)throw new FrameCaptureError('ABORTED','Đã hủy kiểm tra.');
    const time=Math.min(Math.max(.01,video.duration*fraction),Math.max(.01,video.duration-.01));
+   let cleanupSeek=()=>{};
    await loadWithTimeout<void>((resolve,reject)=>{
-    const cleanup=()=>{video.onseeked=null;video.onerror=null;signal?.removeEventListener('abort',abort);};
-    const abort=()=>{cleanup();reject(new FrameCaptureError('ABORTED','Đã hủy kiểm tra.'));};
+    cleanupSeek=()=>{video.onseeked=null;video.onerror=null;signal?.removeEventListener('abort',abort);};
+    const abort=()=>{cleanupSeek();reject(new FrameCaptureError('ABORTED','Đã hủy kiểm tra.'));};
     signal?.addEventListener('abort',abort,{once:true});
-    video.onseeked=()=>{cleanup();resolve();};
-    video.onerror=()=>{cleanup();reject(new FrameCaptureError('SEEK_FAILED','Không thể tìm đến frame video.'));};
-    try{video.currentTime=time;}catch(error){cleanup();reject(error);}
-   });
+    video.onseeked=()=>{cleanupSeek();resolve();};
+    video.onerror=()=>{cleanupSeek();reject(new FrameCaptureError('SEEK_FAILED','Không thể tìm đến frame video.'));};
+    try{video.currentTime=time;}catch(error){cleanupSeek();reject(error);}
+   },()=>{cleanupSeek();});
    frames.push(frame(video,'Frame '+(i+1)+' @ '+time.toFixed(2)+'s'));
   }
   return frames;

@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useMemo,useState} from 'react';
 import {Activity,AlertCircle,CheckCircle2,ChevronDown,Clock3,Crosshair,Loader2,RotateCcw,ShieldCheck,Square,Wrench} from 'lucide-react';
 import type {AgentStreamTool} from '../../agent/streamTypes';
 import type {AgentStatus,AgentStep} from '../../agent/types';
@@ -92,14 +92,18 @@ function rowState(row:Row,busy:boolean,status:AgentStatus){
  if(v.sampleGate==='NOT_CLEARED'||v.downloadReady===false||v.qualityDisposition==='SIGN_OFF_OVERRIDE')return ['review','Cần xem xét'];
  return v.success===true||v.valid===true?['done','Hoàn thành']:['neutral','Đã trả kết quả'];
 }
-export function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFocusNode,onRetryNode,fallbackNodeId}:{steps:AgentStep[];status:AgentStatus;active:boolean;pendingTools?:AgentStreamTool[];onFocusNode?:(nodeId:string)=>void;onRetryNode?:(nodeId:string)=>void;fallbackNodeId?:string}){
+export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFocusNode,onRetryNode,fallbackNodeId}:{steps:AgentStep[];status:AgentStatus;active:boolean;pendingTools?:AgentStreamTool[];onFocusNode?:(nodeId:string)=>void;onRetryNode?:(nodeId:string)=>void;fallbackNodeId?:string}){
  const busy=active&&['running','rendering','awaiting_approval'].includes(status);
  const [now,setNow]=useState(Date.now);
  const [expanded,setExpanded]=useState(true);
- useEffect(()=>{if(!busy)return;setNow(Date.now());const id=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(id)},[busy]);
- const rows=pairDirectorSteps(steps);
- if(!rows.length&&!pendingTools.length)return null;
- const tools=rows.filter(r=>r.call||r.result),returned=tools.filter(r=>r.result).length;
+ useEffect(()=>{if(!busy)return;const id=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(id)},[busy]);
+ const prepared=useMemo(()=>pairDirectorSteps(steps).map(row=>({
+  row,
+  input:publicToolFields(row.call?.toolArgs),
+  output:publicToolFields(row.result?.toolResult),
+ })),[steps]);
+ if(!prepared.length&&!pendingTools.length)return null;
+ const tools=prepared.filter(item=>item.row.call||item.row.result),returned=tools.filter(item=>item.row.result).length;
  const handleFocusNode=(nodeId:string)=>{
   if(onFocusNode){onFocusNode(nodeId);return;}
   window.dispatchEvent(new CustomEvent('flowgraph:focus-node',{detail:{nodeId}}));
@@ -114,20 +118,19 @@ export function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFo
  };
  return <section className="director-execution" aria-label="Hoạt động AI Director">
   <button type="button" className="director-execution-heading" onClick={()=>setExpanded(v=>!v)} aria-expanded={expanded}>
-   <Activity size={14}/><strong>Hoạt động của AI</strong><span className="director-execution-count">{returned}/{tools.length} tool đã phản hồi</span><ChevronDown size={14} className={expanded?'is-open':''}/>
+   <Activity size={14} aria-hidden="true"/><strong>Hoạt động của AI</strong><span className="director-execution-count">{returned}/{tools.length} tool đã phản hồi</span><ChevronDown size={14} aria-hidden="true" className={expanded?'is-open':''}/>
   </button>
   {expanded&&<div className="director-execution-list">
-   {rows.map(row=>{
+   {prepared.map(({row,input,output})=>{
     const [tone,label]=rowState(row,busy,status);
     const title=row.event?({approval_required:'Cổng phê duyệt',render_started:'Bắt đầu render',error:'Tác vụ gặp lỗi',success:'Tác vụ kết thúc'}[row.name]||row.name):(labels[row.name]||row.name);
     const duration=row.call&&(row.result||busy)?elapsed((row.result?.timestamp??now)-row.call.timestamp):null;
-    const input=publicToolFields(row.call?.toolArgs),output=publicToolFields(row.result?.toolResult);
     const Icon=tone==='running'?Loader2:tone==='done'?CheckCircle2:tone==='error'?AlertCircle:tone==='review'?ShieldCheck:row.event?Square:Wrench;
     const isActionableIssue=tone==='error'||tone==='review';
     const targetNodeId=isActionableIssue?extractTraceNodeId(input,output,tone==='error'?fallbackNodeId:undefined):undefined;
     return <div key={row.id} className={'director-tool-item tone-'+tone}>
       <details className={'director-tool-row tone-'+tone}>
-        <summary><Icon size={14} className={tone==='running'?'director-spin':''}/><span className="director-tool-name"><strong>{title}</strong>{!row.event&&<code>{row.name}</code>}</span><span className="director-tool-state">{label}</span>{duration&&<span className="director-tool-time"><Clock3 size={10}/>{duration}</span>}<ChevronDown size={12}/></summary>
+        <summary><Icon size={14} aria-hidden="true" className={tone==='running'?'director-spin':''}/><span className="director-tool-name"><strong>{title}</strong>{!row.event&&<code>{row.name}</code>}</span><span className="director-tool-state">{label}</span>{duration&&<span className="director-tool-time"><Clock3 size={10} aria-hidden="true"/>{duration}</span>}<ChevronDown size={12} aria-hidden="true"/></summary>
         <div className="director-tool-detail">
          {row.call&&<><span>ĐẦU VÀO · thông tin an toàn</span><pre>{Object.keys(input).length?JSON.stringify(input,null,2):'Không có metadata hiển thị.'}</pre></>}
          {row.result&&<><span>ĐẦU RA · thông tin an toàn</span><pre>{Object.keys(output).length?JSON.stringify(output,null,2):'Đã nhận phản hồi từ công cụ.'}</pre></>}
@@ -145,7 +148,7 @@ export function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFo
       </div>}
     </div>;
    })}
-   {pendingTools.map(p=><details key={'partial-'+p.index} className="director-tool-row tone-running director-tool-partial"><summary><Loader2 size={14} className="director-spin"/><span className="director-tool-name"><strong>{labels[p.name]||p.name||'Đang nhận tên công cụ'}</strong><code>{p.name||'tool'}</code></span><span className="director-tool-state">Đang nhận tham số · {p.argumentChars} ký tự</span><ChevronDown size={12}/></summary><div className="director-tool-detail"><span>ĐẦU VÀO · bản xem trước, chưa thực thi</span><pre>{Object.keys(p.fields).length?JSON.stringify(p.fields,null,2):'Đang nhận JSON chưa hoàn chỉnh.'}</pre></div></details>)}
+   {pendingTools.map(p=><details key={'partial-'+p.index} className="director-tool-row tone-running director-tool-partial"><summary><Loader2 size={14} aria-hidden="true" className="director-spin"/><span className="director-tool-name"><strong>{labels[p.name]||p.name||'Đang nhận tên công cụ'}</strong><code>{p.name||'tool'}</code></span><span className="director-tool-state">Đang nhận tham số · {p.argumentChars} ký tự</span><ChevronDown size={12} aria-hidden="true"/></summary><div className="director-tool-detail"><span>ĐẦU VÀO · bản xem trước, chưa thực thi</span><pre>{Object.keys(p.fields).length?JSON.stringify(p.fields,null,2):'Đang nhận JSON chưa hoàn chỉnh.'}</pre></div></details>)}
   </div>}
  </section>
-}
+});

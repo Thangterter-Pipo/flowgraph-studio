@@ -197,15 +197,5 @@ export function mediaNodeSettingsRows(args: {
     return rows;
   }
 
-  if (args.kind === 'preview') {
-    rows.push({ label: 'Vai trò', value: 'Xem trước / Điểm chạy' });
-    rows.push({ label: 'Trạng thái', value: mediaId ? 'Đã nối' : 'Trống' });
-    if (mediaType) rows.push({ label: 'Loại', value: mediaType });
-    if (mediaId && !isLocalMediaKey(mediaId)) rows.push({ label: 'Media', value: shortMediaId(mediaId) });
-    if (projectId && projectId !== 'current') rows.push({ label: 'Dự án', value: shortMediaId(projectId) });
-    rows.push({ label: 'Ghi chú', value: 'Điểm thực thi, truyền tiếp' });
-    return rows;
-  }
-
   return rows;
 }

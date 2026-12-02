@@ -55,7 +55,7 @@ export interface RuntimeNodeEvent {
   nodeId: string;
   state: RuntimeNodeState;
   error?: { code: string; message: string; retryable: boolean; diagnosticId?: string; reason?: string };
-  result?: { type: 'image' | 'video'; mediaId: string; previewUrl: string; mimeType?: string; fileName?: string; projectId?: string };
+  result?: { type: 'image' | 'video'; mediaId: string; previewUrl: string; mimeType?: string; fileName?: string; projectId?: string; watermarkStatus?: 'cleaned' | 'unchanged'; watermarkReason?: string };
   creditsUsed?: number;
   /** True when the node result was replayed from the project cache (no provider call). */
   cacheHit?: boolean;
@@ -390,7 +390,7 @@ export class WorkflowRuntime {
       if (error instanceof RuntimeError) throw error;
       throw toRuntimeError(error);
     } finally {
-      if (context.aborted) this.activeRun = null;
+      if (context.aborted && this.activeRun === session) this.activeRun = null;
     }
   }
 

@@ -42,6 +42,12 @@ export const capabilityRegistry: Record<string, CapabilityMeta> = {
     summary: 'Text-to-Image via flowMedia:batchGenerateImages.',
     evidence: '§7.1 Text-to-Image',
   },
+  imageSelect: {
+    maturity: 'RUNTIME_LOCAL',
+    label: 'LOCAL',
+    experimental: false,
+    summary: 'Chọn một ảnh từ đầu ra batch (x2–x4) để truyền xuống bước tiếp theo.',
+  },
   t2v: {
     maturity: 'RUNTIME_VERIFIED',
     label: 'VERIFIED',
@@ -191,13 +197,6 @@ export const capabilityRegistry: Record<string, CapabilityMeta> = {
     experimental: true,
     summary: 'Audio input placeholder only. No verified Flow audio ingest/executor contract is available yet.',
   },
-  preview: {
-    maturity: 'RUNTIME_VERIFIED',
-    label: 'VERIFIED',
-    experimental: false,
-    summary: 'Inspects and passes through upstream media reference with preview metadata; live verified.',
-    evidence: '§12.4 Preview (FG-1206 Live 2026-09-05)',
-  },
   condition: {
     maturity: 'LOCAL_UTILITY',
     label: 'LOCAL',
@@ -249,13 +248,13 @@ export interface RuntimeCapabilityRow {
 export const runtimeCapabilityMatrix: RuntimeCapabilityRow[] = [
   { kind: 'prompt', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: false, note: 'Local text output.' },
   { kind: 't2i', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'Real Flow UI generation (CDP text insert + trusted Generate click); live Runs 1-7.' },
+  { kind: 'imageSelect', runtime: 'RUNTIME_LOCAL', executor: true, adapter: false, note: 'Selects one IMAGE item by index from T2I batch IMAGE_LIST output.' },
   { kind: 'i2v', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'Exact upstream IMAGE mediaId selected in the Flow gallery, then UI generate; live Runs 1-7.' },
   { kind: 'download', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'Trusted tile click + Fetch-intercepted signed URL + chrome.downloads; live Runs 1-7 (mp4 on disk).' },
   { kind: 'mediaInput', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: false, note: 'Injects existing project media reference into workflow graph; live verified.' },
   { kind: 'imageInput', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: false, note: 'Injects existing project image reference into workflow graph; live verified.' },
   { kind: 'videoInput', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: false, note: 'Injects existing project video reference into workflow graph; live verified.' },
   { kind: 'audioInput', runtime: 'COMING_SOON', executor: false, adapter: false, note: 'Disabled placeholder only. No verified audio input executor/provider contract.' },
-  { kind: 'preview', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: false, note: 'Inspects and passes through upstream media reference with preview metadata; live verified.' },
   { kind: 't2v', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'Flow UI VIDEO mode + poll; 3 fresh live runs.' },
   { kind: 'extend', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'Extend Forward and Edit Video executor + UI binding; live Runs 1 & 2 verified 2026-09-05.' },
   { kind: 'interpolation', runtime: 'RUNTIME_VERIFIED', executor: true, adapter: true, note: 'Start + End Frame interpolation executor + UI binding; live Runs 1 & 2 verified 2026-09-05.' },

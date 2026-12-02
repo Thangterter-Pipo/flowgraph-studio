@@ -63,7 +63,7 @@ export function isLegacyPlanChunk(args:unknown,plan:{nodes:Array<{kind:string}>;
  const shots=plan.descriptor.shots;
  const refs=nodes.filter(n=>n.kind==='reference');
  if(refs.length!==shots.length||!refs.length||shots.some(s=>s.method!=='reference'))return false;
- if(nodes.some(n=>!['reference','videoConcat','preview','download'].includes(n.kind)))return false;
+ if(nodes.some(n=>!['reference','videoConcat','download'].includes(n.kind)))return false;
  if(!shots.every(s=>refs.some(n=>n.alias===s.id||n.alias===s.alias)))return false;
  return refs.some(n=>!edges.some(e=>e.target===n.alias&&e.targetHandle==='references'));
 }
@@ -148,6 +148,29 @@ export function autoWireReferenceInputs(input:{existingNodes:FlowNode[];existing
 }
 export type CompiledDagNode={alias:string;kind:string;config:Record<string,string>};
 export type CompiledDagEdge={source:string;sourceHandle:string;target:string;targetHandle:string};
+
+export type SourcePortConfigIssue =
+  | { code: 'BATCH_OUTPUT_PORT_MISMATCH'; validHandle: 'image' | 'images'; batchCount: number }
+  | { code: 'STORYBOARD_2X2_HANDLE_UNSUPPORTED' };
+
+export function validateSourcePortForConfig(
+  kind: string | undefined,
+  config: Record<string, string> | undefined,
+  sourceHandle: string,
+): SourcePortConfigIssue | undefined {
+  if (kind === 't2i' && (sourceHandle === 'image' || sourceHandle === 'images')) {
+    const batch = Number(String(config?.batchCount ?? '1').trim().replace(/^x/i, ''));
+    const validHandle = Number.isInteger(batch) && batch > 1 && batch <= 4 ? 'images' : 'image';
+    if (sourceHandle !== validHandle) {
+      return { code: 'BATCH_OUTPUT_PORT_MISMATCH', validHandle, batchCount: batch || 1 };
+    }
+  }
+  if (kind === 'storyboardSplit' && config?.gridFormat === '2x2' && /^shot[5-9]$/.test(sourceHandle)) {
+    return { code: 'STORYBOARD_2X2_HANDLE_UNSUPPORTED' };
+  }
+  return undefined;
+}
+
 /** Assert the entire compiled plan is a closed, typed, acyclic graph before issuing a plan ID. */
 export function validateCompiledDag(nodes:CompiledDagNode[],edges:CompiledDagEdge[],existing:FlowNode[]):ValidationIssue[]{
  const issues=validateWorkflowDefinitions(nodes,edges);
@@ -159,6 +182,14 @@ export function validateCompiledDag(nodes:CompiledDagNode[],edges:CompiledDagEdg
  for(const e of edges){
   const src=byAlias.get(e.source),ext=external.get(e.source),dst=byAlias.get(e.target);
   const sourceKind=src?.kind??ext?.data.kind;
+  const sourceCfg=src?.config??ext?.data.config;
+  const portIssue=validateSourcePortForConfig(sourceKind,sourceCfg,e.sourceHandle);
+  if(portIssue?.code==='BATCH_OUTPUT_PORT_MISMATCH'){
+   issues.push(issue('BATCH_OUTPUT_PORT_MISMATCH',`T2I emits ${portIssue.validHandle}, not ${e.sourceHandle}`,[e.source,e.target]));continue;
+  }
+  if(portIssue?.code==='STORYBOARD_2X2_HANDLE_UNSUPPORTED'){
+   issues.push(issue('INVALID_COMPILED_EDGE',`Storyboard 2x2 does not emit ${e.sourceHandle}`,[e.source,e.target]));continue;
+  }
   const out=sourceKind&&nodePortCatalog[sourceKind]?.outputs.find(p=>p.id===e.sourceHandle&&p.connectable!==false);
   const inp=dst&&nodePortCatalog[dst.kind]?.inputs.find(p=>p.id===e.targetHandle&&p.connectable!==false);
   if(!out||!inp||!portTypesCompatible(out.type,inp.type)){issues.push(issue('INVALID_COMPILED_EDGE','Invalid compiled edge',[e.source,e.target]));continue;}
@@ -168,6 +199,7 @@ export function validateCompiledDag(nodes:CompiledDagNode[],edges:CompiledDagEdg
   seen.add(key);
   const sk=JSON.stringify([e.target,e.targetHandle]);const count=(incoming.get(sk)??0)+1;incoming.set(sk,count);
   if(count>1&&!inp.multiple)issues.push(issue('MULTIPLE_SOURCE','Compiled socket accepts a single source',[e.target]));
+  if(dst?.kind==='reference'&&e.targetHandle==='references'&&count>3)issues.push(issue('REFERENCE_LIMIT_EXCEEDED','At most three reference connections are supported',[e.target]));
  }
  const spec=nodes.map(n=>({id:n.alias,kind:n.kind,config:n.config,inputs:nodePortCatalog[n.kind]?.inputs??[],outputs:nodePortCatalog[n.kind]?.outputs??[]}));
  issues.push(...validateNewRequiredInputs(spec,edges.map((e,i)=>({...e,id:'compiled_'+i}))));

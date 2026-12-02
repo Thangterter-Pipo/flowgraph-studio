@@ -5,6 +5,9 @@ import type { RuntimeOutputs } from '../../engine/execution/NodeExecutor';
 import type { FlowEdge, FlowNode } from './model';
 import { portsForKind } from './ports';
 
+import { loadImageArtifact } from '../../runtime/image/ImageArtifactStore';
+import { loadStitchArtifact } from '../../runtime/stitch/StitchArtifactStore';
+
 export type WorkflowRunMode = 'restart' | 'continue' | 'keyframes';
 
 export interface RunReceipt {
@@ -50,15 +53,27 @@ function sameExecutionSignature(a: string, b: string | undefined): boolean {
   } catch { return false; }
 }
 
-function validValue(value: RuntimeValue | undefined, projectId: string, nodeKind?: string): boolean {
+function validValue(
+  value: RuntimeValue | undefined,
+  projectId: string,
+  nodeKind?: string,
+  verifiedLocalArtifactIds?: ReadonlySet<string>,
+): boolean {
   if (!value || value.value === null || value.value === undefined) return false;
   if (['image', 'video', 'media'].includes(value.type)) {
     const media = value.value as Record<string, unknown>;
     const id = typeof media.mediaId === 'string' ? media.mediaId.trim() : '';
+    const isStitch = /^stitch-idb:/i.test(id);
+    const isImageIdb = /^image-idb:/i.test(id);
+    const localArtifactAllowed = isStitch
+      ? (nodeKind === 'videoInput' || Boolean(verifiedLocalArtifactIds?.has(id)))
+      : isImageIdb
+        ? (!verifiedLocalArtifactIds || verifiedLocalArtifactIds.has(id))
+        : true;
     return media.provider === 'GOOGLE_FLOW' && media.projectId === projectId
       && Boolean(id)
       && !/^(?:local-|dropped-|local-vid-|stitched-|concat-)/i.test(id)
-      && (nodeKind === 'videoInput' || !/^stitch-idb:/i.test(id))
+      && localArtifactAllowed
       && (value.type === 'image' ? media.type === 'IMAGE'
         : value.type === 'video' ? media.type === 'VIDEO'
         : media.type === 'IMAGE' || media.type === 'VIDEO');
@@ -69,7 +84,12 @@ function validValue(value: RuntimeValue | undefined, projectId: string, nodeKind
   return ['character', 'json'].includes(value.type) && typeof value.value === 'object';
 }
 
-function validOutputs(node: FlowNode, outputs: RuntimeOutputs, projectId: string): boolean {
+function validOutputs(
+  node: FlowNode,
+  outputs: RuntimeOutputs,
+  projectId: string,
+  verifiedLocalArtifactIds?: ReadonlySet<string>,
+): boolean {
   if (node.data.kind === 't2i') {
     const count = Number(node.data.config.batchCount ?? '1');
     if (!Number.isInteger(count) || count < 1 || count > 4) return false;
@@ -77,7 +97,7 @@ function validOutputs(node: FlowNode, outputs: RuntimeOutputs, projectId: string
       const images = outputs.images;
       if (!Array.isArray(images) || images.length !== count || outputs.image !== undefined) return false;
       const ids = images.map((image) => (image.value as { mediaId?: string } | null)?.mediaId);
-      return images.every((image) => validValue(image, projectId, node.data.kind) && image.type === 'image')
+      return images.every((image) => validValue(image, projectId, node.data.kind, verifiedLocalArtifactIds) && image.type === 'image')
         && ids.every((id) => typeof id === 'string') && new Set(ids).size === count;
     }
   }
@@ -85,7 +105,7 @@ function validOutputs(node: FlowNode, outputs: RuntimeOutputs, projectId: string
     if (port.required === false && !outputs[port.id]) return true;
     const value = outputs[port.id];
     if (Array.isArray(value)) return false;
-    if (!validValue(value, projectId, node.data.kind)) return false;
+    if (!validValue(value, projectId, node.data.kind, verifiedLocalArtifactIds)) return false;
     const expected = port.type.toLowerCase();
     return expected === 'any' || (expected === 'prompt' ? value.type === 'text'
       : expected === 'media' ? ['media', 'image', 'video'].includes(value.type)
@@ -93,8 +113,61 @@ function validOutputs(node: FlowNode, outputs: RuntimeOutputs, projectId: string
   });
 }
 
+export function collectKeyframeNodeIds(
+  nodes: ReadonlyArray<{ id: string; kind: string }>,
+  edges: ReadonlyArray<{ source: string; target: string }>,
+): Set<string> {
+  const included = new Set(nodes.filter((node) => executionStage(node.kind) <= 1).map((node) => node.id));
+  const queue = [...included];
+  while (queue.length) {
+    const targetId = queue.pop()!;
+    for (const edge of edges) {
+      if (edge.target === targetId && !included.has(edge.source)) {
+        included.add(edge.source);
+        queue.push(edge.source);
+      }
+    }
+  }
+  return included;
+}
+
+export async function verifyReceiptLocalArtifacts(nodes: FlowNode[], projectId: string): Promise<Set<string>> {
+  const verified = new Set<string>();
+  if (!projectId) return verified;
+  const candidateIds = new Set<string>();
+  for (const node of nodes) {
+    const outputs = (node.data.runReceipt as RunReceipt | undefined)?.outputs;
+    if (!outputs) continue;
+    for (const raw of Object.values(outputs)) {
+      const items = Array.isArray(raw) ? raw : [raw];
+      for (const item of items) {
+        const mediaId = typeof (item?.value as { mediaId?: unknown } | null)?.mediaId === 'string'
+          ? String((item?.value as { mediaId: string }).mediaId).trim()
+          : '';
+        if (/^(?:image-idb:|stitch-idb:)/i.test(mediaId)) candidateIds.add(mediaId);
+      }
+    }
+  }
+  await Promise.all([...candidateIds].map(async (id) => {
+    try {
+      if (/^stitch-idb:/i.test(id)) await loadStitchArtifact(id, projectId);
+      else await loadImageArtifact(id, projectId);
+      verified.add(id);
+    } catch {
+      // Missing/corrupt local IDB artifact stays excluded from verifiedLocalArtifactIds.
+    }
+  }));
+  return verified;
+}
+
 /** Planning never mutates the canvas or the project cache. */
-export function buildRunModePlan(mode: WorkflowRunMode, nodes: FlowNode[], edges: FlowEdge[], projectId: string) {
+export function buildRunModePlan(
+  mode: WorkflowRunMode,
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  projectId: string,
+  options?: { verifiedLocalArtifactIds?: ReadonlySet<string> },
+) {
   const graph = planGraph(nodes.map((node) => ({ id: node.id, kind: node.data.kind })), edges.map((edge) => ({
     ...edge, sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined,
   })));
@@ -107,8 +180,11 @@ export function buildRunModePlan(mode: WorkflowRunMode, nodes: FlowNode[], edges
   const blocked = graph.cycles.flat();
   let blockReason = blocked.length ? 'Quy trình có vòng lặp; hãy sửa kết nối trước khi chạy.' : undefined;
   const continueLike = mode === 'continue' || mode === 'keyframes';
-  const targetOrder = mode === 'keyframes'
-    ? graph.order.filter((id) => executionStage(byId.get(id)!.data.kind) <= 1)
+  const keyframeIds = mode === 'keyframes'
+    ? collectKeyframeNodeIds(nodes.map((n) => ({ id: n.id, kind: n.data.kind })), edges)
+    : undefined;
+  const targetOrder = keyframeIds
+    ? graph.order.filter((id) => keyframeIds.has(id))
     : graph.order;
   if (!blocked.length) for (const id of targetOrder) {
     const node = byId.get(id)!;
@@ -122,7 +198,7 @@ export function buildRunModePlan(mode: WorkflowRunMode, nodes: FlowNode[], edges
     const upstreamValid = edges.filter((edge) => edge.target === id).every((edge) => initialCompleted.has(edge.source));
     if (continueLike && node.data.status === 'success' && upstreamValid
       && receipt && sameExecutionSignature(receipt.signature, signatures.get(id)) && receipt.outputs
-      && validOutputs(node, receipt.outputs, projectId)) {
+      && validOutputs(node, receipt.outputs, projectId, options?.verifiedLocalArtifactIds)) {
       reuse.push(id);
       initialCompleted.add(id);
       initialOutputs.set(id, receipt.outputs);

@@ -93,7 +93,7 @@ describe('developer diagnostics', () => {
     }
     expect(readFileSync('src/shared/bridge.ts', 'utf8')).toContain("reportDiagnostic('RPC_FAILED')");
     expect(readFileSync('src/runtime/WorkflowRuntime.ts', 'utf8')).toContain("reportDiagnostic('WORKFLOW_FAILED')");
-    expect(readFileSync('src/ui/studio/SettingsModal.tsx', 'utf8')).toContain('<DeveloperModeToggle');
+    expect(readFileSync('src/ui/studio/SettingsModalDialog.tsx', 'utf8')).toContain('<DeveloperModeToggle');
     expect(existsSync('src/ui/components/DeveloperModeToggle.tsx')).toBe(true);
   });
   it('is opt-in, dedupes and never forwards arbitrary error text', async () => {

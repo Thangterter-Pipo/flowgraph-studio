@@ -38,6 +38,7 @@
     --text-secondary: #c5d1e3;
     --muted: #aab8ce;
     --text-muted: #aab8ce;
+    --text-dim: #aab8ce;
 
     /* Primary Interaction & Accent */
     --accent: #598dff;
@@ -90,6 +91,15 @@
     --mf-accent: #598dff;
     --mf-accent-soft: rgba(89, 141, 255, 0.14);
 
+    /* Brand FG Monogram Logo Tokens (Dark) */
+    --fg-logo-bg-top: #1c2b47;
+    --fg-logo-bg-bottom: #121b2e;
+    --fg-logo-border: rgba(128, 170, 255, 0.34);
+    --fg-logo-f: #f1f4fb;
+    --fg-logo-g: #598dff;
+    --fg-logo-node: #38d5f5;
+    --fg-logo-node-core: #121b2e;
+
     /* Geometry, Elevation & Motion */
     --radius-sm: 6px;
     --radius-md: 10px;
@@ -136,6 +146,7 @@
     --text-secondary: #334155;
     --muted: #52627A;
     --text-muted: #52627A;
+    --text-dim: #52627A;
 
     /* Primary Interaction & Accent */
     --accent: #356be6;
@@ -187,6 +198,15 @@
     --mf-muted: #52627A;
     --mf-accent: #356be6;
     --mf-accent-soft: rgba(53, 107, 230, 0.10);
+
+    /* Brand Monogram Logo Tokens (Light) */
+    --fg-logo-bg-top: #ffffff;
+    --fg-logo-bg-bottom: #eaf1ff;
+    --fg-logo-border: #bfd3f7;
+    --fg-logo-f: #1d2a3d;
+    --fg-logo-g: #2563eb;
+    --fg-logo-node: #0891b2;
+    --fg-logo-node-core: #ffffff;
 
     /* Elevation */
     --shadow-panel: 0 8px 24px rgba(29, 42, 61, 0.08);
@@ -267,60 +287,32 @@
 
   .fg-symbol {
     position: relative;
+    display: grid;
+    place-items: center;
     flex: none;
     width: 32px;
     height: 32px;
     border-radius: 9px;
-    background: #17233b;
-    box-shadow: inset 0 0 0 1px rgba(130, 160, 218, 0.34);
+    background: linear-gradient(180deg, var(--fg-logo-bg-top), var(--fg-logo-bg-bottom));
+    box-shadow: inset 0 0 0 1px var(--fg-logo-border);
     isolation: isolate;
     overflow: hidden;
   }
-  .fg-symbol::after {
-    content: "";
-    position: absolute;
-    inset: 6%;
-    border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    pointer-events: none;
-  }
-  .fg-symbol .stem,
-  .fg-symbol .branch {
-    position: absolute;
+  .fg-symbol-svg {
+    width: 100%;
+    height: 100%;
     display: block;
-    background: #598dff;
-    border-radius: 30px;
   }
-  .fg-symbol .stem {
-    left: 28%;
-    top: 24%;
-    width: 7%;
-    height: 55%;
-    background: #38d5f5;
+  .fg-symbol .fg-logo-f {
+    stroke: var(--fg-logo-f);
   }
-  .fg-symbol .branch {
-    left: 29%;
-    height: 7%;
-    width: 43%;
-  }
-  .fg-symbol .branch.top { top: 24%; }
-  .fg-symbol .branch.mid {
-    top: 49%;
-    width: 35%;
-    background: #80aaff;
+  .fg-symbol .fg-logo-g {
+    stroke: var(--fg-logo-g);
   }
   .fg-symbol .point {
-    position: absolute;
-    width: 17%;
-    aspect-ratio: 1;
-    border-radius: 50%;
-    background: #101d38;
-    border: 1.8px solid #38d5f5;
+    fill: var(--fg-logo-node-core);
+    stroke: var(--fg-logo-node);
   }
-  .fg-symbol .point.a { left: 22%; top: 18%; border-color: #38d5f5; }
-  .fg-symbol .point.b { left: 66%; top: 18%; border-color: #598dff; }
-  .fg-symbol .point.c { left: 56%; top: 43%; border-color: #9b7cff; }
-  .fg-symbol .point.d { left: 22%; top: 72%; border-color: #598dff; }
 
   .fg-brand-title {
     font-weight: 780;

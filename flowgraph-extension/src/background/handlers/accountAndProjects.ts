@@ -32,6 +32,7 @@ export interface AccountAndProjectDeps {
   fxApiPost: (path: string, body: unknown) => Promise<unknown>;
   bridgeError: (code: string, message: string, retryable: boolean) => Error;
   providerError: (status: number, body: Record<string, unknown>) => Error;
+  dismissFlowOnboardingPopup?: (tabId: number) => Promise<boolean>;
 }
 
 let deps: AccountAndProjectDeps;
@@ -467,6 +468,9 @@ export async function handleProjectCreate(projectTitle = ''): Promise<ProjectCre
 
   let clicked = false;
   for (let attempt = 0; attempt < 12; attempt++) {
+    if (attempt === 0 || attempt === 3) {
+      await deps.dismissFlowOnboardingPopup?.(tabId);
+    }
     const res = await chrome.scripting.executeScript({
       target: { tabId },
       func: () => {
@@ -526,6 +530,7 @@ export async function handleProjectCreate(projectTitle = ''): Promise<ProjectCre
     throw bridgeError('PROVIDER_ERROR', 'Google Flow chưa điều hướng đến dự án mới.', false);
   }
 
+  await deps.dismissFlowOnboardingPopup?.(tabId);
   setActiveProjectId(createdProjectId);
   const finalTitle = (!isGenericPlaceholder ? explicitTitle : undefined)
     || detectedFlowTitle

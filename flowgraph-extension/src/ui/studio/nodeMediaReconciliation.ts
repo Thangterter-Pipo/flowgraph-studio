@@ -7,27 +7,46 @@ export type MappingOutcome = { node:FlowNode; error?:{code:string;message:string
 /** Recover a media result only from a verified project-bound runtime output,
  * never from an arbitrary URL or the most recent provider gallery item.
  */
+function verifiedMediaRef(item: RuntimeOutputs[string] | undefined, projectId: string, expectedMediaType?: 'IMAGE' | 'VIDEO') {
+ if (!item || Array.isArray(item)) return undefined;
+ if (item.type !== 'image' && item.type !== 'video') return undefined;
+ const media = item.value;
+ if (!media || typeof media !== 'object' || Array.isArray(media)) return undefined;
+ const m = media as Record<string, unknown>;
+ const mediaType = item.type === 'video' ? 'VIDEO' : 'IMAGE';
+ if (expectedMediaType && mediaType !== expectedMediaType) return undefined;
+ if (m.provider !== 'GOOGLE_FLOW' || m.projectId !== projectId
+  || typeof m.mediaId !== 'string' || !m.mediaId.trim()
+  || m.type !== mediaType) return undefined;
+ return {
+  type: item.type as 'image' | 'video',
+  mediaId: m.mediaId,
+  previewUrl: typeof m.previewUrl === 'string' ? m.previewUrl : '',
+  projectId,
+  mimeType: typeof m.mimeType === 'string' ? m.mimeType : undefined,
+  fileName: typeof m.fileName === 'string' ? m.fileName : undefined,
+ };
+}
+
+function hasVerifiedBatchImages(outputs: RuntimeOutputs | undefined, projectId: string): boolean {
+ if (!outputs || !Array.isArray(outputs.images) || outputs.images.length === 0) return false;
+ const refs = outputs.images.map((item) => verifiedMediaRef(item, projectId, 'IMAGE'));
+ if (refs.some((ref) => !ref)) return false;
+ const ids = refs.map((ref) => ref!.mediaId.trim());
+ return new Set(ids).size === ids.length;
+}
+
 export function mediaFromOutput(outputs:RuntimeOutputs|undefined, projectId:string){
  if(!outputs)return undefined;
  const candidates=Object.values(outputs).flatMap(value=>Array.isArray(value)?value:[value])
   .filter((v):v is NonNullable<typeof v>=>Boolean(v))
   .filter(v=>v.type==='image'||v.type==='video');
  if(candidates.length!==1)return undefined;
- const item=candidates[0];
- const media=item.value;
- if(!media||typeof media!=='object'||Array.isArray(media))return undefined;
- const m=media as Record<string,unknown>;
- if(m.provider!=='GOOGLE_FLOW'||m.projectId!==projectId
-  ||typeof m.mediaId!=='string'||!m.mediaId.trim()
-  ||m.type!==(item.type==='video'?'VIDEO':'IMAGE'))return undefined;
- return {type:item.type as 'image'|'video',mediaId:m.mediaId,
-  previewUrl:typeof m.previewUrl==='string'?m.previewUrl:'',
-  projectId,mimeType:typeof m.mimeType==='string'?m.mimeType:undefined,
-  fileName:typeof m.fileName==='string'?m.fileName:undefined};
+ return verifiedMediaRef(candidates[0], projectId);
 }
 const GENERATING_MEDIA_KINDS=new Set([
  't2i','t2v','i2v','reference','interpolation','extend','imageUpscale','videoUpscale',
- 'videoConcat','imageWatermarkRemove','videoWatermarkRemove',
+ 'videoLastFrame','videoConcat','imageWatermarkRemove','videoWatermarkRemove',
 ]);
 export function reconcileRuntimeNodeEvent(node:FlowNode,event:RuntimeNodeEvent,
  projectId:string,receipt?:RunReceipt):MappingOutcome {
@@ -56,7 +75,8 @@ export function reconcileRuntimeNodeEvent(node:FlowNode,event:RuntimeNodeEvent,
     error:{code:'MEDIA_MAPPING_ID_MISMATCH',message:'Provider result and receipt media IDs differ'}};
   }
   const result=unboundResult && outputMedia ? outputMedia : explicit??outputMedia;
-  if(GENERATING_MEDIA_KINDS.has(node.data.kind)&&!result){
+  const verifiedBatchT2i = node.data.kind === 't2i' && !explicit && hasVerifiedBatchImages(event.outputs, projectId);
+  if(GENERATING_MEDIA_KINDS.has(node.data.kind)&&!result&&!verifiedBatchT2i){
    return {node:{...node,data:{...data,status:'failed',errorCode:'MEDIA_MAPPING_MISSING',
     errorMessage:'Runtime báo thành công nhưng thiếu media result/receipt để đồng bộ lên node.'}},
     error:{code:'MEDIA_MAPPING_MISSING',message:'Success without verified media result'}};

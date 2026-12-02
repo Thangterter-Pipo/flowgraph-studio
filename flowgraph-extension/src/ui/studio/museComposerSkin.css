@@ -80,34 +80,36 @@
   opacity: 1;
 }
 .studio-app .copilot-director-compact .composer-ghost-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: 999px;
-  background: var(--director-elevated);
-  border: 1px solid var(--director-line);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  box-sizing: border-box;
 }
 .studio-app .copilot-director-compact .composer-ghost-btn:hover {
   background: var(--bg-hover, #24324D);
 }
 .studio-app .copilot-director-compact .composer-round-submit {
-  width: 40px;
-  height: 40px;
+  width: 30px;
+  height: 30px;
   border-radius: 999px;
   background: var(--director-accent);
   color: #fff;
   border: 1px solid transparent;
   box-shadow: none;
+  box-sizing: border-box;
 }
 .studio-app .copilot-director-compact .composer-round-submit.ready:hover:not(:disabled) {
   background: var(--color-primary-hover, #75A5FF);
   transform: translateY(-1px);
 }
 .studio-app .copilot-director-compact .composer-round-submit:disabled {
-  opacity: .46;
+  opacity: .58;
   cursor: not-allowed;
   box-shadow: none;
   background: var(--director-elevated);
-  border-color: var(--director-line);
+  border-color: transparent;
   color: var(--director-muted);
 }
 .studio-app .copilot-director-compact .composer-round-submit.running {
@@ -115,10 +117,16 @@
   color: var(--bg, #0B1020);
 }
 .studio-app .copilot-director-compact .composer-model-trigger {
+  height: 30px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  line-height: 1.35;
   color: var(--director-ink);
-  background: var(--director-input);
-  border: 1px solid var(--director-line);
-  border-radius: 10px;
+  background: var(--director-elevated);
+  border: 1px solid transparent;
+  border-radius: 8px;
 }
 .copilot-director-compact .composer-model-popup {
   color: var(--director-ink);
@@ -132,7 +140,7 @@
 .copilot-director-compact .copilot-tray-chip.supported {
   color: var(--director-ink);
   background: var(--director-elevated);
-  border-color: var(--director-line);
+  border-color: transparent;
 }
 .copilot-director-compact .chip-type-icon,
 .copilot-director-compact .chip-remove-btn { color: var(--director-muted); }
@@ -150,6 +158,8 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-dock-panel.copilot-
 html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   --director-ink: var(--text, #19263c);
   --director-muted: var(--muted, #5f708b);
+  --director-accent: var(--accent, #356be6);
+  --director-panel: var(--panel, #fff);
   --director-elevated: var(--panel-2, #f1f5f9);
   --director-input: var(--surface-input, #f8fafc);
   --director-line: var(--line, #cbd5e1);
@@ -282,7 +292,7 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   min-width: 0;
   margin-top: 3px;
 }
-.copilot-director-compact:not(.has-approval) .composer-model-selector:not([hidden]) {
+.copilot-director-compact:not(.copilot-docked-sidebar):not(.director-fixed):not(.has-approval) .composer-model-selector:not([hidden]) {
   grid-column: 2 / -2;
   grid-row: 3;
   min-width: 0;
@@ -440,6 +450,11 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   line-height: 1.5;
   text-shadow: 0 1px 3px rgba(2, 7, 16, .8);
   transition: opacity .15s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .copilot-director-compact.director-fixed .director-chat-message {
+    transition: none;
+  }
 }
 .copilot-director-compact.director-fixed .director-chat-message:hover,
 .copilot-director-compact.director-fixed .director-chat-message:focus-within {
@@ -678,8 +693,8 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   padding: 16px;
   border-radius: 15px;
   border: 1px solid var(--director-line, #34415a);
-  background: #18202f;
-  box-shadow: 0 16px 44px rgba(0,0,0,.46);
+  background: var(--director-panel, #18202f);
+  box-shadow: var(--shadow-floating, 0 16px 44px rgba(0,0,0,.46));
   color: var(--director-ink, #f0f4ff);
   display: flex;
   flex-direction: column;
@@ -689,24 +704,26 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
 .director-bible-heading { display:flex;align-items:center;justify-content:space-between;font-size:15px;font-weight:700; }
 .director-bible-heading > span { display:flex;align-items:center;gap:8px; }
 .director-bible-heading button { border:0;background:none;color:inherit;cursor:pointer; padding:4px; }
-.director-bible-meta { color:var(--director-muted,#9caac3);font-size:11px; }
+.director-bible-meta { color:var(--director-muted,#9caac3);font-size:11px;font-variant-numeric:tabular-nums; }
 .director-bible-label { display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:500; }
 .director-bible-label input,
 .director-bible-label textarea,
 .director-bible-label select {
-  box-sizing:border-box;width:100%;background:#111827;color:inherit;
-  border:1px solid #38445a;border-radius:8px;font:inherit;font-weight:400;
-  padding:8px;outline:none;min-width:0;
+  box-sizing:border-box;width:100%;background:var(--director-elevated,#111827);color:inherit;
+  border:1px solid transparent;border-radius:8px;font:inherit;font-weight:400;
+  padding:8px;outline:none;min-width:0;transition:border-color 0.14s ease, box-shadow 0.14s ease;
 }
-.director-bible-label :is(input, textarea, select):focus-visible { border-color:#648af1; }
+.director-bible-label :is(input, textarea, select):hover { border-color:var(--director-line,#38445a); }
+.director-bible-label :is(input, textarea, select):focus,
+.director-bible-label :is(input, textarea, select):focus-visible { border-color:color-mix(in oklab, var(--director-accent,#648af1) 68%, transparent); box-shadow:0 0 0 2px var(--accent-soft); }
 .director-bible-label textarea { resize:vertical;max-height:140px; }
-.director-bible-status { font-size:12px;color:#b8ceff;overflow-wrap:anywhere; }
+.director-bible-status { font-size:12px;color:var(--director-ink,#b8ceff);overflow-wrap:anywhere; }
 .director-bible-actions {display:flex;justify-content:flex-end;gap:8px;}
 .director-bible-actions button {
-  padding:8px 12px;border:1px solid #3c4a64;border-radius:9px;
-  background:#253044;color:#eaf0ff;cursor:pointer;font-size:12px;
+  padding:8px 12px;border:1px solid transparent;border-radius:9px;
+  background:var(--director-elevated,#253044);color:var(--director-ink,#eaf0ff);cursor:pointer;font-size:12px;
 }
-.director-bible-actions button.primary {background:#426cd3;border-color:#557de0;}
+.director-bible-actions button.primary {background:var(--cta-bg,#426cd3);border-color:transparent;color:var(--cta-text,#fff);}
 .copilot-director-compact.director-fixed .director-bible-trigger {
   grid-column: 1 / -1;
   grid-row: 4;
@@ -716,9 +733,9 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   gap:6px;
   padding:5px 9px;
   border-radius:8px;
-  border:1px solid #35425a;
-  background:#253047;
-  color:#d9e5fb;
+  border:1px solid transparent;
+  background:var(--director-elevated,#253047);
+  color:var(--director-ink,#d9e5fb);
   cursor:pointer;
   font-size:11px;
 }
@@ -729,20 +746,20 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
 .director-qc-panel { max-height:min(62vh,580px); }
 .director-qc-summary {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;}
 .director-qc-summary strong {font-size:13px;}
-.director-qc-summary span {color:#a9b7d2;}
-.director-qc-caution {margin:0;font-size:11px;line-height:1.5;color:#bbcaf0;}
-.director-qc-counters {display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:#c8d4eb;}
+.director-qc-summary span {color:var(--director-muted,#a9b7d2);font-variant-numeric:tabular-nums;}
+.director-qc-caution {margin:0;font-size:11px;line-height:1.5;color:var(--director-muted,#bbcaf0);}
+.director-qc-counters {display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--director-muted,#c8d4eb);font-variant-numeric:tabular-nums;}
 .director-qc-list {display:flex;flex-direction:column;gap:7px;overflow-y:auto;min-height:0;}
-.director-qc-shot {padding:8px;border:1px solid #34415b;border-radius:9px;background:#141b29;}
+.director-qc-shot {padding:8px;border:1px solid var(--director-line,#34415b);border-radius:9px;background:var(--director-elevated,#141b29);}
 .director-qc-shot-title {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;}
-.director-qc-shot-title span {color:#aebdda;font-size:11px;}
-.director-qc-issue {font-size:11px;line-height:1.45;margin:5px 0 0;color:#bcc8e0;}
+.director-qc-shot-title span {color:var(--director-muted,#aebdda);font-size:11px;}
+.director-qc-issue {font-size:11px;line-height:1.45;margin:5px 0 0;color:var(--director-muted,#bcc8e0);}
 .director-qc-panel .director-bible-actions button {display:inline-flex;align-items:center;gap:6px;}
 
 .director-qc-vision-result {display:flex;flex-direction:column;gap:5px;font-size:11px;margin:7px 0;}
 .director-qc-vision-result > p {margin:0;line-height:1.48;overflow-wrap:anywhere;}
-.director-qc-vision-result > strong {color:#b9d2ff;font-size:12px;}
-.director-qc-vision-button {display:inline-flex;align-items:center;gap:6px;margin-top:8px;padding:6px 9px;border:1px solid #405b7b;background:#243650;color:#dce9ff;border-radius:8px;font-size:11px;cursor:pointer;}
+.director-qc-vision-result > strong {color:var(--director-ink,#b9d2ff);font-size:12px;}
+.director-qc-vision-button {display:inline-flex;align-items:center;gap:6px;margin-top:8px;padding:6px 9px;border:1px solid var(--director-line,#405b7b);background:var(--director-elevated,#243650);color:var(--director-ink,#dce9ff);border-radius:8px;font-size:11px;cursor:pointer;}
 .director-qc-vision-button:disabled {opacity:.42;cursor:not-allowed;}
 
 /* Local post-production panel; keep native controls in the existing theme. */
@@ -762,8 +779,9 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
 .director-master-receipt video{display:block;max-width:100%;max-height:160px;margin-top:7px;}
 .director-master-receipt code{font-size:10px;display:block;overflow-wrap:anywhere;}
 
-.copilot-director-compact .model-popup-search { width: 100%; box-sizing: border-box; margin: 4px 0 6px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--director-line); background: var(--director-input); color: var(--director-ink); font-size: 12px; outline: none; }
-.copilot-director-compact .model-popup-search:focus { border-color: var(--mf-accent, #4e9fff); }
+.copilot-director-compact .model-popup-search { width: 100%; box-sizing: border-box; margin: 4px 0 6px; padding: 5px 8px; border-radius: 8px; border: 1px solid transparent; background: var(--director-elevated, var(--panel-2)); color: var(--director-ink); font-size: 12px; outline: none; transition: border-color 0.14s ease, box-shadow 0.14s ease; }
+.copilot-director-compact .model-popup-search:hover { border-color: var(--director-line); }
+.copilot-director-compact .model-popup-search:focus { border-color: color-mix(in oklab, var(--director-accent, #4e9fff) 68%, transparent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .copilot-director-compact .model-popup-list { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .copilot-director-compact .model-popup-empty { padding: 8px; font-size: 11px; opacity: 0.7; text-align: center; }
 
@@ -830,23 +848,27 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
 }
 .studio-app .copilot-director-compact.director-fixed .composer-model-trigger {
   height: 30px;
+  min-height: 30px;
   padding: 0 9px;
   gap: 4px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--director-ink);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1.35;
   max-width: 156px;
   display: inline-flex;
   align-items: center;
+  box-sizing: border-box;
 }
 .studio-app .copilot-director-compact.director-fixed .composer-model-trigger:hover {
   background: var(--bg-hover, rgba(255, 255, 255, 0.08));
 }
 .copilot-director-compact.director-fixed .model-trigger-text {
+  line-height: 1.35;
+  padding-block: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -886,14 +908,15 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   grid-column: 6;
   grid-row: 1;
   place-self: center;
-  width: 34px;
-  height: 34px;
-  min-width: 34px;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
   margin: 0;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
 }
 .copilot-director-compact.director-fixed .copilot-attachment-tray {
   grid-column: 1 / -1;
@@ -951,7 +974,7 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-director-compact {
   right: auto;
 }
 .copilot-workspace .copilot-dock-panel.copilot-director-compact:not(.copilot-docked-sidebar).director-fixed:has(.composer-autopilot-toggle.is-active) {
-  border-color: color-mix(in srgb, #f59e0b 48%, var(--director-line));
+  border-color: color-mix(in oklab, var(--director-accent) 42%, var(--director-line));
 }
 @media (max-width: 640px) {
   .studio-app .copilot-director-compact.director-fixed .composer-model-trigger {

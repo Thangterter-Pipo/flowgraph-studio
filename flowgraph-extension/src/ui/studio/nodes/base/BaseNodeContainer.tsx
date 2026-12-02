@@ -82,42 +82,54 @@ export function BaseNodeContainer({
 
       {/* 1. Thanh tiêu đề Header */}
       <div className="flow-card-header">
-        <div className="card-header-left">
-          <span className={`card-icon-wrap ${tone}`}>
+        <div className="card-header-left" style={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}>
+          <span className={`card-icon-wrap ${tone}`} aria-hidden="true" style={{ flexShrink: 0 }}>
             <NodeIcon kind={kind} size={13} />
           </span>
-          <strong className="card-title">
-            {kind === 'download' ? (title || 'Output Video') : kind === 'preview' ? 'Output Preview' : (title || kind)}
-          </strong>
+          {(() => {
+            const resolvedTitle = kind === 'download' ? (title || 'Output Video') : (title || kind);
+            return (
+              <strong
+                className="card-title"
+                title={resolvedTitle}
+                style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+              >
+                {resolvedTitle}
+              </strong>
+            );
+          })()}
         </div>
 
-        <div className="card-header-right">
+        <div className="card-header-right" style={{ flexShrink: 0 }}>
           {/* Huy hiệu hiển thị trạng thái thực thi */}
           {shouldShowProviderSuccessBadge({ status: status as any, mediaId }) ? (
             <span className="badge-stitch completed" title="Đã hoàn thành">
-              <CheckCircle2 size={10} />
+              <CheckCircle2 size={10} aria-hidden="true" />
             </span>
           ) : status === 'running' && !mediaId ? (
             <span className="badge-stitch running" title="Đang xử lý">
-              <Clock3 size={10} />
+              <Clock3 size={10} aria-hidden="true" />
             </span>
           ) : status === 'failed' ? (
             <span className="badge-stitch failed" title="Lỗi">
-              <X size={10} />
+              <X size={10} aria-hidden="true" />
             </span>
           ) : null}
 
           {/* Nút thu gọn hoặc mở rộng Node */}
           {onToggleCollapse && (
             <button
+              type="button"
               className="node-collapse-btn nodrag nopan"
               onClick={(e) => {
                 e.stopPropagation();
                 onToggleCollapse();
               }}
               title={isCollapsed ? 'Mở rộng cấu hình' : 'Thu gọn node'}
+              aria-label={isCollapsed ? 'Mở rộng cấu hình' : 'Thu gọn node'}
+              aria-expanded={!isCollapsed}
             >
-              <ChevronDown size={11} className={`collapse-arrow ${isCollapsed ? 'is-collapsed' : ''}`} />
+              <ChevronDown size={11} className={`collapse-arrow ${isCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true" />
             </button>
           )}
         </div>

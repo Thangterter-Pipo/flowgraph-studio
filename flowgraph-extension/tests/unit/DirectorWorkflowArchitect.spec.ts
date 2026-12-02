@@ -83,14 +83,14 @@ describe('DirectorWorkflowArchitect — captured Chrome regression',()=>{
   const intent={...fixture.intent,entities:fixture.intent.entities.map((e,i)=>({...e,referenceNodeId:a.aliases[i?'ki':'ci']}))};
   const plan=await s.runner.executeTool('plan_video_workflow',{intent});
   expect(plan.success,JSON.stringify(plan)).toBe(true);
-  expect(plan.nodeCount).toBe(15);
-  expect(plan.edgeCount).toBe(26);
+  expect(plan.nodeCount).toBe(14);
+  expect(plan.edgeCount).toBe(25);
   expect(plan.graph.nodes.filter((n:any)=>n.kind==='imageInput'||n.kind==='t2i')).toHaveLength(0);
   expect(plan.warnings.filter((w:string)=>w.startsWith('PENDING_REFERENCE_SOURCE:'))).toHaveLength(2);
   expect((await s.runner.executeTool('build_planned_video',{planId:plan.planId,mode:'replace'})).error).toBe('REPLACE_REQUIRES_SELF_CONTAINED_PLAN');
   const built=await s.runner.executeTool('build_planned_video',{planId:plan.planId,mode:'append'});
   expect(built.success,JSON.stringify(built)).toBe(true);
-  expect(s.nodes).toHaveLength(19);expect(s.edges).toHaveLength(28);
+  expect(s.nodes).toHaveLength(18);expect(s.edges).toHaveLength(27);
   for(const v of s.nodes.filter(n=>n.data.kind==='reference')){
    expect(s.edges.filter(e=>e.target===v.id&&e.targetHandle==='references').map(e=>e.source).sort()).toEqual([a.aliases.ci,a.aliases.ki].sort());
   }
@@ -109,7 +109,7 @@ describe('DirectorWorkflowArchitect — captured Chrome regression',()=>{
   const intent={...fixture.intent,entities:fixture.intent.entities.map((e,i)=>({...e,referenceNodeId:a.aliases[i?'ki':'ci']})),shots:fixture.intent.shots.map(x=>({...x,camera:'',audio:'',startFrame:'',endFrame:''}))};
   const plan=await s.runner.executeTool('plan_video_workflow',{intent});
   expect(plan.success,JSON.stringify(plan)).toBe(true);
-  expect(plan.nodeCount).toBe(15);expect(plan.edgeCount).toBe(26);
+  expect(plan.nodeCount).toBe(14);expect(plan.edgeCount).toBe(25);
   const morph={...intent,shots:intent.shots.map((x,i)=>i===0?{...x,boundary:'morph'}:x)};
   expect(await s.runner.executeTool('plan_video_workflow',{intent:morph})).toMatchObject({success:false,error:'MORPH_ENDPOINTS_REQUIRED'});
  });
@@ -166,8 +166,8 @@ describe('DirectorWorkflowArchitect — captured Chrome regression',()=>{
   expect(s.edges).toHaveLength(20);
   expect((await s.runner.executeTool('validate_graph',{})).valid).toBe(true);
  });
- it('rejects missing sockets even when an old preview excludes new nodes from execution scope',async()=>{
-  const s=setup([node('1','prompt',0,0,{config:{prompt:'old'}}),node('2','t2i',200,0),node('3','preview',400,0)],[{id:'old1',source:'1',sourceHandle:'prompt',target:'2',targetHandle:'prompt'},{id:'old2',source:'2',sourceHandle:'image',target:'3',targetHandle:'media'}]);
+ it('rejects missing sockets even when an old download sink excludes passive leaves from execution scope',async()=>{
+  const s=setup([node('1','prompt',0,0,{config:{prompt:'old'}}),node('2','t2i',200,0),node('3','download',400,0)],[{id:'old1',source:'1',sourceHandle:'prompt',target:'2',targetHandle:'prompt'},{id:'old2',source:'2',sourceHandle:'image',target:'3',targetHandle:'media'}]);
   const b=await s.runner.executeTool('build_workflow',{nodes:[{alias:'missing',kind:'reference',config:{prompt:'new visual'}}],edges:[]});
   expect(b.success).toBe(false);
   expect(b.errors.some((e:any)=>e.code==='MISSING_REQUIRED_INPUT')).toBe(true);

@@ -39,27 +39,44 @@ describe('FloatingCopilotDock compact composer conversation visibility', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => localStorage.clear());
 
-  it('shows inline AI conversation by default (no obsolete collapsed launcher)', () => {
-    renderDock();
+  it('locks to bottom dock at max height with no side/collapse controls', () => {
+    localStorage.setItem('flowgraph.copilotDockPosition.v1', 'right');
+    const { container } = renderDock();
+    const host = container as HTMLElement;
+    expect(host.dataset.copilotDock).toBe('bottom');
+    expect(Number.parseInt(host.style.getPropertyValue('--copilot-height'), 10)).toBeGreaterThanOrEqual(900);
     expect(screen.getByLabelText('Hội thoại AI Director')).not.toHaveAttribute('hidden');
-    expect(screen.getByLabelText('Thu gọn khung AI Director')).toBeInTheDocument();
+    expect(screen.getByLabelText('Thu gọn lịch sử hội thoại')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Vị trí khung AI Director')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Thu gọn khung AI Director')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Mở AI Director')).not.toBeInTheDocument();
-    expect(localStorage.getItem(KEY)).toBeNull();
   });
-  it('restores the compact conversation even when a legacy collapse key is set', () => {
+
+  it('restores the compact conversation at bottom even when legacy keys are set', () => {
     localStorage.setItem(KEY, 'true');
-    renderDock();
+    localStorage.setItem('flowgraph.copilotDockPosition.v1', 'left');
+    const { container } = renderDock();
+    const host = container as HTMLElement;
+    expect(host.dataset.copilotDock).toBe('bottom');
     expect(screen.getByLabelText('Hội thoại AI Director')).not.toHaveAttribute('hidden');
-    expect(screen.getByLabelText('Thu gọn khung AI Director')).toBeInTheDocument();
+    expect(screen.getByLabelText('Thu gọn lịch sử hội thoại')).toBeInTheDocument();
   });
-  it('toggles the visible conversation without hiding the compact composer', () => {
-    localStorage.setItem('flowgraph.copilotDockPosition.v1', 'bottom');
-    renderDock();
+
+  it('toggles visible conversation without hiding composer and restores max height when reopened', () => {
+    const { container } = renderDock();
+    const host = container as HTMLElement;
+    const separator = screen.getByRole('separator', { name: 'Thay đổi kích thước khung AI Director' });
+    const initialMax = Number(separator.getAttribute('aria-valuemax'));
+    fireEvent.keyDown(separator, { key: 'ArrowDown' });
+    expect(Number.parseInt(host.style.getPropertyValue('--copilot-height'), 10)).toBe(initialMax - 20);
+
     fireEvent.click(screen.getByLabelText('Ẩn hội thoại AI Director'));
     expect(screen.getByLabelText('Hiện hội thoại AI Director')).toBeInTheDocument();
     expect(screen.getByLabelText('Nhập yêu cầu cho AI Director')).toBeInTheDocument();
+
     fireEvent.click(screen.getByLabelText('Hiện hội thoại AI Director'));
     expect(screen.getByLabelText('Ẩn hội thoại AI Director')).toBeInTheDocument();
+    expect(host.style.getPropertyValue('--copilot-height')).toBe(`${initialMax}px`);
   });
 });
 

@@ -191,8 +191,7 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
   target=add('timeline','videoConcat','Stitch · '+intent.durationSeconds+'s',{transition:cross?'crossfade':'cut',transitionDuration:cross?(intent.crossfadeSeconds??0.5)+'s':'0s',fps:String(intent.fps??24),expectedClipCount:String(clips.length),clipDurationsSeconds:JSON.stringify(intent.shots.map(s=>s.durationSeconds))},2100,refs.size*340);
   clips.forEach(c=>connect(c,'video',target,'videos'));
  }
- add('preview','preview','Final Preview',{},2450,refs.size*340);connect(target,'video','preview','media');
- add('download','download','Final Download',{},2770,refs.size*340);connect('preview','media','download','media');
+ add('download','download','Final Download',{},2450,refs.size*340);connect(target,'video','download','media');
  requireOk(nodes.length<=100&&edges.length<=300,'PLAN_GRAPH_LIMIT');
  const issues=validateCompiledDag(nodes,edges,existing);
  requireOk(!issues.length,'COMPILED_DAG_INVALID:'+(issues[0]?.code??''));

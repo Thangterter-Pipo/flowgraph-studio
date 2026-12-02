@@ -1,28 +1,36 @@
 // runWorkflowExecution.ts — Studio run/stop/retry orchestration (extracted from main.tsx).
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { FlowGraphSettings } from './SettingsModal';
+import type { FlowEdge, FlowNode, RunStatus } from './model';
+import { capabilityFor } from './capabilities';
+import { syncValuesForNode } from './studioHelpers';
 import type { StudioConnection } from './useStudioConnection';
 import { computeRunBlockReason } from './useStudioConnection';
-import { buildRunModePlan, createRunReceipt, runNodeSignatures, type WorkflowRunMode } from './workflowRunMode';
+import {
+  buildRunModePlan,
+  collectKeyframeNodeIds,
+  createRunReceipt,
+  runNodeSignatures,
+  verifyReceiptLocalArtifacts,
+  type WorkflowRunMode,
+} from './workflowRunMode';
 import {
   PENDING_RUN_ID,
   acceptRuntimeEvent,
   isLiveRun,
   type RunGeneration,
 } from './runGenerationGuard';
-import { portsForKind } from './ports';
-import { capabilityFor } from './capabilities';
-import type { FlowEdge, FlowNode, RunStatus } from './model';
-import { syncValuesForNode } from './studioHelpers';
+import {
+  buildValidationSpecs as buildSpecs,
+  isLocalWatermarkOnlyImageInput,
+  validateWorkflowGraph as validateStudioWorkflowGraph,
+} from './studioGraphValidation';
 import { recordRun } from './useRunHistory';
 import { isBatchRefusal, markBatchRefused, resolveRunTransport } from './batchTransportFallback';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { reconcileRuntimeNodeEvent } from './nodeMediaReconciliation';
 import { WorkflowRuntime, type RuntimeEvent } from '../../runtime/WorkflowRuntime';
-import { executionStage } from '../../runtime/executionPolicy';
 import { RuntimeError } from '../../runtime/RuntimeError';
-import { validateGraph } from '../../runtime/GraphValidator';
-import { registryModelResolver } from '../../runtime/registryModelResolver';
 import { supportedKinds } from '../../runtime/executors';
 import { runPreflightCheck, type ProviderSnapshot } from '../../engine/WorkflowPreflightEngine';
 import { workflowRetrySnapshot } from '../../runtime/workflowSnapshot';
@@ -79,54 +87,37 @@ function getRuntime(runtimeRef: MutableRefObject<WorkflowRuntime | null>): Workf
   return runtimeRef.current;
 }
 
-export function isLocalWatermarkOnlyImageInput(node: FlowNode, nodes: FlowNode[], edges: FlowEdge[]): boolean {
-  if (node.data.kind !== 'imageInput' || !node.data.config.mediaId?.match(/^(local-|dropped-)/)) return false;
-  const outgoing = edges.filter(edge => edge.source === node.id);
-  return outgoing.length > 0 && outgoing.every(edge => {
-    const target = nodes.find(candidate => candidate.id === edge.target);
-    return target?.data.kind === 'imageWatermarkRemove' && (edge.targetHandle === 'image' || !edge.targetHandle);
-  });
-}
-
-function buildSpecs(nodes: FlowNode[], edges: FlowEdge[]) {
-  return nodes.map((node) => {
-    const portSpec = portsForKind(node.data.kind);
-    return {
-      id: node.id,
-      kind: node.data.kind,
-      config: isLocalWatermarkOnlyImageInput(node, nodes, edges)
-        ? { ...node.data.config, localOnly: 'true' }
-        : node.data.config,
-      inputs: portSpec.inputs.map((port) => ({
-        id: port.id,
-        label: port.label,
-        type: port.type,
-        required: port.required,
-        multiple: port.multiple,
-        configKey: port.configKey,
-      })),
-      outputs: portSpec.outputs.map((port) => ({
-        id: port.id,
-        label: port.label,
-        type: port.type,
-        required: port.required,
-        multiple: port.multiple,
-        configKey: port.configKey,
-      })),
-    };
-  });
-}
+export { isLocalWatermarkOnlyImageInput };
 
 export function validateWorkflowGraph(
   nodes: FlowNode[],
   edges: FlowEdge[],
   activeProjectId: string | undefined,
 ) {
-  return validateGraph(buildSpecs(nodes, edges), edges, {
-    activeProject: activeProjectId ? { projectId: activeProjectId } : null,
-    supportedKinds,
-    modelResolver: registryModelResolver,
-  });
+  return validateStudioWorkflowGraph(nodes, edges, activeProjectId, supportedKinds);
+}
+
+async function reconcileLockedGateBeforeRun(
+  connection: StudioConnection,
+  runStatusForGate: RunStatus,
+): Promise<{ unlocked: boolean; block: ReturnType<typeof computeRunBlockReason> }> {
+  let unlocked = connection.isCanvasUnlocked;
+  let block = connection.runBlockReason;
+  if (!unlocked) {
+    try {
+      console.log('[runWorkflow] Gate locked. Attempting bounded live health reconciliation...');
+      await Promise.all([connection.refreshAccount(), connection.refreshFlow()]);
+      const freshAccountRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('flowgraph.accountStatus') : null;
+      const freshFlowRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('flowgraph.flowStatus') : null;
+      const freshAccount = freshAccountRaw ? JSON.parse(freshAccountRaw) : connection.account;
+      const freshFlow = freshFlowRaw ? JSON.parse(freshFlowRaw) : connection.flow;
+      block = computeRunBlockReason(freshAccount, freshFlow, connection.activeProject, runStatusForGate);
+      unlocked = block === null;
+    } catch (err) {
+      console.warn('[runWorkflow] Reconciliation failed, proceeding with displayed gate:', err);
+    }
+  }
+  return { unlocked, block };
 }
 
 export async function executeRunWorkflow(
@@ -181,7 +172,11 @@ export async function executeRunWorkflow(
   setRunMenuOpen(false);
   setRunFeedback('');
   try {
-    const runPlan = buildRunModePlan(mode, nodes, edges, connection.activeProject?.projectId ?? '');
+    const activeProjectId = connection.activeProject?.projectId ?? '';
+    const verifiedLocalArtifactIds = mode === 'restart'
+      ? undefined
+      : await verifyReceiptLocalArtifacts(nodes, activeProjectId);
+    const runPlan = buildRunModePlan(mode, nodes, edges, activeProjectId, { verifiedLocalArtifactIds });
     if (mode === 'restart') {
       runPlan.run = nodes.map((n) => n.id);
       runPlan.bypassCacheNodeIds = new Set(runPlan.run);
@@ -189,22 +184,7 @@ export async function executeRunWorkflow(
       runPlan.blockReason = undefined;
     }
 
-    let currentUnlocked = connection.isCanvasUnlocked;
-    let currentBlock = connection.runBlockReason;
-    if (!currentUnlocked) {
-      try {
-        console.log('[runWorkflow] Gate locked. Attempting bounded live health reconciliation...');
-        await Promise.all([connection.refreshAccount(), connection.refreshFlow()]);
-        const freshAccountRaw = localStorage.getItem('flowgraph.accountStatus');
-        const freshFlowRaw = localStorage.getItem('flowgraph.flowStatus');
-        const freshAccount = freshAccountRaw ? JSON.parse(freshAccountRaw) : connection.account;
-        const freshFlow = freshFlowRaw ? JSON.parse(freshFlowRaw) : connection.flow;
-        currentBlock = computeRunBlockReason(freshAccount, freshFlow, connection.activeProject, runStatus);
-        currentUnlocked = currentBlock === null;
-      } catch (err) {
-        console.warn('[runWorkflow] Reconciliation failed, proceeding with displayed gate:', err);
-      }
-    }
+    const { unlocked: currentUnlocked, block: currentBlock } = await reconcileLockedGateBeforeRun(connection, runStatus);
 
     try {
       const win = window as unknown as {
@@ -311,8 +291,11 @@ export async function executeRunWorkflow(
     const startEpoch = runEpochRef.current;
     const specsBefore = buildSpecs(nodes, edges);
     const identity = workflowRetrySnapshot(specsBefore, edges);
-    const preflightSpecs = mode === 'keyframes'
-      ? specsBefore.filter((s) => executionStage(s.kind) <= 1)
+    const preflightKeyframeIds = mode === 'keyframes'
+      ? collectKeyframeNodeIds(specsBefore, edges)
+      : undefined;
+    const preflightSpecs = preflightKeyframeIds
+      ? specsBefore.filter((s) => preflightKeyframeIds.has(s.id))
       : specsBefore;
     const preflightNodeIds = new Set(preflightSpecs.map((s) => s.id));
     const preflightEdges = mode === 'keyframes'
@@ -642,8 +625,9 @@ export async function retryFailedNodeRun(
     setRunStatus('error');
   };
 
-  if (!connection.isCanvasUnlocked) {
-    const block = connection.runBlockReason ?? {
+  const { unlocked: retryUnlocked, block: retryBlock } = await reconcileLockedGateBeforeRun(connection, ctx.runStatus);
+  if (!retryUnlocked) {
+    const block = retryBlock ?? {
       code: 'GATE_LOCKED',
       message: 'Canvas đang bị khóa. Hãy kết nối Google Flow và chọn đúng dự án trước khi thử lại node.',
     };
@@ -710,7 +694,7 @@ export async function retryFailedNodeRun(
     await getRuntime(runtimeRef).retryNode(nodeId, specs, edges, sharedRunOptions, handleEvent);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (/No run session to retry|has no retryable failure/.test(message)) {
+    if (/No run session to retry|has no retryable failure|Workflow graph or config changed/.test(message)) {
       // A reloaded Studio has no in-memory retry session. Re-run only this
       // failed node and its upstream dependencies, never the entire graph:
       // unrelated incomplete I2V/video nodes must not block T2I retry.
@@ -731,7 +715,8 @@ export async function retryFailedNodeRun(
         );
         return;
       }
-      const plan = buildRunModePlan('continue', scope.nodes, scope.edges, projectId);
+      const verifiedLocalArtifactIds = await verifyReceiptLocalArtifacts(scope.nodes, projectId);
+      const plan = buildRunModePlan('continue', scope.nodes, scope.edges, projectId, { verifiedLocalArtifactIds });
       // Do not re-create paid upstream media merely because its saved receipt
       // was lost. Such a case requires an explicit broader run confirmation.
       const unavailable = scope.nodes.filter((node) => node.id !== nodeId

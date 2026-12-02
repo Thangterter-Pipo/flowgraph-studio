@@ -1,0 +1,368 @@
+import type { FlowEdge, FlowNode } from './model';
+import type {
+  TemplateBlueprintSection,
+  VideoTemplateValues,
+  VideoTemplateVarKey,
+} from './videoTemplateVariables';
+import {
+  cleanupTemplatePreviewMedia,
+  defaultPreviewForTemplate,
+  extractSafeCanvasPreview,
+  type TemplatePreviewMedia,
+} from './templatePreviewMedia';
+
+export type { TemplatePreviewMedia };
+
+export interface SampleCharacterOutputSpec {
+  characterName: string;
+  roleSummary: string;
+  visualAppearance: string;
+  colorPalette: readonly string[];
+  outputFormat: string;
+  preview: TemplatePreviewMedia;
+  outputNodeId?: string;
+  highlights: readonly string[];
+}
+
+export interface StandardFlowDurationSpec {
+  seconds: number;
+  maxSeconds: number;
+  extended: false;
+  label: string;
+}
+
+export interface WorkflowDurationFormulaPreset {
+  label: string;
+  totalDuration: string;
+  formula: string;
+}
+
+export interface WorkflowDurationFormulaSpec {
+  mode: 'multi-scene-concat' | 'extend-chain' | 'storyboard-grid' | 'hybrid';
+  shotCount: number;
+  secondsPerShot: number;
+  totalSeconds: number;
+  extendStages?: number;
+  formulaLabel: string;
+  presets?: readonly WorkflowDurationFormulaPreset[];
+}
+
+export interface WorkflowTemplate {
+  id: string;
+  title: string;
+  description: string;
+  category: 'standard' | 'cinematic' | 'experimental' | 'custom';
+  templateKind?: 'character' | 'video' | 'workflow';
+  tags: string[];
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  variables?: VideoTemplateVarKey[];
+  defaultValues?: VideoTemplateValues;
+  promptTemplate?: string;
+  blueprintSections?: readonly TemplateBlueprintSection[];
+  preview?: TemplatePreviewMedia;
+  sampleCharacterOutput?: SampleCharacterOutputSpec;
+  durationSpec?: StandardFlowDurationSpec;
+  durationFormula?: WorkflowDurationFormulaSpec;
+}
+
+export const TEMPLATE_STORAGE_KEY = 'flowgraph.customTemplates.v1';
+
+function getStorage(storage?: Pick<Storage, 'getItem' | 'setItem'>): Pick<Storage, 'getItem' | 'setItem'> | null {
+  if (storage) return storage;
+  if (typeof localStorage !== 'undefined') return localStorage;
+  return null;
+}
+
+const TRANSIENT_TEMPLATE_CONFIG_KEYS = [
+  'signedPreviewUrl',
+  'transientUrl',
+  'localDataUrl',
+  'previewDataUrl',
+  'resultUrl',
+  'previewUrl',
+  'outputUrl',
+  'thumbnailUrl',
+  'posterUrl',
+  'mediaId',
+  'projectId',
+] as const;
+
+/**
+ * Strip runtime receipts, cross-project media identities, and transient signed
+ * URLs before persisting or applying a template so templates stay portable and
+ * never leak signed CDN URLs or stale provider state across projects.
+ */
+export function sanitizeTemplateNodes(nodes: readonly FlowNode[]): FlowNode[] {
+  const cloned: FlowNode[] = JSON.parse(JSON.stringify(nodes));
+  return cloned.map((n) => {
+    const config = { ...(n.data?.config || {}) };
+    for (const key of TRANSIENT_TEMPLATE_CONFIG_KEYS) {
+      delete config[key];
+    }
+    return {
+      ...n,
+      data: {
+        ...n.data,
+        config,
+        status: 'idle' as const,
+        result: undefined,
+        runReceipt: undefined,
+        cacheHit: false,
+        errorMessage: undefined,
+        errorCode: undefined,
+        errorRetryable: undefined,
+        diagnosticId: undefined,
+      },
+    };
+  });
+}
+
+const DEFAULT_CHARACTER_PALETTE: readonly string[] = [
+  '#356BE6',
+  '#F59E0B',
+  '#1E293B',
+  '#E2E8F0',
+  '#F8FAFC',
+];
+
+function findPreferredCharacterOutputNodeId(nodes: readonly FlowNode[], preferredId?: string): string | undefined {
+  if (preferredId && nodes.some((n) => n.id === preferredId)) return preferredId;
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (nodes[i].data?.kind === 'download') return nodes[i].id;
+  }
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    if (nodes[i].data?.kind === 't2i') return nodes[i].id;
+  }
+  return nodes[nodes.length - 1]?.id;
+}
+
+export function formatSampleCharacterOutputSummary(sample: SampleCharacterOutputSpec): string {
+  const paletteText = sample.colorPalette.slice(0, 5).join(', ');
+  return [
+    `Nhân vật mẫu: ${sample.characterName}`,
+    sample.roleSummary ? `Vai trò: ${sample.roleSummary}` : '',
+    sample.visualAppearance ? `Ngoại hình: ${sample.visualAppearance}` : '',
+    sample.outputFormat ? `Đầu ra: ${sample.outputFormat}` : '',
+    paletteText ? `Bảng màu: ${paletteText}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+export function ensureSampleCharacterOutput(
+  template: {
+    title?: string;
+    description?: string;
+    templateKind?: 'character' | 'video' | 'workflow';
+    nodes?: readonly FlowNode[];
+    defaultValues?: VideoTemplateValues;
+    preview?: TemplatePreviewMedia;
+    sampleCharacterOutput?: SampleCharacterOutputSpec;
+  },
+  fallbackPreview?: TemplatePreviewMedia,
+): SampleCharacterOutputSpec | undefined {
+  if (template.templateKind !== 'character') return template.sampleCharacterOutput;
+  const nodes = template.nodes ?? [];
+  const basePreview =
+    template.sampleCharacterOutput?.preview ??
+    template.preview ??
+    fallbackPreview ??
+    defaultPreviewForTemplate({
+      title: template.title,
+      templateKind: 'character',
+      nodes,
+    });
+  const outputNodeId = findPreferredCharacterOutputNodeId(
+    nodes,
+    template.sampleCharacterOutput?.outputNodeId,
+  );
+  const existing = template.sampleCharacterOutput;
+  return {
+    characterName:
+      existing?.characterName?.trim() ||
+      template.defaultValues?.['nhân_vật']?.trim() ||
+      template.title?.trim() ||
+      'Nhân vật mẫu tùy chỉnh',
+    roleSummary:
+      existing?.roleSummary?.trim() ||
+      template.defaultValues?.['tính_cách']?.trim() ||
+      template.description?.trim() ||
+      'Công thức tạo nhân vật đồng nhất đa góc nhìn',
+    visualAppearance:
+      existing?.visualAppearance?.trim() ||
+      template.defaultValues?.['ngoại_hình']?.trim() ||
+      'Khóa nhận diện khuôn mặt, kiểu tóc, bảng màu và trang phục đặc trưng',
+    colorPalette:
+      existing?.colorPalette && existing.colorPalette.length >= 3
+        ? [...existing.colorPalette]
+        : [...DEFAULT_CHARACTER_PALETTE],
+    outputFormat:
+      existing?.outputFormat?.trim() || 'Bảng Nhân vật mẫu (Character Sheet / Ref 16:9)',
+    preview: basePreview,
+    ...(outputNodeId ? { outputNodeId } : {}),
+    highlights:
+      existing?.highlights && existing.highlights.length >= 2
+        ? [...existing.highlights]
+        : ['Khóa khuôn mặt & trang phục', 'Ảnh nhân vật mẫu đầu ra'],
+  };
+}
+
+export function attachSampleCharacterOutputToNodes(
+  nodes: readonly FlowNode[],
+  sample?: SampleCharacterOutputSpec,
+): FlowNode[] {
+  if (!sample || nodes.length === 0) return nodes.map((n) => n);
+  const targetId = findPreferredCharacterOutputNodeId(nodes, sample.outputNodeId);
+  if (!targetId) return nodes.map((n) => n);
+  const summary = formatSampleCharacterOutputSummary(sample);
+  const subtitle = `Đầu ra nhân vật mẫu: ${sample.characterName} · ${sample.outputFormat}`;
+  return nodes.map((n) => {
+    if (n.id !== targetId) return n;
+    return {
+      ...n,
+      data: {
+        ...n.data,
+        subtitle,
+        config: {
+          ...(n.data?.config || {}),
+          sampleCharacterName: sample.characterName,
+          sampleCharacterOutput: summary,
+        },
+      },
+    };
+  });
+}
+
+function isPreviewStillReferenced(
+  custom: readonly WorkflowTemplate[],
+  preview: TemplatePreviewMedia,
+  ignoreId?: string,
+): boolean {
+  return custom.some((tpl) => {
+    if (ignoreId && tpl.id === ignoreId) return false;
+    const samplePreview = tpl.sampleCharacterOutput?.preview;
+    return (
+      (preview.src?.startsWith('idb:') && (tpl.preview?.src === preview.src || samplePreview?.src === preview.src)) ||
+      (preview.poster?.startsWith('idb:') && (tpl.preview?.poster === preview.poster || samplePreview?.poster === preview.poster))
+    );
+  });
+}
+
+export function saveCustomTemplate(
+  template: Omit<WorkflowTemplate, 'id'>,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): WorkflowTemplate {
+  const s = getStorage(storage);
+  const id = `custom-tpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const preview =
+    template.preview ??
+    extractSafeCanvasPreview(template.nodes) ??
+    defaultPreviewForTemplate(template);
+  const sanitizedBaseNodes = sanitizeTemplateNodes(template.nodes);
+  const sampleCharacterOutput = ensureSampleCharacterOutput(
+    { ...template, nodes: sanitizedBaseNodes, preview },
+    preview,
+  );
+  const sanitizedNodes =
+    template.templateKind === 'character' && sampleCharacterOutput
+      ? attachSampleCharacterOutputToNodes(sanitizedBaseNodes, sampleCharacterOutput)
+      : sanitizedBaseNodes;
+  const newTpl: WorkflowTemplate = {
+    ...template,
+    nodes: sanitizedNodes,
+    edges: JSON.parse(JSON.stringify(template.edges)),
+    id,
+    category: 'custom',
+    preview,
+    ...(sampleCharacterOutput ? { sampleCharacterOutput } : {}),
+  };
+  if (!s) return newTpl;
+  try {
+    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
+    const custom: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
+    custom.unshift(newTpl);
+    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
+  } catch (err) {
+    console.warn('Failed to save custom template:', err);
+  }
+  return newTpl;
+}
+
+export function updateCustomTemplate(
+  id: string,
+  updates: Partial<Omit<WorkflowTemplate, 'id'>>,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): WorkflowTemplate | null {
+  const s = getStorage(storage);
+  if (!s) return null;
+  try {
+    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
+    if (!raw) return null;
+    const custom: WorkflowTemplate[] = JSON.parse(raw);
+    const index = custom.findIndex((t) => t.id === id);
+    if (index === -1) return null;
+
+    const previous = custom[index];
+    const sanitizedUpdates: Partial<Omit<WorkflowTemplate, 'id'>> = {
+      ...updates,
+      ...(updates.nodes ? { nodes: sanitizeTemplateNodes(updates.nodes) } : {}),
+      ...(updates.edges ? { edges: JSON.parse(JSON.stringify(updates.edges)) } : {}),
+    };
+
+    const mergedCandidate: WorkflowTemplate = {
+      ...previous,
+      ...sanitizedUpdates,
+      id, // id bất biến
+    };
+    const nextSampleOutput = ensureSampleCharacterOutput(mergedCandidate, mergedCandidate.preview);
+    const updated: WorkflowTemplate = {
+      ...mergedCandidate,
+      ...(nextSampleOutput
+        ? {
+            sampleCharacterOutput: nextSampleOutput,
+            nodes: attachSampleCharacterOutputToNodes(mergedCandidate.nodes, nextSampleOutput),
+          }
+        : {}),
+    };
+    custom[index] = updated;
+    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
+
+    const prevPreview = previous.preview;
+    if (
+      prevPreview &&
+      (prevPreview.src?.startsWith('idb:') || prevPreview.poster?.startsWith('idb:')) &&
+      (prevPreview.src !== updated.preview?.src || prevPreview.poster !== updated.preview?.poster) &&
+      !isPreviewStillReferenced(custom, prevPreview)
+    ) {
+      void cleanupTemplatePreviewMedia(prevPreview);
+    }
+
+    return updated;
+  } catch (err) {
+    console.warn('Failed to update custom template:', err);
+    return null;
+  }
+}
+
+export function deleteCustomTemplate(
+  id: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): boolean {
+  const s = getStorage(storage);
+  if (!s) return false;
+  try {
+    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
+    if (!raw) return false;
+    const custom: WorkflowTemplate[] = JSON.parse(raw);
+    const removed = custom.find((t) => t.id === id);
+    const filtered = custom.filter((t) => t.id !== id);
+    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(filtered));
+    if (removed?.preview && !isPreviewStillReferenced(filtered, removed.preview)) {
+      void cleanupTemplatePreviewMedia(removed.preview);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}

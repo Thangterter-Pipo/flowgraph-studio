@@ -49,42 +49,45 @@ describe('GraphPlanner', () => {
     expect(plan.order.indexOf('y')).toBeGreaterThan(plan.order.indexOf('x'));
   });
 
-  it('drops stray generation from the execution order when a download sink exists', () => {
+  it('keeps every active branch (including videoUpscale and videoLastFrame) in scope alongside download', () => {
+    const graph = [
+      { id: 'p', kind: 'prompt' },
+      { id: 't2v', kind: 't2v' },
+      { id: 'lf', kind: 'videoLastFrame' },
+      { id: 'up', kind: 'videoUpscale' },
+      { id: 'dl', kind: 'download' },
+    ];
+    const edges = [
+      { id: 'e1', source: 'p', target: 't2v' },
+      { id: 'e2', source: 't2v', target: 'lf' },
+      { id: 'e3', source: 'lf', target: 'dl' },
+      { id: 'e4', source: 't2v', target: 'up' },
+    ];
+    const plan = planGraph(graph, edges);
+    expect(plan.cycles).toEqual([]);
+    expect(plan.disconnected).toEqual([]);
+    expect(plan.order).toContain('up');
+    expect(plan.order).toContain('dl');
+    expect(plan.order.indexOf('up')).toBeGreaterThan(plan.order.indexOf('t2v'));
+  });
+
+  it('drops unconnected passive leaf nodes (note, prompt, media inputs) when active branches exist', () => {
     const graph = [
       { id: 'a', kind: 'prompt' },
       { id: 'b', kind: 't2i' },
       { id: 'd', kind: 'download' },
-      { id: 'x', kind: 'prompt' },
-      { id: 'y', kind: 't2v' },
+      { id: 'stray-note', kind: 'note' },
+      { id: 'stray-prompt', kind: 'prompt' },
+      { id: 'stray-img', kind: 'imageInput' },
     ];
     const edges = [
       { id: 'e1', source: 'a', target: 'b' },
       { id: 'e2', source: 'b', target: 'd' },
-      { id: 'e3', source: 'x', target: 'y' },
     ];
     const plan = planGraph(graph, edges);
     expect(plan.cycles).toEqual([]);
     expect(plan.order).toEqual(['a', 'b', 'd']);
-    expect(plan.disconnected.sort()).toEqual(['x', 'y']);
-  });
-
-  it('drops stray generation when a preview sink exists', () => {
-    const graph = [
-      { id: 'a', kind: 'prompt' },
-      { id: 'b', kind: 't2i' },
-      { id: 'p', kind: 'preview' },
-      { id: 'x', kind: 'prompt' },
-      { id: 'y', kind: 't2v' },
-    ];
-    const edges = [
-      { id: 'e1', source: 'a', target: 'b' },
-      { id: 'e2', source: 'b', target: 'p' },
-      { id: 'e3', source: 'x', target: 'y' },
-    ];
-    const plan = planGraph(graph, edges);
-    expect(plan.cycles).toEqual([]);
-    expect(plan.order).toEqual(['a', 'b', 'p']);
-    expect(plan.disconnected.sort()).toEqual(['x', 'y']);
+    expect(plan.disconnected.sort()).toEqual(['stray-img', 'stray-note', 'stray-prompt']);
   });
 
   it('readyNodes returns only nodes whose sources completed', () => {

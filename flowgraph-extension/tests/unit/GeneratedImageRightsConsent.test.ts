@@ -56,4 +56,24 @@ describe('scoped generated-image rights dialog confirmation', () => {
     expect(confirmGeneratedImageRightsDialog()).toBe('confirmed');
     expect(click).toHaveBeenCalledTimes(1);
   });
+
+  it('confirms Vietnamese rights dialog even with close button and open account popover', () => {
+    document.body.innerHTML = [
+      '<div role="dialog"><span>Chuyển đổi tài khoản · 25.021 tín dụng Google Flow</span><button>close</button></div>',
+      '<mat-dialog-container><div role="dialog">',
+      '<h2 class="mdc-dialog__title">Quyền sử dụng hình ảnh này</h2>',
+      '<button aria-label="Đóng"><i>close</i></button>',
+      '<button>Huỷ</button><button>Tôi đồng ý</button>',
+      '</div></mat-dialog-container>',
+    ].join('');
+    for (const el of document.querySelectorAll<HTMLElement>('[role="dialog"], mat-dialog-container, button')) {
+      vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({ width: 320, height: 180 } as DOMRect);
+    }
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('mat-dialog-container button')];
+    const agreeClick = vi.spyOn(buttons[2], 'click').mockImplementation(() => {
+      document.querySelector('mat-dialog-container')?.remove();
+    });
+    expect(confirmGeneratedImageRightsDialog()).toBe('confirmed');
+    expect(agreeClick).toHaveBeenCalledTimes(1);
+  });
 });

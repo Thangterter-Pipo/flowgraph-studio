@@ -50,8 +50,8 @@ describe('AI Director conversation on canvas', () => {
     expect(calls.prompts[1]).toContain('Đã xử lý: yêu cầu đầu');
     expect(calls.prompts[1]).toContain('Giữ phong cách neon cho bước tiếp theo');
 
-    fireEvent.click(screen.getByLabelText('Vị trí khung AI Director'));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dưới đáy' }));
+    expect(screen.queryByLabelText('Vị trí khung AI Director')).toBeNull();
+    expect(screen.queryByLabelText('Thu gọn khung AI Director')).toBeNull();
     fireEvent.click(screen.getByLabelText('Ẩn hội thoại AI Director'));
     expect(screen.getByText('Đã xử lý: yêu cầu tiếp theo').closest('section')?.hidden).toBe(true);
     expect(screen.getByLabelText('Nhập yêu cầu cho AI Director')).toBeTruthy();

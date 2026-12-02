@@ -111,7 +111,7 @@ export function installDiagnostics(source: Source): void {
   installed = logger;
   let changed = false;
   chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && DEVELOPER_MODE_KEY in changes) {
+    if (area === 'local' && Object.hasOwn(changes, DEVELOPER_MODE_KEY)) {
       changed = true;
       logger.setEnabled(changes[DEVELOPER_MODE_KEY].newValue === true);
     }

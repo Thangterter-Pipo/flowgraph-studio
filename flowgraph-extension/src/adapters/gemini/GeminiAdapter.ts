@@ -3,6 +3,7 @@ export interface GeminiEnhanceOptions {
   customInstruction?: string;
   /** Per-node AI Gateway model; falls back to the adapter default (Studio settings). */
   model?: string;
+  abortSignal?: AbortSignal;
 }
 
 export interface GeminiAdapter {

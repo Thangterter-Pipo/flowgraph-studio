@@ -153,6 +153,9 @@ export class FlowSyncController {
   }
 
   handleFlowEvent(event: FlowSyncEvent): SyncDecision {
+    if (event.source !== 'GOOGLE_FLOW') {
+      return ignoreDecision('STALE_EVENT', `Ignoring Flow event from unexpected source ${String(event.source)}`);
+    }
     const decision = this.guard.decide(event);
     if (decision.action === 'ignore') return decision;
     if (!event.field) {

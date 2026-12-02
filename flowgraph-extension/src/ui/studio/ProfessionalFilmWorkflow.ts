@@ -125,9 +125,32 @@ export function buildProfessionalFilm60(spec: Film60Spec = TIGER_FILM_60): Workf
   return {
     id: 'tpl-professional-film60-character-lock',
     title: spec.title,
-    description: 'Full film pipeline: shared hero identity → 6 unique keyframes → 6 x 10s image-to-video with native audio → ordered cut-based rough cut. Requires separate viewing/QC and MP4 mastering.',
+    description: 'Quy trình phim ngắn 60s hoàn chỉnh: khóa nhân vật gốc → 6 khung hình chủ đạo → 6 clip 10s I2V có âm thanh gốc → ghép timeline hoàn chỉnh. Tùy biến nhanh Nhân vật, Bối cảnh, Câu chuyện và Công thức thời lượng.',
     category: 'cinematic',
+    templateKind: 'workflow',
     tags: ['Film60', 'CharacterLock', '6Scenes', 'Omni', 'NativeAudio', 'Narrative'],
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'Hổ máy Bengal trưởng thành (giáp vai đen, chân trước trái cơ khí, lõi ngực xanh) và hổ con cam',
+      'bối_cảnh': 'Rừng phát quang sinh học dưới mưa đêm và phòng thí nghiệm bỏ hoang',
+      'câu_chuyện': 'Hổ máy phát hiện hổ con bị nhốt, đánh lạc hướng đội drone săn đuổi, hy sinh chắn tia năng lượng và cùng hổ con tiến về bình minh',
+      'phong_cách_hình_ảnh': 'Cinematic photoreal, blue-purple neon forest grade',
+      'thời_lượng': '60s',
+      'tỷ_lệ': '16:9',
+    },
+    durationFormula: {
+      mode: 'multi-scene-concat',
+      shotCount: 6,
+      secondsPerShot: 10,
+      totalSeconds: 60,
+      extendStages: 0,
+      formulaLabel: '6 cảnh × 10s = 60s (Khóa nhân vật)',
+      presets: [
+        { label: '30s (6×5s)', totalDuration: '30s', formula: '6 cảnh × 5s = 30s' },
+        { label: '48s (6×8s)', totalDuration: '48s', formula: '6 cảnh × 8s = 48s' },
+        { label: '60s (6×10s)', totalDuration: '60s', formula: '6 cảnh × 10s = 60s' },
+      ],
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-professional-film60-character-lock.mp4',

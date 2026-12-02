@@ -338,14 +338,35 @@ export function buildFlowMediaRequest(mediaId: string): string {
 }
 
 function walkStrings(node: unknown): string[] {
-  if (typeof node === 'string') return [node];
-  if (!Array.isArray(node)) return [];
-  return node.flatMap((item) => walkStrings(item));
+  const out: string[] = [];
+  const stack: unknown[] = [node];
+  while (stack.length) {
+    const current = stack.pop();
+    if (typeof current === 'string') {
+      out.push(current);
+    } else if (Array.isArray(current)) {
+      for (let i = current.length - 1; i >= 0; i -= 1) {
+        stack.push(current[i]);
+      }
+    }
+  }
+  return out;
 }
 
 function walkLists(node: unknown): unknown[][] {
-  if (!Array.isArray(node)) return [];
-  return [node, ...node.flatMap((item) => walkLists(item))];
+  const out: unknown[][] = [];
+  const stack: unknown[] = [node];
+  while (stack.length) {
+    const current = stack.pop();
+    if (!Array.isArray(current)) continue;
+    out.push(current);
+    for (let i = current.length - 1; i >= 0; i -= 1) {
+      if (Array.isArray(current[i])) {
+        stack.push(current[i]);
+      }
+    }
+  }
+  return out;
 }
 
 export function parseFlowBatchEnvelope(text: string): FlowBatchRpcResult[] {
@@ -353,7 +374,8 @@ export function parseFlowBatchEnvelope(text: string): FlowBatchRpcResult[] {
   // Responses start with )]}' followed by line-delimited length-prefixed JSON
   // chunks. Length prefixes are not trusted because escaped payloads can make
   // them disagree; scan for decodable JSON arrays instead.
-  const body = text.startsWith(")]}'") ? text.slice(text.indexOf('\n') + 1) : text;
+  const firstNewline = text.indexOf('\n');
+  const body = text.startsWith(")]}'") && firstNewline >= 0 ? text.slice(firstNewline + 1) : text;
   const results: FlowBatchRpcResult[] = [];
 
   let index = 0;
@@ -369,6 +391,10 @@ export function parseFlowBatchEnvelope(text: string): FlowBatchRpcResult[] {
     let probe = body.indexOf('\n', start);
     while (probe >= 0) {
       const candidate = body.slice(start, probe).trim();
+      if (!candidate.endsWith(']')) {
+        probe = body.indexOf('\n', probe + 1);
+        continue;
+      }
       try {
         parsed = JSON.parse(candidate);
         consumedEnd = probe + 1;
@@ -379,10 +405,15 @@ export function parseFlowBatchEnvelope(text: string): FlowBatchRpcResult[] {
     }
     if (consumedEnd < 0) {
       const candidate = body.slice(start).trim();
-      try {
-        parsed = JSON.parse(candidate);
-        consumedEnd = body.length;
-      } catch {
+      if (candidate.endsWith(']')) {
+        try {
+          parsed = JSON.parse(candidate);
+          consumedEnd = body.length;
+        } catch {
+          index = start + 1;
+          continue;
+        }
+      } else {
         index = start + 1;
         continue;
       }
@@ -427,8 +458,8 @@ export function readFlowGeneratedImages(payload: unknown): FlowBatchGeneratedIma
 
   for (const value of walkStrings(payload)) {
     const marker = `${FLOW_BATCH_MEDIA_HOST}/image/`;
-    if (!value.includes(marker)) continue;
-    const mediaId = value.split(marker, 2)[1]?.split('?', 1)[0];
+    if (!value.startsWith('https://') || !value.includes(marker)) continue;
+    const mediaId = value.split(marker, 2)[1]?.split(/[?#]/, 1)[0];
     if (!mediaId || seen.has(mediaId)) continue;
     seen.add(mediaId);
     result.push({ mediaId, url: value });
@@ -482,13 +513,17 @@ export function readFlowOperation(payload: unknown): FlowBatchOperation {
   };
 }
 
-export function findFlowMediaId(payload: unknown, operationId: string): string | undefined {
+function findFlowAssetDetailByKey(payload: unknown, targetId: string): string | undefined {
   for (const node of walkLists(payload)) {
-    if (node.length < 4 || node[0] !== operationId || !Array.isArray(node[3])) continue;
+    if (node.length < 4 || node[0] !== targetId || !Array.isArray(node[3])) continue;
     const detail = node[3] as unknown[];
     if (typeof detail[4] === 'string') return detail[4];
   }
   return undefined;
+}
+
+export function findFlowMediaId(payload: unknown, operationId: string): string | undefined {
+  return findFlowAssetDetailByKey(payload, operationId);
 }
 
 /**
@@ -500,12 +535,7 @@ export function findFlowMediaId(payload: unknown, operationId: string): string |
  * rather than an operation id. Pure: no Chrome/network, no input mutation.
  */
 export function findFlowVideoAssetId(payload: unknown, workflowMediaId: string): string | undefined {
-  for (const node of walkLists(payload)) {
-    if (node.length < 4 || node[0] !== workflowMediaId || !Array.isArray(node[3])) continue;
-    const detail = node[3] as unknown[];
-    if (typeof detail[4] === 'string') return detail[4];
-  }
-  return undefined;
+  return findFlowAssetDetailByKey(payload, workflowMediaId);
 }
 
 const MEDIA_SLOT_RE = /null,null,\\?"([0-9a-fA-F-]{36})\\?"/;

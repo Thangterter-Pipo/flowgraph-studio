@@ -90,8 +90,44 @@
 /* Templates tab refinements */
 .tpl-modal-subbar {
   padding: 12px 20px;
-  gap: 12px;
+  gap: 10px;
   flex-wrap: wrap;
+}
+
+.tpl-search-input-wrap {
+  height: 32px;
+  min-height: 32px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  box-sizing: border-box;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tpl-search-input-wrap:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.tpl-search-input-wrap:focus-within {
+  background: var(--surface-input);
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.tpl-search-input-wrap input {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  height: 100%;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.tpl-search-input-wrap button svg {
+  position: static;
+  left: auto;
+  color: currentColor;
 }
 
 .tpl-subbar-actions {
@@ -101,15 +137,114 @@
   margin-left: auto;
 }
 
-.tpl-cat-btn {
-  min-block-size: 34px;
-  height: auto;
+.tpl-subbar-actions .fg-btn {
+  height: 32px;
+  min-height: 32px;
+  min-block-size: 32px;
   padding: 0 12px;
-  font-size: 11px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  box-sizing: border-box;
+}
+
+.tpl-subbar-actions .tpl-create-btn {
+  background: var(--panel-2);
+  border-color: transparent;
+  color: var(--text);
+}
+
+.tpl-subbar-actions .tpl-create-btn:hover:not(:disabled) {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.tpl-modal-body {
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+
+.tpl-cards-grid,
+.tpl-inspector-panel {
+  min-width: 0;
+}
+
+.tpl-inspector-content {
+  min-width: 0;
+}
+
+.tpl-preview-header,
+.tpl-preview-header h3,
+.tpl-preview-header p {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tpl-cat-btn {
+  height: 32px;
+  min-height: 32px;
+  min-block-size: 32px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  color: var(--text-secondary, var(--muted));
+  font-size: 11.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.tpl-cat-btn:hover {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line) 65%, transparent);
+  color: var(--text);
+}
+
+.tpl-cat-btn.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in oklab, var(--accent) 28%, transparent);
+  color: var(--accent-strong, var(--accent));
+}
+
+.tpl-cat-btn:focus-visible {
+  outline: 2px solid var(--accent, #508bff);
+  outline-offset: 2px;
+}
+
+.tpl-card-sample-caption {
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--text-secondary, var(--muted));
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--panel);
+  border: 1px solid transparent;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tpl-card-sample-caption strong {
+  color: var(--accent-strong, var(--accent));
+  font-weight: 700;
+}
+
+.tpl-node-count,
+.tpl-flow-index {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.node-kind-tag {
+  flex-shrink: 0;
 }
 
 .tpl-card-showcase {
+  min-width: 0;
   padding: 14px 16px;
   gap: 8px;
 }
@@ -121,11 +256,13 @@
 
 .tpl-card-showcase-title {
   margin: 0;
+  min-width: 0;
 }
 
 .tpl-card-title-btn {
   display: block;
   width: 100%;
+  min-width: 0;
   min-block-size: 26px;
   padding: 0;
   border: 0;
@@ -136,6 +273,7 @@
   font-weight: 750;
   line-height: 1.35;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
 
@@ -179,28 +317,73 @@
 }
 
 .tpl-btn-compact {
+  height: 28px;
+  min-height: 28px;
   min-block-size: 28px;
-  height: auto;
-  padding: 0 9px;
+  padding: 0 10px;
   font-size: 11px;
+  border-color: transparent;
+}
+
+.tpl-btn-compact:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
 }
 
 /* ==========================================================================
-   Substitutable Video Template Variables Inspector & Token Editor
+   Visual Blueprint Cards, Character Sample Output, Workflow Customizer & Pills
    ========================================================================== */
-/* ==========================================================================
-   Visual Blueprint Cards, Character Sheet Anatomy & Quick AI Brief Box
-   ========================================================================== */
+.tpl-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
 .tpl-badge.character {
-  background: rgba(245, 158, 11, 0.16);
+  background: rgba(245, 158, 11, 0.14);
   color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.38);
+  border-color: transparent;
 }
 
 .tpl-badge.video {
   background: rgba(56, 213, 245, 0.14);
   color: #38d5f5;
-  border: 1px solid rgba(56, 213, 245, 0.38);
+  border-color: transparent;
+}
+
+.tpl-badge.workflow,
+.tpl-badge.cinematic,
+.tpl-badge.standard {
+  background: var(--accent-soft);
+  color: var(--accent-strong, var(--accent));
+  border-color: transparent;
+}
+
+.tpl-badge.custom {
+  background: color-mix(in oklab, var(--color-success) 15%, transparent);
+  color: var(--color-success);
+  border-color: transparent;
+}
+
+.tpl-duration-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--accent-soft);
+  color: var(--accent-strong, var(--accent));
+  white-space: nowrap;
 }
 
 html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.character {
@@ -211,6 +394,237 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.chara
 html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video {
   color: #0369a1;
   background: rgba(14, 165, 233, 0.14);
+}
+
+/* Sample Character Output card inside Nhân vật Inspector */
+.tpl-char-sample-card {
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--line) 48%, transparent);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tpl-char-sample-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tpl-char-sample-head strong {
+  font-size: 11px;
+  font-weight: 750;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-strong, var(--accent));
+}
+
+.tpl-char-output-format {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.tpl-char-sample-name {
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--text);
+}
+
+.tpl-char-sample-role,
+.tpl-char-sample-appearance {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--text-secondary, var(--muted));
+}
+
+.tpl-char-sample-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.tpl-char-palette {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.tpl-char-palette-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in oklab, var(--text) 18%, transparent);
+  flex: 0 0 16px;
+  forced-color-adjust: none;
+}
+
+.tpl-char-highlights {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.tpl-char-highlight-chip {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--panel);
+  color: var(--text-secondary, var(--muted));
+}
+
+/* Short-Film Workflow Quick Customizer inside Quy trình Inspector */
+.tpl-workflow-customizer {
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in oklab, var(--line) 48%, transparent);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.tpl-workflow-customizer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.tpl-quick-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tpl-quick-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.tpl-quick-field > span {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary, var(--muted));
+}
+
+.tpl-quick-field-input,
+.tpl-quick-field-textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: var(--surface-input);
+  color: var(--text);
+  font-size: 11.5px;
+  padding: 6px 9px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tpl-quick-field-input {
+  height: 32px;
+  min-block-size: 32px;
+}
+
+.tpl-quick-field-textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.tpl-quick-field-input:hover,
+.tpl-quick-field-textarea:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.tpl-quick-field-input:focus,
+.tpl-quick-field-textarea:focus,
+.tpl-quick-field-input:focus-visible,
+.tpl-quick-field-textarea:focus-visible {
+  outline: none;
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.tpl-workflow-formula-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in oklab, var(--line) 45%, transparent);
+}
+
+.tpl-workflow-formula-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tpl-workflow-formula-head span {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.tpl-workflow-formula-head strong {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-strong, var(--accent));
+}
+
+.tpl-workflow-formula-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.tpl-editor-sample-box {
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklab, var(--line) 48%, transparent);
+  background: var(--panel-2);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tpl-editor-sample-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--accent-strong, var(--accent));
+}
+
+.tpl-editor-video-guard-note {
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in oklab, var(--color-warning) 45%, transparent);
+  background: color-mix(in oklab, var(--color-warning) 12%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .tpl-inspector-scroll {
@@ -382,6 +796,10 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 }
 
 .tpl-lightbox-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 700;
 }
@@ -450,7 +868,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 .tpl-blueprint-cell {
   padding: 9px 11px;
   border-radius: 9px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid color-mix(in oklab, var(--line) 45%, transparent);
   background: var(--panel-2, #1d2940);
   display: flex;
   flex-direction: column;
@@ -479,7 +897,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 .tpl-brief-box {
   padding: 11px 12px;
   border-radius: 10px;
-  border: 1px solid var(--accent-soft-strong, rgba(80, 139, 255, 0.36));
+  border: 1px solid color-mix(in oklab, var(--line) 48%, transparent);
   background: var(--panel-2, #1d2940);
   display: flex;
   flex-direction: column;
@@ -494,7 +912,8 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
   flex-wrap: wrap;
 }
 
-.tpl-brief-head label {
+.tpl-brief-head label,
+.tpl-brief-head strong {
   font-size: 11.5px;
   font-weight: 700;
   color: var(--text, #edf2ff);
@@ -508,19 +927,25 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 .tpl-brief-textarea {
   width: 100%;
   border-radius: 8px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--surface-input, #111828);
   color: var(--text, #edf2ff);
   font-size: 12px;
   line-height: 1.45;
   padding: 8px 10px;
   resize: vertical;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
+.tpl-brief-textarea:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.tpl-brief-textarea:focus,
 .tpl-brief-textarea:focus-visible {
-  outline: 2px solid var(--accent, #508bff);
-  outline-offset: 1px;
-  border-color: var(--accent, #508bff);
+  outline: none;
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .tpl-quick-chips {
@@ -546,19 +971,29 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 
 .tpl-quick-inline-input {
   width: 62px;
-  min-block-size: 24px;
+  min-width: 0;
+  height: 26px;
+  min-block-size: 26px;
   padding: 2px 7px;
   border-radius: 6px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--surface-input, #111828);
   color: var(--text, #edf2ff);
   font-size: 10.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
+.tpl-quick-inline-input:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.tpl-quick-inline-input:focus,
 .tpl-quick-inline-input:focus-visible {
-  outline: 2px solid var(--accent, #508bff);
-  outline-offset: 1px;
+  outline: none;
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .tpl-quick-inline-input.is-invalid,
@@ -654,9 +1089,10 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
   gap: 4px;
   font-size: 9.5px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid rgba(53, 201, 151, 0.42);
+  border: 1px solid transparent;
   background: rgba(53, 201, 151, 0.14);
   color: var(--green, #35c997);
   white-space: nowrap;
@@ -670,29 +1106,36 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 }
 
 .tpl-inspector-tab {
+  height: 32px;
+  min-height: 32px;
   min-block-size: 32px;
+  box-sizing: border-box;
   padding: 0 12px;
   border-radius: 8px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--panel-2, #1d2940);
   color: var(--muted, #a8b5cf);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .tpl-inspector-tab:hover {
   color: var(--text, #edf2ff);
-  border-color: var(--line-strong, #405576);
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line) 65%, transparent);
 }
 
-.tpl-inspector-tab[aria-pressed="true"] {
-  border-color: var(--accent, #508bff);
+.tpl-inspector-tab[aria-pressed="true"],
+.tpl-inspector-tab[aria-expanded="true"] {
+  border-color: color-mix(in oklab, var(--accent) 28%, transparent);
   background: var(--accent-soft, rgba(80, 139, 255, 0.16));
-  color: var(--text, #edf2ff);
+  color: var(--accent-strong, var(--accent));
 }
 
 .tpl-inspector-tab:focus-visible,
@@ -720,21 +1163,28 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 }
 
 .tpl-var-group-btn {
+  height: 28px;
   min-block-size: 28px;
   padding: 0 9px;
   border-radius: 7px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--panel-2, #1d2940);
   color: var(--muted, #a8b5cf);
   font-size: 10.5px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
 
+.tpl-var-group-btn:hover {
+  color: var(--text);
+  border-color: color-mix(in oklab, var(--line) 65%, transparent);
+}
+
 .tpl-var-group-btn[aria-pressed="true"] {
-  border-color: var(--accent, #508bff);
+  border-color: color-mix(in oklab, var(--accent) 28%, transparent);
   background: var(--accent-soft, rgba(80, 139, 255, 0.16));
-  color: var(--text, #edf2ff);
+  color: var(--accent-strong, var(--accent));
 }
 
 .tpl-var-list {
@@ -749,12 +1199,13 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 }
 
 .tpl-var-field {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
   padding: 9px 10px;
   border-radius: 9px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid color-mix(in oklab, var(--line) 45%, transparent);
   background: var(--panel-2, #1d2940);
 }
 
@@ -763,10 +1214,11 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 }
 
 .tpl-var-field.is-bound {
-  border-color: var(--accent-soft-strong, rgba(80, 139, 255, 0.35));
+  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
 }
 
 .tpl-var-label-row {
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -775,18 +1227,24 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 }
 
 .tpl-var-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: 11px;
   font-weight: 700;
   color: var(--text, #edf2ff);
 }
 
 .tpl-var-token {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 10px;
   font-weight: 600;
   padding: 1px 6px;
   border-radius: 5px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--panel, #151d30);
   color: var(--accent-strong, #75a5ff);
 }
@@ -794,21 +1252,40 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 .tpl-var-input,
 .tpl-var-textarea {
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   border-radius: 7px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--surface-input, #111828);
   color: var(--text, #edf2ff);
   font-size: 11.5px;
   padding: 6px 9px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .tpl-var-input {
-  min-block-size: 30px;
+  height: 32px;
+  min-block-size: 32px;
+  font-variant-numeric: tabular-nums;
 }
 
 .tpl-var-textarea {
   resize: vertical;
   line-height: 1.45;
+}
+
+.tpl-var-input:hover,
+.tpl-var-textarea:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.tpl-var-input:focus,
+.tpl-var-textarea:focus,
+.tpl-var-input:focus-visible,
+.tpl-var-textarea:focus-visible {
+  outline: none;
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .tpl-var-presets {
@@ -818,21 +1295,35 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 }
 
 .tpl-var-preset-btn {
-  min-block-size: 24px;
-  padding: 0 8px;
+  height: 26px;
+  min-block-size: 26px;
+  padding: 0 9px;
   border-radius: 999px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--panel, #151d30);
   color: var(--muted, #a8b5cf);
   font-size: 10px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.tpl-var-preset-btn:hover {
+  color: var(--text);
+  border-color: color-mix(in oklab, var(--line) 65%, transparent);
 }
 
 .tpl-var-preset-btn[aria-pressed="true"] {
-  border-color: var(--accent, #508bff);
+  border-color: color-mix(in oklab, var(--accent) 28%, transparent);
   background: var(--accent-soft, rgba(80, 139, 255, 0.16));
-  color: var(--text, #edf2ff);
+  color: var(--accent-strong, var(--accent));
+}
+
+.tpl-flow-info span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .tpl-flow-prompt-preview {
@@ -855,13 +1346,66 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 
 .tpl-inspector-actions .tpl-primary-apply-btn {
   flex: 1;
+  height: 40px;
+  min-height: 40px;
+  min-block-size: 40px;
 }
 
 .tpl-director-apply-btn {
-  min-block-size: 42px;
+  height: 40px;
+  min-height: 40px;
+  min-block-size: 40px;
   font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
+  border-color: transparent;
+}
+
+.tpl-director-apply-btn:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.tpl-editor-field input,
+.tpl-editor-field textarea,
+.tpl-editor-field select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--text);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tpl-editor-field input,
+.tpl-editor-field select {
+  height: 34px;
+  min-block-size: 34px;
+}
+
+.tpl-editor-sample-box .tpl-editor-field input,
+.tpl-editor-sample-box .tpl-editor-field textarea {
+  background: var(--surface-input);
+}
+
+.tpl-editor-field input:hover,
+.tpl-editor-field textarea:hover,
+.tpl-editor-field select:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.tpl-editor-field input:focus,
+.tpl-editor-field textarea:focus,
+.tpl-editor-field select:focus,
+.tpl-editor-field input:focus-visible,
+.tpl-editor-field textarea:focus-visible,
+.tpl-editor-field select:focus-visible {
+  outline: none;
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .tpl-editor-var-chips {
@@ -875,7 +1419,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
   min-block-size: 26px;
   padding: 0 7px;
   border-radius: 6px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--panel-2, #1d2940);
   color: var(--accent-strong, #75a5ff);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -884,14 +1428,124 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-badge.video
 }
 
 .tpl-editor-var-chip:hover {
-  border-color: var(--accent, #508bff);
+  border-color: color-mix(in oklab, var(--accent) 35%, transparent);
   background: var(--accent-soft, rgba(80, 139, 255, 0.16));
+}
+
+/* Higher-specificity modal overrides beating 06-color-system.css rest borders */
+html[data-theme] .templates-modal-window .tpl-modal-subbar {
+  background: var(--panel);
+}
+
+html[data-theme] .templates-modal-window .tpl-cat-btn {
+  height: 32px;
+  min-height: 32px;
+  min-block-size: 32px;
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  color: var(--text-secondary, var(--muted));
+}
+
+html[data-theme] .templates-modal-window .tpl-cat-btn:hover {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line) 65%, transparent);
+  color: var(--text);
+}
+
+html[data-theme] .templates-modal-window .tpl-cat-btn.active {
+  background: var(--accent-soft);
+  border-color: color-mix(in oklab, var(--accent) 30%, transparent);
+  color: #9fbfff;
+}
+
+html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-cat-btn.active {
+  background: var(--accent-soft);
+  border-color: rgba(53, 107, 230, 0.26);
+  color: #1d4ed8;
+}
+
+html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-card-sample-caption strong {
+  color: #1d4ed8;
+}
+
+html[data-theme] .templates-modal-window .tpl-search-input-wrap {
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+
+html[data-theme] .templates-modal-window .tpl-search-input-wrap:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+html[data-theme] .templates-modal-window .tpl-search-input-wrap:focus-within {
+  background: var(--surface-input);
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+html[data-theme] .templates-modal-window .tpl-search-input-wrap input,
+html[data-theme] .templates-modal-window .tpl-search-input-wrap input:hover,
+html[data-theme] .templates-modal-window .tpl-search-input-wrap input:focus,
+html[data-theme] .templates-modal-window .tpl-search-input-wrap input:focus-visible {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+html[data-theme] .templates-modal-window .tpl-tag-pill {
+  border: 1px solid transparent;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+html[data-theme] .templates-modal-window .tpl-brief-textarea,
+html[data-theme] .templates-modal-window .tpl-quick-inline-input,
+html[data-theme] .templates-modal-window .tpl-quick-field-input,
+html[data-theme] .templates-modal-window .tpl-quick-field-textarea,
+html[data-theme] .templates-modal-window .tpl-var-input,
+html[data-theme] .templates-modal-window .tpl-var-textarea,
+html[data-theme] .templates-modal-window .tpl-editor-field input,
+html[data-theme] .templates-modal-window .tpl-editor-field textarea,
+html[data-theme] .templates-modal-window .tpl-editor-field select {
+  border-color: transparent;
+}
+
+html[data-theme] .templates-modal-window .tpl-brief-textarea:hover,
+html[data-theme] .templates-modal-window .tpl-quick-inline-input:hover,
+html[data-theme] .templates-modal-window .tpl-quick-field-input:hover,
+html[data-theme] .templates-modal-window .tpl-quick-field-textarea:hover,
+html[data-theme] .templates-modal-window .tpl-var-input:hover,
+html[data-theme] .templates-modal-window .tpl-var-textarea:hover,
+html[data-theme] .templates-modal-window .tpl-editor-field input:hover,
+html[data-theme] .templates-modal-window .tpl-editor-field textarea:hover,
+html[data-theme] .templates-modal-window .tpl-editor-field select:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+html[data-theme] .templates-modal-window .tpl-brief-textarea:focus,
+html[data-theme] .templates-modal-window .tpl-quick-inline-input:focus,
+html[data-theme] .templates-modal-window .tpl-quick-field-input:focus,
+html[data-theme] .templates-modal-window .tpl-quick-field-textarea:focus,
+html[data-theme] .templates-modal-window .tpl-var-input:focus,
+html[data-theme] .templates-modal-window .tpl-var-textarea:focus,
+html[data-theme] .templates-modal-window .tpl-editor-field input:focus,
+html[data-theme] .templates-modal-window .tpl-editor-field textarea:focus,
+html[data-theme] .templates-modal-window .tpl-editor-field select:focus {
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+html[data-theme] .templates-modal-window .tpl-quick-inline-input.is-invalid,
+html[data-theme] .templates-modal-window .tpl-var-input.is-invalid {
+  border-color: var(--danger-border, var(--red));
 }
 
 html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-var-count-badge {
   color: #047857;
   background: rgba(16, 185, 129, 0.14);
-  border-color: rgba(16, 185, 129, 0.35);
+  border-color: transparent;
 }
 
 html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-var-token,
@@ -901,6 +1555,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 
 @media (max-width: 720px) {
   .tpl-blueprint-grid,
+.tpl-workflow-customizer-grid,
 .tpl-var-list {
     grid-template-columns: 1fr;
   }
@@ -938,6 +1593,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
   position: relative;
   flex: 1 1 220px;
   max-width: 340px;
+  min-width: 0;
   display: flex;
   align-items: center;
 }
@@ -951,19 +1607,27 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 
 .sk-search-input {
   width: 100%;
-  min-block-size: 36px;
+  min-width: 0;
+  height: 32px;
+  min-block-size: 32px;
   padding: 0 12px 0 34px;
-  border-radius: 9px;
-  border: 1px solid var(--line, #2b3953);
+  border-radius: 8px;
+  border: 1px solid transparent;
   background: var(--surface-input, #111828);
   color: var(--text, #edf2ff);
   font-size: 12px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
+.sk-search-input:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.sk-search-input:focus,
 .sk-search-input:focus-visible {
-  outline: 2px solid var(--accent, #508bff);
-  outline-offset: 1px;
-  border-color: var(--accent, #508bff);
+  outline: none;
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .sk-filter-group {
@@ -974,14 +1638,16 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 }
 
 .sk-filter-btn {
-  min-block-size: 34px;
+  height: 32px;
+  min-block-size: 32px;
   padding: 0 11px;
   border-radius: 8px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--panel, #151d30);
   color: var(--muted, #a8b5cf);
   font-size: 11px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -990,14 +1656,15 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 }
 
 .sk-filter-btn:hover {
-  background: var(--panel-3, #24324d);
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line) 65%, transparent);
   color: var(--text, #edf2ff);
 }
 
 .sk-filter-btn[aria-pressed="true"] {
-  border-color: var(--accent, #508bff);
+  border-color: color-mix(in oklab, var(--accent) 28%, transparent);
   background: var(--accent-soft, rgba(80, 139, 255, 0.16));
-  color: var(--text, #edf2ff);
+  color: var(--accent-strong, var(--accent));
 }
 
 .sk-toolbar-actions {
@@ -1026,17 +1693,20 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 .sk-select,
 .sk-textarea {
   width: 100%;
+  min-width: 0;
   border-radius: 8px;
-  border: 1px solid var(--line, #2b3953);
-  background: var(--surface-input, #111828);
+  border: 1px solid transparent;
+  background: var(--panel-2, #1d2940);
   color: var(--text, #edf2ff);
   font-size: 12px;
   padding: 8px 11px;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
 .sk-input,
 .sk-select {
-  min-block-size: 36px;
+  height: 34px;
+  min-block-size: 34px;
 }
 
 .sk-textarea {
@@ -1044,19 +1714,50 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
   line-height: 1.5;
 }
 
+.sk-input:hover,
+.sk-select:hover,
+.sk-textarea:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+.sk-input:focus,
+.sk-select:focus,
+.sk-textarea:focus,
 .sk-input:focus-visible,
 .sk-select:focus-visible,
 .sk-textarea:focus-visible {
-  outline: 2px solid var(--accent, #508bff);
-  outline-offset: 1px;
-  border-color: var(--accent, #508bff);
+  outline: none;
+  background: var(--surface-input, #111828);
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+html[data-theme] .templates-modal-window .sk-input,
+html[data-theme] .templates-modal-window .sk-select,
+html[data-theme] .templates-modal-window .sk-textarea {
+  background: var(--panel-2);
+  border-color: transparent;
+}
+
+html[data-theme] .templates-modal-window .sk-input:hover,
+html[data-theme] .templates-modal-window .sk-select:hover,
+html[data-theme] .templates-modal-window .sk-textarea:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 65%, transparent);
+}
+
+html[data-theme] .templates-modal-window .sk-input:focus,
+html[data-theme] .templates-modal-window .sk-select:focus,
+html[data-theme] .templates-modal-window .sk-textarea:focus {
+  background: var(--surface-input);
+  border-color: color-mix(in oklab, var(--accent) 75%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .sk-body {
   flex: 1 1 auto;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(290px, 1fr) minmax(350px, 1.3fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
   overflow: hidden;
   background: var(--panel, #151d30);
 }
@@ -1068,12 +1769,14 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
   flex-direction: column;
   gap: 7px;
   border-right: 1px solid var(--line, #2b3953);
+  min-width: 0;
   min-height: 0;
 }
 
 .sk-row {
   flex: 0 0 auto;
   height: auto;
+  min-width: 0;
   min-block-size: 56px;
   width: 100%;
   text-align: left;
@@ -1109,12 +1812,15 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  min-width: 0;
 }
 
 .sk-row-cmd {
+  min-width: 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   color: var(--text, #edf2ff);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1129,6 +1835,9 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 }
 
 .sk-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1136,31 +1845,35 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 999px;
-  border: 1px solid var(--line, #2b3953);
+  border: 1px solid transparent;
   background: var(--panel, #151d30);
   color: var(--muted, #a8b5cf);
   white-space: nowrap;
 }
 
 .sk-badge.is-custom {
-  border-color: rgba(53, 201, 151, 0.45);
+  border-color: transparent;
   background: rgba(53, 201, 151, 0.14);
   color: var(--green, #35c997);
 }
 
 .sk-badge.is-off {
-  border-color: rgba(244, 181, 68, 0.45);
+  border-color: transparent;
   background: rgba(244, 181, 68, 0.14);
   color: var(--orange, #f4b544);
 }
 
 .sk-badge.is-ext {
-  border-color: rgba(80, 139, 255, 0.42);
+  border-color: transparent;
   background: var(--accent-soft, rgba(80, 139, 255, 0.15));
   color: var(--accent-strong, #75a5ff);
 }
 
 .sk-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
   color: var(--text, #edf2ff);
@@ -1182,6 +1895,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
   min-height: 0;
   background: var(--panel, #151d30);
   color: var(--text, #edf2ff);
@@ -1198,6 +1912,8 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 }
 
 .sk-detail-meta {
+  min-width: 0;
+  flex: 1 1 auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1205,9 +1921,14 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 }
 
 .sk-cmd-pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 12px;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
   padding: 3px 9px;
   border-radius: 7px;
   border: 1px solid var(--accent-soft-strong, rgba(80, 139, 255, 0.35));
@@ -1226,6 +1947,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
   margin: 0;
   font-size: 15px;
   font-weight: 800;
+  overflow-wrap: anywhere;
   color: var(--text, #edf2ff);
 }
 
@@ -1250,6 +1972,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .sk-trigger-list {
@@ -1287,6 +2010,8 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 }
 
 .sk-usage-hint {
+  min-width: 0;
+  flex: 1 1 200px;
   font-size: 11.5px;
   color: var(--muted, #a8b5cf);
 }
@@ -1317,11 +2042,12 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 
 .sk-form-grid {
   display: grid;
-  grid-template-columns: 1fr 220px;
+  grid-template-columns: minmax(0, 1fr) 220px;
   gap: 10px;
 }
 
 .sk-field {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -1343,6 +2069,7 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .tpl-editor-var-
 
 .sk-char-count {
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--muted, #a8b5cf);
 }
 
@@ -1436,10 +2163,71 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .sk-status.is-wa
   }
 }
 
+@media (forced-colors: active) {
+  .tpl-cat-btn,
+  .tpl-search-input-wrap,
+  .tpl-brief-textarea,
+  .tpl-quick-inline-input,
+  .tpl-quick-field-input,
+  .tpl-quick-field-textarea,
+  .tpl-var-input,
+  .tpl-var-textarea,
+  .tpl-editor-field input,
+  .tpl-editor-field textarea,
+  .tpl-editor-field select,
+  .sk-search-input,
+  .sk-input,
+  .sk-select,
+  .sk-textarea,
+  .sk-filter-btn {
+    border-color: ButtonText;
+  }
+
+  .tpl-cat-btn.active,
+  .sk-filter-btn[aria-pressed="true"],
+  .tpl-var-preset-btn[aria-pressed="true"],
+  .tpl-inspector-tab[aria-expanded="true"] {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .tpl-search-input-wrap:focus-within,
+  .tpl-brief-textarea:focus-visible,
+  .tpl-quick-inline-input:focus-visible,
+  .tpl-quick-field-input:focus-visible,
+  .tpl-quick-field-textarea:focus-visible,
+  .tpl-var-input:focus-visible,
+  .tpl-var-textarea:focus-visible,
+  .tpl-editor-field input:focus-visible,
+  .tpl-editor-field textarea:focus-visible,
+  .tpl-editor-field select:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 1px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .lib-tab,
-.sk-filter-btn,
-.sk-row {
+  .tpl-cat-btn,
+  .tpl-search-input-wrap,
+  .tpl-inspector-tab,
+  .tpl-var-preset-btn,
+  .tpl-brief-textarea,
+  .tpl-quick-inline-input,
+  .tpl-quick-field-input,
+  .tpl-quick-field-textarea,
+  .tpl-var-input,
+  .tpl-var-textarea,
+  .tpl-editor-field input,
+  .tpl-editor-field textarea,
+  .tpl-editor-field select,
+  .sk-search-input,
+  .sk-input,
+  .sk-select,
+  .sk-textarea,
+  .sk-filter-btn,
+  .sk-row {
     transition: none;
   }
 }

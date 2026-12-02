@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { MediaInputExecutor } from '../../src/runtime/executors/MediaInputExecutor';
 import { ImageInputExecutor } from '../../src/runtime/executors/ImageInputExecutor';
 import { VideoInputExecutor } from '../../src/runtime/executors/VideoInputExecutor';
-import { PreviewExecutor } from '../../src/runtime/executors/PreviewExecutor';
 import { RuntimeError } from '../../src/runtime/RuntimeError';
 import type { NodeExecutionContext } from '../../src/engine/execution/NodeExecutor';
 
@@ -243,74 +242,6 @@ describe('Task 5A.3 — Hardened Utility Nodes Config Materialization & Mandator
       expect(out.outputs.video).toBeDefined();
       expect((out.outputs.video.value as any).type).toBe('VIDEO');
       expect((out.outputs.video.value as any).mediaId).toBe('vid-888');
-    });
-  });
-
-  describe('PreviewExecutor', () => {
-    it('validates correctly when media input is connected', () => {
-      const executor = new PreviewExecutor();
-      const ctx: NodeExecutionContext = {
-        runId: 'r4',
-        nodeId: 'n4',
-        inputs: {
-          media: {
-            type: 'image',
-            value: { mediaId: 'img-123', projectId: PROJECT, type: 'IMAGE' },
-          },
-        },
-        config: {},
-        context: { activeProject: { projectId: PROJECT }, throwIfAborted: vi.fn() } as any,
-      };
-      const res = executor.validate(ctx);
-      expect(res.valid).toBe(true);
-    });
-
-    it('passes through upstream MediaRef strictly via typed media port without waiting on preview resolution', async () => {
-      const mockAdapter = {
-        resolvePreviewUrl: vi.fn().mockResolvedValueOnce('https://flow.google.com/asb/dynamic-resolved-token'),
-      } as any;
-      const executor = new PreviewExecutor({ adapter: mockAdapter });
-      const ctx: NodeExecutionContext = {
-        runId: 'r5',
-        nodeId: 'n5',
-        inputs: {
-          media: {
-            type: 'video',
-            value: { mediaId: 'vid-pass', projectId: PROJECT, type: 'VIDEO' }, // no previewUrl
-          },
-        },
-        config: {},
-        context: { activeProject: { projectId: PROJECT }, throwIfAborted: vi.fn() } as any,
-      };
-      const out = await executor.execute(ctx);
-      expect(mockAdapter.resolvePreviewUrl).not.toHaveBeenCalled();
-      expect(out.outputs.media).toBeDefined();
-      expect((out.outputs.media.value as any).mediaId).toBe('vid-pass');
-      expect((out.outputs.media.value as any).type).toBe('VIDEO');
-      expect(out.result?.previewUrl).toBe('');
-      expect(out.result?.projectId).toBe(PROJECT);
-    });
-
-    it('never fails the node when a preview source cannot be resolved', async () => {
-      const mockAdapter = {
-        resolvePreviewUrl: vi.fn().mockRejectedValueOnce(new Error('Network error')),
-      } as any;
-      const executor = new PreviewExecutor({ adapter: mockAdapter });
-      const ctx: NodeExecutionContext = {
-        runId: 'r5-err',
-        nodeId: 'n5-err',
-        inputs: {
-          media: {
-            type: 'video',
-            value: { mediaId: 'vid-err', projectId: PROJECT, type: 'VIDEO' }, // no previewUrl
-          },
-        },
-        config: {},
-        context: { activeProject: { projectId: PROJECT }, throwIfAborted: vi.fn() } as any,
-      };
-      const out = await executor.execute(ctx);
-      expect((out.outputs.media.value as any).mediaId).toBe('vid-err');
-      expect(out.result?.previewUrl).toBe('');
     });
   });
 });

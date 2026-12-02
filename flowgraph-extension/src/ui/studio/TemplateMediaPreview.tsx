@@ -17,7 +17,7 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-export function TemplateMediaPreview({
+function TemplateMediaPreviewImpl({
   preview,
   variant,
   onOpenLightbox,
@@ -59,7 +59,7 @@ export function TemplateMediaPreview({
     return (
       <div className="tpl-card-media">
         {thumbImg ? (
-          <img src={thumbImg} alt={preview.alt} loading="lazy" />
+          <img src={thumbImg} alt={preview.alt} loading="lazy" decoding="async" />
         ) : mediaUrl ? (
           <video muted playsInline preload="metadata" src={mediaUrl} aria-label={preview.alt} />
         ) : null}
@@ -99,7 +99,7 @@ export function TemplateMediaPreview({
             />
           ) : null
         ) : mediaUrl ? (
-          <img src={mediaUrl} alt={preview.alt} />
+          <img src={mediaUrl} alt={preview.alt} decoding="async" />
         ) : null}
       </div>
     );
@@ -121,10 +121,10 @@ export function TemplateMediaPreview({
             aria-label={preview.alt}
           />
         ) : posterUrl ? (
-          <img src={posterUrl} alt={preview.alt} />
+          <img src={posterUrl} alt={preview.alt} decoding="async" />
         ) : null
       ) : mediaUrl ? (
-        <img src={mediaUrl} alt={preview.alt} />
+        <img src={mediaUrl} alt={preview.alt} decoding="async" />
       ) : null}
 
       <div className="tpl-inspector-media-overlay">
@@ -148,3 +148,5 @@ export function TemplateMediaPreview({
     </div>
   );
 }
+
+export const TemplateMediaPreview = React.memo(TemplateMediaPreviewImpl);

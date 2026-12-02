@@ -34,6 +34,7 @@ import { SafeImage } from './media/SafeImage';
 import { SafeVideoPlayer } from './media/SafeVideoPlayer';
 import { claimVideoPlayback } from './media/videoPlaybackCoordinator';
 import { createEphemeralBlobUrl, createTrackedBlobUrl } from './media/tempBlobRegistry';
+import { isSafeMediaDisplayUrl } from '../../shared/security';
 import { isImeComposing } from './canvasKeyboard';
 
 import { getPresentationSpec, isVideoPresentationNode } from './nodePresentationSpec';
@@ -133,6 +134,69 @@ function shortAspect(value?: string) {
 
 const PROMPT_DRAFT_COMMIT_DEBOUNCE_MS = 260;
 
+const ELLIPSIS_TRUNCATE_STYLE: React.CSSProperties = {
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+};
+
+const TABULAR_NUMS_STYLE: React.CSSProperties = {
+  fontVariantNumeric: 'tabular-nums',
+};
+
+const TABULAR_ELLIPSIS_STYLE: React.CSSProperties = {
+  ...ELLIPSIS_TRUNCATE_STYLE,
+  ...TABULAR_NUMS_STYLE,
+};
+
+type NodeVisualState = 'running' | 'success' | 'cache' | 'queued' | 'skipped' | 'error';
+
+const NODE_STATUS_META: Record<NodeVisualState, { label: string; title: string; badgeClass: string }> = {
+  running: { label: 'Đang tạo', title: 'Đang tạo media', badgeClass: 'running status-running' },
+  success: { label: 'Hoàn tất', title: 'Đã hoàn tất', badgeClass: 'completed status-success' },
+  cache: { label: 'Cache', title: 'Dùng kết quả từ Cache', badgeClass: 'cache status-cache' },
+  queued: { label: 'Đang chờ', title: 'Đang chờ tới lượt', badgeClass: 'queued status-queued' },
+  skipped: { label: 'Bỏ qua', title: 'Đã bỏ qua bước này', badgeClass: 'skipped status-skipped' },
+  error: { label: 'Lỗi', title: 'Gặp lỗi khi chạy', badgeClass: 'failed status-error' },
+};
+
+const DEFAULT_VIDEO_MODELS = ['Omni 1.2 Flash', 'Veo 3.1 - Lite'];
+const DEFAULT_IMAGE_MODELS = ['🍌 Nano Banana Pro', '🍌 Nano Banana 2', '🍌 Nano Banana 2 Lite'];
+const DEFAULT_VIDEO_RATIOS = ['16:9', '9:16'];
+const DEFAULT_IMAGE_RATIOS = ['16:9', '4:3', '1:1', '3:4', '9:16'];
+const DEFAULT_VIDEO_RESOLUTIONS = ['720p', '360p'];
+const AVAILABLE_BATCH_OPTIONS = ['1', '2', '3', '4'].map((b) => ({ value: b, label: `x${b}` }));
+const IMAGE_INDEX_OPTIONS = [0, 1, 2, 3].map((index) => ({ value: String(index), label: `Ảnh ${index + 1}` }));
+const GEMINI_STYLE_OPTIONS = [
+  { value: 'AUTO', label: 'Tự động' },
+  { value: 'CINEMATIC', label: 'Điện ảnh' },
+  { value: 'ANIME', label: 'Anime / Manga' },
+  { value: 'PHOTOREALISTIC', label: 'Ảnh chụp thật' },
+];
+const CONCAT_TRANSITION_OPTIONS = [
+  { value: 'crossfade', label: 'Mờ chồng (0.5s)' },
+  { value: 'crossfade_1s', label: 'Mờ chồng (1.0s)' },
+  { value: 'cut', label: 'Cắt thẳng' },
+];
+const STORYBOARD_GRID_OPTIONS = [
+  { value: '3x3', label: 'Cửu cung (3x3 · 9 cảnh)' },
+  { value: '2x2', label: 'Lưới 4 ô (2x2 · 4 cảnh)' },
+];
+const CLEAN_BORDERS_OPTIONS = [
+  { value: 'true', label: 'Bật khử viền' },
+  { value: 'false', label: 'Giữ nguyên viền' },
+];
+const VIDEO_UPSCALE_OPTIONS = VIDEO_UPSCALE_RESOLUTIONS.map((value) => ({
+  value,
+  label: value === '4K' ? '4K UHD (Ultra)' : value === '1080p' ? '1080p FHD' : value === '720p' ? '720p (Bản gốc)' : '270p GIF',
+}));
+const IMAGE_UPSCALE_OPTIONS = [
+  { value: '1K', label: '1K (Bản gốc)' },
+  { value: '2K', label: 'Nâng cấp 2K' },
+  { value: '4K', label: 'Nâng cấp 4K (Ultra)' },
+];
+
 // Preview/playback is best-effort and never an error (user decision 2026-10-31):
 // a missing or expired preview stays in a quiet neutral state (timestamp only),
 // never an error overlay, and never blocks a node or the downstream chain.
@@ -147,9 +211,9 @@ const PLAYBACK_RECOVERED_FAILED = '';
 const PLAYBACK_PLAY_FAILED = '';
 
 function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
-  const result = inferredResult(data);
+  const result = React.useMemo(() => inferredResult(data), [data]);
   const mediaMetaSummary = React.useMemo(() => {
-    if (!['uploadImage', 'imageInput', 'videoInput', 'mediaInput', 'preview'].includes(data.kind)) return '';
+    if (!['uploadImage', 'imageInput', 'videoInput', 'mediaInput'].includes(data.kind)) return '';
     return mediaNodeSettingsRows({ kind: data.kind, status: data.status, config: data.config, result })
       .map((row) => `${row.label}: ${row.value}`)
       .join(' · ');
@@ -175,11 +239,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const isDownload = archetype === 'download';
   const isImageUpscale = data.kind === 'imageUpscale';
   const isLogicOrUtility = archetype === 'logic' || archetype === 'utility';
-  const runtimeNotice = data.kind === 't2i' && Number(data.config.batchCount ?? '1') > 1
-    ? 'Lưu ý: thực thi hàng loạt (x2–x4) trên luồng đơn hiện tạm khóa ở runtime; hãy đặt về x1 để chạy ổn định.'
-    : isImageUpscale
-      ? 'Lưu ý: Image Upscale hiện tạm khóa fail-closed ở runtime, chờ xác minh đối chiếu tệp tải về.'
-      : null;
+  const runtimeNotice = isImageUpscale
+    ? 'Lưu ý: Image Upscale hiện tạm khóa fail-closed ở runtime, chờ xác minh đối chiếu tệp tải về.'
+    : null;
 
   // Trạng thái Thu Gọn / Mở Rộng Node Siêu Tối Giản
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -333,25 +395,30 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     };
   }, [id, updateNodeInternals]);
 
-  const availableModels = modelFamilyOptions(data.kind, data.config).length
-    ? modelFamilyOptions(data.kind, data.config)
-    : isVideoNode
-      ? ['Omni 1.2 Flash', 'Veo 3.1 - Lite']
-      : ['🍌 Nano Banana Pro', '🍌 Nano Banana 2', '🍌 Nano Banana 2 Lite'];
+  const availableModels = React.useMemo(() => {
+    const models = modelFamilyOptions(data.kind, data.config);
+    if (models.length) return models;
+    return isVideoNode ? DEFAULT_VIDEO_MODELS : DEFAULT_IMAGE_MODELS;
+  }, [data.kind, data.config, isVideoNode]);
 
-  const registryRatios = aspectRatioOptions(data.kind, data.config)
-    .map((ratio) => shortAspect(ratio) ?? ratio)
-    .filter((ratio, index, all) => all.indexOf(ratio) === index);
-  const availableRatios = registryRatios.length
-    ? registryRatios
-    : isVideoNode
-      ? ['16:9', '9:16']
-      : ['16:9', '4:3', '1:1', '3:4', '9:16'];
-  const registryDurations = durationOptions(data.kind, data.config);
-  const availableDurations = registryDurations.length ? registryDurations : [...VIDEO_DURATION_OPTIONS];
-  const registryResolutions = videoResolutionOptions(data.kind, data.config);
-  const availableResolutions = registryResolutions.length ? registryResolutions : ['720p', '360p'];
-  const availableBatches = ['1', '2', '3', '4'];
+  const availableRatios = React.useMemo(() => {
+    const registryRatios = aspectRatioOptions(data.kind, data.config)
+      .map((ratio) => shortAspect(ratio) ?? ratio)
+      .filter((ratio, index, all) => all.indexOf(ratio) === index);
+    if (registryRatios.length) return registryRatios;
+    return isVideoNode ? DEFAULT_VIDEO_RATIOS : DEFAULT_IMAGE_RATIOS;
+  }, [data.kind, data.config, isVideoNode]);
+
+  const availableDurations = React.useMemo(() => {
+    const registryDurations = durationOptions(data.kind, data.config);
+    return registryDurations.length ? registryDurations : [...VIDEO_DURATION_OPTIONS];
+  }, [data.kind, data.config]);
+
+  const availableResolutions = React.useMemo(() => {
+    const registryResolutions = videoResolutionOptions(data.kind, data.config);
+    return registryResolutions.length ? registryResolutions : DEFAULT_VIDEO_RESOLUTIONS;
+  }, [data.kind, data.config]);
+
   const [isPlaying, setIsPlaying] = useState(false);
   const [playbackClock, setPlaybackClock] = useState({ current: 0, duration: 0 });
   const videoRef = React.useRef<HTMLVideoElement | null>(null);
@@ -362,7 +429,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   } | null>(null);
   const [playbackMessage, setPlaybackMessage] = useState(PLAYBACK_NOT_VERIFIED);
   const [recoveryStatus, setRecoveryStatus] = useState<'idle' | 'recovering' | 'recovered' | 'failed'>('idle');
-  const [playbackVerified, setPlaybackVerified] = useState(false);
   const recoveryGeneration = React.useRef(0);
   const playAttemptGeneration = React.useRef(0);
   const currentPlaybackIdentity = React.useRef('');
@@ -385,7 +451,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     setPlaybackMessage(PLAYBACK_NOT_VERIFIED);
     setRecoveryStatus('idle');
     recoveryStatusRef.current = 'idle';
-    setPlaybackVerified(false);
     recoveryGeneration.current = 0;
     playAttemptGeneration.current += 1;
     lastTimeRef.current = 0;
@@ -406,12 +471,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     currentPlaybackSourceToken.current = playbackSourceToken;
     lastTimeRef.current = 0;
     setPlaybackClock({ current: 0, duration: 0 });
-    setPlaybackVerified(false);
     playAttemptGeneration.current += 1;
   }, [playbackSourceToken]);
   const recoverPlayback = async (refresh = false) => {
     setIsPlaying(false);
-    setPlaybackVerified(false);
     playAttemptGeneration.current += 1;
     const status = recoveryStatusRef.current;
     if ((status !== 'idle' && status !== 'failed') || !result?.mediaId || !result?.projectId) {
@@ -432,7 +495,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         recoveryStatusRef.current = 'recovered';
         setRecoveryStatus('recovered');
         setPlaybackMessage(PLAYBACK_READY);
-        setPlaybackVerified(false);
         return;
       }
       const cachedVideo = await readCachedProviderMediaUrl(result.projectId, result.mediaId);
@@ -442,7 +504,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         recoveryStatusRef.current = 'recovered';
         setRecoveryStatus('recovered');
         setPlaybackMessage(PLAYBACK_READY);
-        setPlaybackVerified(false);
         return;
       }
       const adapter = new RealGoogleFlowAdapter();
@@ -465,7 +526,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       recoveryStatusRef.current = 'recovered';
       setRecoveryStatus('recovered');
       setPlaybackMessage(PLAYBACK_READY);
-      setPlaybackVerified(false);
     } catch (error) {
       if (recoveryGeneration.current === gen && currentPlaybackIdentity.current === identity) {
         // Keep a useful diagnostic without exposing signed URLs or secrets.
@@ -506,7 +566,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     setPlaybackClock({ current, duration });
     const video = videoRef.current;
     if (video && !video.paused && current > prev + 0.05 && current > 0) {
-      setPlaybackVerified(true);
       setIsPlaying(true);
       setPlaybackMessage('');
       if (recoveryStatusRef.current === 'failed') {
@@ -517,17 +576,36 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     lastTimeRef.current = Math.max(lastTimeRef.current, current);
   };
 
-  const visibleInputs = portsForKind(data.kind).inputs
-    .filter((port) => port.connectable !== false)
-    // UX rule: Prompt is always the lowest input port when a node has multiple inputs.
-    .sort((a, b) => Number(a.id === 'prompt') - Number(b.id === 'prompt'));
-  const visibleOutputs = portsForKind(data.kind).outputs.filter((port) => port.connectable !== false);
+  const visibleInputs = React.useMemo(
+    () =>
+      portsForKind(data.kind).inputs
+        .filter((port) => port.connectable !== false)
+        // UX rule: Prompt is always the lowest input port when a node has multiple inputs.
+        .sort((a, b) => Number(a.id === 'prompt') - Number(b.id === 'prompt')),
+    [data.kind],
+  );
+  const visibleOutputs = React.useMemo(
+    () =>
+      portsForKind(data.kind).outputs.filter((port) => {
+        if (port.connectable === false) return false;
+        if (data.kind === 't2i') {
+          const batch = Number(String(data.config.batchCount ?? '1').trim().replace(/^x/i, ''));
+          const isMulti = Number.isInteger(batch) && batch > 1 && batch <= 4;
+          if (port.id === 'image' && isMulti) return false;
+          if (port.id === 'images' && !isMulti) return false;
+        }
+        if (data.kind === 'storyboardSplit' && data.config.gridFormat === '2x2' && /^shot[5-9]$/.test(port.id)) {
+          return false;
+        }
+        return true;
+      }),
+    [data.kind, data.config.batchCount, data.config.gridFormat],
+  );
 
   React.useLayoutEffect(() => {
     updateNodeInternals(id);
-  }, [id, isCollapsed, visibleInputs.length, visibleOutputs.length, updateNodeInternals]);
+  }, [id, isCollapsed, visibleInputs.length, visibleOutputs.length, data.config.batchCount, data.config.gridFormat, updateNodeInternals]);
 
-  type NodeVisualState = 'running' | 'success' | 'cache' | 'queued' | 'skipped' | 'error';
   const nodeVisualState: NodeVisualState | null =
     data.status === 'running'
       ? 'running'
@@ -543,15 +621,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               : shouldShowProviderSuccessBadge({ status: data.status, mediaId: result?.mediaId })
                 ? 'success'
                 : null;
-  const nodeStatusMeta: Record<NodeVisualState, { label: string; title: string; badgeClass: string }> = {
-    running: { label: 'Đang tạo', title: 'Đang tạo media', badgeClass: 'running status-running' },
-    success: { label: 'Hoàn tất', title: 'Đã hoàn tất', badgeClass: 'completed status-success' },
-    cache: { label: 'Cache', title: 'Dùng kết quả từ Cache', badgeClass: 'cache status-cache' },
-    queued: { label: 'Đang chờ', title: 'Đang chờ tới lượt', badgeClass: 'queued status-queued' },
-    skipped: { label: 'Bỏ qua', title: 'Đã bỏ qua bước này', badgeClass: 'skipped status-skipped' },
-    error: { label: 'Lỗi', title: 'Gặp lỗi khi chạy', badgeClass: 'failed status-error' },
-  };
-  const showNodeTools = (spec.isMediaHolder || spec.controls.length > 0 || isGemini) && data.kind !== 'storyboardSplit';
+  const nodeStatusMeta = NODE_STATUS_META;
   const configuredPreviewAspect = (shortAspect(data.config.aspectRatio) || '16:9').replace(':', ' / ');
   const [detectedAspect, setDetectedAspect] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -564,25 +634,23 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const isGeneratingMedia = data.status === 'running'
     && !result?.mediaId
     && (spec.isMediaHolder || isVideoNode)
-    && !['preview', 'videoInput', 'mediaInput', 'download'].includes(data.kind);
+    && !['videoInput', 'mediaInput', 'download'].includes(data.kind);
   const hasConfiguredMedia = Boolean(data.config.mediaId || result?.mediaId);
   const emptyMediaCopy = result?.type === 'video' && result?.mediaId
     ? 'Video đã tạo'
-    : data.kind === 'preview'
-      ? 'Nối một nhánh để chạy'
-      : data.kind === 'videoInput'
-        ? (hasConfiguredMedia ? 'Đã chọn video' : 'Chưa chọn video')
-        : data.kind === 'imageInput'
-          ? (hasConfiguredMedia ? 'Đã chọn ảnh' : 'Chưa chọn ảnh')
-          : ['download', 'mediaInput'].includes(data.kind)
-            ? (hasConfiguredMedia ? 'Đã chọn media' : 'Chưa có media')
-            : isGeneratingMedia
-              ? isVideoNode
-                ? 'Đang tạo video… (có thể mất vài phút)'
-                : 'Đang tạo ảnh…'
-              : isVideoNode
-                ? 'Chưa có video'
-                : 'Chưa có ảnh';
+    : data.kind === 'videoInput'
+      ? (hasConfiguredMedia ? 'Đã chọn video' : 'Chưa chọn video')
+      : data.kind === 'imageInput'
+        ? (hasConfiguredMedia ? 'Đã chọn ảnh' : 'Chưa chọn ảnh')
+        : ['download', 'mediaInput'].includes(data.kind)
+          ? (hasConfiguredMedia ? 'Đã chọn media' : 'Chưa có media')
+          : isGeneratingMedia
+            ? isVideoNode
+              ? 'Đang tạo video… (có thể mất vài phút)'
+              : 'Đang tạo ảnh…'
+            : isVideoNode
+              ? 'Chưa có video'
+              : 'Chưa có ảnh';
   const portTop = (index: number, count: number): string => {
     if (count <= 1) return '50%';
     if (isCollapsed) {
@@ -619,11 +687,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           ) return;
           if (playing || (!video.paused && video.currentTime > 0)) {
             setIsPlaying(true);
-            setPlaybackVerified(true);
             setPlaybackMessage('');
           } else {
             setIsPlaying(false);
-            setPlaybackVerified(false);
             setPlaybackMessage(PLAYBACK_PLAY_FAILED);
           }
         });
@@ -737,16 +803,19 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   };
 
   function openMediaInCleanTab(url: string) {
+    if (!isSafeMediaDisplayUrl(url)) return;
     if (url.startsWith('data:')) {
       fetch(url)
         .then((res) => res.blob())
         .then((blob) => {
           const blobUrl = createEphemeralBlobUrl(blob);
-          window.open(blobUrl, '_blank');
+          window.open(blobUrl, '_blank', 'noopener,noreferrer');
         })
-        .catch(() => window.open(url, '_blank'));
+        .catch(() => {
+          if (isSafeMediaDisplayUrl(url)) window.open(url, '_blank', 'noopener,noreferrer');
+        });
     } else {
-      window.open(url, '_blank');
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   }
 
@@ -763,7 +832,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         : 'resolution';
       dispatchUpdate(targetKey, data.kind === 'imageUpscale' ? '2K' : '1080p');
     } else if (action.kind === 'REFRESH_FLOW' || action.kind === 'OPEN_FLOW') {
-      window.open('https://flow.google.com/', '_blank', 'noopener');
+      window.open('https://flow.google.com/', '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -787,15 +856,20 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
 
       {/* 1. Header Siêu Tối Giản */}
       <div className="flow-card-header">
-        <div className="card-header-left">
-          <span className={`card-icon-wrap ${data.tone}`}>
+        <div className="card-header-left" style={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}>
+          <span className={`card-icon-wrap ${data.tone}`} aria-hidden="true" style={{ flexShrink: 0 }}>
             <NodeIcon kind={data.kind} size={13} />
           </span>
-          <strong className="card-title">
-            {data.kind === 'download'
+          {(() => {
+            const cardTitle = data.kind === 'download'
               ? (result?.type === 'image' ? 'Xuất ảnh' : result?.type === 'video' ? 'Xuất video' : 'Xuất media')
-              : data.kind === 'preview' ? 'Xem trước' : (data.title || data.kind)}
-          </strong>
+              : (data.title || data.kind);
+            return (
+              <strong className="card-title" title={cardTitle} style={ELLIPSIS_TRUNCATE_STYLE}>
+                {cardTitle}
+              </strong>
+            );
+          })()}
           {data.kind === 'imageWatermarkRemove' && result?.watermarkStatus === 'unchanged' ? (
             <span className="node-experimental-badge" title={result.watermarkReason || 'Ảnh gốc không thay đổi'}>Giữ ảnh gốc</span>
           ) : null}
@@ -804,7 +878,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           ) : null}
         </div>
 
-        <div className="card-header-right">
+        <div className="card-header-right" style={{ flexShrink: 0 }}>
           {nodeVisualState ? (
             <span
               className={`badge-stitch ${nodeStatusMeta[nodeVisualState].badgeClass}`}
@@ -831,8 +905,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
             }}
             title={isCollapsed ? 'Mở rộng cấu hình' : 'Thu gọn node'}
             aria-label={isCollapsed ? 'Mở rộng cấu hình' : 'Thu gọn node'}
+            aria-expanded={!isCollapsed}
           >
-            <ChevronDown size={11} className={`collapse-arrow ${isCollapsed ? 'is-collapsed' : ''}`} />
+            <ChevronDown size={11} className={`collapse-arrow ${isCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -962,6 +1037,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 userSelect: 'none',
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
+                overflowWrap: 'anywhere',
                 transition: 'border-color 0.15s ease, background 0.15s ease',
               }}
             >
@@ -985,11 +1061,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   className="gemini-copy-btn nodrag nopan"
                   onClick={(e) => {
                     e.stopPropagation();
-                    navigator.clipboard.writeText((data.result as any).text || '');
+                    void navigator.clipboard?.writeText((data.result as any).text || '').catch(() => {});
                   }}
                   title="Sao chép prompt đã mở rộng"
                 >
-                  <Copy size={11} /> Sao chép
+                  <Copy size={11} aria-hidden="true" /> Sao chép
                 </button>
               )}
             </div>
@@ -1009,6 +1085,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 userSelect: 'none',
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
+                overflowWrap: 'anywhere',
                 transition: 'border-color 0.15s ease, background 0.15s ease',
               }}
             >
@@ -1042,9 +1119,15 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 </div>
               )}
               {data.config.characterId ? (
-                <div className="character-dna-overlay-info">
-                  <span className="character-dna-id-chip">{data.config.characterId}</span>
-                  {data.config.displayName ? <span className="character-dna-name-label">{data.config.displayName}</span> : null}
+                <div className="character-dna-overlay-info" style={{ minWidth: 0 }}>
+                  <span className="character-dna-id-chip" title={data.config.characterId} style={TABULAR_ELLIPSIS_STYLE}>
+                    {data.config.characterId}
+                  </span>
+                  {data.config.displayName ? (
+                    <span className="character-dna-name-label" title={data.config.displayName} style={ELLIPSIS_TRUNCATE_STYLE}>
+                      {data.config.displayName}
+                    </span>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -1062,24 +1145,27 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   title="Chọn ảnh trong lô"
                   label="Thứ tự ảnh"
                   value={data.config.index ?? '0'}
-                  options={[0, 1, 2, 3].map((index) => ({ value: String(index), label: `Ảnh ${index + 1}` }))}
+                  options={IMAGE_INDEX_OPTIONS}
                   onChange={(value) => dispatchUpdate('index', value)}
                 />
               </div>
             ) : data.kind === 'delay' ? (
-              <div className="compact-delay-body">
-                <span className="delay-timer-icon">⏱</span>
+              <div className="compact-delay-body" style={TABULAR_NUMS_STYLE}>
+                <span className="delay-timer-icon" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+                  <Clock3 size={14} />
+                </span>
                 <input
                   type="number"
                   aria-label="Thời gian chờ (giây)"
                   step="0.5"
                   min="0"
                   className="delay-input-box nodrag nopan"
+                  style={{ minWidth: 0, ...TABULAR_NUMS_STYLE }}
                   value={data.config.delaySeconds ?? 2.0}
                   onChange={(e) => dispatchUpdate('delaySeconds', e.target.value)}
                   title="Thời gian chờ (giây)"
                 />
-                <span className="delay-unit">s</span>
+                <span className="delay-unit" style={{ flexShrink: 0, ...TABULAR_NUMS_STYLE }}>s</span>
               </div>
             ) : data.kind === 'note' ? (
               <div className="compact-note-body">
@@ -1092,8 +1178,14 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 />
               </div>
             ) : data.kind === 'condition' ? (
-              <div className="compact-condition-body">
-                <span className="condition-expr-label">{data.config.conditionExpression || 'inputs.value === true'}</span>
+              <div className="compact-condition-body" style={{ minWidth: 0 }}>
+                <span
+                  className="condition-expr-label"
+                  title={data.config.conditionExpression || 'inputs.value === true'}
+                  style={{ display: 'block', maxWidth: '100%', ...TABULAR_ELLIPSIS_STYLE }}
+                >
+                  {data.config.conditionExpression || 'inputs.value === true'}
+                </span>
                 <div className="condition-status-chips">
                   <span className="chip-true">TRUE</span>
                   <span className="chip-false">FALSE</span>
@@ -1102,6 +1194,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
             ) : data.kind === 'cancelGeneration' ? (
               <div className="compact-cancel-body">
                 <button
+                  type="button"
                   className="cancel-action-btn"
                   title="Hủy bỏ tác vụ sinh đang chạy"
                   onClick={() => {
@@ -1153,7 +1246,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                       } else if (status === 'recovered') {
                         playAttemptGeneration.current += 1;
                         setIsPlaying(false);
-                        setPlaybackVerified(false);
                         recoveryStatusRef.current = 'failed';
                         setRecoveryStatus('failed');
                         setPlaybackMessage(PLAYBACK_RECOVERED_FAILED);
@@ -1173,12 +1265,14 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 {recoveredVideoUrl || result?.previewUrl ? (
                   <div className={`player-overlay ${isPlaying ? 'is-playing' : ''}`} onClick={togglePlay}>
                     {!isPlaying && (
-                      <button className="play-button-glass" onClick={togglePlay} title="Phát video">
-                        <Play size={18} fill="white" />
+                      <button type="button" className="play-button-glass" onClick={togglePlay} title="Phát video" aria-label="Phát video">
+                        <Play size={18} fill="white" aria-hidden="true" />
                       </button>
                     )}
                     <div className="player-meta-bottom">
-                      <span className="timestamp" role="status">{playbackMessage || formatPlayerTimestamp(playbackClock.current, playbackClock.duration)}</span>
+                      <span className="timestamp" role="status" style={TABULAR_NUMS_STYLE}>
+                        {playbackMessage || formatPlayerTimestamp(playbackClock.current, playbackClock.duration)}
+                      </span>
                       <button type="button" className="expand-icon nodrag nopan" onClick={handleOpenClick}
                         title="Toàn màn hình" aria-label="Mở video toàn màn hình">
                         <Maximize2 size={11} aria-hidden="true" />
@@ -1201,10 +1295,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 {isProviderInput ? (
                   <div className="provider-media-hud nodrag nopan">
                     {data.config.mediaId && !isLocalMediaKey(data.config.mediaId) ? (
-                      <div className="provider-media-meta">
-                        <span>{String(data.config.mediaType || result?.type || '').toUpperCase() || 'MEDIA'}</span>
-                        <span title={data.config.mediaId}>{shortMediaId(data.config.mediaId)}</span>
-                        <span title={data.config.projectId}>{shortMediaId(data.config.projectId || '')}</span>
+                      <div className="provider-media-meta" style={{ minWidth: 0, overflow: 'hidden' }}>
+                        <span style={{ flexShrink: 0 }}>{String(data.config.mediaType || result?.type || '').toUpperCase() || 'MEDIA'}</span>
+                        <span title={data.config.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.mediaId)}</span>
+                        <span title={data.config.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.projectId || '')}</span>
                       </div>
                     ) : null}
                     <button
@@ -1229,6 +1323,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                             key={`${item.sourceNodeId}-${item.mediaId}`}
                             type="button"
                             className="provider-media-item"
+                            style={{ minWidth: 0, overflow: 'hidden', width: '100%' }}
                             onClick={(e) => {
                               e.stopPropagation();
                               window.dispatchEvent(new CustomEvent('flowgraph:bind-provider-media', {
@@ -1244,10 +1339,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                               setMediaPickerOpen(false);
                             }}
                           >
-                            {item.previewUrl ? <img src={item.previewUrl} alt="" /> : <span className="provider-media-thumb" />}
-                            <span>{item.mediaType}</span>
-                            <span>{shortMediaId(item.mediaId)}</span>
-                            <span>{shortMediaId(item.projectId)}</span>
+                            {item.previewUrl ? <img src={item.previewUrl} alt="" style={{ flexShrink: 0 }} /> : <span className="provider-media-thumb" style={{ flexShrink: 0 }} />}
+                            <span style={{ flexShrink: 0 }}>{item.mediaType}</span>
+                            <span title={item.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.mediaId)}</span>
+                            <span title={item.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.projectId)}</span>
                           </button>
                         ))}
                         <input
@@ -1304,10 +1399,15 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 }}
               >
                 {hasValidBatchImages ? (
-                  <div className="batch-image-result nodrag nopan" aria-label={`${batchImages.length} ảnh đã tạo`}>
+                  <div className="batch-image-result nodrag nopan" aria-label={`${batchImages.length} ảnh đã tạo`} style={{ minWidth: 0, ...TABULAR_NUMS_STYLE }}>
                     <strong>{batchImages.length} ảnh</strong>
                     {batchImages.map((item, index) => (
-                      <div key={`${item.value!.mediaId}-${index}`} className="batch-image-result-item">
+                      <div
+                        key={`${item.value!.mediaId}-${index}`}
+                        className="batch-image-result-item"
+                        title={item.value!.mediaId!}
+                        style={{ maxWidth: '100%', ...TABULAR_ELLIPSIS_STYLE }}
+                      >
                         Image {index + 1} · {item.value!.mediaId!.slice(0, 8)}…
                       </div>
                     ))}
@@ -1343,25 +1443,24 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   </div>
                 )}
                 {isUploadImage && stagedLocal ? (
-                  <div className="upload-ready-bar nodrag nopan">
-                    <span className="upload-ready-name">{data.config.fileName || result?.fileName || 'image'}</span>
-                    <span className="upload-ready-status">{UPLOAD_READY_COPY}</span>
-                  </div>
-                ) : null}
-                {data.kind === 'preview' && result?.mediaId && !isLocalMediaKey(result.mediaId) ? (
-                  <div className="upload-ready-bar nodrag nopan">
-                    <span>{String(result.type || '').toUpperCase() || 'MEDIA'}</span>
-                    <span title={result.mediaId}>{shortMediaId(result.mediaId)}</span>
-                    {result.projectId ? <span title={result.projectId}>{shortMediaId(result.projectId)}</span> : null}
+                  <div className="upload-ready-bar nodrag nopan" style={{ minWidth: 0, alignItems: 'center' }}>
+                    <span
+                      className="upload-ready-name"
+                      title={data.config.fileName || result?.fileName || 'image'}
+                      style={{ flex: '1 1 auto', ...ELLIPSIS_TRUNCATE_STYLE }}
+                    >
+                      {data.config.fileName || result?.fileName || 'image'}
+                    </span>
+                    <span className="upload-ready-status" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{UPLOAD_READY_COPY}</span>
                   </div>
                 ) : null}
                 {isProviderInput ? (
                   <div className="provider-media-hud nodrag nopan">
                     {data.config.mediaId && !isLocalMediaKey(data.config.mediaId) ? (
-                      <div className="provider-media-meta">
-                        <span>{String(data.config.mediaType || result?.type || '').toUpperCase() || 'MEDIA'}</span>
-                        <span title={data.config.mediaId}>{shortMediaId(data.config.mediaId)}</span>
-                        <span title={data.config.projectId}>{shortMediaId(data.config.projectId || '')}</span>
+                      <div className="provider-media-meta" style={{ minWidth: 0, overflow: 'hidden' }}>
+                        <span style={{ flexShrink: 0 }}>{String(data.config.mediaType || result?.type || '').toUpperCase() || 'MEDIA'}</span>
+                        <span title={data.config.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.mediaId)}</span>
+                        <span title={data.config.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.projectId || '')}</span>
                       </div>
                     ) : null}
                     <button
@@ -1386,6 +1485,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                             key={`${item.sourceNodeId}-${item.mediaId}`}
                             type="button"
                             className="provider-media-item"
+                            style={{ minWidth: 0, overflow: 'hidden', width: '100%' }}
                             onClick={(e) => {
                               e.stopPropagation();
                               window.dispatchEvent(new CustomEvent('flowgraph:bind-provider-media', {
@@ -1401,10 +1501,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                               setMediaPickerOpen(false);
                             }}
                           >
-                            {item.previewUrl ? <img src={item.previewUrl} alt="" /> : <span className="provider-media-thumb" />}
-                            <span>{item.mediaType}</span>
-                            <span>{shortMediaId(item.mediaId)}</span>
-                            <span>{shortMediaId(item.projectId)}</span>
+                            {item.previewUrl ? <img src={item.previewUrl} alt="" style={{ flexShrink: 0 }} /> : <span className="provider-media-thumb" style={{ flexShrink: 0 }} />}
+                            <span style={{ flexShrink: 0 }}>{item.mediaType}</span>
+                            <span title={item.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.mediaId)}</span>
+                            <span title={item.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.projectId)}</span>
                           </button>
                         ))}
                         <input
@@ -1412,19 +1512,19 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                           aria-label="Mã media"
                           placeholder="mediaId"
                           value={manualMediaId}
-                          onChange={(e) => setManualMediaId(e.target.value)}
+                          onChange={(e) => { setManualMediaId(e.target.value); setManualMediaError(''); }}
                         />
                         <input
                           className="provider-media-field"
                           aria-label="Mã dự án Google Flow"
                           placeholder="projectId"
                           value={manualProjectId}
-                          onChange={(e) => setManualProjectId(e.target.value)}
+                          onChange={(e) => { setManualProjectId(e.target.value); setManualMediaError(''); }}
                         />
                         {data.kind === 'mediaInput' ? (
                           <div className="provider-media-meta">
-                            <button type="button" className="provider-media-cta" onClick={(e) => { e.stopPropagation(); setManualMediaType('IMAGE'); }}>IMAGE</button>
-                            <button type="button" className="provider-media-cta" onClick={(e) => { e.stopPropagation(); setManualMediaType('VIDEO'); }}>VIDEO</button>
+                            <button type="button" className="provider-media-cta" aria-pressed={manualMediaType === 'IMAGE'} onClick={(e) => { e.stopPropagation(); setManualMediaType('IMAGE'); }}>IMAGE</button>
+                            <button type="button" className="provider-media-cta" aria-pressed={manualMediaType === 'VIDEO'} onClick={(e) => { e.stopPropagation(); setManualMediaType('VIDEO'); }}>VIDEO</button>
                           </div>
                         ) : null}
                         <button
@@ -1473,11 +1573,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         <div className="flow-card-footer">
           {isDownload ? (
             <div className="download-actions-toolbar">
-              <button className="btn-stitch-primary" onClick={handleDownloadClick}>
-                <Download size={13} /> Tải xuống
+              <button type="button" className="btn-stitch-primary" onClick={handleDownloadClick}>
+                <Download size={13} aria-hidden="true" /> Tải xuống
               </button>
-              <button className="btn-stitch-secondary" onClick={handleOpenClick}>
-                <ExternalLink size={12} /> Mở
+              <button type="button" className="btn-stitch-secondary" onClick={handleOpenClick}>
+                <ExternalLink size={12} aria-hidden="true" /> Mở
               </button>
               <button
                 className="btn-stitch-secondary"
@@ -1503,7 +1603,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 wrapClass="model-wrap"
                 title="Chọn Model AI Gateway"
                 label="Model"
-                icon={<Box size={11} className="model-icon" />}
+                icon={<Box size={11} className="model-icon" aria-hidden="true" />}
                 value={data.config.model || 'cx/gpt-5.6-luna'}
                 options={gatewayModelOptions(
                   typeof localStorage === 'undefined' ? null : localStorage.getItem('flowgraph.aiModels.v1'),
@@ -1517,14 +1617,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 wrapClass="aspect-wrap"
                 title="Phong cách AI"
                 label="Phong cách"
-                icon={<Sparkles size={10} />}
+                icon={<Sparkles size={10} aria-hidden="true" />}
                 value={data.config.style || 'AUTO'}
-                options={[
-                  { value: 'AUTO', label: 'Tự động' },
-                  { value: 'CINEMATIC', label: 'Điện ảnh' },
-                  { value: 'ANIME', label: 'Anime / Manga' },
-                  { value: 'PHOTOREALISTIC', label: 'Ảnh chụp thật' },
-                ]}
+                options={GEMINI_STYLE_OPTIONS}
                 onChange={(val) => dispatchUpdate('style', val)}
               />
             </div>
@@ -1538,13 +1633,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 wrapClass="res-wrap"
                 title="Kiểu chuyển cảnh giữa các clip"
                 label="Chuyển cảnh"
-                icon={<Maximize2 size={10} />}
+                icon={<Maximize2 size={10} aria-hidden="true" />}
                 value={data.config.transition || 'crossfade'}
-                options={[
-                  { value: 'crossfade', label: 'Mờ chồng (0.5s)' },
-                  { value: 'crossfade_1s', label: 'Mờ chồng (1.0s)' },
-                  { value: 'cut', label: 'Cắt thẳng' },
-                ]}
+                options={CONCAT_TRANSITION_OPTIONS}
                 onChange={(val) => dispatchUpdate('transition', val)}
               />
             </div>
@@ -1558,12 +1649,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 wrapClass="res-wrap"
                 title="Định dạng lưới cửu cung"
                 label="Lưới"
-                icon={<Crop size={10} />}
+                icon={<Crop size={10} aria-hidden="true" />}
                 value={data.config.gridFormat || '3x3'}
-                options={[
-                  { value: '3x3', label: 'Cửu cung (3x3 · 9 cảnh)' },
-                  { value: '2x2', label: 'Lưới 4 ô (2x2 · 4 cảnh)' },
-                ]}
+                options={STORYBOARD_GRID_OPTIONS}
                 onChange={(val) => dispatchUpdate('gridFormat', val)}
               />
               <CustomCombobox
@@ -1573,12 +1661,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 wrapClass="res-wrap"
                 title="Tự động lọc viền chia ô"
                 label="Khử viền"
-                icon={<Maximize2 size={10} />}
+                icon={<Maximize2 size={10} aria-hidden="true" />}
                 value={data.config.cleanBorders || 'true'}
-                options={[
-                  { value: 'true', label: 'Bật khử viền' },
-                  { value: 'false', label: 'Giữ nguyên viền' },
-                ]}
+                options={CLEAN_BORDERS_OPTIONS}
                 onChange={(val) => dispatchUpdate('cleanBorders', val)}
               />
             </div>
@@ -1592,13 +1677,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 wrapClass="res-wrap"
                 title="Độ phân giải mục tiêu"
                 label="Độ phân giải"
-                icon={<Maximize2 size={10} />}
+                icon={<Maximize2 size={10} aria-hidden="true" />}
                 value={data.config.targetResolution || (data.kind === 'videoUpscale' ? '1080p' : '4K')}
-                options={
-                  data.kind === 'videoUpscale'
-                    ? VIDEO_UPSCALE_RESOLUTIONS.map((value) => ({ value, label: value === '4K' ? '4K UHD (Ultra)' : value === '1080p' ? '1080p FHD' : value === '720p' ? '720p (Bản gốc)' : '270p GIF' }))
-                    : [{ value: '1K', label: '1K (Bản gốc)' }, { value: '2K', label: 'Nâng cấp 2K' }, { value: '4K', label: 'Nâng cấp 4K (Ultra)' }]
-                }
+                options={data.kind === 'videoUpscale' ? VIDEO_UPSCALE_OPTIONS : IMAGE_UPSCALE_OPTIONS}
                 onChange={(val) => dispatchUpdate('targetResolution', val)}
               />
             </div>
@@ -1613,7 +1694,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   wrapClass="model-wrap"
                   title="Chọn Model AI"
                   label="Model"
-                  icon={<Box size={11} className="model-icon" />}
+                  icon={<Box size={11} className="model-icon" aria-hidden="true" />}
                   value={data.config.model || (data.kind === 't2i' ? '🍌 Nano Banana 2' : 'Omni 1.2 Flash')}
                   options={availableModels.map((m) => ({ value: m, label: compactModel(m) ?? m }))}
                   onChange={(val) => dispatchUpdate('model', val)}
@@ -1628,7 +1709,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   wrapClass="duration-wrap"
                   title="Thời lượng video"
                   label="Thời lượng"
-                  icon={<Clock3 size={10} />}
+                  icon={<Clock3 size={10} aria-hidden="true" />}
                   value={data.config.duration || '8 seconds'}
                   options={availableDurations.map((d) => ({ value: d, label: d.replace(' seconds', 's') }))}
                   onChange={(val) => dispatchUpdate('duration', val)}
@@ -1657,7 +1738,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   wrapClass="aspect-wrap"
                   title="Tỷ lệ khung hình"
                   label="Tỷ lệ"
-                  icon={<Square size={10} />}
+                  icon={<Square size={10} aria-hidden="true" />}
                   value={shortAspect(data.config.aspectRatio) || '16:9'}
                   options={availableRatios.map((r) => ({ value: r, label: r }))}
                   onChange={(val) => dispatchUpdate('aspectRatio', val)}
@@ -1673,7 +1754,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   title="Số lượng tạo"
                   label="Số lượng"
                   value={data.config.batchCount || '1'}
-                  options={availableBatches.map((b) => ({ value: b, label: `x${b}` }))}
+                  options={AVAILABLE_BATCH_OPTIONS}
                   onChange={(val) => dispatchUpdate('batchCount', val)}
                 />
               )}
@@ -1692,6 +1773,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 color: 'var(--muted, #94a3b8)',
                 fontSize: '11.5px',
                 lineHeight: '1.38',
+                overflowWrap: 'anywhere',
                 boxShadow: 'none',
                 textShadow: 'none',
               }}

@@ -1,5 +1,14 @@
 import { deriveRegistryConfig } from './flowModelRegistry';
-import type { WorkflowTemplate } from './workflowTemplates';
+import {
+  attachSampleCharacterOutputToNodes,
+  ensureSampleCharacterOutput,
+  type WorkflowTemplate,
+} from './customTemplateStorage';
+
+export const STANDARD_FLOW_MAX_DURATION_SECONDS = 15;
+export const STANDARD_FLOW_RECOMMENDED_SECONDS = 8;
+export const STANDARD_FLOW_DURATION_PRESETS = ['5s', '8s', '10s', '15s'] as const;
+export const WORKFLOW_DURATION_PRESETS = ['24s', '30s', '48s', '60s'] as const;
 
 export type VideoTemplateVarKey =
   | 'chủ_đề'
@@ -345,18 +354,61 @@ export function validateTemplateAspectRatio(raw?: string): string | null {
   return 'Định dạng tỷ lệ chưa hợp lệ. Hãy nhập 16:9, 9:16, 1:1, 3:4 hoặc 4:3.';
 }
 
-export function validateTemplateDuration(raw?: string): string | null {
+export function validateTemplateDuration(
+  raw?: string,
+  options?: { maxSeconds?: number },
+): string | null {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) return null;
   const match = VALID_DURATION_RE.exec(trimmed);
   if (!match) {
-    return 'Định dạng thời lượng chưa hợp lệ. Hãy nhập số giây kèm “s” (VD: 15s, 30s, 60s).';
+    return 'Định dạng thời lượng chưa hợp lệ. Hãy nhập số giây kèm “s” (VD: 8s, 10s, 30s).';
   }
   const sec = Number.parseInt(match[1], 10);
+  if (typeof options?.maxSeconds === 'number') {
+    if (!Number.isFinite(sec) || sec < 3 || sec > options.maxSeconds) {
+      return `Video mẫu chuẩn Google Flow (không extend) chỉ hỗ trợ 3s–${options.maxSeconds}s (khuyên dùng 5s–10s). Muốn phim dài hơn, hãy chọn tab Quy trình.`;
+    }
+    return null;
+  }
   if (!Number.isFinite(sec) || sec < 3 || sec > 300) {
     return 'Thời lượng cần nằm trong khoảng 3s đến 300s (VD: 15s, 30s, 60s).';
   }
   return null;
+}
+
+export function formatDynamicWorkflowFormula(
+  template: WorkflowTemplate,
+  durationRaw?: string,
+): string {
+  const baseFormula = template.durationFormula;
+  const totalSec = parseDurationSecondsOverride(durationRaw ?? template.defaultValues?.['thời_lượng']);
+  const videoGenCount = template.nodes.filter((n) => VIDEO_GEN_KINDS.has(n.data.kind)).length;
+  const extendCount = template.nodes.filter((n) => n.data.kind === 'extend').length;
+
+  if (!totalSec) {
+    return baseFormula?.formulaLabel || 'Công thức linh hoạt theo số cảnh';
+  }
+
+  if (extendCount > 0 && videoGenCount > 0) {
+    const extendTotal = extendCount * 8;
+    const baseSec = Math.max(3, Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, totalSec - extendTotal));
+    const actualTotal = baseSec + extendTotal;
+    return `1 gốc ${baseSec}s + ${extendCount} extend × 8s = ${actualTotal}s`;
+  }
+
+  if (videoGenCount > 1) {
+    const perClip = Math.max(3, Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, Math.round(totalSec / videoGenCount)));
+    const actualTotal = perClip * videoGenCount;
+    return `${videoGenCount} cảnh × ${perClip}s = ${actualTotal}s (ghép liền mạch)`;
+  }
+
+  if (videoGenCount === 1) {
+    const clamped = Math.max(3, Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, totalSec));
+    return `1 clip chuẩn Flow × ${clamped}s = ${clamped}s`;
+  }
+
+  return baseFormula?.formulaLabel || `Mục tiêu ${totalSec}s`;
 }
 
 export function applyQuickBriefToValues(
@@ -457,6 +509,32 @@ function buildInlineOverrideBrief(effective: VideoTemplateValues): string {
   return parts.length ? `\n[Biến mẫu] ${parts.join(' | ')}` : '';
 }
 
+function buildWorkflowOverrideBlock(
+  template: WorkflowTemplate,
+  resolvedUserValues: VideoTemplateValues,
+  defaults?: VideoTemplateValues,
+): string {
+  const promptTextPool = [
+    template.promptTemplate ?? '',
+    ...template.nodes
+      .filter((n) => n.data.kind === 'prompt')
+      .map((n) => String(n.data.config?.prompt ?? '')),
+  ].join('\n');
+  const tokenKeysInPrompts = new Set(extractVariablesFromText(promptTextPool));
+  const parts: string[] = [];
+  for (const def of VIDEO_TEMPLATE_VARIABLES) {
+    if (def.key === 'tỷ_lệ' || def.key === 'thời_lượng') continue;
+    if (tokenKeysInPrompts.has(def.key)) continue;
+    if (!Object.prototype.hasOwnProperty.call(resolvedUserValues, def.key)) continue;
+    const nextVal = (resolvedUserValues[def.key] ?? '').trim();
+    const defVal = (defaults?.[def.key] ?? '').trim();
+    if (nextVal && nextVal !== defVal) {
+      parts.push(`${def.label}: ${nextVal}`);
+    }
+  }
+  return parts.length ? `\n[Tùy chỉnh quy trình] ${parts.join(' | ')}` : '';
+}
+
 export function resolveTemplateWithVariables(
   template: WorkflowTemplate,
   userValues: VideoTemplateValues = {},
@@ -473,16 +551,34 @@ export function resolveTemplateWithVariables(
     (v) => typeof v === 'string' && v.trim().length > 0,
   );
 
+  const finalizeSampleCharacter = (target: WorkflowTemplate): WorkflowTemplate => {
+    if (target.templateKind !== 'character') return target;
+    const ensured = ensureSampleCharacterOutput(target, target.preview);
+    if (!ensured) return target;
+    const substitutedSample = {
+      ...ensured,
+      characterName: substituteTemplateString(ensured.characterName, resolvedUserValues, template.defaultValues),
+      roleSummary: substituteTemplateString(ensured.roleSummary, resolvedUserValues, template.defaultValues),
+      visualAppearance: substituteTemplateString(ensured.visualAppearance, resolvedUserValues, template.defaultValues),
+    };
+    return {
+      ...target,
+      sampleCharacterOutput: substitutedSample,
+      nodes: attachSampleCharacterOutputToNodes(target.nodes, substitutedSample),
+    };
+  };
+
   if (templateVars.length === 0 && !hasExplicitUserValues && !fallbackBriefSuffix) {
-    return cloned;
+    return finalizeSampleCharacter(cloned);
   }
 
   const effective = mergeTemplateValues(template.defaultValues, resolvedUserValues);
   const defaults = template.defaultValues;
+  const workflowOverrideSuffix = buildWorkflowOverrideBlock(template, resolvedUserValues, defaults);
 
   if (typeof cloned.promptTemplate === 'string') {
     const substituted = substituteTemplateString(cloned.promptTemplate, resolvedUserValues, defaults);
-    cloned.promptTemplate = fallbackBriefSuffix ? `${substituted}${fallbackBriefSuffix}`.trim() : substituted;
+    cloned.promptTemplate = `${substituted}${workflowOverrideSuffix}${fallbackBriefSuffix}`.trim();
   }
   if (typeof cloned.title === 'string' && cloned.title.includes('{')) {
     cloned.title = substituteTemplateString(cloned.title, resolvedUserValues, defaults) || template.title;
@@ -494,10 +590,18 @@ export function resolveTemplateWithVariables(
   const targetAspect = parseAspectRatioOverride(effective['tỷ_lệ']);
   const totalSec = parseDurationSecondsOverride(effective['thời_lượng']);
   const videoNodeCount = cloned.nodes.filter((n) => VIDEO_GEN_KINDS.has(n.data.kind)).length;
-  const perClipSec =
-    totalSec && videoNodeCount > 0
-      ? Math.max(3, Math.min(15, Math.round(totalSec / videoNodeCount)))
-      : undefined;
+  const extendNodeCount = cloned.nodes.filter((n) => n.data.kind === 'extend').length;
+  const maxClipDuration = STANDARD_FLOW_MAX_DURATION_SECONDS;
+
+  let perClipSec: number | undefined;
+  if (totalSec && videoNodeCount > 0) {
+    if (extendNodeCount > 0) {
+      const remainingForBase = totalSec - extendNodeCount * 8;
+      perClipSec = Math.max(3, Math.min(maxClipDuration, Math.round(remainingForBase / videoNodeCount)));
+    } else {
+      perClipSec = Math.max(3, Math.min(maxClipDuration, Math.round(totalSec / videoNodeCount)));
+    }
+  }
 
   const userProvidedAspect = Boolean(
     Object.prototype.hasOwnProperty.call(resolvedUserValues, 'tỷ_lệ') && parseAspectRatioOverride(resolvedUserValues['tỷ_lệ']),
@@ -526,7 +630,7 @@ export function resolveTemplateWithVariables(
     }
 
     if (kind === 'prompt' && typeof nextConfig.prompt === 'string') {
-      const combinedSuffix = `${legacyPromptSuffix}${fallbackBriefSuffix}`;
+      const combinedSuffix = `${legacyPromptSuffix || workflowOverrideSuffix}${fallbackBriefSuffix}`;
       if (combinedSuffix) {
         nextConfig.prompt = `${nextConfig.prompt}${combinedSuffix}`.trim();
       }
@@ -578,7 +682,16 @@ export function resolveTemplateWithVariables(
     };
   });
 
-  return cloned;
+  if (cloned.durationFormula && shouldApplyDuration) {
+    cloned.durationFormula = {
+      ...cloned.durationFormula,
+      ...(perClipSec ? { secondsPerShot: perClipSec } : {}),
+      ...(totalSec ? { totalSeconds: totalSec } : {}),
+      formulaLabel: formatDynamicWorkflowFormula(cloned, effective['thời_lượng']),
+    };
+  }
+
+  return finalizeSampleCharacter(cloned);
 }
 
 export function buildDirectorPromptFromTemplate(
@@ -600,6 +713,9 @@ export function buildDirectorPromptFromTemplate(
     const briefBlock = trimmedBrief
       ? `Mô tả nhân vật cần tạo:\n"${trimmedBrief}"\n`
       : 'Chưa nhập mô tả mới — dùng thông số mẫu hoặc đề xuất nhân vật mẫu nổi bật.\n';
+    const sampleBlock = template.sampleCharacterOutput
+      ? `Đầu ra nhân vật mẫu tham chiếu: ${template.sampleCharacterOutput.characterName} (${template.sampleCharacterOutput.outputFormat}) — ${template.sampleCharacterOutput.visualAppearance}.\n`
+      : '';
     const overrideLines = [
       userValues['phong_cách_hình_ảnh']?.trim()
         ? `- Phong cách hình ảnh: ${userValues['phong_cách_hình_ảnh'].trim()}`
@@ -613,7 +729,7 @@ export function buildDirectorPromptFromTemplate(
 
     return [
       `Hãy áp dụng mẫu "${template.title}" và tự suy luận đầy đủ chi tiết (không hỏi lại form rườm rà) để dựng workflow trên Canvas:`,
-      briefBlock,
+      briefBlock + sampleBlock,
       extraOverrides + `Cấu trúc 6 khu vực bắt buộc của Character Sheet:\n${sections}`,
       'Hãy khóa ngoại hình, bảng màu, trang phục và khuôn mặt nhất quán xuyên suốt các ô.',
     ].join('\n');
@@ -630,15 +746,18 @@ export function buildDirectorPromptFromTemplate(
     const overrideBlock = manualOverrides.length
       ? `Thông số tôi đã cố định:\n${manualOverrides.join('\n')}\n\n`
       : '';
+    const durationLimitNote = `Ràng buộc Video mẫu chuẩn Google Flow: sinh 1 clip đơn trong thời lượng chuẩn (tối đa ${STANDARD_FLOW_MAX_DURATION_SECONDS}s, khuyên dùng 5s–10s), KHÔNG thêm node extend hay nối ghép nhiều hồi.`;
 
     return [
       `Hãy dùng mẫu "${template.title}", tự suy luận và điền hoàn chỉnh toàn bộ 17 biến (${blueprintVars}) từ ý tưởng ngắn dưới đây rồi dựng workflow lên Canvas (không bắt người dùng tự điền form):`,
+      durationLimitNote,
       briefBlock + overrideBlock + `Giá trị tham chiếu hiện tại:\n${explicitLines.join('\n') || '- Dùng cấu hình mặc định của mẫu.'}`,
     ].join('\n\n');
   }
 
   const briefPart = trimmedBrief ? `Yêu cầu bổ sung: "${trimmedBrief}"\n\n` : '';
-  const header = `Dựng workflow video dựa trên Video Template “${template.title}” với các tham số sau:`;
+  const formulaSummary = formatDynamicWorkflowFormula(template, effective['thời_lượng']);
+  const header = `Dựng quy trình phim ngắn hoàn chỉnh dựa trên mẫu “${template.title}” (Công thức thời lượng: ${formulaSummary}) với các tham số tùy chỉnh sau:`;
   const varsBlock = explicitLines.length ? explicitLines.join('\n') : '- Dùng cấu hình mặc định của mẫu.';
   const outline = template.promptTemplate
     ? `\n\nKhung kịch bản mẫu:\n${substituteTemplateString(template.promptTemplate, userValues, template.defaultValues)}`

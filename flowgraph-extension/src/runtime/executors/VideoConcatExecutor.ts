@@ -30,7 +30,9 @@ export class VideoConcatExecutor implements NodeExecutor {
     try { this.inputs(context); return { valid: true, errors: [] }; }
     catch (error) { return { valid: false, errors: [error instanceof Error ? error.message : 'Invalid Stitch inputs.'] }; }
   }
-  async execute(context: NodeExecutionContext, signal?: AbortSignal): Promise<NodeExecutorOutput> {
+  async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
+    const signal = abortSignal ?? context.context?.abortSignal;
+    context.context?.throwIfAborted?.();
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
     // Extend continuations carry their lineage (source, extension, ...): expand
     // it so the film contains every clip, dropping consecutive duplicates.

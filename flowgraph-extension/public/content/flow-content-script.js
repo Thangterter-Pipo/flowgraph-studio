@@ -169,7 +169,7 @@
       await sleep(400);
 
       const moreBtn = Array.from((tile.closest?.('[role="button"]') ?? tile).parentElement?.querySelectorAll('button') ?? [])
-        .find((b) => (b.innerText || '').includes('Khác') || (b.textContent || '').includes('more_vert'));
+        .find((b) => (b.innerText || '').includes('Khác') || (b.textContent || '').includes('more_vert') || /tuỳ chọn khác|tùy chọn khác|more options|more/i.test(b.getAttribute('aria-label') || ''));
       if (!moreBtn) {
         return { ok: false, code: 'MEDIA_FAILED', message: `Upstream image ${startImageMediaId} tile menu button not found.` };
       }
@@ -177,9 +177,9 @@
       await sleep(600);
 
       let motionItem = null;
-      for (const menu of Array.from(document.querySelectorAll('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [data-radix-menu-content]'))) {
+      for (const menu of Array.from(document.querySelectorAll('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [data-radix-menu-content], .cdk-overlay-pane'))) {
         motionItem = Array.from(menu.querySelectorAll('[role="menuitem"], button'))
-          .find((it) => (it.innerText || '').includes('Tạo ảnh động') || (it.innerText || '').includes('motion_blur'));
+          .find((it) => (it.textContent || '').includes('motion_blur') || /Tạo ảnh động|Animate|Khung hình bắt đầu|Start frame/i.test(it.innerText || ''));
         if (motionItem) break;
       }
       if (!motionItem) {
@@ -578,8 +578,8 @@
     if (!chip) return null;
     const text = normalizeSettingText(chip.innerText || '').toLowerCase();
     if (text.includes('video') || text.includes('veo') || text.includes('omni')) return 'VIDEO';
-    if (text.includes('banana') || text.includes('image') || text.includes('hình ảnh') || text.includes('gem_pix')) return 'IMAGE';
-    return 'IMAGE';
+    if (text.includes('banana') || text.includes('image') || text.includes('hình ảnh') || text.includes('gem_pix') || text.includes('imagen')) return 'IMAGE';
+    return null;
   }
 
   function modelFromChip(_chip) {
@@ -1021,8 +1021,8 @@
   // stale media/asset picker overlay does contain "image Hình ảnh". Match the
   // aspect-ratio glyphs too, and never accept the asset picker.
   function isComposerSettingsMenuText(text) {
-    const value = (text ?? '').toString();
-    if (/drive_folder_upload|Tải nội dung nghe nhìn lên|Upload media/i.test(value)) return false;
+    const value = (text ?? '').toString().normalize('NFC');
+    if (/drive_folder_upload|Tải nội dung nghe nhìn lên|Upload media|Tệp tải lên|Uploaded media/i.test(value)) return false;
     return /crop_(?:16_9|9_16|free|square|portrait|landscape)|Hình ảnh|Video|image|videocam/i.test(value);
   }
 
@@ -1511,7 +1511,11 @@
     await syncSleep(400);
 
     const applied = batchFromChip(findModelChip());
-    if (applied !== requested) {
+    const btnSelected = btn.getAttribute('aria-pressed') === 'true'
+      || btn.getAttribute('aria-checked') === 'true'
+      || btn.classList.contains('mat-button-toggle-checked')
+      || Boolean(btn.closest('.mat-button-toggle-checked'));
+    if (applied !== requested && !(requested === '1' && applied === null && btnSelected)) {
       echoSuppression.delete('batchCount');
       await closeOpenMenus();
       return { ok: false, code: 'UI_NOT_READY', message: 'Flow batch did not commit the value.', originEventId };
@@ -1876,6 +1880,9 @@
   }
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (_sender?.tab || (_sender?.id && chrome.runtime?.id && _sender.id !== chrome.runtime.id)) {
+      return false;
+    }
     if (SYNC_WRITE_TYPES.has(message?.type)) {
       void handleSyncWrite(message)
         .then(sendResponse)
@@ -1930,9 +1937,103 @@
     }
   });
 
+  function startOnboardingAutoDismissListener() {
+    let lastSentAt = 0;
+    let debounceTimer = null;
+
+    const isDialogVisible = (el) => {
+      try {
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      } catch {
+        return false;
+      }
+    };
+
+    const hasFlowOnboardingDialog = () => {
+      const candidates = Array.from(
+        document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"], .mdc-dialog--open, mat-dialog-container'),
+      ).filter(isDialogVisible);
+      for (const dialog of candidates) {
+        if (dialog.querySelector('flow-toggles')) continue;
+        const text = (dialog.textContent || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+        if (/(?:rights to this image|rights to use this image|quyền sử dụng hình ảnh này|delete project|xóa dự án|xoá dự án|permanently delete|xóa vĩnh viễn)/i.test(text)) {
+          continue;
+        }
+        const hasChangelogIframe = Array.from(dialog.querySelectorAll('iframe')).some((frame) => {
+          const src = frame.getAttribute('src') || '';
+          const title = (frame.getAttribute('title') || '').normalize('NFC');
+          const aria = (frame.getAttribute('aria-label') || '').normalize('NFC');
+          return /\/flow\/changelogs\/|gstatic\.com\/aitestkitchen\/website\/flow\/|nhật ký thay đổi|changelog|what['’]?s new|tính năng mới/i.test(`${src} ${title} ${aria}`);
+        });
+        if (hasChangelogIframe) return true;
+        const dialogAria = (dialog.getAttribute('aria-label') || '').normalize('NFC');
+        if (/(?:tính năng mới|nhật ký thay đổi|what['’]?s new|new in flow|welcome to flow|chào mừng|faster.*flow agent)/i.test(dialogAria)) {
+          return true;
+        }
+        const headings = Array.from(dialog.querySelectorAll('h1, h2, h3, [role="heading"]'));
+        if (headings.some((h) => /(?:tính năng mới|nhật ký thay đổi|what['’]?s new|new in flow|welcome to flow|chào mừng|faster.*flow agent)/i.test((h.textContent || '').normalize('NFC')))) {
+          return true;
+        }
+        const hasTextInput = Boolean(dialog.querySelector('textarea, [contenteditable="true"], input:not([type="radio"]):not([type="checkbox"])'));
+        if (!hasTextInput && Array.from(dialog.querySelectorAll('button, [role="button"]')).some((btn) => /^(?:bắt đầu|get started|got it|đã hiểu|xem tất cả nhật ký thay đổi|see all changelogs?|view all changelogs?)$/i.test((btn.innerText || btn.textContent || btn.getAttribute('aria-label') || '').normalize('NFC').replace(/\s+/g, ' ').trim()))) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const notifyIfBlocked = () => {
+      try {
+        if (!chrome.runtime?.id) return false;
+      } catch {
+        return false;
+      }
+      if (!hasFlowOnboardingDialog()) return true;
+      const now = Date.now();
+      if (now - lastSentAt < 1200) return true;
+      lastSentAt = now;
+      try {
+        Promise.resolve(chrome.runtime?.sendMessage?.({ type: 'FLOWGRAPH_CONTENT_ONBOARDING_DETECTED' })).catch(() => {});
+      } catch {
+        // Ignore invalidated extension context
+      }
+      return true;
+    };
+
+    notifyIfBlocked();
+    if (document.body) {
+      setTimeout(notifyIfBlocked, 700);
+      setTimeout(notifyIfBlocked, 2000);
+    }
+
+    const root = document.documentElement;
+    if (typeof MutationObserver === 'function' && root) {
+      const observer = new MutationObserver(() => {
+        try {
+          if (!chrome.runtime?.id) {
+            observer.disconnect();
+            return;
+          }
+        } catch {
+          observer.disconnect();
+          return;
+        }
+        if (debounceTimer !== null) clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => {
+          debounceTimer = null;
+          if (!notifyIfBlocked()) observer.disconnect();
+        }, 250);
+      });
+      observer.observe(root, { childList: true, subtree: true });
+    }
+  }
+
   console.debug('[FlowGraph] Google Flow bridge ready');
   startSyncBridge();
   startSettingsMenuListener();
   startMediaDialogListener();
   startGenerationLifecycleListener();
+  startOnboardingAutoDismissListener();
 })();

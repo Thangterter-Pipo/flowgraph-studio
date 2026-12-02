@@ -103,18 +103,17 @@ describe('Node combination matrix — real catalog', () => {
     expect(can('t2i', 'image', 'interpolation', 'startImage')).toBe(true);
     expect(can('t2i', 'image', 'interpolation', 'endImage')).toBe(true);
     expect(can('t2i', 'image', 'reference', 'references')).toBe(true);
-    // Video → concat / extend / upscale / download / preview
+    // Video → concat / extend / upscale / download
     expect(can('i2v', 'video', 'videoConcat', 'videos')).toBe(true);
     expect(can('t2v', 'video', 'extend', 'video')).toBe(true);
     expect(can('i2v', 'video', 'videoUpscale', 'video')).toBe(true);
     expect(can('i2v', 'video', 'download', 'media')).toBe(true);
-    expect(can('videoConcat', 'video', 'preview', 'media')).toBe(true);
     // Frame bridge: videoLastFrame image → t2i references / i2v image
     expect(can('videoLastFrame', 'image', 'i2v', 'image')).toBe(true);
     expect(can('videoLastFrame', 'image', 't2i', 'references')).toBe(true);
-    // Storyboard shot → I2V / Preview
+    // Storyboard shot → I2V / Download
     expect(can('storyboardSplit', 'shot1', 'i2v', 'image')).toBe(true);
-    expect(can('storyboardSplit', 'shot1', 'preview', 'media')).toBe(true);
+    expect(can('storyboardSplit', 'shot1', 'download', 'media')).toBe(true);
     // Original character portrait feeds the next scene directly.
     expect(can('t2i', 'image', 't2i', 'references')).toBe(true);
   });

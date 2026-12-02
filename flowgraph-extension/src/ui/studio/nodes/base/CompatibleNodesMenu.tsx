@@ -95,7 +95,13 @@ export function CompatibleNodesMenu({
       if (!target) return;
       if (menuRef.current?.contains(target)) return;
       // Clicking the active port trigger itself is handled by WorkflowNode toggle.
-      if (target.closest?.(`.single-port-anchor[data-node-id="${nodeId}"][data-port-side="${side}"]`)) return;
+      const portAnchor = target.closest?.('.single-port-anchor');
+      if (
+        portAnchor?.getAttribute('data-node-id') === nodeId &&
+        portAnchor?.getAttribute('data-port-side') === side
+      ) {
+        return;
+      }
       onCloseRef.current();
     };
 
@@ -132,6 +138,44 @@ export function CompatibleNodesMenu({
 
   const candidates: CompatibleCandidate[] = [];
 
+  const currentNode = allNodes.find((n) => n.id === nodeId);
+  const createsCycle = (srcId: string, dstId: string): boolean => {
+    if (srcId === dstId) return true;
+    const seen = new Set<string>([dstId]);
+    const queue = [dstId];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (cur === srcId) return true;
+      for (const e of allEdges) {
+        if (e.source === cur && !seen.has(e.target)) {
+          seen.add(e.target);
+          queue.push(e.target);
+        }
+      }
+    }
+    return false;
+  };
+  const isSourcePortActive = (srcNode: FlowNode, outPortId: string): boolean => {
+    if (srcNode.data.kind === 't2i') {
+      const count = Number(String(srcNode.data.config.batchCount ?? '1').trim().replace(/^x/i, ''));
+      const validOut = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
+      if ((outPortId === 'image' || outPortId === 'images') && outPortId !== validOut) return false;
+    }
+    if (srcNode.data.kind === 'storyboardSplit' && srcNode.data.config.gridFormat === '2x2' && /^shot[5-9]$/.test(outPortId)) {
+      return false;
+    }
+    return true;
+  };
+  const canConnectAdditional = (srcNode: FlowNode, outPortId: string, dstNode: FlowNode, inPort: { id: string; multiple?: boolean }): boolean => {
+    if (createsCycle(srcNode.id, dstNode.id)) return false;
+    if (!inPort.multiple && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === inPort.id)) return false;
+    if (dstNode.data.kind === 'reference' && inPort.id === 'references') {
+      const refCount = allEdges.filter((e) => e.target === dstNode.id && e.targetHandle === 'references').length;
+      if (refCount >= 3) return false;
+    }
+    return isSourcePortActive(srcNode, outPortId);
+  };
+
   if (side === 'in') {
     // Tìm mọi cặp cổng tương thích có thể TRUYỀN DỮ LIỆU VÀO node hiện tại (source -> currentNode)
     for (const sourceNode of allNodes) {
@@ -139,6 +183,7 @@ export function CompatibleNodesMenu({
       const sourceOutputs = portsForKind(sourceNode.data.kind).outputs.filter((p) => p.connectable !== false);
 
       for (const outP of sourceOutputs) {
+        if (!isSourcePortActive(sourceNode, outP.id)) continue;
         for (const inP of myInputs) {
           if (portTypesCompatible(outP.type, inP.type)) {
             const connectedEdge = allEdges.find(
@@ -148,6 +193,7 @@ export function CompatibleNodesMenu({
                 e.target === nodeId &&
                 (e.targetHandle === inP.id || (!e.targetHandle && allMyInputs.length === 1)),
             );
+            if (!connectedEdge && currentNode && !canConnectAdditional(sourceNode, outP.id, currentNode, inP)) continue;
             const portLabel = allMyInputs.length > 1 || sourceOutputs.length > 1
               ? `${outP.label} → ${inP.label} (${inP.note || inP.type})`
               : `${outP.label} · ${outP.type}`;
@@ -174,6 +220,7 @@ export function CompatibleNodesMenu({
       const targetInputs = portsForKind(targetNode.data.kind).inputs.filter((p) => p.connectable !== false);
 
       for (const outP of myOutputs) {
+        if (currentNode && !isSourcePortActive(currentNode, outP.id)) continue;
         for (const inP of targetInputs) {
           if (portTypesCompatible(outP.type, inP.type)) {
             const connectedEdge = allEdges.find(
@@ -183,6 +230,7 @@ export function CompatibleNodesMenu({
                 e.target === targetNode.id &&
                 (e.targetHandle === inP.id || (!e.targetHandle && targetInputs.length === 1)),
             );
+            if (!connectedEdge && currentNode && !canConnectAdditional(currentNode, outP.id, targetNode, inP)) continue;
             const portLabel = targetInputs.length > 1 || allMyOutputs.length > 1
               ? `→ ${inP.label} (${inP.note || inP.type})`
               : `${inP.label} · ${inP.type}`;
@@ -213,6 +261,8 @@ export function CompatibleNodesMenu({
     }
     if (acceptsTypes.has('IMAGE') || acceptsTypes.has('IMAGE_LIST') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
       quickSpawnKinds.push({ kind: 't2i', label: 'Text to Image (Nano Banana)', icon: ImageIcon });
+    }
+    if (acceptsTypes.has('IMAGE') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
       quickSpawnKinds.push({ kind: 'imageInput', label: 'Ảnh cục bộ / Flow', icon: ImageIcon });
     }
     if (acceptsTypes.has('VIDEO') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
@@ -227,13 +277,17 @@ export function CompatibleNodesMenu({
       quickSpawnKinds.push({ kind: 't2v', label: 'Text to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'gemini', label: 'Gemini Enhance', icon: Sparkles });
     }
+    if (emitsTypes.has('IMAGE_LIST')) {
+      quickSpawnKinds.push({ kind: 'imageSelect', label: 'Chọn ảnh từ batch (Select Image)', icon: ImageIcon });
+    }
     if (emitsTypes.has('IMAGE')) {
       quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'interpolation', label: 'Start - End Frame', icon: Film });
-      quickSpawnKinds.push({ kind: 'imageUpscale', label: 'Nâng cấp ảnh (Upscale)', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'storyboardSplit', label: 'Storyboard Grid Splitter', icon: ImageIcon });
     }
     if (emitsTypes.has('VIDEO')) {
       quickSpawnKinds.push({ kind: 'extend', label: 'Mở rộng video (Extend)', icon: Film });
+      quickSpawnKinds.push({ kind: 'videoLastFrame', label: 'Video Last Frame', icon: ImageIcon });
       quickSpawnKinds.push({ kind: 'videoConcat', label: 'Ghép timeline (Stitch)', icon: Film });
       quickSpawnKinds.push({ kind: 'videoUpscale', label: 'Nâng cấp video 1080p / 4K', icon: Film });
       quickSpawnKinds.push({ kind: 'download', label: 'Xuất video', icon: Film });
@@ -313,11 +367,11 @@ export function CompatibleNodesMenu({
       <div className="cmp-menu-header">
         <div className="cmp-menu-title-wrap">
           <span className={`cmp-menu-side-badge ${side}`}>
-            {side === 'in' ? <ArrowDownLeft size={12} /> : <ArrowUpRight size={12} />}
+            {side === 'in' ? <ArrowDownLeft size={12} aria-hidden="true" /> : <ArrowUpRight size={12} aria-hidden="true" />}
             {side === 'in' ? 'CỔNG VÀO' : 'CỔNG RA'}
             {activePortDef ? ` · ${activePortDef.label}` : ''}
           </span>
-          <h4 className="cmp-menu-node-title" title={nodeTitle}>
+          <h4 className="cmp-menu-node-title" title={nodeTitle} style={{ minWidth: 0 }}>
             {nodeTitle}
           </h4>
         </div>
@@ -328,7 +382,7 @@ export function CompatibleNodesMenu({
           aria-label="Đóng menu"
           title="Đóng (Esc)"
         >
-          <X size={13} />
+          <X size={13} aria-hidden="true" />
         </button>
       </div>
 
@@ -343,7 +397,7 @@ export function CompatibleNodesMenu({
       </div>
 
       {/* Danh sách Node tương thích trên Canvas */}
-      <div className="cmp-menu-section-label">
+      <div className="cmp-menu-section-label" style={{ fontVariantNumeric: 'tabular-nums' }}>
         Node trên canvas ({candidates.length})
       </div>
 
@@ -355,42 +409,64 @@ export function CompatibleNodesMenu({
         ) : (
           candidates.map((cand) => {
             const candidateKey = `${cand.node.id}:${cand.pair.sourceHandle}->${cand.pair.targetHandle}`;
+            const candidateTitle = cand.node.data.title || cand.node.data.kind;
             return (
               <div
                 key={candidateKey}
                 className={`cmp-node-item ${cand.connectedEdgeId ? 'already-connected' : ''}`}
+                style={{ minWidth: 0 }}
                 onClick={() => handleConnectCandidate(cand)}
                 title={cand.connectedEdgeId ? 'Đã nối — dùng nút Ngắt để tháo dây' : 'Nhấn để tạo dây nối ngay'}
               >
-                <div className="cmp-node-item-left">
-                  <span className={`cmp-item-icon ${cand.node.data.tone || 'purple'}`}>
+                <button
+                  type="button"
+                  className="cmp-node-item-left"
+                  style={{ background: 'transparent', border: 'none', padding: 0, textAlign: 'left', font: 'inherit', color: 'inherit', cursor: 'pointer', flex: 1, minWidth: 0 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleConnectCandidate(cand);
+                  }}
+                >
+                  <span className={`cmp-item-icon ${cand.node.data.tone || 'purple'}`} aria-hidden="true">
                     <NodeIcon kind={cand.node.data.kind} size={12} />
                   </span>
-                  <div className="cmp-item-info">
-                    <strong className="cmp-item-title">{cand.node.data.title || cand.node.data.kind}</strong>
-                    <span className="cmp-item-type">{cand.pair.label}</span>
-                  </div>
-                </div>
+                  <span className="cmp-item-info" style={{ minWidth: 0, flex: '1 1 auto', overflow: 'hidden' }}>
+                    <strong
+                      className="cmp-item-title"
+                      title={candidateTitle}
+                      style={{ minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    >
+                      {candidateTitle}
+                    </strong>
+                    <span
+                      className="cmp-item-type"
+                      title={cand.pair.label}
+                      style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}
+                    >
+                      {cand.pair.label}
+                    </span>
+                  </span>
+                </button>
 
-                <div className="cmp-node-item-right">
+                <div className="cmp-node-item-right" style={{ flexShrink: 0 }}>
                   {cand.connectedEdgeId ? (
                     <button
                       type="button"
                       className="cmp-disconnect-btn"
-                      aria-label={`Ngắt kết nối với ${cand.node.data.title || cand.node.data.kind} (${cand.pair.targetHandle})`}
+                      aria-label={`Ngắt kết nối với ${candidateTitle} (${cand.pair.targetHandle})`}
                       title="Ngắt dây nối này (Ctrl+Z để hoàn tác)"
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDisconnectCandidate(cand);
                       }}
                     >
-                      <Unplug size={11} /> Ngắt
+                      <Unplug size={11} aria-hidden="true" /> Ngắt
                     </button>
                   ) : (
                     <button
                       type="button"
                       className="cmp-connect-btn"
-                      aria-label={`Nối ${cand.node.data.title || cand.node.data.kind} (${cand.pair.targetHandle})`}
+                      aria-label={`Nối ${candidateTitle} (${cand.pair.targetHandle})`}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleConnectCandidate(cand);
@@ -423,9 +499,11 @@ export function CompatibleNodesMenu({
                   onClick={() => handleSpawnAndConnect(q.kind)}
                   title={`Tạo node ${q.label} và nối tự động`}
                 >
-                  <IconComp size={11} />
+                  <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0 }}>
+                    <IconComp size={11} />
+                  </span>
                   <span>{q.label}</span>
-                  <Plus size={11} className="cmp-quick-plus" />
+                  <Plus size={11} className="cmp-quick-plus" aria-hidden="true" />
                 </button>
               );
             })}

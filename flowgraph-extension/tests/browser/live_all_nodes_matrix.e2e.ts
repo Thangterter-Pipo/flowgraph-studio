@@ -26,6 +26,7 @@ export interface TestCaseResult {
   code?: string;
   reason?: string;
   ms: number;
+  _rawOutputs?: Record<string, any>;
 }
 
 export interface MatrixProgress {
@@ -40,7 +41,7 @@ declare global {
   interface Window {
     __liveAllNodesMatrix?: {
       run: (opts?: {
-        mode?: 'full' | 'zero-credit' | 'part1' | 'part2';
+        mode?: 'full' | 'comprehensive' | 'zero-credit' | 'part1' | 'part2';
         zeroCreditOnly?: boolean;
         seedVideoIds?: [string, string];
         onProgress?: (p: MatrixProgress) => void;
@@ -174,6 +175,16 @@ async function runNode(
     if (out.outputs) {
       for (const val of Object.values(out.outputs)) {
         if (!val) continue;
+        if (Array.isArray(val)) {
+          const first = val.find((item) => item?.value?.mediaId);
+          if (first?.value?.mediaId) {
+            mediaId = first.value.mediaId;
+            mediaType = first.value.type || 'IMAGE';
+            previewUrl = first.value.previewUrl;
+            break;
+          }
+          continue;
+        }
         if (val.type === 'image' || val.type === 'video' || val.type === 'media') {
           const m = val.value as any;
           if (m?.mediaId) {
@@ -183,6 +194,8 @@ async function runNode(
             break;
           }
         } else if (val.type === 'text') {
+          textOut = String(val.value);
+        } else if (val.type === 'file') {
           textOut = String(val.value);
         }
       }
@@ -210,6 +223,7 @@ async function runNode(
       previewUrl,
       textOutput: textOut,
       ms: Date.now() - start,
+      _rawOutputs: out.outputs,
     };
   } catch (err: any) {
     return {
@@ -251,9 +265,12 @@ window.__liveAllNodesMatrix = {
   run: async (opts) => {
     const mode = opts?.mode ?? (opts?.zeroCreditOnly ? 'zero-credit' : 'full');
     const zeroCreditOnly = mode === 'zero-credit';
+    const isComprehensive = mode === 'comprehensive';
     const runLayerA = mode !== 'part2';
     const runStoryboardInPart2 = mode === 'part2';
-    const runLayerBC = mode !== 'part1';
+    const runLayerB = mode !== 'part1' && !isComprehensive;
+    const runLayerC = mode !== 'part1';
+    const runLayerBC = runLayerB || runLayerC;
     const seedVideoIds = opts?.seedVideoIds ?? [
       '3bb94fca-4c7a-4a73-a89e-ce16012fd940',
       '5f69ced3-65ff-4988-9d55-b5e6435081d4',
@@ -272,22 +289,24 @@ window.__liveAllNodesMatrix = {
     const creditNodes: string[] = [];
 
     const reportItem = (r: TestCaseResult) => {
-      results.push(r);
-      if (r.ok && r.mediaId) {
-        outputs[r.kind] = {
-          mediaId: r.mediaId,
-          type: r.mediaType || 'MEDIA',
-          previewUrl: r.previewUrl,
+      const { _rawOutputs, ...clean } = r;
+      void _rawOutputs;
+      results.push(clean);
+      if (clean.ok && clean.mediaId && !outputs[clean.kind]) {
+        outputs[clean.kind] = {
+          mediaId: clean.mediaId,
+          type: clean.mediaType || 'MEDIA',
+          previewUrl: clean.previewUrl,
         };
       }
-      if (['t2i', 'imageUpscale', 't2v', 'i2v', 'extend', 'interpolation', 'reference', 'videoUpscale'].includes(r.kind) && r.ok) {
-        creditNodes.push(r.kind);
+      if (['t2i', 'imageUpscale', 't2v', 'i2v', 'extend', 'interpolation', 'reference', 'videoUpscale'].includes(clean.kind) && clean.ok) {
+        creditNodes.push(clean.kind);
       }
       try {
         fetch('http://127.0.0.1:3085/progress', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(r),
+          body: JSON.stringify(clean),
         }).catch(() => {});
       } catch {}
       (window as any).__liveAllNodesMatrixState = {
@@ -295,7 +314,7 @@ window.__liveAllNodesMatrix = {
         done: false,
         results,
         outputs,
-        last: r,
+        last: clean,
       };
     };
 
@@ -306,6 +325,7 @@ window.__liveAllNodesMatrix = {
     // =========================================================================
 
     let enhancedPrompt = BASE_PROMPT;
+    let secondLiveImageRef: RuntimeValue | null = null;
     if (runLayerA) {
     // 1. Nhóm Input
     // 1.1 Prompt
@@ -335,7 +355,7 @@ window.__liveAllNodesMatrix = {
       projectId,
       account,
       flow,
-      { style: 'CINEMATIC', model: 'cx/gpt-5.6-luna' },
+      { style: 'CINEMATIC' },
       { prompt: textValue(BASE_PROMPT) },
     );
     reportItem(geminiRes);
@@ -361,6 +381,59 @@ window.__liveAllNodesMatrix = {
       { prompt: textValue(enhancedPrompt) },
     );
     reportItem(t2iRes);
+
+    // 3.1b Text to Image Batch x2 + Image Collection Select (Comprehensive mode)
+    let batchImagesCollection: any = null;
+    if (isComprehensive && !zeroCreditOnly) {
+      const t2iBatchRes = await runNode(
+        executors,
+        'A',
+        '3. Image',
+        't2i',
+        'Text to Image Batch x2: Sinh 2 ảnh thật và kiểm tra collection',
+        projectId,
+        account,
+        flow,
+        {
+          usageKey: 'NARWHAL',
+          aspectRatio: '16:9',
+          batchCount: '2',
+          serviceTier: 'SERVICE_TIER_INTERMEDIATE',
+        },
+        { prompt: textValue(`Minimalist glass teapot pouring amber tea on stone table, soft daylight, 35mm ${Date.now()}`) },
+      );
+      batchImagesCollection = Array.isArray(t2iBatchRes._rawOutputs?.images)
+        ? t2iBatchRes._rawOutputs.images
+        : null;
+      if (t2iBatchRes.ok && (!batchImagesCollection || batchImagesCollection.length < 2)) {
+        reportItem({
+          ...t2iBatchRes,
+          ok: false,
+          error: `Batch x2 expected >= 2 images, got ${batchImagesCollection?.length ?? 0}`,
+        });
+      } else {
+        reportItem(t2iBatchRes);
+      }
+
+      if (batchImagesCollection && batchImagesCollection.length >= 2) {
+        const selectRes = await runNode(
+          executors,
+          'A',
+          '5. Utility & Character',
+          'imageSelect',
+          'Image Select Node (Batch x2): Chọn ảnh thứ 2 (index=1)',
+          projectId,
+          account,
+          flow,
+          { index: '1' },
+          { images: batchImagesCollection },
+        );
+        reportItem(selectRes);
+        if (selectRes.ok && selectRes._rawOutputs?.image) {
+          secondLiveImageRef = selectRes._rawOutputs.image;
+        }
+      }
+    }
     }
 
     const liveImageRef = outputs.t2i
@@ -466,6 +539,23 @@ window.__liveAllNodesMatrix = {
         });
       }
     }
+    // 3.4 Image Watermark Remove (0 credit)
+    if (isComprehensive && liveImageRef) {
+      reportItem(
+        await runNode(
+          executors,
+          'A',
+          '3. Image',
+          'imageWatermarkRemove',
+          'Image Watermark Remove (Local 0 cr): Xử lý ảnh cục bộ',
+          projectId,
+          account,
+          flow,
+          { processing: 'Local', preserveOriginal: 'true' },
+          { image: liveImageRef },
+        ),
+      );
+    }
     }
 
     // 4. Nhóm Video
@@ -548,7 +638,7 @@ window.__liveAllNodesMatrix = {
             {
               prompt: textValue('Smooth camera motion transition between frames'),
               startImage: liveImageRef,
-              endImage: liveImageRef,
+              endImage: secondLiveImageRef || liveImageRef,
             },
           ),
         );
@@ -746,6 +836,25 @@ window.__liveAllNodesMatrix = {
     }
 
     // 4.8 Stitch / Timeline (videoConcat)
+    const stitchInputs =
+      isComprehensive && outputs.t2v?.mediaId && outputs.i2v?.mediaId && outputs.t2v.mediaId !== outputs.i2v.mediaId
+        ? [
+            mediaValue({
+              type: 'VIDEO',
+              provider: 'GOOGLE_FLOW',
+              mediaId: outputs.t2v.mediaId,
+              projectId,
+              previewUrl: outputs.t2v.previewUrl,
+            }),
+            mediaValue({
+              type: 'VIDEO',
+              provider: 'GOOGLE_FLOW',
+              mediaId: outputs.i2v.mediaId,
+              projectId,
+              previewUrl: outputs.i2v.previewUrl,
+            }),
+          ]
+        : liveVideoRef;
     if (liveVideoRef) {
       reportItem(
         await runNode(
@@ -753,12 +862,14 @@ window.__liveAllNodesMatrix = {
           'A',
           '4. Video',
           'videoConcat',
-          'Stitch / Timeline: Nối chuỗi video thành WebM artifact',
+          Array.isArray(stitchInputs)
+            ? 'Stitch / Timeline (2 clips): Nối 2 video thật thành WebM artifact'
+            : 'Stitch / Timeline: Nối chuỗi video thành WebM artifact',
           projectId,
           account,
           flow,
           { fps: '24', transition: 'cut' },
-          { video: liveVideoRef },
+          { video: stitchInputs as any },
         ),
       );
     } else {
@@ -771,6 +882,36 @@ window.__liveAllNodesMatrix = {
         error: 'Skipped: live video unavailable',
         ms: 0,
       });
+    }
+
+    // 4.9 Video Watermark Remove (Local 0 credit)
+    if (isComprehensive) {
+      if (liveVideoRef) {
+        reportItem(
+          await runNode(
+            executors,
+            'A',
+            '4. Video',
+            'videoWatermarkRemove',
+            'Video Watermark Remove (Local 0 cr): Xử lý watermark video FDnCNN',
+            projectId,
+            account,
+            flow,
+            { processing: 'Local', preserveOriginal: 'true' },
+            { video: liveVideoRef },
+          ),
+        );
+      } else {
+        reportItem({
+          layer: 'A',
+          group: '4. Video',
+          kind: 'videoWatermarkRemove',
+          title: 'Video Watermark Remove',
+          ok: false,
+          error: 'Skipped: live video unavailable',
+          ms: 0,
+        });
+      }
     }
 
     // 5. Utility (Character Creation has been retired).
@@ -833,25 +974,38 @@ window.__liveAllNodesMatrix = {
     }
 
     // 5.5 Download Node
-    if (liveImageRef) {
+    const downloadSourceRef = isComprehensive && (outputs.videoConcat || outputs.videoLastFrame)
+      ? mediaValue({
+          type: (outputs.videoConcat ? 'VIDEO' : 'IMAGE') as 'VIDEO' | 'IMAGE',
+          provider: 'GOOGLE_FLOW',
+          mediaId: (outputs.videoConcat || outputs.videoLastFrame).mediaId,
+          projectId,
+          previewUrl: (outputs.videoConcat || outputs.videoLastFrame).previewUrl,
+        })
+      : liveImageRef;
+    if (downloadSourceRef) {
       reportItem(
         await runNode(
           executors,
           'A',
           '5. Utility & Character',
           'download',
-          'Download Node: Xác nhận action tải xuống của provider',
+          isComprehensive
+            ? 'Download Node (Real Chrome Download): Tải xuống file thực tế'
+            : 'Download Node: Xác nhận action tải xuống của provider',
           projectId,
           account,
           flow,
-          { autoDownload: false },
-          { media: liveImageRef },
+          isComprehensive
+            ? { autoDownload: 'true', fileName: 'FlowGraph_Matrix_Verified' }
+            : { autoDownload: false },
+          { media: downloadSourceRef },
         ),
       );
     }
 
-    // 5.6 Image Collection Select Node
-    if (liveImageRef) {
+    // 5.6 Image Collection Select Node (if not already run in comprehensive batch)
+    if (liveImageRef && !isComprehensive) {
       reportItem(
         await runNode(
           executors,
@@ -897,7 +1051,7 @@ window.__liveAllNodesMatrix = {
     // =========================================================================
     // LAYER B: TEST FLOW NGẮN LIÊN HOÀN (PIPELINE E2E)
     // =========================================================================
-    if (runLayerBC) {
+    if (runLayerB) {
 
     // Flow B1: Prompt → Gemini Enhance → Text to Image
     const flowB1Prompt = await runNode(
@@ -923,7 +1077,7 @@ window.__liveAllNodesMatrix = {
       projectId,
       account,
       flow,
-      { style: 'FANTASY', model: 'cx/gpt-5.6-luna' },
+      { style: 'FANTASY' },
       { prompt: textValue(flowB1Prompt.textOutput || '') },
     );
     reportItem(flowB1Gemini);
@@ -1085,9 +1239,12 @@ window.__liveAllNodesMatrix = {
       reportItem(flowB5Stitch);
     }
 
+    } // end if (runLayerB)
+
     // =========================================================================
     // LAYER C: TEST LỖI / BIÊN (VALIDATION, COMPATIBILITY, FAIL-CLOSED)
     // =========================================================================
+    if (runLayerC) {
 
     // C1: Thiếu input bắt buộc (Prompt rỗng cho T2I) -> Bắt buộc VALIDATION_FAILED
     const c1Res = await runNode(
@@ -1245,7 +1402,7 @@ window.__liveAllNodesMatrix = {
             : `FAIL [code=${c7Res.code}]: ${c7Res.error}`,
       });
     }
-    } // end if (runLayerBC)
+    } // end if (runLayerC)
 
     const passedCount = results.filter((r) => r.ok).length;
     const failedCount = results.filter((r) => !r.ok).length;

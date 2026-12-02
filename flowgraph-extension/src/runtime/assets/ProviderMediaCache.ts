@@ -60,8 +60,11 @@ function putMemUrl(key: string, url: string): void {
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') return reject(new Error('IDB_UNAVAILABLE'));
+  const pending: Promise<IDBDatabase> = new Promise<IDBDatabase>((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IDB_UNAVAILABLE'));
+      return;
+    }
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -71,9 +74,20 @@ function openDb(): Promise<IDBDatabase> {
       }
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('IDB_OPEN_FAILED'));
+    req.onerror = () => {
+      if (pending && dbPromise === pending) dbPromise = null;
+      reject(req.error || new Error('IDB_OPEN_FAILED'));
+    };
+    req.onblocked = () => {
+      if (pending && dbPromise === pending) dbPromise = null;
+      reject(new Error('IDB_BLOCKED'));
+    };
+  }).catch((error) => {
+    if (pending && dbPromise === pending) dbPromise = null;
+    throw error;
   });
-  return dbPromise;
+  dbPromise = pending;
+  return pending;
 }
 
 const cacheKey = (projectId: string, mediaId: string) => `${projectId}:${mediaId}`;

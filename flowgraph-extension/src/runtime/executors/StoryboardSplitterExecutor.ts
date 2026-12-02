@@ -2,6 +2,7 @@ import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, Validation
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMedia, mediaValue, type RuntimeMediaRef } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
+import { acquireImageArtifactUrl, isImageArtifact } from '../image/ImageArtifactStore';
 
 export interface StoryboardSplitterConfig {
   gridFormat?: '3x3' | '2x2';
@@ -13,7 +14,7 @@ export type StoryboardImageSlicer = (
 ) => Promise<string[]>;
 
 export interface StoryboardSplitterOptions {
-  adapter: Pick<GoogleFlowAdapter, 'uploadImage' | 'resolvePreviewUrl'>;
+  adapter: Pick<GoogleFlowAdapter, 'uploadImage' | 'resolvePreviewUrl'> & Partial<Pick<GoogleFlowAdapter, 'captureImageBytes'>>;
   imageSlicer?: StoryboardImageSlicer;
 }
 
@@ -40,8 +41,9 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
     return { valid: errors.length === 0, errors };
   }
 
-  async execute(context: NodeExecutionContext, signal?: AbortSignal): Promise<NodeExecutorOutput> {
-    context.context.throwIfAborted();
+  async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
+    const signal = abortSignal ?? context.context?.abortSignal;
+    context.context?.throwIfAborted?.();
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Storyboard split was cancelled.', { nodeId: context.nodeId });
     const validation = this.validate(context);
     if (!validation.valid) {
@@ -54,8 +56,17 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
     const clean = context.config.cleanBorders !== false && context.config.cleanBorders !== 'false';
     const count = format === '2x2' ? 4 : 9;
 
-    let url = image.previewUrl || (await adapter.resolvePreviewUrl(image.mediaId, projectId, 'IMAGE').catch(() => undefined));
-    const captureBytes = (adapter as { captureImageBytes?: (id: string, proj: string, hint?: string) => Promise<{ dataUrl: string }> }).captureImageBytes;
+    let releaseArtifactUrl: (() => void) | undefined;
+    try {
+    let url = image.previewUrl || '';
+    if (!url && isImageArtifact(image.mediaId)) {
+      const lease = await acquireImageArtifactUrl(image.mediaId, projectId, 'storyboard');
+      releaseArtifactUrl = lease.release;
+      url = lease.url;
+    } else if (!url) {
+      url = (await adapter.resolvePreviewUrl(image.mediaId, projectId, 'IMAGE').catch(() => undefined)) || '';
+    }
+    const captureBytes = adapter.captureImageBytes;
     if ((!url || /\/asb\//i.test(url)) && captureBytes && !this.options?.imageSlicer) {
       try {
         const captured = await captureBytes.call(adapter, image.mediaId, projectId, url);
@@ -99,8 +110,12 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
           mimeType: 'image/jpeg',
           fileName,
           imageBytesBase64: crops[i].slice('data:image/jpeg;base64,'.length),
+          autoConfirmGeneratedImageRights: true,
         });
       } catch (error) {
+        context.context?.throwIfAborted?.();
+        if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Storyboard upload was cancelled.', { nodeId: context.nodeId });
+        if (error instanceof RuntimeError) throw error;
         throw new RuntimeError('MEDIA_FAILED', 'Storyboard shot ' + (i + 1) + ' failed to upload: ' + (error instanceof Error ? error.message : String(error)), { nodeId: context.nodeId });
       }
       context.context.throwIfAborted();
@@ -125,11 +140,15 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
       result: {
         type: 'image',
         mediaId: first.mediaId,
+        projectId,
         previewUrl: first.previewUrl || '',
         fileName: first.fileName,
         mimeType: 'image/jpeg',
       },
     };
+    } finally {
+      releaseArtifactUrl?.();
+    }
   }
 }
 

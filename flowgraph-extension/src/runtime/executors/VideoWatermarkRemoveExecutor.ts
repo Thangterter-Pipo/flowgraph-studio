@@ -3,6 +3,7 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import { asMedia, mediaValue } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl, loadStitchArtifact } from '../stitch/StitchArtifactStore';
+import { BlobSource, Input, MP4, WEBM } from 'mediabunny';
 
 type VideoAdapter = Pick<GoogleFlowAdapter, 'waitForMedia' | 'captureStitchVideo'>;
 const MAX_SOURCE_BYTES = 250_000_000;
@@ -31,15 +32,20 @@ async function sourceVideoBlob(mediaId: string, projectId: string, candidate: st
       if (!response.ok) throw Error('HTTP non-success');
       const blob = await response.blob();
       if (blob.size > 0 && blob.size <= MAX_SOURCE_BYTES) return blob;
-    } catch { /* Provider CORS may require exact-editor byte capture below. */ }
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      /* Provider CORS may require exact-editor byte capture below. */
+    }
   }
+  if (signal?.aborted) throw Error('Cancelled');
   if (!adapter.captureStitchVideo) throw Error('No exact video byte capture is available.');
   const source = await adapter.captureStitchVideo(mediaId, projectId);
+  if (signal?.aborted) throw Error('Cancelled');
   if (source.mediaId !== mediaId || source.projectId !== projectId ||
       source.mimeType !== 'video/mp4' || !source.dataUrl.startsWith('data:video/mp4;base64,')) {
     throw Error('Exact video byte capture returned the wrong media identity.');
   }
-  const bytes = await fetch(source.dataUrl).then(r => r.blob());
+  const bytes = await fetch(source.dataUrl, { signal }).then(r => r.blob());
   if (!bytes.size || bytes.size > MAX_SOURCE_BYTES) throw Error('Captured video exceeds size budget.');
   return bytes;
 }
@@ -66,30 +72,57 @@ export async function processVideoWatermarkLocally(source: Blob, signal?: AbortS
   const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
   try {
     await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(Error('Video processing iframe load timed out.')), 20_000);
-      iframe.onload = () => { clearTimeout(timeout); resolve(); };
-      iframe.onerror = () => { clearTimeout(timeout); reject(Error('Video processing document unavailable.')); };
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timeout);
+        iframe.onload = null;
+        iframe.onerror = null;
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (err) reject(err);
+        else resolve();
+      };
+      const onAbort = () => finish(Error('Cancelled'));
+      const timeout = setTimeout(() => finish(Error('Video processing iframe load timed out.')), 20_000);
+      iframe.onload = () => finish();
+      iframe.onerror = () => finish(Error('Video processing document unavailable.'));
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (signal?.aborted) onAbort();
     });
     const win = iframe.contentWindow;
     const doc = win?.document;
     if (!win || !doc) throw Error('Video engine iframe inaccessible.');
+    const frameWin = win as unknown as Window & typeof globalThis;
+    // Hidden tabs/1px iframes pause rAF; route rAF through timers so video-app.js Oo() yields never stall.
+    frameWin.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+      frameWin.setTimeout(() => cb(frameWin.performance.now()), 16)) as unknown as typeof window.requestAnimationFrame;
+    frameWin.cancelAnimationFrame = ((id: number) =>
+      frameWin.clearTimeout(id)) as typeof window.cancelAnimationFrame;
     const fileInput = doc.getElementById('fileInput') as HTMLInputElement | null;
     const processBtn = doc.getElementById('processBtn') as HTMLButtonElement | null;
     const downloadBtn = doc.getElementById('downloadBtn') as HTMLAnchorElement | null;
     const status = doc.getElementById('status');
+    const metadataEl = doc.getElementById('metadata');
     if (!fileInput || !processBtn || !downloadBtn) throw Error('Local video engine UI contract unavailable.');
     // File/Blob instanceof checks in upstream Mediabunny are realm-sensitive.
     // Construct the File and input event inside the same iframe realm.
     const frame = win as unknown as typeof globalThis;
-    const payload = new frame.Blob([await source.arrayBuffer()], { type: 'video/mp4' });
-    const upload = new frame.File([payload], 'flowgraph-watermark-source.mp4', { type: 'video/mp4' });
+    const sourceMime = source.type || 'video/mp4';
+    const payload = new frame.Blob([await source.arrayBuffer()], { type: sourceMime });
+    const upload = new frame.File([payload], 'flowgraph-watermark-source.mp4', { type: sourceMime });
     const transfer = new frame.DataTransfer();
     transfer.items.add(upload);
     fileInput.files = transfer.files;
     fileInput.dispatchEvent(new frame.Event('change', { bubbles: true }));
     for (let i = 0; i < 100; i++) {
       check();
-      if (!processBtn.disabled) break;
+      const statusTxt = status?.textContent || '';
+      const metaReady = Boolean((metadataEl && metadataEl.children.length > 0) || /已载入|đã tải|loaded/i.test(statusTxt));
+      if (!processBtn.disabled && (metaReady || i >= 15)) break;
       await sleep(200);
     }
     if (processBtn.disabled) throw Error('Local video processing button never became enabled.');
@@ -114,7 +147,26 @@ export async function processVideoWatermarkLocally(source: Blob, signal?: AbortS
   }
 }
 
-async function extractDuration(url: string, signal?: AbortSignal): Promise<{duration: number; width: number; height: number}> {
+async function extractDuration(url: string, signal?: AbortSignal, processedBlob?: Blob): Promise<{duration: number; width: number; height: number}> {
+  if (signal?.aborted) throw Error('Cancelled');
+  if (processedBlob) {
+    let mbInput: Input | undefined;
+    try {
+      mbInput = new Input({ source: new BlobSource(processedBlob), formats: [MP4, WEBM] });
+      const track = await mbInput.getPrimaryVideoTrack();
+      const duration = await mbInput.computeDuration();
+      const width = track?.displayWidth || track?.codedWidth || 0;
+      const height = track?.displayHeight || track?.codedHeight || 0;
+      if (Number.isFinite(duration) && duration > 0 && width > 0 && height > 0) {
+        return { duration, width, height };
+      }
+    } catch {
+      // Fall back to HTMLVideoElement metadata probe below.
+    } finally {
+      mbInput?.dispose?.();
+    }
+  }
+  if (signal?.aborted) throw Error('Cancelled');
   const video = document.createElement('video');
   video.preload = 'metadata';
   video.muted = true;
@@ -129,6 +181,10 @@ async function extractDuration(url: string, signal?: AbortSignal): Promise<{dura
       if (err) reject(err);
       else resolve({ duration: duration!, width: width!, height: height! });
     };
+    if (signal?.aborted) {
+      done(Error('Cancelled'));
+      return;
+    }
     let duration: number | undefined, width: number | undefined, height: number | undefined;
     video.onloadedmetadata = () => {
       duration = video.duration; width = video.videoWidth; height = video.videoHeight;
@@ -156,10 +212,12 @@ export class VideoWatermarkRemoveExecutor implements NodeExecutor {
     return { valid: errors.length === 0, errors };
   }
 
-  async execute(context: NodeExecutionContext, signal?: AbortSignal): Promise<NodeExecutorOutput> {
+  async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
+    const signal = abortSignal ?? context.context?.abortSignal;
     const valid = this.validate(context);
     if (!valid.valid) throw new RuntimeError('INVALID_INPUT', valid.errors.join(' '), { nodeId: context.nodeId });
-    context.context.throwIfAborted();
+    context.context?.throwIfAborted?.();
+    if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Video watermark removal was cancelled.', { nodeId: context.nodeId });
     const input = asMedia(context.inputs.video)!;
     const projectId = context.context.activeProject.projectId;
     let stage = 'resolve-source';
@@ -170,37 +228,44 @@ export class VideoWatermarkRemoveExecutor implements NodeExecutor {
       } else {
         source = await sourceVideoBlob(input.mediaId, projectId, input.previewUrl || '', this.adapter, signal);
       }
+      context.context?.throwIfAborted?.();
       if (signal?.aborted) throw Error('Cancelled');
       stage = 'process-video';
       let processed: Blob;
       try {
         processed = await this.processVideo(source, signal);
       } catch (procErr) {
+        if (signal?.aborted || context.context?.aborted) throw Error('Cancelled');
         const msg = procErr instanceof Error ? procErr.message : String(procErr);
         if (/检测置信度偏低|confidence.*low|no.*watermark/i.test(msg)) {
-          const unchanged = { ...input, previewUrl: input.previewUrl || '' };
+          const previewUrl = isStitchArtifact(input.mediaId)
+            ? await stitchArtifactUrl(input.mediaId, projectId).catch(() => input.previewUrl || '')
+            : (input.previewUrl || '');
+          const unchanged = { ...input, previewUrl };
           return {
             outputs: { video: mediaValue(unchanged) },
             result: {
               type: 'video',
               mediaId: input.mediaId,
               projectId,
-              previewUrl: input.previewUrl || '',
-              mimeType: 'video/mp4',
-              fileName: 'original-unchanged.mp4',
+              previewUrl,
+              mimeType: input.mimeType || 'video/mp4',
+              fileName: input.fileName || 'original-unchanged.mp4',
             },
           };
         }
         throw procErr;
       }
-      context.context.throwIfAborted();
+      context.context?.throwIfAborted?.();
       if (signal?.aborted) throw Error('Cancelled');
       if (!processed.size || processed.type !== 'video/mp4') throw Error('Engine did not return a real MP4.');
       stage = 'read-metadata';
       const objectUrl = URL.createObjectURL(processed);
       let metadata: {duration:number;width:number;height:number};
-      try { metadata = await extractDuration(objectUrl, signal); }
+      try { metadata = await extractDuration(objectUrl, signal, processed); }
       finally { URL.revokeObjectURL(objectUrl); }
+      context.context?.throwIfAborted?.();
+      if (signal?.aborted) throw Error('Cancelled');
       stage = 'save-output';
       const mediaId = await saveStitchArtifact(projectId, { blob: processed, ...metadata }, signal);
       const previewUrl = await stitchArtifactUrl(mediaId, projectId);
@@ -211,7 +276,8 @@ export class VideoWatermarkRemoveExecutor implements NodeExecutor {
         result: { type: 'video', mediaId, projectId, previewUrl, mimeType: 'video/mp4', fileName } };
     } catch (error) {
       if (error instanceof RuntimeError) throw error;
-      throw new RuntimeError(signal?.aborted ? 'CANCELLED' : 'MEDIA_FAILED',
+      const cancelled = Boolean(signal?.aborted || context.context?.aborted);
+      throw new RuntimeError(cancelled ? 'CANCELLED' : 'MEDIA_FAILED',
         'Xóa watermark video thất bại tại ' + stage + ' (' +
         (stage === 'process-video' && error instanceof Error
           ? error.message.slice(0, 140).replace(/https?:\/\/\S+/g, '[url]')

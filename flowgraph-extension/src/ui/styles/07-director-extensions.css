@@ -31,12 +31,12 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  background: color-mix(in srgb, var(--panel-2, #151a2b) 76%, transparent);
+  background: color-mix(in srgb, var(--panel, #151a2b) 92%, transparent);
   backdrop-filter: blur(14px);
   border: 1px solid var(--line, rgba(148, 163, 184, 0.18));
   border-radius: 8px;
   padding: 3px;
-  box-shadow: none;
+  box-shadow: var(--shadow-panel, none);
 }
 
 .copilot-canvas-actions .fg-btn {
@@ -53,16 +53,16 @@
   place-items: center;
   cursor: pointer;
   box-shadow: none;
-  transition: all 0.12s;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .copilot-canvas-actions .fg-btn:hover:not(:disabled) {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--text, #ffffff);
+  background: var(--surface-hover, rgba(255, 255, 255, 0.08));
 }
 
 .copilot-canvas-actions .fg-btn:disabled {
-  opacity: 0.28;
+  opacity: 0.36;
   cursor: not-allowed;
 }
 
@@ -84,13 +84,13 @@
 }
 
 .copilot-canvas-actions summary:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--text, #ffffff);
+  background: var(--surface-hover, rgba(255, 255, 255, 0.08));
 }
 
 .copilot-canvas-actions details[open] summary {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.12);
+  color: var(--text, #ffffff);
+  background: var(--panel-3, rgba(255, 255, 255, 0.12));
 }
 
 .copilot-canvas-actions details > button {
@@ -100,20 +100,20 @@
   min-width: 160px;
   min-height: 36px;
   white-space: nowrap;
-  background: var(--panel-3, #1c2238);
-  border: 1px solid var(--line, rgba(148, 163, 184, 0.18));
+  background: var(--panel, #1c2238);
+  border: 1px solid var(--danger-border, var(--line));
   border-radius: 6px;
-  color: var(--red, #ef4444);
+  color: var(--danger-text, #ef4444);
   font-size: 11.5px;
   padding: 6px 12px;
   cursor: pointer;
-  box-shadow: none;
+  box-shadow: var(--shadow-panel, none);
   z-index: 50;
 }
 
 .copilot-canvas-actions details>button:hover:not(:disabled) {
-  background: #3f3f46;
-  color: #f87171;
+  background: var(--danger-hover-bg, #3f3f46);
+  color: var(--danger-text, #f87171);
 }
 
 /* DOCKING MODES: KHUNG CHAT TRONG SUỐT NẰM TRỰC TIẾP TRÊN CANVAS */
@@ -148,7 +148,7 @@
   right: auto;
   transform: translateX(-50%);
   width: min(var(--copilot-width, 640px), calc(100% - 32px));
-  height: min(var(--copilot-height, 220px), 38vh);
+  height: min(var(--copilot-height, calc(100% - 28px)), calc(100% - 28px));
   margin: 0;
   border-radius: 18px;
 }
@@ -258,7 +258,7 @@
   right: auto;
   transform: translateX(-50%);
   width: min(var(--copilot-width, 640px), calc(100% - 32px));
-  height: min(var(--copilot-height, 220px), 38vh);
+  height: min(var(--copilot-height, calc(100% - 28px)), calc(100% - 28px));
   border-radius: 18px;
 }
 
@@ -519,19 +519,19 @@
 }
 
 .copilot-dismiss-btn:hover {
-  color: #ffffff;
+  color: var(--text);
 }
 
 .copilot-inline-error {
   display: flex;
   align-items: center;
   gap: 8px;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.25);
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
   border-radius: 8px;
   padding: 8px 10px;
   font-size: 12px;
-  color: #f87171;
+  color: var(--danger-text);
 }
 
 /* APPROVAL CARD */
@@ -568,11 +568,12 @@
 .approval-credits-tag {
   font-size: 11px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(var(--accent-rgb, 139, 92, 246), 0.15);
+  background: var(--accent-soft, rgba(var(--accent-rgb, 139, 92, 246), 0.15));
   color: var(--accent-strong, #a78bfa);
-  border: 1px solid rgba(var(--accent-rgb, 139, 92, 246), 0.3);
+  border: 1px solid transparent;
 }
 
 .approval-danger-tag {
@@ -580,9 +581,9 @@
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(239, 68, 68, .12);
-  color: #fca5a5;
-  border: 1px solid rgba(239, 68, 68, .28);
+  background: var(--danger-bg, rgba(239, 68, 68, .12));
+  color: var(--danger-text, #fca5a5);
+  border: 1px solid transparent;
 }
 
 .approval-card-summary {
@@ -820,7 +821,7 @@
 
 .copilot-tray-chip.supported {
   background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid transparent;
   color: var(--text, #f6f3ff);
 }
 
@@ -956,8 +957,8 @@
 }
 
 .composer-ghost-btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  background: var(--surface-hover);
 }
 
 .composer-model-selector {
@@ -1154,7 +1155,7 @@
   align-items: center;
   gap: 7px;
   background: rgba(99, 102, 241, 0.18);
-  border: 1px solid rgba(99, 102, 241, 0.4);
+  border: 1px solid transparent;
   color: #c084fc;
   padding: 6px 14px;
   border-radius: 20px;
@@ -1371,31 +1372,36 @@
 .agent-step-item {
   padding: 6px 10px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.03);
-  border-left: 3px solid #64748b;
+  background: var(--panel-2, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.2));
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
 
 .agent-step-item.step-thought {
-  border-left-color: #8b5cf6;
+  border-color: color-mix(in srgb, var(--purple, #8b5cf6) 40%, var(--line));
+  background: color-mix(in srgb, var(--purple, #8b5cf6) 7%, var(--panel-2));
 }
 
 .agent-step-item.step-tool_call {
-  border-left-color: #3b82f6;
+  border-color: color-mix(in srgb, var(--accent, #3b82f6) 40%, var(--line));
+  background: color-mix(in srgb, var(--accent, #3b82f6) 7%, var(--panel-2));
 }
 
 .agent-step-item.step-tool_result {
-  border-left-color: #10b981;
+  border-color: color-mix(in srgb, var(--color-success, #10b981) 40%, var(--line));
+  background: color-mix(in srgb, var(--color-success, #10b981) 7%, var(--panel-2));
 }
 
 .agent-step-item.step-error {
-  border-left-color: #ef4444;
+  border-color: var(--danger-border, rgba(239, 68, 68, 0.4));
+  background: var(--danger-bg, rgba(239, 68, 68, 0.08));
 }
 
 .agent-step-item.step-success {
-  border-left-color: #10b981;
+  border-color: color-mix(in srgb, var(--color-success, #10b981) 40%, var(--line));
+  background: color-mix(in srgb, var(--color-success, #10b981) 7%, var(--panel-2));
 }
 
 .agent-step-title {
@@ -1451,7 +1457,7 @@
   font-weight: 600;
   padding: 3px 8px;
   background: rgba(168, 85, 247, 0.15);
-  border: 1px solid rgba(168, 85, 247, 0.3);
+  border: 1px solid transparent;
   border-radius: 12px;
   color: #d8b4fe;
 }
@@ -1549,7 +1555,7 @@
 
 .copilot-workspace[data-copilot-dock="bottom"] .copilot-dock-panel:not(.copilot-dock-collapsed) {
   width: min(var(--copilot-width, 640px), calc(100% - 32px));
-  height: min(var(--copilot-height, 220px), 38vh);
+  height: min(var(--copilot-height, calc(100% - 28px)), calc(100% - 28px));
   min-height: 180px;
 }
 
@@ -1597,7 +1603,7 @@
 
 @media (max-height: 720px) {
   .copilot-workspace[data-copilot-dock="bottom"] .copilot-dock-panel:not(.copilot-dock-collapsed) {
-    height: min(var(--copilot-height, 220px), 40vh);
+    height: min(var(--copilot-height, calc(100% - 28px)), calc(100% - 28px));
   }
 
   .copilot-panel-content {
@@ -1609,7 +1615,8 @@
 
   .copilot-dock-panel *,
 .copilot-dock-panel *::before,
-.copilot-dock-panel *::after {
+.copilot-dock-panel *::after,
+  .copilot-canvas-actions .fg-btn {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
@@ -1776,7 +1783,7 @@
 .capability-badge.credit-warning {
   background: color-mix(in srgb, var(--yellow, #eab308) 20%, transparent);
   color: var(--yellow, #eab308);
-  border: 1px solid color-mix(in srgb, var(--yellow, #eab308) 50%, transparent);
+  border: 1px solid transparent;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.02em;
@@ -1802,7 +1809,7 @@
   border-radius: 5px;
   color: var(--yellow, #eab308);
   background: color-mix(in srgb, var(--yellow, #eab308) 16%, transparent);
-  border: 1px solid color-mix(in srgb, var(--yellow, #eab308) 45%, transparent);
+  border: 1px solid transparent;
   white-space: nowrap;
 }
 
@@ -1941,7 +1948,7 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
   padding: 2px 5px;
   border-radius: 4px;
   background: var(--bg-elevated, #1D2940);
-  border: 1px solid var(--border-default, #2B3953);
+  border: 1px solid transparent;
   color: var(--text-secondary, #A8B5CF);
   user-select: none;
   pointer-events: none;
@@ -2006,7 +2013,6 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   padding: 12px;
   color: var(--text, var(--text-primary, #EDF2FF));
-  font-family: Inter, sans-serif;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -2058,13 +2064,13 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
 .cmp-menu-side-badge.in {
   background: rgba(56, 213, 245, 0.15);
   color: var(--color-cyan, #38D5F5);
-  border: 1px solid rgba(56, 213, 245, 0.35);
+  border: 1px solid transparent;
 }
 
 .cmp-menu-side-badge.out {
   background: rgba(80, 139, 255, 0.15);
   color: var(--color-primary, #508BFF);
-  border: 1px solid rgba(80, 139, 255, 0.35);
+  border: 1px solid transparent;
 }
 
 .cmp-menu-node-title {
@@ -2474,7 +2480,7 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
 .studio-app .workspace-select,
 .studio-app .connection-pill {
   background: var(--panel-2);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   color: var(--text);
   box-shadow: none;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
@@ -2485,7 +2491,7 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
 .studio-app .workspace-select:hover:not(:disabled),
 .studio-app .connection-pill:hover:not(:disabled) {
   background: var(--surface-hover);
-  border-color: var(--line-strong);
+  border-color: var(--line);
   color: var(--text);
   box-shadow: none;
 }
@@ -2505,14 +2511,21 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
 
 .studio-app .sidebar-modern-search,
 .studio-app .media-library-search {
-  background: var(--surface-input);
-  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border: 1px solid transparent;
   color: var(--text);
   height: 38px;
   min-height: 38px;
   display: flex;
   align-items: center;
   border-radius: 9px;
+  box-shadow: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.studio-app .sidebar-modern-search:hover,
+.studio-app .media-library-search:hover {
+  border-color: var(--line);
 }
 
 .studio-app .sidebar-modern-search input,
@@ -2522,25 +2535,37 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
   font-size: 12.5px;
   color: var(--text);
   background: transparent;
+  border: 0;
+  border-color: transparent;
+  box-shadow: none;
+  outline: none;
 }
 
 .studio-app .sidebar-modern-search:focus-within,
 .studio-app .media-library-search:focus-within {
   background: var(--surface-input);
-  border-color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 68%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .studio-app .prompt-textarea,
 .studio-app .gemini-output-textarea {
   background: var(--surface-input);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   color: var(--text);
   border-radius: 8px;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.studio-app .prompt-textarea:hover,
+.studio-app .gemini-output-textarea:hover {
+  border-color: var(--line);
 }
 
 .studio-app .prompt-textarea:focus,
 .studio-app .gemini-output-textarea:focus {
-  border-color: var(--accent);
+  border-color: color-mix(in oklab, var(--accent) 68%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
   outline: none;
 }
 
@@ -2603,13 +2628,13 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
   .studio-main.has-sidebar .node-library.modern-sidebar,
 .studio-main.has-sidebar .media-library-sidebar {
     position: absolute;
-    left: 56px;
+    left: 72px;
     top: 0;
     bottom: 0;
     z-index: 250;
     width: 250px;
-    max-width: calc(100vw - 64px);
-    box-shadow: 0 10px 40px rgba(0, 0, 0, 0.75);
+    max-width: calc(100% - 72px);
+    box-shadow: var(--shadow-floating);
   }
 
   .sidebar-modern-header {
@@ -2617,14 +2642,14 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
     align-items: center;
     justify-content: space-between;
     padding: 10px 12px 8px;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    border-bottom: 1px solid var(--line);
     margin-bottom: 8px;
   }
 
   .sidebar-modern-title {
     font-size: 13px;
     font-weight: 600;
-    color: #EDF2FF;
+    color: var(--text);
   }
 
   .sidebar-close-btn {
@@ -2634,8 +2659,8 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
     min-height: 28px;
     border-radius: 6px;
     background: transparent;
-    border: 1px solid rgba(148, 163, 184, 0.18);
-    color: #EDF2FF;
+    border: 1px solid var(--line);
+    color: var(--text);
     display: grid;
     place-items: center;
     cursor: pointer;
@@ -2707,16 +2732,34 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
 }
 
 button:focus-visible,
-input:focus-visible,
 select:focus-visible,
-textarea:focus-visible,
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible,
 [role="button"]:focus-visible,
 [role="combobox"]:focus-visible,
 .custom-combobox-wrap:focus-visible,
 .single-port-button:focus-visible {
-  outline: 2px solid #508BFF;
+  outline: 2px solid var(--accent, #508BFF);
   outline-offset: 2px;
-  box-shadow: 0 0 0 4px rgba(80, 139, 255, 0.35);
+  box-shadow: none;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus-visible,
+textarea:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-soft, rgba(80, 139, 255, 0.16));
+}
+
+.studio-app :is(.prompt-textarea, .gemini-output-textarea, .note-text-area, .delay-input-box):focus-visible {
+  outline: none;
+  border-color: color-mix(in oklab, var(--accent, #508BFF) 68%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft, rgba(80, 139, 255, 0.16));
+}
+
+html body .studio-app .media-library-search:has(input:focus-visible) {
+  outline: 2px solid var(--accent, #508BFF);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 /* Node dropdown portals live directly below <body>, outside the transformed
@@ -2836,9 +2879,9 @@ html[data-theme="modern-minimal-dark"] .studio-app .fg-brand-title .brand-studio
 }
 
 .studio-app .media-library-filters .filter-pill-btn.active {
-  background: var(--surface-hover);
-  border-color: var(--line);
-  color: var(--text);
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
 }
 
 .studio-app .copilot-canvas-actions {
@@ -2903,13 +2946,14 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-dock-panel.copilot-
 }
 
 .studio-app .composer-model-trigger {
-  height: 32px;
-  min-height: 32px;
+  height: 30px;
+  min-height: 30px;
   border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface-input, var(--panel-2));
+  border: 1px solid transparent;
+  background: var(--panel-2);
   color: var(--text);
   font-size: 12px;
+  line-height: 1.35;
   box-sizing: border-box;
 }
 
@@ -2918,8 +2962,8 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-dock-panel.copilot-
 }
 
 .studio-app .composer-ghost-btn {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
 }
 
@@ -2931,7 +2975,7 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-dock-panel.copilot-
 .studio-app .composer-round-submit:disabled {
   opacity: .62;
   color: var(--text-secondary, var(--muted));
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
 }
 
 .studio-app .copilot-textarea-wrapper {
@@ -2941,8 +2985,8 @@ html[data-theme="modern-minimal-light"] .studio-app .copilot-dock-panel.copilot-
 }
 
 .studio-app .copilot-textarea-wrapper:focus-within {
-  outline: 2px solid var(--accent, #508bff);
-  outline-offset: 1px;
+  outline: none;
+  box-shadow: none;
 }
 
 .studio-app .copilot-pure-textarea {
@@ -3127,6 +3171,7 @@ html[data-theme="modern-minimal-dark"] .studio-app .react-flow__background {
   min-height: 28px;
   padding: 3px 8px;
   border-radius: 7px;
+  border: 1px solid transparent;
   font-size: 11px;
 }
 
@@ -3285,16 +3330,20 @@ html body .studio-app .flow-card-stitch.collapsed-node .flow-card-header {
   animation: fgConfirmFadeIn 0.14s ease-out;
 }
 
+html[data-theme="modern-minimal-light"] .fg-confirm-backdrop {
+  background: rgba(15, 23, 42, 0.34);
+}
+
 .fg-confirm-dialog {
   width: min(440px, 100%);
   display: grid;
   gap: 14px;
   padding: 20px;
   border-radius: 14px;
-  border: 1px solid var(--border-strong, #33435b);
-  background: var(--panel, #141b26);
-  color: var(--text, #edf2ff);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-floating);
   animation: fgConfirmSlideIn 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -3315,21 +3364,21 @@ html body .studio-app .flow-card-stitch.collapsed-node .flow-card-header {
 }
 
 .fg-confirm-icon.tone-warning {
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  color: #fbbf24;
+  background: color-mix(in oklab, var(--color-warning) 14%, transparent);
+  border: 1px solid color-mix(in oklab, var(--color-warning) 35%, transparent);
+  color: var(--color-warning);
 }
 
 .fg-confirm-icon.tone-danger {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #f87171;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
 }
 
 .fg-confirm-icon.tone-primary {
-  background: rgba(80, 139, 255, 0.15);
-  border: 1px solid rgba(80, 139, 255, 0.38);
-  color: #7aa8ff;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-soft-strong);
+  color: var(--accent);
 }
 
 .fg-confirm-heading {
@@ -3358,7 +3407,7 @@ html body .studio-app .flow-card-stitch.collapsed-node .flow-card-header {
   padding: 2px 8px;
   border-radius: 6px;
   background: var(--panel-2, #1b2434);
-  border: 1px solid var(--line, #2b384e);
+  border: 1px solid transparent;
   color: var(--muted, #9fb0c9);
   font-size: 11px;
   font-weight: 600;
@@ -3484,7 +3533,8 @@ html body .studio-app .flow-card-stitch.collapsed-node .flow-card-header {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #0f1117;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
   border-radius: 6px;
   overflow: hidden;
   margin-bottom: 6px;
@@ -3512,4 +3562,141 @@ html body .studio-app .flow-card-stitch.collapsed-node .flow-card-header {
   touch-action: pan-y;
   scrollbar-gutter: stable;
 }
+
+/* ==========================================================================
+   SYSTEM-WIDE TEXTBOX & COMPOSITE SEARCH CRAFT
+   High-specificity cascade winners over 04-film-and-modals / 06-color-system /
+   professional-workspace / flowgraph-light:
+   - Composite search inner <input> stays completely borderless & transparent.
+   - All textboxes stay clean & borderless on tonal fill at rest, revealing a
+     subtle border on :hover and soft accent focus ring on :focus / :focus-within.
+   ========================================================================== */
+html[data-theme] body .studio-app .sidebar-modern-search,
+html[data-theme] body .studio-app .media-library-search {
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  box-shadow: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+html[data-theme] body .studio-app .sidebar-modern-search:hover,
+html[data-theme] body .studio-app .media-library-search:hover {
+  border-color: var(--line);
+}
+
+html[data-theme] body .studio-app .sidebar-modern-search:focus-within,
+html[data-theme] body .studio-app .media-library-search:focus-within,
+html[data-theme] body .studio-app .media-library-search:has(input:focus-visible) {
+  background: var(--surface-input);
+  border-color: color-mix(in oklab, var(--accent) 68%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  outline: none;
+}
+
+html[data-theme] body .studio-app .sidebar-modern-search input,
+html[data-theme] body .studio-app .sidebar-modern-search input:not([type="search"]),
+html[data-theme] body .studio-app .sidebar-modern-search input:is(:hover, :focus, :focus-visible),
+html[data-theme] body .studio-app .media-library-search input,
+html[data-theme] body .studio-app .media-library-search input:not([type="search"]),
+html[data-theme] body .studio-app .media-library-search input:is(:hover, :focus, :focus-visible) {
+  border: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+}
+
+html[data-theme] body .studio-app .form-input,
+html[data-theme] body .studio-app .form-select,
+html[data-theme] body .studio-app .form-control,
+html[data-theme] body .studio-app .settings-modal-content input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+html[data-theme] body .studio-app .settings-modal-content textarea,
+html[data-theme] body .studio-app .settings-modal-content select,
+html[data-theme] body .studio-app .provider-media-field,
+html[data-theme] body .studio-app .fg-node-inspector-field :is(input, textarea, select) {
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  box-shadow: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+html[data-theme] body .studio-app .prompt-textarea,
+html[data-theme] body .studio-app .gemini-output-textarea,
+html[data-theme] body .studio-app .flow-node-textarea,
+html[data-theme] body .studio-app .note-text-area,
+html[data-theme] body .studio-app .delay-input-box,
+html[data-theme] body .studio-app .character-name-input {
+  border: 1px solid transparent;
+  box-shadow: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+html[data-theme] body .studio-app .form-input:hover:not(:disabled),
+html[data-theme] body .studio-app .form-select:hover:not(:disabled),
+html[data-theme] body .studio-app .form-control:hover:not(:disabled),
+html[data-theme] body .studio-app .settings-modal-content input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):hover:not(:disabled),
+html[data-theme] body .studio-app .settings-modal-content textarea:hover:not(:disabled),
+html[data-theme] body .studio-app .settings-modal-content select:hover:not(:disabled),
+html[data-theme] body .studio-app .provider-media-field:hover:not(:disabled),
+html[data-theme] body .studio-app .fg-node-inspector-field :is(input, textarea, select):hover:not(:disabled),
+html[data-theme] body .studio-app .prompt-textarea:hover:not(:disabled),
+html[data-theme] body .studio-app .gemini-output-textarea:hover:not(:disabled),
+html[data-theme] body .studio-app .flow-node-textarea:hover:not(:disabled),
+html[data-theme] body .studio-app .note-text-area:hover:not(:disabled),
+html[data-theme] body .studio-app .delay-input-box:hover:not(:disabled),
+html[data-theme] body .studio-app .character-name-input:hover:not(:disabled) {
+  border-color: var(--line);
+}
+
+html[data-theme] body .studio-app .form-input:focus:not(:disabled),
+html[data-theme] body .studio-app .form-select:focus:not(:disabled),
+html[data-theme] body .studio-app .form-control:focus:not(:disabled),
+html[data-theme] body .studio-app .settings-modal-content input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):focus:not(:disabled),
+html[data-theme] body .studio-app .settings-modal-content textarea:focus:not(:disabled),
+html[data-theme] body .studio-app .settings-modal-content select:focus:not(:disabled),
+html[data-theme] body .studio-app .provider-media-field:focus:not(:disabled),
+html[data-theme] body .studio-app .fg-node-inspector-field :is(input, textarea, select):focus:not(:disabled) {
+  background: var(--surface-input);
+  border-color: color-mix(in oklab, var(--accent) 68%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  outline: none;
+}
+
+html[data-theme] body .studio-app .prompt-textarea:focus:not(:disabled),
+html[data-theme] body .studio-app .gemini-output-textarea:focus:not(:disabled),
+html[data-theme] body .studio-app .flow-node-textarea:focus:not(:disabled),
+html[data-theme] body .studio-app .note-text-area:focus:not(:disabled),
+html[data-theme] body .studio-app .delay-input-box:focus:not(:disabled),
+html[data-theme] body .studio-app .character-name-input:focus:not(:disabled) {
+  border-color: color-mix(in oklab, var(--accent) 68%, transparent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  outline: none;
+}
+}
+
+@layer utilities {
+  @media (prefers-reduced-motion: reduce) {
+    .studio-app *,
+    .studio-app *::before,
+    .studio-app *::after,
+    :is(
+      .templates-modal-backdrop,
+      .templates-modal-window,
+      .settings-modal-backdrop,
+      .settings-modal-content,
+      .fg-confirm-backdrop,
+      .fg-confirm-dialog,
+      .template-lightbox-backdrop,
+      .template-lightbox-dialog,
+      .cmp-menu-popover,
+      .custom-combobox-dropdown,
+      .fg-portal-backdrop,
+      .fg-portal-dialog
+    ) {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
 }

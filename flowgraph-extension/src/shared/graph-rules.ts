@@ -35,22 +35,21 @@ export const NODE_PORTS: Record<NodeKind, { accepts: readonly EdgeKind[]; emits:
   imageInput: { accepts: [], emits: 'IMAGE' },
   videoInput: { accepts: [], emits: 'VIDEO' },
   audioInput: { accepts: [], emits: null },
-  preview: { accepts: ['VIDEO', 'IMAGE'], emits: null },
   condition: { accepts: [], emits: null },
   delay: { accepts: [], emits: null },
   note: { accepts: [], emits: null },
 };
 
 export function canConnect(source: NodeKind, edge: EdgeKind, target: NodeKind): boolean {
+  if (!Object.hasOwn(NODE_PORTS, source) || !Object.hasOwn(NODE_PORTS, target)) return false;
   const s = NODE_PORTS[source];
   const t = NODE_PORTS[target];
-  if (!s || !t) return false;
   return s.emits === edge && t.accepts.includes(edge);
 }
 
 const violation = (message: string): ApiError => ({ code: 'INVARIANT_VIOLATION', message });
 const isVideoKind = (k: string) => k === 'i2v' || k === 't2v' || k === 'extend' || k === 'interpolation' || k === 'reference';
-const looksLikeUrl = (s: string) => /^https?:/i.test(s);
+const looksLikeUrl = (s: string) => /^(?:https?|javascript|data|blob|file):/i.test(s.trim());
 
 /** Kiểm tra tham số node khi tạo/sửa. */
 export function checkNodeParams(kind: NodeKind, params: NodeParams): ApiError | null {

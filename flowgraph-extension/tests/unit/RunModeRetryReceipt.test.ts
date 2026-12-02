@@ -16,19 +16,19 @@ describe('main retry receipt integration', () => {
   });
 
   it('persists exact retry and resumed outputs with start signatures, then Continue reuses both', async () => {
-    let nodes: FlowNode[] = ['t2i', 'preview'].map((kind, i) => ({
+    let nodes: FlowNode[] = ['t2i', 'download'].map((kind, i) => ({
       id: String(i), type: 'flowNode', position: { x: 0, y: 0 },
       data: { ...hydrateNodeData(paletteSpecForKind(kind)!), kind, status: 'failed', config: { prompt: 'boat' } },
     }));
     const edges = [{ id: 'e', source: '0', sourceHandle: 'image', target: '1', targetHandle: 'media' }];
     const signatures = runMode.runNodeSignatures(nodes, edges, 'p');
     const media = { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'exact-provider-id', projectId: 'p', previewUrl: 'https://transient.invalid', uri: 'blob:gone' };
-    const outputs = [{ image: { type: 'image', value: media } }, { media: { type: 'image', value: media } }];
+    const outputs = [{ image: { type: 'image', value: media } }, { file: { type: 'file', value: 'boat.png' } }];
     const generate = vi.fn();
     const retryNode = vi.fn(async (_id, _specs, _edges, _opts, emit) => {
       generate();
       outputs.forEach((out, i) => emit({ type: 'node', nodeId: String(i), state: 'success', runId: 'retry-1', projectId: 'p', outputs: out,
-        result: { type: 'image', mediaId: 'lossy-ui-result', previewUrl: '' } }));
+        ...(i === 0 ? { result: { type: 'image', mediaId: 'lossy-ui-result', previewUrl: '' } } : {}) }));
       emit({ type: 'run', state: 'success', runId: 'retry-1', projectId: 'p' });
     });
     const ctx = {
@@ -46,9 +46,11 @@ describe('main retry receipt integration', () => {
     } as unknown as RunWorkflowExecutionContext;
     await retryFailedNodeRun(ctx, '0');
     expect(retryNode).toHaveBeenCalledOnce();
-    nodes.forEach((n, i) => expect(n.data.runReceipt).toEqual({ signature: signatures.get(n.id), outputs: {
-      [i === 0 ? 'image' : 'media']: { type: 'image', value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'exact-provider-id', projectId: 'p' } },
-    } }));
+    nodes.forEach((n, i) => expect(n.data.runReceipt).toEqual({ signature: signatures.get(n.id), outputs:
+      i === 0
+        ? { image: { type: 'image', value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'exact-provider-id', projectId: 'p' } } }
+        : { file: { type: 'file', value: 'boat.png' } },
+    }));
     const values = new Map<string, string>();
     const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); } };
     persistWorkflow(nodes, edges, 'w', 'Retry', { projectId: 'p', projectName: 'P' }, storage);

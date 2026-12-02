@@ -6,7 +6,7 @@ import { asMedia, asText, mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { generateCancellable } from './generateCancellable';
+import { createMediaJobLease, generateCancellable } from './generateCancellable';
 import { parseOptionalInt, parseOptionalSeed } from './modelKeyPolicy';
 import { isImageArtifact } from '../image/ImageArtifactStore';
 import { resolveFlowUpscaleInput } from './ImageToVideoExecutor';
@@ -89,45 +89,46 @@ export class InterpolationExecutor implements NodeExecutor {
     const startImageId = await resolveImageId(start.mediaId);
     const endImageId = await resolveImageId(end.mediaId);
 
-    let ref;
+    const lease = createMediaJobLease(context.context);
     try {
-      ref = await generateCancellable(this.adapter, {
-        kind: 'interpolation',
-        projectId,
-        prompt: prompt.trim(),
-        modelKey,
-        modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
-        aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        durationSeconds: parseOptionalInt(context.config.duration),
-        targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
-          ? String(context.config.targetResolution ?? context.config.resolution)
-          : undefined,
-        batchCount: parseOptionalInt(context.config.batchCount),
-        seed: parseOptionalSeed(context.config.seed),
-        startImage: { mediaId: startImageId },
-        endImage: { mediaId: endImageId },
-      }, context.context, abortSignal);
-    } catch (error) {
-      throw toRuntime(error, context.nodeId);
-    }
-    context.context.throwIfAborted();
-
-    if (ref.completedViaUi || ref.previewUrl) {
-      const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
-      return {
-        outputs: { video: media },
-        result: {
-          type: 'video',
-          mediaId: ref.mediaId,
+      let ref;
+      try {
+        ref = await generateCancellable(this.adapter, {
+          kind: 'interpolation',
           projectId,
-          previewUrl: ref.previewUrl ?? '',
-          mimeType: 'video/mp4',
-        },
-      };
-    }
+          prompt: prompt.trim(),
+          modelKey,
+          modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
+          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
+          durationSeconds: parseOptionalInt(context.config.duration),
+          targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
+            ? String(context.config.targetResolution ?? context.config.resolution)
+            : undefined,
+          batchCount: parseOptionalInt(context.config.batchCount),
+          seed: parseOptionalSeed(context.config.seed),
+          startImage: { mediaId: startImageId },
+          endImage: { mediaId: endImageId },
+        }, context.context, abortSignal, lease.track);
+      } catch (error) {
+        throw toRuntimeError(error, context.nodeId);
+      }
+      context.context.throwIfAborted();
 
-    context.context.trackMediaJob?.(ref.mediaId);
-    try {
+      if (ref.completedViaUi || ref.previewUrl) {
+        const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
+        return {
+          outputs: { video: media },
+          result: {
+            type: 'video',
+            mediaId: ref.mediaId,
+            projectId,
+            previewUrl: ref.previewUrl ?? '',
+            mimeType: 'video/mp4',
+          },
+        };
+      }
+
+      lease.track(ref.mediaId);
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
         const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
@@ -151,15 +152,11 @@ export class InterpolationExecutor implements NodeExecutor {
         },
       };
     } finally {
-      context.context.completeMediaJob?.(ref.mediaId);
+      lease.close();
     }
   }
 
   retryable(error: { code: string }): boolean {
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED' || error.code === 'TIMEOUT';
+    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
   }
-}
-
-function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  return toRuntimeError(error, nodeId);
 }

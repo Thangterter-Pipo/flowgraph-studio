@@ -24,13 +24,14 @@ export class ImageWatermarkRemoveExecutor implements NodeExecutor {
   }
 
   async execute(context: NodeExecutionContext, signal?: AbortSignal): Promise<NodeExecutorOutput> {
+    const effectiveSignal = signal ?? context.context?.abortSignal;
     const validation = this.validate(context);
     if (!validation.valid) throw new RuntimeError('INVALID_INPUT', validation.errors.join(' '), { nodeId: context.nodeId });
     const input = asMedia(context.inputs.image)!;
     const projectId = context.context.activeProject.projectId;
     const abort = () => {
-      context.context.throwIfAborted();
-      if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Đã hủy xử lý watermark ảnh.', { nodeId: context.nodeId });
+      context.context?.throwIfAborted?.();
+      if (effectiveSignal?.aborted) throw new RuntimeError('CANCELLED', 'Đã hủy xử lý watermark ảnh.', { nodeId: context.nodeId });
     };
     abort();
     let bitmap: ImageBitmap | undefined;
@@ -40,17 +41,24 @@ export class ImageWatermarkRemoveExecutor implements NodeExecutor {
         source = await loadImageArtifact(input.mediaId, projectId);
       } else {
         const url = input.previewUrl || await this.adapter.resolvePreviewUrl(input.mediaId, projectId, 'IMAGE').catch(() => '');
+        abort();
         let fetchedBlob: Blob | undefined;
         if (url && /^(https:\/\/|blob:|data:image\/)/.test(url)) {
           try {
-            const response = await fetch(url, { signal });
+            const response = await fetch(url, { signal: effectiveSignal });
             if (response.ok) fetchedBlob = await response.blob();
-          } catch { /* cross-origin /asb/ or authenticated CDN may need Flow tab capture */ }
+          } catch (error) {
+            abort();
+            void error;
+            /* cross-origin /asb/ or authenticated CDN may need Flow tab capture */
+          }
         }
         if (!fetchedBlob && this.adapter.captureImageBytes) {
+          abort();
           const captured = await this.adapter.captureImageBytes(input.mediaId, projectId, url || undefined);
+          abort();
           if (captured.dataUrl?.startsWith('data:image/')) {
-            fetchedBlob = await fetch(captured.dataUrl, { signal }).then((r) => r.blob());
+            fetchedBlob = await fetch(captured.dataUrl, { signal: effectiveSignal }).then((r) => r.blob());
           }
         }
         if (!fetchedBlob) throw Error('No verified image source URL.');
@@ -91,7 +99,7 @@ export class ImageWatermarkRemoveExecutor implements NodeExecutor {
       const png = await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob(blob => blob ? resolve(blob) : reject(Error('PNG encoding failed.')), 'image/png'));
       abort();
-      const mediaId = await saveImageArtifact(projectId, png, signal);
+      const mediaId = await saveImageArtifact(projectId, png, effectiveSignal);
       const previewUrl = await imageArtifactUrl(mediaId, projectId);
       const fileName = 'watermark-clean-' + input.mediaId.slice(0, 12).replace(/[^a-z0-9_-]/gi, '') + '.png';
       const media = { provider: 'GOOGLE_FLOW' as const, type: 'IMAGE' as const,
@@ -102,6 +110,9 @@ export class ImageWatermarkRemoveExecutor implements NodeExecutor {
       };
     } catch (error) {
       if (error instanceof RuntimeError) throw error;
+      if (effectiveSignal?.aborted || context.context?.aborted) {
+        throw new RuntimeError('CANCELLED', 'Đã hủy xử lý watermark ảnh.', { nodeId: context.nodeId });
+      }
       throw new RuntimeError('MEDIA_FAILED', 'Xóa watermark ảnh không hoàn tất (' +
         (error instanceof Error ? error.name : 'UnknownError') + ').', { nodeId: context.nodeId });
     } finally { bitmap?.close(); }

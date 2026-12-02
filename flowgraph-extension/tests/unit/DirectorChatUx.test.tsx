@@ -204,12 +204,10 @@ describe('Director chat follow & content UX', () => {
    </div>,
   );
 
-  // Right sidebar must not show duplicate EyeOff toggle button
-  expect(container.querySelector('.director-chat-toggle')).toBeNull();
-
-  // Switch to bottom mode -> EyeOff toggle is shown
-  fireEvent.click(screen.getByRole('button', { name: 'Vị trí khung AI Director' }));
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dưới đáy' }));
+  // Permanently docked at bottom with chat toggle visible and no side/collapse controls
+  expect(container.querySelector('.copilot-workspace')?.getAttribute('data-copilot-dock')).toBe('bottom');
+  expect(screen.queryByRole('button', { name: 'Vị trí khung AI Director' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Thu gọn khung AI Director' })).toBeNull();
   expect(container.querySelector('.director-chat-toggle')).toBeTruthy();
 
   // Per-message copy & reuse actions

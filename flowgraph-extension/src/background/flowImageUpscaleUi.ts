@@ -157,9 +157,9 @@ export async function decodeImageFile(file: Blob): Promise<ImageRaster & { base6
 
 export function uploadedImageIdentity(fileName: string, oldIds: string[]): string {
   const old = new Set(oldIds);
-  const images = [...document.querySelectorAll<HTMLImageElement>('img[src*="/image/"]')].filter((img) => {
+  const images = [...document.querySelectorAll<HTMLImageElement>('img[src*="/image/"], img[data-media-id]')].filter((img) => {
     if (img.alt === fileName || img.closest('button')?.getAttribute('aria-label') === fileName) return true;
-    const tile = img.closest('div');
+    const tile = img.closest('flow-image-tile, div');
     return Boolean(tile?.querySelector(`button[aria-label=${JSON.stringify(fileName)}]`));
   });
   const ids = new Set(images.map((img) => {
@@ -186,29 +186,58 @@ export function selectNewFileInput(inputs: HTMLInputElement[], before: HTMLInput
   return candidates.length === 1 ? candidates[0] : undefined;
 }
 
-/** One exact user-authorized image rights acknowledgement for an internally
- * generated upscale. Other dialogs, terms and policies are never auto-accepted. */
+/** One exact user-authorized image rights acknowledgement for internally
+ * generated or extracted project frames. Other dialogs, terms and policies are never auto-accepted. */
 export function confirmGeneratedImageRightsDialog(): 'absent' | 'confirmed' | 'ambiguous' {
+  const isHiddenByStyle = (el: HTMLElement): boolean => {
+    for (let parent: HTMLElement | null = el; parent; parent = parent.parentElement) {
+      if (parent.matches('[hidden],[inert],[aria-hidden="true"]')) return true;
+      const style = getComputedStyle(parent);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return true;
+    }
+    return false;
+  };
   const visible = [...document.querySelectorAll<HTMLElement>('[role="dialog"], mat-dialog-container')]
-    .filter(el => el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
+    .filter((el) => {
+      if (el.parentElement?.closest('[role="dialog"], mat-dialog-container')) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0 || isHiddenByStyle(el)) return false;
+      const raw = (el.textContent || '').normalize('NFC');
+      const isAccountPopover = /Chuyển đổi tài khoản|Switch account|Đăng xuất khỏi mọi tài khoản|Sign out of all accounts|Quản lý Tài khoản Google|Manage your Google Account/i.test(raw)
+        && !/rights to (?:use )?this image|quyền sử dụng hình ảnh này/i.test(raw);
+      return !isAccountPopover;
+    });
   const rights = visible.filter(el =>
-    /rights to use this image|quyền sử dụng hình ảnh này/i.test(el.textContent || '')
+    /rights to (?:use )?this image|quyền sử dụng hình ảnh này/i.test((el.textContent || '').normalize('NFC'))
   );
   if (!rights.length) return 'absent';
   if (rights.length !== 1 || visible.length !== 1) return 'ambiguous';
   const dialog = rights[0];
   // The matching text must represent the exact dedicated image-rights prompt,
   // not an arbitrary terms page containing those words.
-  const heading = (dialog.querySelector('[role="heading"],h1,h2,h3')?.textContent || '').trim();
-  if (!/^rights to use this image$|^quyền sử dụng hình ảnh này$/i.test(heading)) {
-    const text = (dialog.textContent || '').trim();
-    if (!/^(?:rights to use this image|quyền sử dụng hình ảnh này)(?=$|[\s.,:;!?—–-])/i.test(text)) return 'ambiguous';
+  const heading = (dialog.querySelector('[role="heading"],h1,h2,h3,.mdc-dialog__title,[mat-dialog-title]')?.textContent || '').normalize('NFC').trim();
+  if (!/^(?:rights to (?:use )?this image|quyền sử dụng hình ảnh này)$/i.test(heading)) {
+    const text = (dialog.textContent || '').normalize('NFC').trim();
+    if (!/^(?:rights to (?:use )?this image|quyền sử dụng hình ảnh này)(?=$|[\s.,:;!?—–-])/i.test(text)) return 'ambiguous';
   }
+  const cleanLabel = (b: HTMLButtonElement): string => {
+    const clone = b.cloneNode(true) as HTMLElement;
+    clone.querySelectorAll('i,mat-icon,.material-icons,.material-symbols-outlined,.google-symbols').forEach((n) => n.remove());
+    return (clone.textContent || '')
+      .normalize('NFC')
+      .replace(/^(?:check|done|clear|close)\s+(?=\S)/i, '')
+      .trim();
+  };
   const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')]
-    .filter(b => b.getBoundingClientRect().width > 0 && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
-  const accept = buttons.filter(b => /^(i agree|tôi đồng ý)$/i.test((b.textContent || '').trim()));
-  if (accept.length !== 1 || buttons.length !== 2 ||
-    !buttons.some(b => /^(cancel|hủy|huỷ)$/i.test((b.textContent || '').trim()))) return 'ambiguous';
+    .filter(b => b.getBoundingClientRect().width > 0 && !b.disabled && b.getAttribute('aria-disabled') !== 'true')
+    .filter((b) => {
+      const aria = (b.getAttribute('aria-label') || '').normalize('NFC').trim();
+      const raw = (b.textContent || '').trim();
+      return !(/^(?:close|đóng)$/i.test(aria) || /^close$/i.test(raw));
+    });
+  const accept = buttons.filter(b => /^(?:i agree|tôi đồng ý)$/i.test(cleanLabel(b)));
+  const cancel = buttons.filter(b => /^(?:cancel|hủy|huỷ)$/i.test(cleanLabel(b)));
+  if (accept.length !== 1 || cancel.length !== 1 || buttons.length !== 2) return 'ambiguous';
   accept[0].click();
   return 'confirmed';
 }

@@ -1,5 +1,6 @@
 import {
   FLOW_BATCH_RPC,
+  FlowBatchProtocolError,
   buildFlowMediaRequest,
   buildFlowOperationRequest,
   buildFlowProjectMediaRequest,
@@ -31,6 +32,16 @@ export interface FlowBatchVideoPollResult {
   complaint?: string;
 }
 
+const MAX_TRACKED_OPERATIONS = 512;
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, maxEntries = MAX_TRACKED_OPERATIONS): void {
+  if (!map.has(key) && map.size >= maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 /**
  * Stateful poll coordinator for Flow's migrated batch transport.
  *
@@ -49,12 +60,7 @@ export class FlowBatchVideoPoller {
 
   rememberOperation(operationId: string, projectId: string): void {
     if (!operationId) return;
-    if (this.operationProjects.size > 512) {
-      this.operationProjects.clear();
-      this.operationMedia.clear();
-      this.operationPolls.clear();
-    }
-    this.operationProjects.set(operationId, projectId);
+    setBounded(this.operationProjects, operationId, projectId);
   }
 
   async pollMedia(mediaId: string, projectId?: string, expectedType?: 'IMAGE' | 'VIDEO'): Promise<FlowBatchVideoPollResult> {
@@ -161,20 +167,33 @@ export class FlowBatchVideoPoller {
     }
 
     const round = (this.operationPolls.get(operationId) ?? 0) + 1;
-    this.operationPolls.set(operationId, round);
+    setBounded(this.operationPolls, operationId, round);
 
     let projectId = this.operationProjects.get(operationId) ?? fallbackProjectId;
     let complaint: string | undefined;
     let shouldConsultListing = round % 3 === 0;
 
+    let operation: ReturnType<typeof readFlowOperation> | undefined;
     try {
       const raw = await this.executor.run(
         FLOW_BATCH_RPC.OPERATION,
         buildFlowOperationRequest(operationId),
       );
-      const operation = readFlowOperation(
+      operation = readFlowOperation(
         firstFlowBatchPayload(raw, FLOW_BATCH_RPC.OPERATION),
       );
+    } catch {
+      // Old/decayed operation handles can stop returning useful poll records
+      // while the project listing still knows the finished media.
+      shouldConsultListing = true;
+    }
+
+    if (operation) {
+      if (fallbackProjectId && operation.projectId && operation.projectId !== fallbackProjectId) {
+        throw new FlowBatchProtocolError(
+          `Operation ${operationId} belongs to project ${operation.projectId}, expected ${fallbackProjectId}`,
+        );
+      }
       complaint = operation.error;
       projectId = operation.projectId ?? projectId;
       if (projectId) this.rememberOperation(operationId, projectId);
@@ -184,10 +203,6 @@ export class FlowBatchVideoPoller {
       shouldConsultListing = shouldConsultListing
         || operation.status === 'CAE'
         || Boolean(operation.error);
-    } catch {
-      // Old/decayed operation handles can stop returning useful poll records
-      // while the project listing still knows the finished media.
-      shouldConsultListing = true;
     }
 
     if (!shouldConsultListing || !projectId) {
@@ -209,7 +224,8 @@ export class FlowBatchVideoPoller {
       };
     }
 
-    this.operationMedia.set(operationId, mediaId);
+    setBounded(this.operationMedia, operationId, mediaId);
+    this.operationPolls.delete(operationId);
     const result = await this.pollMedia(mediaId, projectId);
     return {
       ...result,

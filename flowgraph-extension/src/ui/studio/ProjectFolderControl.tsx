@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom';
 import {
   Check,
+  FileDown,
   FileUp,
   FolderInput,
   FolderOpen,
   FolderSync,
+  Save,
   Unlink,
 } from 'lucide-react';
 import { isImeComposing } from './canvasKeyboard';
@@ -36,6 +38,8 @@ export interface ProjectFolderControlProps {
   isProjectMismatch?: boolean;
   runStatus: RunStatus;
   onApplyHandoff: (result: HandoffLoadResult) => Promise<void> | void;
+  onSaveWorkflow?: () => void;
+  onExportJson?: () => void;
   onFeedback?: (msg: string) => void;
 }
 
@@ -67,13 +71,19 @@ export function ProjectFolderControl({
   isProjectMismatch = false,
   runStatus,
   onApplyHandoff,
+  onSaveWorkflow,
+  onExportJson,
   onFeedback,
 }: ProjectFolderControlProps) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorState, setErrorState] = useState<{ projectId?: string; message: string }>({ message: '' });
   const [boundFolderState, setBoundFolderState] = useState<BoundFolderState | null>(null);
-  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({ top: 54, right: 16 });
+  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number; maxHeight: number }>({
+    top: 54,
+    right: 16,
+    maxHeight: 420,
+  });
 
   const boundFolder = projectId && boundFolderState?.projectId === projectId ? boundFolderState : null;
   const errorMessage = errorState.projectId === projectId ? errorState.message : '';
@@ -197,9 +207,11 @@ export function ProjectFolderControl({
     const syncPos = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
+      const top = Math.round(rect.bottom + 6);
       setPopoverPos({
-        top: Math.round(rect.bottom + 6),
+        top,
         right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+        maxHeight: Math.max(180, Math.round(window.innerHeight - top - 12)),
       });
     };
     syncPos();
@@ -383,7 +395,7 @@ export function ProjectFolderControl({
     ? boundFolder.hasPermission
       ? `Thư mục dự án đang đồng bộ: ${boundFolder.folderName}`
       : `Thư mục đã gắn (${boundFolder.folderName}) — bấm để cấp lại quyền ghi`
-    : 'Thư mục Dự án & Chuyển tài khoản làm tiếp';
+    : 'Thư mục Dự án · Lưu, Xuất và Chuyển tài khoản làm tiếp';
 
   return (
     <div
@@ -407,6 +419,7 @@ export function ProjectFolderControl({
           setOpen((prev) => !prev);
         }}
         title={triggerTitle}
+        aria-label={boundFolder ? boundFolder.name : 'Thư mục dự án'}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={popoverId}
@@ -440,7 +453,12 @@ export function ProjectFolderControl({
           aria-label="Thư mục Dự án"
           aria-busy={busy}
           className="project-folder-popover"
-          style={{ top: `${popoverPos.top}px`, right: `${popoverPos.right}px` }}
+          style={{
+            top: `${popoverPos.top}px`,
+            right: `${popoverPos.right}px`,
+            maxHeight: `${popoverPos.maxHeight}px`,
+            overflowY: 'auto',
+          }}
           onKeyDown={(event) => {
             if (isImeComposing(event)) return;
             if (event.key === 'Escape') {
@@ -472,15 +490,62 @@ export function ProjectFolderControl({
           </div>
 
           {!pickerSupported && (
-            <p className="project-folder-note" role="status">
+            <p className="project-folder-note" role="status" style={{ overflowWrap: 'anywhere' }}>
               Trình duyệt hiện tại không hỗ trợ chọn thư mục trực tiếp. Bạn vẫn có thể nhập tệp .json bên dưới.
             </p>
           )}
 
           {errorMessage && (
-            <p className="project-folder-error" role="alert">
+            <p className="project-folder-error" role="alert" style={{ overflowWrap: 'anywhere' }}>
               {errorMessage}
             </p>
+          )}
+
+          {(onSaveWorkflow || onExportJson) && (
+            <>
+              <div className="project-folder-section">
+                {onSaveWorkflow && (
+                  <button
+                    type="button"
+                    className="project-folder-item"
+                    disabled={busy}
+                    onClick={() => {
+                      onSaveWorkflow();
+                      closeMenu(false);
+                    }}
+                  >
+                    <Save size={14} aria-hidden="true" />
+                    <span className="project-folder-item-copy">
+                      <span className="project-folder-item-head">
+                        <strong>Lưu dự án</strong>
+                        <kbd className="project-folder-kbd">Ctrl+S</kbd>
+                      </span>
+                      <small>Lưu đồ thị hiện tại và đồng bộ vào thư mục đã gắn</small>
+                    </span>
+                  </button>
+                )}
+
+                {onExportJson && (
+                  <button
+                    type="button"
+                    className="project-folder-item"
+                    disabled={busy}
+                    onClick={() => {
+                      onExportJson();
+                      closeMenu(false);
+                    }}
+                  >
+                    <FileDown size={14} aria-hidden="true" />
+                    <span className="project-folder-item-copy">
+                      <strong>Xuất file .json dự án</strong>
+                      <small>Tải tệp JSON sao lưu đồ thị và Film Bible về máy</small>
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div className="project-folder-divider" role="separator" />
+            </>
           )}
 
           <div className="project-folder-section">
@@ -517,7 +582,7 @@ export function ProjectFolderControl({
                         ? 'Đồng bộ ngay vào Thư mục'
                         : 'Cấp lại quyền & Đồng bộ ngay'}
                     </strong>
-                    <small>Ghi đè bản mới nhất vào {boundFolder.folderName}</small>
+                    <small style={{ overflowWrap: 'anywhere' }}>Ghi đè bản mới nhất vào {boundFolder.folderName}</small>
                   </span>
                 </button>
 

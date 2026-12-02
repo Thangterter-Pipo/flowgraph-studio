@@ -12,6 +12,7 @@ const STAGE_0 = new Set([
 
 const STAGE_1 = new Set([
   't2i',
+  'imageSelect',
   'characterAssign',
   'imageUpscale',
   'imageWatermarkRemove',
@@ -29,7 +30,7 @@ const STAGE_2 = new Set([
 
 const STAGE_3 = new Set(['videoUpscale', 'videoWatermarkRemove', 'videoConcat', 'videoLastFrame']);
 
-const STAGE_4 = new Set(['preview', 'download']);
+const STAGE_4 = new Set(['download']);
 
 export function executionStage(kind: string): number {
   if (STAGE_0.has(kind)) return 0;
@@ -61,7 +62,7 @@ export function selectReadyStage(
 export const VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT = 1;
 
 // imageInput can upload; download can open the shared provider editor.
-const PROVIDER_INDEPENDENT = new Set(['prompt', 'gemini', 'mediaInput', 'videoInput', 'preview']);
+const PROVIDER_INDEPENDENT = new Set(['prompt', 'gemini', 'mediaInput', 'videoInput', 'imageSelect']);
 
 export function isProviderIndependent(kind: string): boolean {
   return PROVIDER_INDEPENDENT.has(kind);

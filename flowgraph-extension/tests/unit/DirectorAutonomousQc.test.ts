@@ -14,14 +14,13 @@ const projectId='qc-autonomous-test';
 function fixture(){
  const nodes:FlowNode[]=[node('p1','prompt',0,0,{config:{prompt:'A red ball on a table'}}),node('v1','t2v',300,0),
  node('p2','prompt',0,320,{config:{prompt:'A green cup on a table'}}),node('v2','t2v',300,320),
- node('st','videoConcat',600,0),node('out','preview',900,0),node('dl','download',1200,0)];
+ node('st','videoConcat',600,0),node('dl','download',1200,0)];
  const edges:FlowEdge[]=[
  {id:'a',source:'p1',sourceHandle:'prompt',target:'v1',targetHandle:'prompt'},
  {id:'b',source:'p2',sourceHandle:'prompt',target:'v2',targetHandle:'prompt'},
  {id:'c',source:'v1',sourceHandle:'video',target:'st',targetHandle:'videos'},
  {id:'d',source:'v2',sourceHandle:'video',target:'st',targetHandle:'videos'},
- {id:'e',source:'st',sourceHandle:'video',target:'out',targetHandle:'media'},
- {id:'f',source:'out',sourceHandle:'media',target:'dl',targetHandle:'media'}];
+ {id:'e',source:'st',sourceHandle:'video',target:'dl',targetHandle:'media'}];
  const bible=blankFilmBible(projectId);
  const signatures=runNodeSignatures(nodes,edges,projectId);
  for(const n of nodes.slice(0,4)){
@@ -86,7 +85,7 @@ describe('Autonomous sampled QC & selective repair',()=>{
  it('previews only failed shot and downstream output, preserves independent shot and receipts',()=>{
   const s=fixture();const r=evidence(s);
   const p=planSelectiveRepair(s,'v1',[r]);
-  expect(p.affectedNodeIds).toEqual(['p1','v1','st','out','dl']);
+  expect(p.affectedNodeIds).toEqual(['p1','v1','st','dl']);
   expect(p.regenerateNodeIds).toEqual(['v1']);expect(p.preserveNodeIds).toEqual(['v2']);expect(p.canContinueSelectively).toBe(true);
   expect(s.nodes[1].data.status).toBe('success');
  });

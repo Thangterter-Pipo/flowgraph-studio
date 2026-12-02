@@ -44,8 +44,8 @@ export function echoDirectionForSource(source: FlowSyncSource): SyncDirection {
 
 export class SyncConflictGuard {
   private readonly projectId: string;
-  private lastSequence: Partial<Record<FlowSyncSource, number>> = {};
-  private readonly sourceInstances: Partial<Record<FlowSyncSource, string>> = {};
+  private lastSequence: Partial<Record<FlowSyncSource, number>> = Object.create(null) as Partial<Record<FlowSyncSource, number>>;
+  private readonly sourceInstances: Partial<Record<FlowSyncSource, string>> = Object.create(null) as Partial<Record<FlowSyncSource, string>>;
   private readonly retiredSourceInstances = new Set<string>();
   private readonly seenOriginIds = new Set<string>();
   private readonly writeMarkers = new Map<SyncDirection, Map<FlowSyncField, WriteMarker>>();
@@ -59,8 +59,14 @@ export class SyncConflictGuard {
   }
 
   decide(event: FlowSyncEvent): SyncDecision {
-    if (event.projectId !== this.projectId) {
+    if (!this.projectId || !event.projectId || event.projectId !== this.projectId) {
       return ignoreDecision('PROJECT_MISMATCH', `Event project ${event.projectId} does not match active project`);
+    }
+    if (event.source !== 'FLOWGRAPH' && event.source !== 'GOOGLE_FLOW') {
+      return ignoreDecision('STALE_EVENT', 'Unknown sync event source');
+    }
+    if (typeof event.sequence !== 'number' || !Number.isFinite(event.sequence)) {
+      return ignoreDecision('STALE_EVENT', 'Invalid sync event sequence');
     }
     if (event.sourceInstanceId) {
       const instanceKey = `${event.source}:${event.sourceInstanceId}`;

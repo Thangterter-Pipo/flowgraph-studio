@@ -6,7 +6,7 @@ import { asText, mediaRefFromPayload, type RuntimeMediaRef, type RuntimeValue } 
 import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { generateCancellable } from './generateCancellable';
+import { createMediaJobLease, generateCancellable } from './generateCancellable';
 import { resolveExtendRequestModel } from '../../shared/extendModelPolicy';
 import { parseOptionalInt, parseOptionalSeed } from './modelKeyPolicy';
 
@@ -38,8 +38,10 @@ export class ExtendVideoExecutor implements NodeExecutor {
       const mediaId = val.type === 'video' && val.value && typeof val.value === 'object' && 'mediaId' in val.value
         ? (val.value as { mediaId?: unknown }).mediaId
         : undefined;
-      if (typeof mediaId !== 'string' || !mediaId) {
+      if (typeof mediaId !== 'string' || !mediaId.trim()) {
         errors.push('Extend/Edit Video input must strictly be a valid VIDEO MediaRef.');
+      } else if (/^(?:stitch-idb:|local-|dropped-|local-vid-|stitched-|concat-)/i.test(mediaId.trim())) {
+        errors.push('Extend/Edit Video requires a real Google Flow video mediaId; local stitched/watermark artifacts are rejected.');
       }
     }
 
@@ -74,6 +76,13 @@ export class ExtendVideoExecutor implements NodeExecutor {
     if (!refVideo.mediaId || !refVideo.mediaId.trim()) {
       throw new RuntimeError('INVALID_INPUT', 'Video input has empty mediaId.', { nodeId: context.nodeId });
     }
+    if (/^(?:stitch-idb:|local-|dropped-|local-vid-|stitched-|concat-)/i.test(refVideo.mediaId.trim())) {
+      throw new RuntimeError(
+        'INVALID_INPUT',
+        'Extend/Edit Video requires a real Google Flow video mediaId; local stitched/watermark artifacts are rejected fail-closed.',
+        { nodeId: context.nodeId, retryable: false },
+      );
+    }
 
     if (refVideo.type !== 'VIDEO') {
       throw new RuntimeError('INVALID_INPUT', `Video input ${refVideo.mediaId} is of type ${refVideo.type}, expected VIDEO.`, { nodeId: context.nodeId });
@@ -107,63 +116,64 @@ export class ExtendVideoExecutor implements NodeExecutor {
     // YhhmEf + veo_3_1_t2v_lite and Flow made a new clip instead of extending).
     const { modelKey, modelLabel } = resolveExtendRequestModel(context.config, mode);
 
-    let ref;
+    const lease = createMediaJobLease(context.context);
     try {
-      ref = await generateCancellable(this.adapter, {
-        kind: 'extend',
-        projectId,
-        prompt: prompt.trim(),
-        modelKey,
-        modelLabel: modelLabel ? normalizeFlowUiModelLabel(modelLabel) : undefined,
-        mode,
-        aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        durationSeconds: parseOptionalInt(context.config.duration),
-        targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
-          ? String(context.config.targetResolution ?? context.config.resolution)
-          : undefined,
-        batchCount: parseOptionalInt(context.config.batchCount),
-        seed: parseOptionalSeed(context.config.seed),
-        videoInput: {
-          mediaId: refVideo.mediaId,
-        },
-      }, context.context, abortSignal);
-    } catch (error) {
-      throw toRuntime(error, context.nodeId);
-    }
-    context.context.throwIfAborted();
-
-    // Extend Forward: Flow returns only the continuation clip. Carry the source
-    // lineage so Stitch renders source + extension (not the 8s tail alone).
-    const withLineage = (value: RuntimeValue): RuntimeValue => {
-      if (mode !== 'Extend Forward') return value;
-      const created = value.value as RuntimeMediaRef;
-      const strip = (m: RuntimeMediaRef): RuntimeMediaRef => {
-        const { segments: _ignored, ...rest } = m;
-        return rest;
-      };
-      const source: RuntimeMediaRef = {
-        provider: 'GOOGLE_FLOW', mediaId: String(refVideo.mediaId), type: 'VIDEO', projectId,
-      };
-      const prior = refVideo.segments?.length ? refVideo.segments.map(strip) : [source];
-      return { ...value, value: { ...created, segments: [...prior, strip(created)] } };
-    };
-
-    if (ref.completedViaUi || ref.previewUrl) {
-      const media = withLineage(mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl }));
-      return {
-        outputs: { video: media },
-        result: {
-          type: 'video',
-          mediaId: ref.mediaId,
+      let ref;
+      try {
+        ref = await generateCancellable(this.adapter, {
+          kind: 'extend',
           projectId,
-          previewUrl: ref.previewUrl ?? '',
-          mimeType: 'video/mp4',
-        },
-      };
-    }
+          prompt: prompt.trim(),
+          modelKey,
+          modelLabel: modelLabel ? normalizeFlowUiModelLabel(modelLabel) : undefined,
+          mode,
+          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
+          durationSeconds: parseOptionalInt(context.config.duration),
+          targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
+            ? String(context.config.targetResolution ?? context.config.resolution)
+            : undefined,
+          batchCount: parseOptionalInt(context.config.batchCount),
+          seed: parseOptionalSeed(context.config.seed),
+          videoInput: {
+            mediaId: refVideo.mediaId,
+          },
+        }, context.context, abortSignal, lease.track);
+      } catch (error) {
+        throw toRuntimeError(error, context.nodeId);
+      }
+      context.context.throwIfAborted();
 
-    context.context.trackMediaJob?.(ref.mediaId);
-    try {
+      // Extend Forward: Flow returns only the continuation clip. Carry the source
+      // lineage so Stitch renders source + extension (not the 8s tail alone).
+      const withLineage = (value: RuntimeValue): RuntimeValue => {
+        if (mode !== 'Extend Forward') return value;
+        const created = value.value as RuntimeMediaRef;
+        const strip = (m: RuntimeMediaRef): RuntimeMediaRef => {
+          const { segments: _ignored, ...rest } = m;
+          return rest;
+        };
+        const source: RuntimeMediaRef = {
+          provider: 'GOOGLE_FLOW', mediaId: String(refVideo.mediaId), type: 'VIDEO', projectId,
+        };
+        const prior = refVideo.segments?.length ? refVideo.segments.map(strip) : [source];
+        return { ...value, value: { ...created, segments: [...prior, strip(created)] } };
+      };
+
+      if (ref.completedViaUi || ref.previewUrl) {
+        const media = withLineage(mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl }));
+        return {
+          outputs: { video: media },
+          result: {
+            type: 'video',
+            mediaId: ref.mediaId,
+            projectId,
+            previewUrl: ref.previewUrl ?? '',
+            mimeType: 'video/mp4',
+          },
+        };
+      }
+
+      lease.track(ref.mediaId);
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
         const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
@@ -187,15 +197,11 @@ export class ExtendVideoExecutor implements NodeExecutor {
         },
       };
     } finally {
-      context.context.completeMediaJob?.(ref.mediaId);
+      lease.close();
     }
   }
 
   retryable(error: { code: string }): boolean {
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED' || error.code === 'TIMEOUT';
+    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
   }
-}
-
-function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  return toRuntimeError(error, nodeId);
 }

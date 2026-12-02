@@ -459,4 +459,65 @@ describe('Sidepanel controller', () => {
     expect(controller.getSnapshot().projectsError).toBe('create boom');
     expect(controller.getSnapshot().flow.state).toBe('PROJECT_REQUIRED');
   });
+  it('clears stale runtimeError on explicit clear, new run start, or clean run completion while preserving it across trailing node info logs', () => {
+    const { controller } = setup();
+    controller.runtimeEvent({
+      kind: 'run:error',
+      runId: 'run-1',
+      error: { message: 'Flow duration slider supports 3s–10s, cannot set 15s.' },
+    });
+    controller.runtimeEvent({ kind: 'node:status', runId: 'run-1', nodeId: 'n1', status: 'queued' });
+    expect(controller.getSnapshot().runtimeError?.text).toContain('Flow duration slider supports 3s–10s, cannot set 15s.');
+
+    controller.clearRuntimeError();
+    expect(controller.getSnapshot().runtimeError).toBeUndefined();
+    expect(controller.getSnapshot().logs).toHaveLength(2);
+
+    controller.runtimeEvent({ kind: 'run:error', runId: 'run-2', error: { message: 'Old failure' } });
+    expect(controller.getSnapshot().runtimeError?.text).toContain('Old failure');
+    controller.runtimeEvent({ kind: 'run:state', runId: 'run-3', status: 'running' });
+    expect(controller.getSnapshot().runtimeError).toBeUndefined();
+
+    controller.runtimeEvent({ kind: 'run:error', runId: 'run-3', error: { message: 'Transient failure' } });
+    controller.runtimeEvent({ kind: 'run:state', runId: 'run-3', status: 'success' });
+    expect(controller.getSnapshot().runtimeError).toBeUndefined();
+  });
+  it('clears stale runtimeError when Flow project changes, account switches, or another project is selected', async () => {
+    const { adapter, controller } = setup();
+    adapter.healthCheck.mockResolvedValueOnce({
+      account: { state: 'CONNECTED', email: 'a@example.com' },
+      flow: { state: 'READY', projectId: 'a' },
+    });
+    await controller.refresh();
+    await controller.loadProjects();
+
+    controller.runtimeEvent({ kind: 'run:error', runId: 'r1', error: { message: 'Stale error 1' } });
+    expect(controller.getSnapshot().runtimeError?.text).toContain('Stale error 1');
+    controller.flowChanged({ state: 'READY', projectId: 'other' });
+    expect(controller.getSnapshot().runtimeError).toBeUndefined();
+
+    adapter.healthCheck.mockResolvedValueOnce({
+      account: { state: 'CONNECTED', email: 'a@example.com' },
+      flow: { state: 'READY', projectId: 'a' },
+    });
+    await controller.refresh();
+    await controller.loadProjects();
+
+    controller.runtimeEvent({ kind: 'run:error', runId: 'r2', error: { message: 'Stale error 2' } });
+    adapter.healthCheck.mockResolvedValueOnce({
+      account: { state: 'CONNECTED', email: 'b@example.com' },
+      flow: { state: 'READY', projectId: 'b' },
+    });
+    await controller.refresh();
+    expect(controller.getSnapshot().runtimeError).toBeUndefined();
+
+    await controller.loadProjects();
+    controller.runtimeEvent({ kind: 'run:error', runId: 'r3', error: { message: 'Stale error 3' } });
+    adapter.healthCheck.mockResolvedValue({
+      account: { state: 'CONNECTED', email: 'b@example.com' },
+      flow: { state: 'READY', projectId: 'b' },
+    });
+    await controller.selectProject('b');
+    expect(controller.getSnapshot().runtimeError).toBeUndefined();
+  });
 });

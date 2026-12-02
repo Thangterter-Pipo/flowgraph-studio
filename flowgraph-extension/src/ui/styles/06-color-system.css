@@ -32,7 +32,7 @@
 .theme-card:focus-visible,
 .tpl-card-showcase:focus-visible,
 .debug-run-item:focus-visible {
-  outline: 2px solid var(--purple-2);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
@@ -50,11 +50,11 @@
   align-items: center;
   gap: 14px;
   padding: 12px 14px;
-  border: 1px solid #3b4658;
+  border: 1px solid var(--line-strong);
   border-radius: 10px;
-  background: #111827;
-  color: #e5edf7;
-  box-shadow: none;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow-panel);
 }
 
 .tpl-inline-confirm>div:first-child {
@@ -73,7 +73,7 @@
 
 .tpl-inline-confirm span {
   margin-top: 3px;
-  color: #94a3b8;
+  color: var(--muted);
   font-size: 10.5px;
   line-height: 1.4;
 }
@@ -208,13 +208,20 @@
 .tpl-editor-field textarea,
 .tpl-editor-field select {
   background: var(--panel-2);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 6px;
   padding: 7px 10px;
   font-size: 12px;
   color: var(--text);
   outline: none;
   font-family: inherit;
+  transition: border-color var(--transition-fast, 120ms ease), box-shadow var(--transition-fast, 120ms ease);
+}
+
+.tpl-editor-field input:hover,
+.tpl-editor-field textarea:hover,
+.tpl-editor-field select:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 70%, transparent);
 }
 
 .tpl-editor-field input:focus,
@@ -245,7 +252,7 @@
 
 /* In-app replacement for native prompt()/alert() when saving a template. */
 .save-template-modal {
-  width: min(460px, calc(100vw - 40px));
+  width: min(460px, calc(100% - 40px));
   display: grid;
   gap: 14px;
   padding: 18px;
@@ -253,7 +260,7 @@
   border-radius: 14px;
   background: var(--panel);
   color: var(--text);
-  box-shadow: none;
+  box-shadow: var(--shadow-floating);
 }
 
 .save-template-modal h3 {
@@ -283,7 +290,7 @@
 .save-template-modal textarea {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 8px;
   background: var(--panel-2);
   color: var(--text);
@@ -291,6 +298,7 @@
   font: inherit;
   font-size: 12px;
   outline: none;
+  transition: border-color var(--transition-fast, 120ms ease), box-shadow var(--transition-fast, 120ms ease);
 }
 
 .save-template-modal textarea {
@@ -298,10 +306,15 @@
   min-height: 78px;
 }
 
+.save-template-modal input:hover,
+.save-template-modal textarea:hover {
+  border-color: color-mix(in oklab, var(--line-strong) 70%, transparent);
+}
+
 .save-template-modal input:focus,
 .save-template-modal textarea:focus {
-  border-color: var(--purple-2);
-  box-shadow: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .save-template-actions {
@@ -414,13 +427,17 @@
   color: var(--muted);
 }
 
-[data-theme="modern-minimal-light"] .tpl-search-input-wrap input,
-[data-theme="modern-minimal-light"] .tpl-cat-btn,
 [data-theme="modern-minimal-light"] .tpl-card-showcase,
-[data-theme="modern-minimal-light"] .tpl-flow-item,
+[data-theme="modern-minimal-light"] .tpl-flow-item {
+  background: var(--panel-2);
+  border-color: color-mix(in oklab, var(--line) 75%, transparent);
+  color: var(--text);
+}
+
+[data-theme="modern-minimal-light"] .tpl-cat-btn,
 [data-theme="modern-minimal-light"] .tpl-tag-pill {
   background: var(--panel-2);
-  border-color: var(--line);
+  border-color: transparent;
   color: var(--text);
 }
 
@@ -432,7 +449,9 @@
 
 [data-theme="modern-minimal-light"] .tpl-card-showcase.selected,
 [data-theme="modern-minimal-light"] .tpl-cat-btn.active {
-  border-color: #7c6ee6;
+  background: rgba(53, 107, 230, 0.12);
+  border-color: rgba(53, 107, 230, 0.26);
+  color: #1d4ed8;
   box-shadow: none;
 }
 
@@ -630,15 +649,23 @@
 /* Search belongs to the light surface instead of looking like a dark-theme island. */
 [data-theme="modern-minimal-light"] .sidebar-modern-search,
 [data-theme="modern-minimal-light"] .media-library-search {
-  background: #f8fafc;
-  border-color: #d9e0e8;
-  color: #98a2b3;
+  background: #f5f7fb;
+  border-color: transparent;
+  color: #52627A;
   box-shadow: none;
+}
+
+[data-theme="modern-minimal-light"] .sidebar-modern-search:hover,
+[data-theme="modern-minimal-light"] .media-library-search:hover {
+  border-color: #cbd5e1;
 }
 
 [data-theme="modern-minimal-light"] .sidebar-modern-search input,
 [data-theme="modern-minimal-light"] .media-library-search input {
   background: transparent;
+  border: 0;
+  box-shadow: none;
+  outline: none;
   color: #1d2939;
 }
 
@@ -657,15 +684,15 @@
 
 /* Secondary topbar actions stay neutral; Run remains the only solid primary CTA. */
 [data-theme="modern-minimal-light"] .fg-btn:not(.fg-btn-primary):not(.fg-btn-danger) {
-  background: #ffffff;
-  border-color: #d7dee8;
+  background: var(--panel-2);
+  border-color: transparent;
   color: #344054;
   box-shadow: none;
 }
 
 [data-theme="modern-minimal-light"] .fg-btn:not(.fg-btn-primary):not(.fg-btn-danger):hover {
-  background: #f1f5f9;
-  border-color: #c7d0dc;
+  background: #e8eef7;
+  border-color: color-mix(in oklab, #d0d9e5 80%, transparent);
   color: #1d2939;
   box-shadow: none;
 }
@@ -686,8 +713,8 @@
 [data-theme="modern-minimal-light"] .project-dropdown-trigger,
 [data-theme="modern-minimal-light"] .workspace-select,
 [data-theme="modern-minimal-light"] .connection-pill {
-  background: #ffffff;
-  border-color: #d7dee8;
+  background: var(--panel-2);
+  border-color: transparent;
   color: #344054;
   box-shadow: none;
 }
@@ -695,8 +722,8 @@
 [data-theme="modern-minimal-light"] .project-dropdown-trigger:hover,
 [data-theme="modern-minimal-light"] .workspace-select:hover,
 [data-theme="modern-minimal-light"] .connection-pill:hover {
-  background: #f8fafc;
-  border-color: #c7d0dc;
+  background: #e8eef7;
+  border-color: color-mix(in oklab, #d0d9e5 80%, transparent);
   color: #1d2939;
 }
 
@@ -817,14 +844,22 @@
 [data-theme="modern-minimal-dark"] .sidebar-modern-search,
 [data-theme="modern-minimal-dark"] .media-library-search {
   background: var(--bg-elevated, #1D2940);
-  border-color: var(--border-default, #2B3953);
+  border-color: transparent;
   color: var(--text-muted, #7787A5);
   box-shadow: none;
+}
+
+[data-theme="modern-minimal-dark"] .sidebar-modern-search:hover,
+[data-theme="modern-minimal-dark"] .media-library-search:hover {
+  border-color: var(--border-default, #303d4f);
 }
 
 [data-theme="modern-minimal-dark"] .sidebar-modern-search input,
 [data-theme="modern-minimal-dark"] .media-library-search input {
   background: transparent;
+  border: 0;
+  box-shadow: none;
+  outline: none;
   color: var(--text-primary, #EDF2FF);
 }
 
@@ -845,8 +880,8 @@
 [data-theme="modern-minimal-dark"] .project-dropdown-trigger,
 [data-theme="modern-minimal-dark"] .workspace-select,
 [data-theme="modern-minimal-dark"] .connection-pill {
-  background: var(--bg-elevated, #1D2940);
-  border-color: var(--border-default, #2B3953);
+  background: var(--bg-elevated, #202835);
+  border-color: transparent;
   color: var(--text-primary, #EDF2FF);
   box-shadow: none;
 }
@@ -855,8 +890,8 @@
 [data-theme="modern-minimal-dark"] .project-dropdown-trigger:hover,
 [data-theme="modern-minimal-dark"] .workspace-select:hover,
 [data-theme="modern-minimal-dark"] .connection-pill:hover {
-  background: var(--bg-hover, #24324D);
-  border-color: var(--border-strong, #405576);
+  background: var(--bg-hover, #2b384b);
+  border-color: color-mix(in oklab, var(--border-strong, #4a5d76) 65%, transparent);
   color: #ffffff;
 }
 
@@ -921,9 +956,8 @@
 
 /* Color-system specificity cleanup: brand and canvas utilities. */
 [data-theme="modern-minimal-light"] .fg-logo {
-  background: #eaf2ff;
-  border-color: #cfe0ff;
-  color: #2563eb;
+  background: transparent;
+  border: none;
   box-shadow: none;
 }
 
@@ -932,9 +966,8 @@
 }
 
 [data-theme="modern-minimal-dark"] .fg-logo {
-  background: rgba(59, 130, 246, .16);
-  border-color: rgba(96, 165, 250, .36);
-  color: #60a5fa;
+  background: transparent;
+  border: none;
   box-shadow: none;
 }
 
@@ -1005,9 +1038,7 @@
 }
 
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .fg-shell {
-  background:
-    #141d2c, .055), transparent 30%),
-    var(--bg);
+  background: var(--bg);
   color: var(--text);
 }
 
@@ -1017,9 +1048,8 @@
 
 /* Shared brand language */
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .fg-logo {
-  background: var(--accent-soft);
-  border-color: var(--accent-soft-strong);
-  color: var(--accent);
+  background: transparent;
+  border: none;
   box-shadow: none;
 }
 
@@ -1043,14 +1073,14 @@
 
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .fg-btn:not(.fg-btn-primary):not(.fg-btn-danger) {
   background: var(--panel-2);
-  border-color: var(--line);
+  border-color: color-mix(in oklab, var(--line) 45%, transparent);
   color: var(--text);
   box-shadow: none;
 }
 
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .fg-btn:not(.fg-btn-primary):not(.fg-btn-danger):hover:not(:disabled) {
   background: var(--surface-hover);
-  border-color: var(--accent-soft-strong);
+  border-color: color-mix(in oklab, var(--line-strong) 70%, transparent);
   color: var(--text);
 }
 
@@ -1113,15 +1143,49 @@
 }
 
 /* Search, selectors and menus */
-:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.sidebar-modern-search, .media-library-search, .project-dropdown-trigger, .workspace-select, .connection-pill, .project-dropdown-menu, .run-mode-menu, .flowgraph-combobox-portal, .custom-combobox-trigger, .form-select, .form-input, .settings-modal-content input, .settings-modal-content textarea, .settings-modal-content select, .tpl-search-input-wrap, .tpl-search-input-wrap input) {
-  background: var(--surface-input);
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.project-dropdown-menu, .run-mode-menu, .flowgraph-combobox-portal) {
+  background: var(--panel);
   border-color: var(--line);
+  color: var(--text);
+  box-shadow: var(--shadow-panel);
+}
+
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .custom-combobox-trigger {
+  background: var(--surface-input);
+  border-color: color-mix(in oklab, var(--line) 75%, transparent);
   color: var(--text);
   box-shadow: none;
 }
 
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.project-dropdown-trigger, .workspace-select, .connection-pill) {
+  background: var(--panel-2);
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: none;
+}
+
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.project-dropdown-trigger, .workspace-select, .connection-pill):hover {
+  background: var(--surface-hover);
+  border-color: color-mix(in oklab, var(--line) 70%, transparent);
+  color: var(--text);
+}
+
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.sidebar-modern-search, .media-library-search, .tpl-search-input-wrap, .form-select, .form-input, .settings-modal-content input, .settings-modal-content textarea, .settings-modal-content select) {
+  background: var(--surface-input);
+  border-color: transparent;
+  color: var(--text);
+  box-shadow: none;
+}
+
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.sidebar-modern-search, .media-library-search, .tpl-search-input-wrap, .form-select, .form-input, .settings-modal-content input, .settings-modal-content textarea, .settings-modal-content select):hover {
+  border-color: color-mix(in oklab, var(--line-strong) 70%, transparent);
+}
+
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.sidebar-modern-search input, .media-library-search input, .tpl-search-input-wrap input) {
   background: transparent;
+  border: 0;
+  box-shadow: none;
+  outline: none;
   color: var(--text);
 }
 
@@ -1130,9 +1194,9 @@
   opacity: 1;
 }
 
-:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.sidebar-modern-search:focus-within, .media-library-search:focus-within, .tpl-search-input-wrap:focus-within) {
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.sidebar-modern-search:focus-within, .media-library-search:focus-within, .tpl-search-input-wrap:focus-within, .form-select:focus, .form-input:focus, .settings-modal-content input:focus, .settings-modal-content textarea:focus, .settings-modal-content select:focus) {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .13);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.custom-combobox-option, .project-dropdown-item, .run-mode-menu button) {
@@ -1160,8 +1224,16 @@
 
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.prompt-textarea, .gemini-output-textarea, .form-control, .node-field input, .node-field textarea, .node-field select) {
   background: var(--surface-input);
-  border-color: var(--line);
+  border-color: transparent;
   color: var(--text);
+}
+
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.prompt-textarea, .gemini-output-textarea, .form-control, .node-field input, .node-field textarea, .node-field select):hover {
+  border-color: color-mix(in oklab, var(--line-strong) 70%, transparent);
+}
+
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.prompt-textarea, .gemini-output-textarea, .form-control, .node-field input, .node-field textarea, .node-field select):focus {
+  border-color: var(--accent);
 }
 
 /* Floating canvas toolbar */
@@ -1240,9 +1312,15 @@
   color: var(--text);
 }
 
-:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.tpl-card-showcase, .tpl-flow-item, .tpl-tag-pill, .tpl-cat-btn) {
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.tpl-card-showcase, .tpl-flow-item) {
   background: var(--panel-2);
-  border-color: var(--line);
+  border-color: color-mix(in oklab, var(--line) 75%, transparent);
+  color: var(--text);
+}
+
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.tpl-tag-pill, .tpl-cat-btn) {
+  background: var(--panel-2);
+  border-color: transparent;
   color: var(--text);
 }
 
@@ -1583,12 +1661,18 @@ html.flowgraph-theme-switching *::after {
 }
 
 .media-first-node .custom-combobox-wrap:hover,
-.media-first-node .custom-combobox-wrap.is-open,
-.media-first-node .custom-combobox-wrap:focus-visible {
+.media-first-node .custom-combobox-wrap.is-open {
   background: var(--surface-hover, var(--mf-surface-soft));
   border-color: var(--accent-soft-strong, var(--mf-line));
   box-shadow: none;
   outline: 0;
+}
+
+.media-first-node .custom-combobox-wrap:focus-visible {
+  background: var(--surface-hover, var(--mf-surface-soft));
+  border-color: var(--accent-soft-strong, var(--mf-line));
+  outline: 2px solid var(--accent, #508BFF);
+  outline-offset: 2px;
 }
 
 
@@ -1603,15 +1687,15 @@ html[data-theme] .media-first-node .inline-combobox-toolbar {
 
 /* High-contrast active Templates tab and restart action. */
 .open-templates-btn.active {
-  background: #6d28d9;
-  border-color: #7c3aed;
-  color: #ffffff;
+  background: var(--cta-bg);
+  border-color: var(--cta-border);
+  color: var(--cta-text);
   box-shadow: none;
 }
 
 .open-templates-btn.active svg,
 .open-templates-btn.active span {
-  color: #ffffff;
+  color: var(--cta-text);
   stroke: currentColor;
 }
 
@@ -1639,8 +1723,8 @@ html[data-theme] .media-first-node .inline-combobox-toolbar {
 
 .run-mode-menu .run-restart-btn:hover:not(:disabled),
 .run-mode-menu .run-restart-btn:focus-visible {
-  background: #eef2ff;
-  color: #3730a3;
+  background: #e8efff;
+  color: #1d4ed8;
   border: 0;
   box-shadow: none;
   transform: none;
@@ -1648,7 +1732,7 @@ html[data-theme] .media-first-node .inline-combobox-toolbar {
 
 .run-mode-menu .run-restart-btn:hover:not(:disabled) svg,
 .run-mode-menu .run-restart-btn:focus-visible svg {
-  color: #4338ca;
+  color: #1d4ed8;
 }
 
 html[data-theme="modern-minimal-dark"] .run-mode-menu {
@@ -1667,22 +1751,22 @@ html[data-theme="modern-minimal-dark"] .run-mode-menu .run-restart-btn svg {
 
 html[data-theme="modern-minimal-dark"] .run-mode-menu .run-restart-btn:hover:not(:disabled),
 html[data-theme="modern-minimal-dark"] .run-mode-menu .run-restart-btn:focus-visible {
-  background: rgba(99, 102, 241, .18);
-  color: #e0e7ff;
+  background: rgba(89, 141, 255, .16);
+  color: #9fbfff;
 }
 
 
 /* Final specificity-safe contrast overrides for themed Studio UI. */
 html[data-theme] .dock-tab-btn.open-templates-btn.active {
-  background: #6d28d9;
-  border-color: #7c3aed;
-  color: #ffffff;
+  background: var(--cta-bg);
+  border-color: var(--cta-border);
+  color: var(--cta-text);
   box-shadow: none;
 }
 
 html[data-theme] .dock-tab-btn.open-templates-btn.active svg,
 html[data-theme] .dock-tab-btn.open-templates-btn.active span {
-  color: #ffffff;
+  color: var(--cta-text);
   stroke: currentColor;
 }
 
@@ -1707,8 +1791,8 @@ html[data-theme] .run-mode-menu button.fg-btn.run-restart-btn svg {
 
 html[data-theme] .run-mode-menu button.fg-btn.run-restart-btn:hover:not(:disabled),
 html[data-theme] .run-mode-menu button.fg-btn.run-restart-btn:focus-visible {
-  background: #eef2ff;
-  color: #3730a3;
+  background: #e8efff;
+  color: #1d4ed8;
   border: 0;
   box-shadow: none;
   transform: none;

@@ -11,6 +11,7 @@ import {
   BackgroundVariant,
   ReactFlow,
   ReactFlowProvider,
+  reconnectEdge,
   useEdgesState,
   useNodesState,
   useUpdateNodeInternals,
@@ -27,38 +28,20 @@ import {
   revokeAllTrackedBlobUrls,
 } from './media/tempBlobRegistry';
 import {
-  BookmarkCheck,
-  BookmarkPlus,
-  BookOpen,
   CircleUserRound,
-  EllipsisVertical,
-  FileDown,
   LayoutGrid,
   LayoutTemplate,
   Maximize2,
   Play,
-  Plus,
-  RotateCcw,
   Save,
-  Search,
-  ShieldCheck,
-  Sparkles,
-
-  Trash2,
   Undo2,
   Redo2,
   Settings as SettingsIcon,
-  Workflow,
-  X,
   Layers,
-  FolderOpen,
   Images,
-  ChevronRight,
-  Sliders,
   Terminal,
   Sun,
   Moon,
-  Upload,
 } from 'lucide-react';
 import { calculateAutoLayout } from './autoLayout';
 import { AvoidObstacleEdge } from './AvoidObstacleEdge';
@@ -73,17 +56,20 @@ import {
   type FlowGraphSettings,
 } from './SettingsModal';
 import {
+  applyStoredTheme,
   applyTheme,
   getPairedTheme,
   isLightTheme,
+  THEME_SETTINGS_STORAGE_KEY,
 } from '../themeSystem';
+
+applyStoredTheme();
 import { ConfirmDialog, type ConfirmDialogSpec } from './ConfirmDialog';
+import { FlowGraphLogo } from '../FlowGraphLogo';
 
 const TemplatesModal = React.lazy(() => import('./TemplatesModal').then((m) => ({ default: m.TemplatesModal })));
-const SettingsModal = React.lazy(() => import('./SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const SettingsModal = React.lazy(() => import('./SettingsModalDialog').then((m) => ({ default: m.SettingsModalDialog })));
 const DebugLogDrawer = React.lazy(() => import('./DebugLogDrawer').then((m) => ({ default: m.DebugLogDrawer })));
-const FilmBiblePanel = React.lazy(() => import('./FilmBiblePanel').then((m) => ({ default: m.FilmBiblePanel })));
-const VisualQcPanel = React.lazy(() => import('./VisualQcPanel').then((m) => ({ default: m.VisualQcPanel })));
 import { CanvasDirectorActivity } from './CanvasDirectorActivity';
 
 const FloatingCopilotDock = React.lazy(() => import('./FloatingCopilotDock').then((m) => ({ default: m.FloatingCopilotDock })));
@@ -91,26 +77,17 @@ import {
   sanitizeTemplateNodes,
   saveCustomTemplate,
   type WorkflowTemplate,
-} from './workflowTemplates';
+} from './customTemplateStorage';
 import '../theme.css';
 import './professional-workspace.css';
 import './studio-motion.css';
 import './flowgraph-light.css';
 import WorkflowNode, { NodeIcon } from './WorkflowNode';
-import { getPresentationSpec } from './nodePresentationSpec';
-import { portsForKind } from './ports';
 import { resolveSpawnConnection } from './spawnAndConnect';
-import {
-  WORKFLOW_SCHEMA_VERSION,
-  buildSavedWorkflow,
-  persistWorkflowIfHydrated,
-  resolveHydratedProjectId,
-  restoreWorkflow,
-} from './workflowPersistence';
+import { restoreWorkflow } from './workflowPersistence';
 import { useWorkflowPersistence } from './useRunHistory';
-import { getMediaBlob, setMediaBlob } from './mediaStorage';
+import { setMediaBlob } from './mediaStorage';
 import {
-  getStoredActiveProjectId,
   storedEntitlementServiceTier,
   applyStoredEntitlement,
   restoreSavedNodes,
@@ -118,8 +95,6 @@ import {
   initialSelectedNodeId,
   ratioForFlow,
   resolveSelectedSyncTarget,
-  linkedPromptForNode,
-  mediaBindingsAtInput,
   syncValuesForNode,
 } from './studioHelpers';
 import {
@@ -129,13 +104,11 @@ import {
 } from './mediaInputUi';
 import { applySelectAllNodes, isEditableKeyTarget, isImeComposing, isSelectAllShortcut } from './canvasKeyboard';
 import {
-  PROJECT_UPLOAD_DROP_COPY,
-  PROJECT_UPLOAD_TITLE,
-  PROJECT_UPLOAD_VIDEO_DISABLED,
   acceptProjectUploadResult,
   beginProjectImageUpload,
   classifyProjectUploadFile,
   friendlyUploadError,
+  PROJECT_UPLOAD_VIDEO_DISABLED,
   projectUploadAvailability,
   recentUploadAsVerifiedMedia,
   recentUploadInputKind,
@@ -172,11 +145,9 @@ import {
   pasteGraph,
 } from './studioClipboard';
 import {
-  cloneInitialNodes,
   cloneFlowEdges,
   cloneFlowNodes,
   hydrateNodeData,
-  initialEdges,
   palette,
   paletteSpecForKind,
   type FlowEdge,
@@ -188,7 +159,6 @@ import {
   aspectRatioOptions,
   deriveRegistryConfig,
   modelFamilyOptions,
-  type ServiceTier,
 } from './flowModelRegistry';
 import { inputPort, outputPort, portTypesCompatible } from './ports';
 import { useStudioConnection } from './useStudioConnection';
@@ -197,7 +167,6 @@ import {
   filterEdgeChangesDuringRun,
   filterNodeChangesDuringRun,
   generationAfterProjectChange,
-  isProjectSelectLocked,
   isSemanticMutationLocked,
   type RunGeneration,
 } from './runGenerationGuard';
@@ -208,22 +177,19 @@ import {
 } from './reverseSyncInvalidation';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 
-import { WorkflowRuntime } from '../../runtime/WorkflowRuntime';
+import type { WorkflowRuntime } from '../../runtime/WorkflowRuntime';
 import { FlowSyncController } from '../../shared/sync/FlowSyncController';
-import {
-  executeRunWorkflow,
-  retryFailedNodeRun,
-  stopWorkflowRun,
-  validateWorkflowGraph,
-  type NodeErrorInfo,
-  type RunWorkflowExecutionContext,
+import { validateWorkflowGraph } from './studioGraphValidation';
+import type {
+  NodeErrorInfo,
+  RunWorkflowExecutionContext,
 } from './runWorkflowExecution';
 import {
   isAuthoritativeFlowToStudioEvent,
   type FlowSyncEvent,
   type FlowSyncField,
 } from '../../shared/sync/FlowSyncTypes';
-import { flowUiModelLabelsEquivalent, getSyncNodeCapability, isSyncGenerationNode, normalizeFlowUiModelLabel, type SyncNodeKind } from '../../shared/sync/SyncCapabilityRegistry';
+import { flowUiModelLabelsEquivalent, isSyncGenerationNode, normalizeFlowUiModelLabel, type SyncNodeKind } from '../../shared/sync/SyncCapabilityRegistry';
 
 // Live Flow -> Graph setting sync: bounded retry for transient bridge errors
 // (Flow tab still loading/navigating) so they self-heal instead of desyncing.
@@ -252,21 +218,13 @@ function Studio() {
   const [runStatus, setRunStatus] = useState<RunStatus>('ready');
   const [runMenuOpen, setRunMenuOpen] = useState(false);
   const [runFeedback, setRunFeedback] = useState('');
-  const [qualityMode, setQualityModeState] = useState<'DRAFT' | 'MASTER'>(() => {
+  const [qualityMode] = useState<'DRAFT' | 'MASTER'>(() => {
     try {
       return (localStorage.getItem('flowgraph.qualityMode.v1') as 'DRAFT' | 'MASTER') || 'MASTER';
     } catch {
       return 'MASTER';
     }
   });
-
-  const setQualityMode = useCallback((mode: 'DRAFT' | 'MASTER') => {
-    setQualityModeState(mode);
-    try {
-      localStorage.setItem('flowgraph.qualityMode.v1', mode);
-    } catch { }
-    setRunFeedback(mode === 'DRAFT' ? 'Đã bật chế độ Draft (Nhanh 4s/720p)' : 'Đã bật chế độ Master (Chuẩn HQ)');
-  }, []);
 
   const pendingRunModeRef = useRef<WorkflowRunMode>('continue');
   const runStartingRef = useRef(false);
@@ -277,39 +235,38 @@ function Studio() {
   const [validationIssues, setValidationIssues] = useState<string[]>([]);
   const [runError, setRunError] = useState<NodeErrorInfo | undefined>();
   const [creditsBefore, setCreditsBefore] = useState<number | undefined>();
-  const [creditsAfter, setCreditsAfter] = useState<number | undefined>();
+  const [, setCreditsAfter] = useState<number | undefined>();
   const [confirmRerun, setConfirmRerun] = useState<string[]>([]); // node ids with cached results
   const [confirmSpec, setConfirmSpec] = useState<ConfirmDialogSpec | null>(null);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
   const [saveTemplateDraft, setSaveTemplateDraft] = useState<{ title: string; description: string } | null>(null);
   const saveTemplateTitleRef = useRef<HTMLInputElement>(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
-  const [activeDockTab, setActiveDockTab] = useState<'nodes' | 'media' | 'bible' | 'qc'>('nodes');
+  const [activeDockTab, setActiveDockTab] = useState<'nodes' | 'media'>('nodes');
   const [debugLogOpen, setDebugLogOpen] = useState<boolean>(false);
   const [liveEvents, setLiveEvents] = useState<any[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => typeof window !== 'undefined' ? window.innerWidth > 768 : true);
-  const [directorDockOpen, setDirectorDockOpen] = useState<boolean>(() => {
-    try {
-      const stored =
-        localStorage.getItem('flowgraph.copilotDockPosition.v1') ??
-        localStorage.getItem('flowgraph.directorDockPosition.v1');
-      return stored !== 'collapsed';
-    } catch {
-      return true;
-    }
-  });
   const [settings, setSettings] = useState<FlowGraphSettings>(loadSettings);
-  const [syncStatus, setSyncStatus] = useState<{ state: 'idle' | 'syncing' | 'synced' | 'desynced'; message?: string }>({ state: 'idle' });
+  const [, setSyncStatus] = useState<{ state: 'idle' | 'syncing' | 'synced' | 'desynced'; message?: string }>({ state: 'idle' });
 
   const closeTemplatesModal = useCallback(() => setTemplatesModalOpen(false), []);
   const closeSettingsModal = useCallback(() => setSettingsModalOpen(false), []);
+  const handleSaveSettings = useCallback((newSettings: FlowGraphSettings) => {
+    setSettings(newSettings);
+    // Cập nhật nóng vào adapter đang chạy mà không cần reload trang
+    try {
+      const geminiAdapter = (window as unknown as {
+        __geminiAdapter?: { updateConfig?: (cfg: { baseUrl: string; apiKey: string; defaultModel: string }) => void };
+      }).__geminiAdapter;
+      geminiAdapter?.updateConfig?.({
+        baseUrl: newSettings.aiGatewayUrl,
+        apiKey: newSettings.aiApiKey,
+        defaultModel: newSettings.aiModel,
+      });
+    } catch { /* ignore */ }
+  }, []);
   const closeDebugLog = useCallback(() => setDebugLogOpen(false), []);
   const clearConfirmSpec = useCallback(() => setConfirmSpec(null), []);
-  const handlePrepareQcRepair = useCallback((prompt: string) => {
-    window.dispatchEvent(new CustomEvent('flowgraph:director-prompt', {
-      detail: { prompt, autoSend: false },
-    }));
-  }, []);
 
   const fitWorkflowView = useCallback((duration = 300) => {
     if (!reactFlow) return;
@@ -327,10 +284,11 @@ function Studio() {
     applyTheme(settings.theme);
   }, [settings.theme]);
 
-  // Keep Studio settings in sync when Copilot Dock toggles Autopilot or AI model.
+  // Keep Studio settings and Light/Dark theme in sync with Copilot Dock and Side Panel.
   useEffect(() => {
     const syncSettings = () => {
       const latest = loadSettings();
+      applyTheme(latest.theme);
       setSettings((prev) => (
         prev.aiModel === latest.aiModel &&
           prev.directorFullAutopilot === latest.directorFullAutopilot &&
@@ -341,32 +299,30 @@ function Studio() {
           : latest
       ));
     };
-    window.addEventListener('flowgraph:settings-updated', syncSettings);
-    return () => window.removeEventListener('flowgraph:settings-updated', syncSettings);
-  }, []);
-
-  useEffect(() => {
-    const onDirectorDockChanged = (event: Event) => {
-      const detail = (event as CustomEvent<{ dockPosition?: string }>).detail;
-      if (detail?.dockPosition) {
-        setDirectorDockOpen(detail.dockPosition !== 'collapsed');
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === THEME_SETTINGS_STORAGE_KEY) {
+        syncSettings();
       }
     };
-    window.addEventListener('flowgraph:director-dock-changed', onDirectorDockChanged);
-    return () => window.removeEventListener('flowgraph:director-dock-changed', onDirectorDockChanged);
+    window.addEventListener('flowgraph:settings-updated', syncSettings);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('flowgraph:settings-updated', syncSettings);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   const cancelRef = useRef(false);
   const runtimeRef = useRef<WorkflowRuntime | null>(null);
-  useEffect(() => {
-    if (!runtimeRef.current) {
-      runtimeRef.current = new WorkflowRuntime(new RealGoogleFlowAdapter());
-      (window as any).studioRuntime = runtimeRef.current;
-    }
+  const runExecutionModuleRef = useRef<typeof import('./runWorkflowExecution') | null>(null);
+  const loadRunExecutionModule = useCallback(async () => {
+    if (runExecutionModuleRef.current) return runExecutionModuleRef.current;
+    const mod = await import('./runWorkflowExecution');
+    runExecutionModuleRef.current = mod;
+    return mod;
   }, []);
   const connection = useStudioConnection();
-  const [offlineDraftMode, setOfflineDraftMode] = useState(false);
-  const isGraphEditable = connection.isCanvasUnlocked || (offlineDraftMode && connection.runBlockReason?.code !== 'PROJECT_MISMATCH');
+  const isGraphEditable = connection.isCanvasUnlocked;
   const [hydratedProjectId, setHydratedProjectId] = useState<string | undefined>(undefined);
 
   // Provider entitlements are account-scoped, not node-scoped. Older saved
@@ -389,10 +345,12 @@ function Studio() {
       'SERVICE_TIER_INTERMEDIATE',
       'SERVICE_TIER_ADVANCED',
     ].includes(effectiveServiceTier)) return;
+    const tierRelevantKinds = new Set(['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend', 'imageUpscale', 'videoUpscale']);
     setNodes((current) => {
       let changed = false;
       const next = current.map((node) => {
-        if (!node.data.config.serviceTier || node.data.config.serviceTier === effectiveServiceTier) return node;
+        if (!tierRelevantKinds.has(node.data.kind) && !node.data.config.serviceTier) return node;
+        if (node.data.config.serviceTier === effectiveServiceTier) return node;
         changed = true;
         return {
           ...node,
@@ -856,6 +814,10 @@ useEffect(() => {
             .then(async () => {
               const active = syncControllerRef.current?.getActiveSnapshot();
               if (targetVersion !== syncTargetVersionRef.current || active?.nodeId !== event.nodeId) return;
+              if (runGenerationRef.current) {
+                syncPendingWritesRef.current = Math.max(0, syncPendingWritesRef.current - 1);
+                return;
+              }
               const startedAt = performance.now();
               try {
                 if (event.field !== 'mode' && syncFailedFieldsRef.current.has('mode')) {
@@ -873,8 +835,9 @@ useEffect(() => {
                   } catch (writeError) {
                     const writeCode = (writeError as { code?: string }).code ?? '';
                     const retryable = writeCode !== 'NO_UI_COUNTERPART'
+                      && (writeError as { retryable?: boolean }).retryable !== false
                       && ((writeError as { retryable?: boolean }).retryable === true || SYNC_TRANSIENT_CODES.has(writeCode));
-                    if (!retryable || attempt >= SYNC_WRITE_ATTEMPTS || targetVersion !== syncTargetVersionRef.current) throw writeError;
+                    if (!retryable || attempt >= SYNC_WRITE_ATTEMPTS || targetVersion !== syncTargetVersionRef.current || runGenerationRef.current) throw writeError;
                     await new Promise((resolve) => setTimeout(resolve, SYNC_WRITE_RETRY_DELAY_MS));
                   }
                 }
@@ -907,12 +870,19 @@ useEffect(() => {
                   });
                 } else {
                   if (event.field) syncFailedFieldsRef.current.add(event.field);
-                  console.warn(`[FlowGraph Sync] ${event.field ?? 'state'} F→G FAILED ${Math.round(performance.now() - startedAt)}ms`, {
+                  const failureDetail = {
                     syncId: event.syncId,
                     projectId: event.projectId,
                     nodeId: event.nodeId,
                     code,
-                  });
+                    message: error instanceof Error ? error.message : String(error),
+                  };
+                  const skippedAfterModeFailure = event.field !== 'mode'
+                    && code === 'MODE_MISMATCH'
+                    && syncFailedFieldsRef.current.has('mode');
+                  console.info(
+                    `[FlowGraph Sync] ${event.field ?? 'state'} F→G ${skippedAfterModeFailure ? 'SKIPPED' : 'FAILED'} ${Math.round(performance.now() - startedAt)}ms ${JSON.stringify(failureDetail)}`,
+                  );
                   syncUiVerifiedRef.current = false;
                   setSyncStatus({
                     state: 'desynced',
@@ -1045,9 +1015,11 @@ useEffect(() => {
   syncFailedFieldsRef.current.clear();
   syncNoCounterpartFieldsRef.current.clear();
   syncUiVerifiedRef.current = false;
-  if (!controller || !target || !projectReady) {
-    syncControllerRef.current?.clearActiveNode();
-    setSyncStatus({ state: 'idle' });
+  if (!controller || !target || !projectReady || runGenerationRef.current) {
+    if (!runGenerationRef.current) {
+      syncControllerRef.current?.clearActiveNode();
+      setSyncStatus({ state: 'idle' });
+    }
     return;
   }
   const decision = controller.setActiveNode(target.id, target.data.kind as SyncNodeKind);
@@ -1092,7 +1064,7 @@ useEffect(() => {
         message: detail,
         telemetry,
       }]);
-      console.warn('[FlowGraph Focus Telemetry]', telemetry);
+      console.info(`[FlowGraph Focus Telemetry] ${detail} ${JSON.stringify(telemetry ?? {})}`);
       return;
     }
     // Content-script notifications are also visible to extension pages. Only
@@ -1265,12 +1237,24 @@ const runWorkflow = useCallback(async (
   mode: WorkflowRunMode = 'continue',
   forceTransport?: 'BATCH_RPC' | 'FLOW_UI',
 ) => {
+  const { executeRunWorkflow } = await loadRunExecutionModule();
   await executeRunWorkflow(runExecutionCtx(), failureMode, allowExperimental, restartConfirmed, mode, forceTransport);
-}, [runExecutionCtx]);
+}, [loadRunExecutionModule, runExecutionCtx]);
 
 const stopWorkflow = useCallback(() => {
-  stopWorkflowRun(runExecutionCtx());
-}, [runExecutionCtx]);
+  if (runExecutionModuleRef.current) {
+    runExecutionModuleRef.current.stopWorkflowRun(runExecutionCtx());
+    return;
+  }
+  cancelRef.current = true;
+  if (runtimeRef.current || runStartingRef.current) {
+    void loadRunExecutionModule().then((mod) => {
+      mod.stopWorkflowRun(runExecutionCtx());
+    });
+  } else {
+    setRunStatus('ready');
+  }
+}, [loadRunExecutionModule, runExecutionCtx]);
 
 const handleAgentBusyChange = useCallback((busy: boolean) => {
   agentBusyRef.current = busy;
@@ -1298,21 +1282,56 @@ const handleCancelRunEvent = () => {
   stopWorkflow();
 };
 
+const runtimeGateModalRef = useRef<HTMLDivElement | null>(null);
+const runtimeGateOpen = confirmRerun.length > 0 || experimentalGate.open;
+
 useEffect(() => {
-  if (confirmRerun.length === 0 && !experimentalGate.open) return;
+  if (!runtimeGateOpen) return;
+  const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const dialog = runtimeGateModalRef.current;
+  if (dialog && !dialog.contains(prevActive)) {
+    const firstFocusable = dialog.querySelector<HTMLElement>(
+      'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    (firstFocusable ?? dialog).focus();
+  }
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    if (experimentalGate.open) setExperimentalGate({ open: false, failureMode: false });
-    else if (confirmRerun.length > 0) setConfirmRerun([]);
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (experimentalGate.open) setExperimentalGate({ open: false, failureMode: false });
+      else if (confirmRerun.length > 0) setConfirmRerun([]);
+      return;
+    }
+    if (event.key !== 'Tab' || !dialog) return;
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey) {
+      if (document.activeElement === first || !dialog.contains(document.activeElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last || !dialog.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    }
   };
   window.addEventListener('keydown', onKeyDown);
-  return () => window.removeEventListener('keydown', onKeyDown);
-}, [confirmRerun.length, experimentalGate.open]);
+  return () => {
+    window.removeEventListener('keydown', onKeyDown);
+    if (prevActive && prevActive.isConnected) prevActive.focus();
+  };
+}, [confirmRerun.length, experimentalGate.open, runtimeGateOpen]);
 
 const retryFailedNode = useCallback(async (nodeId: string) => {
+  const { retryFailedNodeRun } = await loadRunExecutionModule();
   await retryFailedNodeRun(runExecutionCtx(), nodeId);
-}, [runExecutionCtx]);
+}, [loadRunExecutionModule, runExecutionCtx]);
 
 const handleRetryNodeEvent = (event: Event) => {
   const detail = (event as CustomEvent<{ nodeId: string }>).detail;
@@ -1375,21 +1394,63 @@ const onNodesChangeGuarded = useCallback((changes: NodeChange<FlowNode>[]) => {
   if (next.length) onNodesChange(next);
 }, [onNodesChange, runStatus]);
 
-const isValidConnection = useCallback((connection: Connection | FlowEdge) => {
-  const sourceNode = nodes.find((node) => node.id === connection.source);
-  const targetNode = nodes.find((node) => node.id === connection.target);
+const wouldCreateEdgeCycle = (sourceId: string, targetId: string, activeEdges: FlowEdge[]): boolean => {
+  if (sourceId === targetId) return true;
+  const visited = new Set<string>([targetId]);
+  const queue = [targetId];
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+    if (current === sourceId) return true;
+    for (const edge of activeEdges) {
+      if (edge.source === current && !visited.has(edge.target)) {
+        visited.add(edge.target);
+        queue.push(edge.target);
+      }
+    }
+  }
+  return false;
+};
+
+const canConnectEdgePorts = (
+  connection: Connection | FlowEdge,
+  allNodes: FlowNode[],
+  allEdges: FlowEdge[],
+  ignoreEdgeId?: string,
+): boolean => {
+  const sourceNode = allNodes.find((node) => node.id === connection.source);
+  const targetNode = allNodes.find((node) => node.id === connection.target);
   if (!sourceNode || !targetNode || sourceNode.id === targetNode.id) return false;
 
   const source = outputPort(sourceNode.data.kind, connection.sourceHandle);
   const target = inputPort(targetNode.data.kind, connection.targetHandle);
   if (!source || !target || !portTypesCompatible(source.type, target.type)) return false;
 
-  if (!target.multiple) {
-    const alreadyConnected = edges.some((edge) => edge.target === targetNode.id && edge.targetHandle === target.id);
-    if (alreadyConnected) return false;
+  if (sourceNode.data.kind === 't2i') {
+    const count = Number(String(sourceNode.data.config.batchCount ?? '1').trim().replace(/^x/i, ''));
+    const expectedOut = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
+    if ((source.id === 'image' || source.id === 'images') && source.id !== expectedOut) return false;
   }
-  return true;
-}, [edges, nodes]);
+  if (sourceNode.data.kind === 'storyboardSplit' && sourceNode.data.config.gridFormat === '2x2'
+    && /^shot[5-9]$/.test(source.id)) {
+    return false;
+  }
+
+  const activeEdges = ignoreEdgeId ? allEdges.filter((edge) => edge.id !== ignoreEdgeId) : allEdges;
+  if (!target.multiple) {
+    if (activeEdges.some((edge) => edge.target === targetNode.id && edge.targetHandle === target.id)) {
+      return false;
+    }
+  } else if (targetNode.data.kind === 'reference' && target.id === 'references') {
+    const refCount = activeEdges.filter((edge) => edge.target === targetNode.id && edge.targetHandle === 'references').length;
+    if (refCount >= 3) return false;
+  }
+
+  return !wouldCreateEdgeCycle(sourceNode.id, targetNode.id, activeEdges);
+};
+
+const isValidConnection = useCallback((connection: Connection | FlowEdge) => (
+  canConnectEdgePorts(connection, nodes, edges)
+), [edges, nodes]);
 
 const onConnect = useCallback((candidate: Connection) => {
   if (!isGraphEditable) return;
@@ -1400,6 +1461,20 @@ const onConnect = useCallback((candidate: Connection) => {
   if (candidate.target) invalidateFromTargets([candidate.target], edges);
   setEdges((current) => addEdge({ ...candidate, type: 'default', style: { stroke: colorForTone(source?.data.tone ?? 'purple') } }, current));
 }, [isGraphEditable, isValidConnection, nodes, edges, pushHistory, setEdges, invalidateFromTargets, runStatus]);
+
+const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) => {
+  if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
+  if (!canConnectEdgePorts(newConnection, nodes, edges, oldEdge.id)) return;
+  pushHistory(nodes, edges);
+  const targetsToInvalidate = [oldEdge.target, newConnection.target].filter((v): v is string => Boolean(v));
+  if (targetsToInvalidate.length) invalidateFromTargets(targetsToInvalidate, edges);
+  const source = nodes.find((node) => node.id === newConnection.source);
+  setEdges((current) => reconnectEdge(
+    { ...oldEdge, style: { stroke: colorForTone(source?.data.tone ?? 'purple') } },
+    newConnection,
+    current,
+  ));
+}, [isGraphEditable, runStatus, nodes, edges, pushHistory, invalidateFromTargets, setEdges]);
 
   const handleNodeDropMedia = (e: Event) => {
     if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
@@ -1911,6 +1986,41 @@ const onConnect = useCallback((candidate: Connection) => {
       }
     }
 
+  const findIncompatibleOutgoingEdgeIds = (
+    nodeKind: string,
+    nodeId: string,
+    nextConfig: Record<string, string>,
+  ): Set<string> => {
+    const removed = new Set<string>();
+    for (const edge of edges) {
+      if (edge.source !== nodeId) continue;
+      if (nodeKind === 't2i') {
+        const count = Number(String(nextConfig.batchCount ?? '1').trim().replace(/^x/i, ''));
+        const validHandle = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
+        if ((edge.sourceHandle === 'image' || edge.sourceHandle === 'images') && edge.sourceHandle !== validHandle) {
+          removed.add(edge.id);
+        }
+      } else if (nodeKind === 'storyboardSplit' && nextConfig.gridFormat === '2x2'
+        && /^shot[5-9]$/.test(edge.sourceHandle ?? '')) {
+        removed.add(edge.id);
+      }
+    }
+    return removed;
+  };
+
+    let incompatibleEdgeIds = new Set<string>();
+    if (editedNodeBefore) {
+      let nextConfig = { ...editedNodeBefore.data.config, [key]: value };
+      if (editedNodeBefore.data.kind === 'imageUpscale' && key === 'targetResolution') {
+        nextConfig.model = value === '4K' ? '4k' : '2K';
+      }
+      if (editedNodeBefore.data.kind === 'videoUpscale' && key === 'targetResolution') {
+        nextConfig.model = value === '4K' ? 'Veo 3.1 - Upsampler 4K' : 'Veo 3.1 - Upsampler 1080P';
+      }
+      nextConfig = deriveRegistryConfig(editedNodeBefore.data.kind, nextConfig);
+      incompatibleEdgeIds = findIncompatibleOutgoingEdgeIds(editedNodeBefore.data.kind, effectiveId, nextConfig);
+    }
+
     setNodes((current) => current.map((node) => {
       const isEditedNode = node.id === effectiveId;
       const shouldInvalidate = invalidatedNodeIds.has(node.id);
@@ -1937,6 +2047,7 @@ const onConnect = useCallback((candidate: Connection) => {
           config,
           status: 'idle',
           result: undefined,
+          runReceipt: undefined,
           cacheHit: false,
           errorMessage: undefined,
           errorCode: undefined,
@@ -1945,6 +2056,9 @@ const onConnect = useCallback((candidate: Connection) => {
         },
       };
     }));
+    if (incompatibleEdgeIds.size > 0) {
+      setEdges((current) => current.filter((edge) => !incompatibleEdgeIds.has(edge.id)));
+    }
 
     const configKeyToField: Partial<Record<string, FlowSyncField>> = {
       prompt: 'prompt',
@@ -2002,6 +2116,32 @@ const onConnect = useCallback((candidate: Connection) => {
       }
     }
 
+    const batchEditedBefore = nodes.find((n) => n.id === effectiveId);
+    const batchIncompatibleEdgeIds = new Set<string>();
+    if (batchEditedBefore) {
+      let nextConfig = { ...batchEditedBefore.data.config, ...updates };
+      if (batchEditedBefore.data.kind === 'imageUpscale' && updates.targetResolution) {
+        nextConfig.model = updates.targetResolution === '4K' ? '4k' : '2K';
+      }
+      if (batchEditedBefore.data.kind === 'videoUpscale' && updates.targetResolution) {
+        nextConfig.model = updates.targetResolution === '4K' ? 'Veo 3.1 - Upsampler 4K' : 'Veo 3.1 - Upsampler 1080P';
+      }
+      nextConfig = deriveRegistryConfig(batchEditedBefore.data.kind, nextConfig);
+      for (const edge of edges) {
+        if (edge.source !== effectiveId) continue;
+        if (batchEditedBefore.data.kind === 't2i') {
+          const count = Number(String(nextConfig.batchCount ?? '1').trim().replace(/^x/i, ''));
+          const validHandle = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
+          if ((edge.sourceHandle === 'image' || edge.sourceHandle === 'images') && edge.sourceHandle !== validHandle) {
+            batchIncompatibleEdgeIds.add(edge.id);
+          }
+        } else if (batchEditedBefore.data.kind === 'storyboardSplit' && nextConfig.gridFormat === '2x2'
+          && /^shot[5-9]$/.test(edge.sourceHandle ?? '')) {
+          batchIncompatibleEdgeIds.add(edge.id);
+        }
+      }
+    }
+
     setNodes((current) => current.map((node) => {
       const isEditedNode = node.id === effectiveId;
       const shouldInvalidate = invalidatedNodeIds.has(node.id);
@@ -2024,6 +2164,7 @@ const onConnect = useCallback((candidate: Connection) => {
           config,
           status: 'idle',
           result: undefined,
+          runReceipt: undefined,
           cacheHit: false,
           errorMessage: undefined,
           errorCode: undefined,
@@ -2032,6 +2173,9 @@ const onConnect = useCallback((candidate: Connection) => {
         },
       };
     }));
+    if (batchIncompatibleEdgeIds.size > 0) {
+      setEdges((current) => current.filter((edge) => !batchIncompatibleEdgeIds.has(edge.id)));
+    }
 
     const configKeyToField: Partial<Record<string, FlowSyncField>> = {
       prompt: 'prompt',
@@ -2110,9 +2254,6 @@ const onConnect = useCallback((candidate: Connection) => {
   }, [runStatus, syncBoundProjectFolderInBackground]);
 
   const handleApplyHandoff = useCallback(async (result: HandoffLoadResult) => {
-    if (!connection.isCanvasUnlocked && connection.runBlockReason?.code !== 'PROJECT_MISMATCH') {
-      setOfflineDraftMode(true);
-    }
     if (nodes.length > 0) {
       pushHistory(nodes, edges);
     }
@@ -2126,12 +2267,10 @@ const onConnect = useCallback((candidate: Connection) => {
       updateNodeInternals(result.nodes.map((n) => n.id));
     });
     window.setTimeout(() => fitWorkflowView(350), 80);
-    window.dispatchEvent(new CustomEvent('flowgraph:film-bible-updated'));
 
     const targetProjectId = connection.activeProject?.projectId;
     if (result.characterReuploads.length > 0 && connection.isCanvasUnlocked && targetProjectId) {
       const adapter = new RealGoogleFlowAdapter();
-      let updatedCount = 0;
       for (const candidate of result.characterReuploads) {
         const match = /^data:([^;,]+)[^,]*,(.*)$/s.exec(candidate.dataUrl);
         if (!match) continue;
@@ -2152,14 +2291,10 @@ const onConnect = useCallback((candidate: Connection) => {
               id: charEntry.id,
               fields: { referenceMediaId: ref.mediaId },
             });
-            updatedCount += 1;
           }
         } catch (error) {
           console.warn('[ProjectFolder] Character reupload failed:', candidate.characterId, error);
         }
-      }
-      if (updatedCount > 0) {
-        window.dispatchEvent(new CustomEvent('flowgraph:film-bible-updated'));
       }
     }
 
@@ -2175,7 +2310,6 @@ const onConnect = useCallback((candidate: Connection) => {
     updateNodeInternals,
     fitWorkflowView,
     connection.isCanvasUnlocked,
-    connection.runBlockReason?.code,
     connection.activeProject?.projectId,
   ]);
 
@@ -2226,21 +2360,22 @@ const onConnect = useCallback((candidate: Connection) => {
   };
 
   const accountState = connection.account.state;
-  const flowState = connection.flow.state;
-  const syncPillState = syncStatus.state === 'synced'
-    ? 'online'
-    : syncStatus.state === 'syncing'
-      ? 'checking'
-      : syncStatus.state === 'desynced'
-        ? 'error'
-        : 'offline';
-  const syncPillLabel = syncStatus.state === 'synced'
-    ? 'SYNCED'
-    : syncStatus.state === 'syncing'
-      ? 'SYNCING'
-      : syncStatus.state === 'desynced'
-        ? 'DESYNCED'
-        : 'SYNC IDLE';
+
+  // Derive node status signature so 60fps node dragging (position updates)
+  // never re-runs O(E * N) lookups or recreates all React Flow edge objects.
+  const nodeStatusKey = useMemo(
+    () => nodes.map((n) => `${n.id}:${n.data.status}`).join('\n'),
+    [nodes],
+  );
+  const nodeStatusMap = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!nodeStatusKey) return map;
+    for (const entry of nodeStatusKey.split('\n')) {
+      const sep = entry.lastIndexOf(':');
+      if (sep > 0) map.set(entry.slice(0, sep), entry.slice(sep + 1));
+    }
+    return map;
+  }, [nodeStatusKey]);
 
   const computedEdges = useMemo(() => {
     const edgeType = settings.edgeType === 'straight'
@@ -2248,13 +2383,12 @@ const onConnect = useCallback((candidate: Connection) => {
       : settings.edgeType === 'step'
         ? 'smoothstep'
         : 'default';
+    const isRunning = runStatus === 'running';
     return edges.map((edge) => {
-      const sourceNode = nodes.find((n) => n.id === edge.source);
-      const targetNode = nodes.find((n) => n.id === edge.target);
-      const isSourceRunning = sourceNode?.data.status === 'running';
-      const isTargetRunning = targetNode?.data.status === 'running';
-      const isSourceSuccess = sourceNode?.data.status === 'success';
-      const isRunning = runStatus === 'running';
+      const sourceStatus = nodeStatusMap.get(edge.source);
+      const targetStatus = nodeStatusMap.get(edge.target);
+      const isTargetRunning = targetStatus === 'running';
+      const isSourceSuccess = sourceStatus === 'success';
 
       let className = '';
       let animated = false;
@@ -2290,7 +2424,7 @@ const onConnect = useCallback((candidate: Connection) => {
       } else if (isSourceSuccess && isTargetRunning) {
         className = 'running-active';
         animated = true;
-      } else if (isSourceSuccess && !isRunning && targetNode?.data.status === 'success') {
+      } else if (isSourceSuccess && !isRunning && targetStatus === 'success') {
         className = 'running-success';
       }
 
@@ -2302,7 +2436,7 @@ const onConnect = useCallback((candidate: Connection) => {
         style,
       };
     });
-  }, [edges, nodes, runStatus, settings.edgeType, hoveredNodeId, hoveredEdgeId]);
+  }, [edges, nodeStatusMap, runStatus, settings.edgeType, hoveredNodeId, hoveredEdgeId]);
 
   const performApplyTemplate = useCallback((template: WorkflowTemplate) => {
     pushHistory(nodes, edges);
@@ -2554,15 +2688,7 @@ const onConnect = useCallback((candidate: Connection) => {
       <header className="studio-topbar">
         <div className="fg-brand">
           <div className="fg-logo" aria-label="FlowGraph Studio Logo">
-            <div className="fg-symbol" aria-hidden="true">
-              <i className="stem" />
-              <i className="branch top" />
-              <i className="branch mid" />
-              <i className="point a" />
-              <i className="point b" />
-              <i className="point c" />
-              <i className="point d" />
-            </div>
+            <FlowGraphLogo />
           </div>
           <div className="fg-brand-title">
             Flow<span className="brand-graph">Graph</span>
@@ -2587,8 +2713,6 @@ const onConnect = useCallback((candidate: Connection) => {
             credits={connection.credits}
             onRefresh={() => void connection.refreshAccount()}
           />
-          <button className="fg-btn" onClick={saveCurrent} title="Lưu"><Save size={14} /> <span className="fg-btn-label">Lưu</span></button>
-          <button className="fg-btn" onClick={exportCurrent} title="Xuất"><FileDown size={14} /> <span className="fg-btn-label">Xuất</span></button>
           <ProjectFolderControl
             projectId={connection.activeProject?.projectId}
             projectName={connection.activeProject?.projectName}
@@ -2600,32 +2724,30 @@ const onConnect = useCallback((candidate: Connection) => {
             isProjectMismatch={connection.runBlockReason?.code === 'PROJECT_MISMATCH'}
             runStatus={runStatus}
             onApplyHandoff={handleApplyHandoff}
+            onSaveWorkflow={saveCurrent}
+            onExportJson={exportCurrent}
             onFeedback={setRunFeedback}
           />
-          <button
-            type="button"
-            className={`fg-btn topbar-ai-toggle ${directorDockOpen ? 'is-active' : ''}`}
-            onClick={() => window.dispatchEvent(new CustomEvent('flowgraph:toggle-director-dock'))}
-            title="Bật/Tắt khung AI Director (Ctrl+J)"
-            aria-label="Bật/Tắt khung AI Director"
-            aria-pressed={directorDockOpen}
-          >
-            <Sparkles size={14} aria-hidden="true" />
-            <span className="fg-btn-label">AI</span>
-          </button>
           {/* Nút chuyển đổi nhanh Light/Dark trong cùng một theme family. */}
-          <button
-            className="fg-btn fg-icon-btn"
-            onClick={() => {
-              const nextTheme = getPairedTheme(settings.theme);
-              const updated = { ...settings, theme: nextTheme };
-              setSettings(updated);
-              saveSettings(updated);
-            }}
-            title={`Chuyển sang FlowGraph ${isLightTheme(settings.theme) ? 'Dark' : 'Light'}`}
-          >
-            {isLightTheme(settings.theme) ? <Moon size={14} /> : <Sun size={14} />}
-          </button>
+          {(() => {
+            const themeToggleLabel = `Chuyển sang FlowGraph ${isLightTheme(settings.theme) ? 'Dark' : 'Light'}`;
+            return (
+              <button
+                type="button"
+                className="fg-btn fg-icon-btn"
+                onClick={() => {
+                  const nextTheme = getPairedTheme(settings.theme);
+                  const updated = { ...settings, theme: nextTheme };
+                  setSettings(updated);
+                  saveSettings(updated);
+                }}
+                title={themeToggleLabel}
+                aria-label={themeToggleLabel}
+              >
+                {isLightTheme(settings.theme) ? <Moon size={14} aria-hidden="true" /> : <Sun size={14} aria-hidden="true" />}
+              </button>
+            );
+          })()}
           <RunModeControl running={runStatus === 'running'} disabled={!connection.isCanvasUnlocked}
             menuOpen={runMenuOpen} onMenuChange={setRunMenuOpen}
             onContinue={() => void runWorkflow(false)}
@@ -2677,10 +2799,12 @@ const onConnect = useCallback((candidate: Connection) => {
 
       <main className={`studio-main ${sidebarOpen ? 'has-sidebar' : 'collapsed-sidebar'}`}>
         {/* Navigation Dock Rail ngoài cùng bên trái */}
-        <nav className="studio-nav-dock">
+        <nav className="studio-nav-dock" aria-label="Điều hướng Studio">
           <div className="dock-top-items">
             <button
+              type="button"
               className={`dock-tab-btn ${activeDockTab === 'nodes' && sidebarOpen && !templatesModalOpen && !debugLogOpen ? 'active' : ''}`}
+              aria-pressed={activeDockTab === 'nodes' && sidebarOpen && !templatesModalOpen && !debugLogOpen}
               onClick={() => {
                 if (activeDockTab === 'nodes') {
                   setSidebarOpen(!sidebarOpen);
@@ -2692,12 +2816,14 @@ const onConnect = useCallback((candidate: Connection) => {
               title="Thư viện Node"
               aria-label="Thư viện Node"
             >
-              <Layers size={18} />
+              <Layers size={18} aria-hidden="true" />
               <span>Node</span>
             </button>
 
             <button
+              type="button"
               className={`dock-tab-btn ${activeDockTab === 'media' && sidebarOpen && !templatesModalOpen && !debugLogOpen ? 'active' : ''}`}
+              aria-pressed={activeDockTab === 'media' && sidebarOpen && !templatesModalOpen && !debugLogOpen}
               onClick={() => {
                 if (activeDockTab === 'media') {
                   setSidebarOpen(!sidebarOpen);
@@ -2709,91 +2835,64 @@ const onConnect = useCallback((candidate: Connection) => {
               title="Kho Media"
               aria-label="Kho Media"
             >
-              <Images size={18} />
+              <Images size={18} aria-hidden="true" />
               <span>Media</span>
             </button>
 
             <button
-              className={`dock-tab-btn ${activeDockTab === 'bible' && sidebarOpen && !templatesModalOpen && !debugLogOpen ? 'active' : ''}`}
-              onClick={() => {
-                if (activeDockTab === 'bible') {
-                  setSidebarOpen(!sidebarOpen);
-                } else {
-                  setActiveDockTab('bible');
-                  setSidebarOpen(true);
-                }
-              }}
-              title="Hồ sơ Phim (Film Bible & Nhân vật)"
-              aria-label="Hồ sơ Phim"
-            >
-              <BookOpen size={18} />
-              <span>Hồ sơ</span>
-            </button>
-
-            <button
-              className={`dock-tab-btn ${activeDockTab === 'qc' && sidebarOpen && !templatesModalOpen && !debugLogOpen ? 'active' : ''}`}
-              onClick={() => {
-                if (activeDockTab === 'qc') {
-                  setSidebarOpen(!sidebarOpen);
-                } else {
-                  setActiveDockTab('qc');
-                  setSidebarOpen(true);
-                }
-              }}
-              title="Kiểm duyệt (Visual QC)"
-              aria-label="Kiểm duyệt"
-            >
-              <ShieldCheck size={18} />
-              <span>QC</span>
-            </button>
-
-            <button
+              type="button"
               className={`dock-tab-btn open-templates-btn ${templatesModalOpen ? 'active' : ''}`}
+              aria-pressed={templatesModalOpen}
               onClick={() => setTemplatesModalOpen(true)}
               title="Mẫu quy trình"
               aria-label="Mẫu quy trình"
             >
-              <LayoutTemplate size={18} />
+              <LayoutTemplate size={18} aria-hidden="true" />
               <span>Mẫu</span>
             </button>
 
             <button
+              type="button"
               className={`dock-tab-btn ${debugLogOpen ? 'active' : ''}`}
+              aria-pressed={debugLogOpen}
               onClick={() => setDebugLogOpen(!debugLogOpen)}
               title="Nhật ký hệ thống"
               aria-label="Nhật ký hệ thống"
             >
-              <Terminal size={18} />
+              <Terminal size={18} aria-hidden="true" />
               <span>Nhật ký</span>
             </button>
           </div>
 
           <div className="dock-bottom-items">
             <button
+              type="button"
               className="dock-tab-btn"
+              aria-pressed={settingsModalOpen}
               onClick={() => setSettingsModalOpen(true)}
               title="Cài đặt hệ thống"
               aria-label="Cài đặt hệ thống"
             >
-              <SettingsIcon size={18} />
+              <SettingsIcon size={18} aria-hidden="true" />
               <span>Cài đặt</span>
             </button>
           </div>
         </nav>
 
         <section className="studio-center">
-          <ProjectGateOverlay connection={connection} onOfflineBypassChange={setOfflineDraftMode}>
+          <ProjectGateOverlay connection={connection}>
             <div className="canvas-wrap copilot-workspace" data-copilot-dock="right">
               <div className="copilot-canvas-stage" onDrop={onDrop} onDragOver={onDragOver}>
                 <CanvasDirectorActivity nodes={nodes} runStatus={runStatus} />
                 <div className="copilot-canvas-actions" aria-label="Công cụ canvas">
-                  <button className="fg-btn" onClick={handleUndo} disabled={!isGraphEditable || history.length === 0 || runStatus === 'running'} title="Hoàn tác" aria-label="Hoàn tác"><Undo2 size={15} /></button>
-                  <button className="fg-btn" onClick={handleRedo} disabled={!isGraphEditable || redoStack.length === 0 || runStatus === 'running'} title="Làm lại" aria-label="Làm lại"><Redo2 size={15} /></button>
-                  <button className="fg-btn" onClick={handleAutoLayout} disabled={!isGraphEditable || isSemanticMutationLocked(runStatus)} title="Sắp xếp" aria-label="Sắp xếp node"><LayoutGrid size={15} /></button>
-                  <button className="fg-btn" onClick={() => fitWorkflowView(300)} title="Vừa khung" aria-label="Vừa khung canvas"><Maximize2 size={15} /></button>
+                  <button type="button" className="fg-btn" onClick={handleUndo} disabled={!isGraphEditable || history.length === 0 || runStatus === 'running'} title="Hoàn tác" aria-label="Hoàn tác"><Undo2 size={15} aria-hidden="true" /></button>
+                  <button type="button" className="fg-btn" onClick={handleRedo} disabled={!isGraphEditable || redoStack.length === 0 || runStatus === 'running'} title="Làm lại" aria-label="Làm lại"><Redo2 size={15} aria-hidden="true" /></button>
+                  <button type="button" className="fg-btn" onClick={handleAutoLayout} disabled={!isGraphEditable || isSemanticMutationLocked(runStatus)} title="Sắp xếp" aria-label="Sắp xếp node"><LayoutGrid size={15} aria-hidden="true" /></button>
+                  <button type="button" className="fg-btn" onClick={() => fitWorkflowView(300)} title="Vừa khung" aria-label="Vừa khung canvas"><Maximize2 size={15} aria-hidden="true" /></button>
                   <details>
                     <summary aria-label="Thêm công cụ">⋯</summary>
                     <button
+                      type="button"
                       className="fg-btn fg-btn-danger"
                       disabled={!isGraphEditable || isSemanticMutationLocked(runStatus) || (nodes.length === 0 && edges.length === 0)}
                       onClick={() => resetWorkflow()}
@@ -2831,30 +2930,6 @@ const onConnect = useCallback((candidate: Connection) => {
                     onAddNode={handleSpawnNode}
                   />
                 )}
-                {sidebarOpen && activeDockTab === 'bible' && (
-                  <React.Suspense fallback={null}>
-                    <FilmBiblePanel
-                      projectId={connection.activeProject?.projectId}
-                      projectName={connection.activeProject?.projectName}
-                      nodes={nodes}
-                      recentUploads={projectRecentUploads}
-                      onClose={closeSidebar}
-                      docked
-                    />
-                  </React.Suspense>
-                )}
-                {sidebarOpen && activeDockTab === 'qc' && (
-                  <React.Suspense fallback={null}>
-                    <VisualQcPanel
-                      projectId={connection.activeProject?.projectId}
-                      nodes={nodes}
-                      edges={edges}
-                      onClose={closeSidebar}
-                      onPrepareRepair={handlePrepareQcRepair}
-                      docked
-                    />
-                  </React.Suspense>
-                )}
 
                 <ReactFlow<FlowNode, FlowEdge>
                   nodes={nodes}
@@ -2866,6 +2941,7 @@ const onConnect = useCallback((candidate: Connection) => {
                   onNodesChange={isGraphEditable ? onNodesChangeGuarded : undefined}
                   onEdgesChange={isGraphEditable ? onEdgesChange : undefined}
                   onConnect={onConnect}
+                  onReconnect={onReconnect}
                   nodesConnectable={isGraphEditable && !isSemanticMutationLocked(runStatus)}
                   edgesReconnectable={isGraphEditable && !isSemanticMutationLocked(runStatus)}
                   elementsSelectable
@@ -2960,32 +3036,32 @@ const onConnect = useCallback((candidate: Connection) => {
       </main>
 
       {confirmRerun.length > 0 && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm rerun">
-          <div className="experimental-modal">
-            <div className="experimental-modal-icon">⚡</div>
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-rerun-title">
+          <div ref={runtimeGateModalRef} className="experimental-modal" tabIndex={-1}>
+            <div className="experimental-modal-icon" aria-hidden="true">⚡</div>
             <div className="experimental-modal-copy">
               <span className="capability-badge credit-warning">CẢNH BÁO CREDIT</span>
-              <h3>Chạy lại từ đầu?</h3>
+              <h3 id="confirm-rerun-title">Chạy lại từ đầu?</h3>
               <p>Các bước trong phạm vi đầu ra sẽ chạy lại, không dùng cache và có thể tiêu tốn credit:
                 {confirmRerun.map((id) => nodes.find((node) => node.id === id)?.data.title ?? id).join(', ')}
               </p>
               <p className="experimental-policy">Giữ nguyên lịch sử, dữ liệu đầu vào và cấu hình. Không bỏ qua giới hạn quota, thanh toán hoặc bảo mật của nhà cung cấp.</p>
             </div>
             <div className="experimental-modal-actions">
-              <button className="fg-btn" onClick={() => setConfirmRerun([])}>Hủy</button>
-              <button className="fg-btn fg-btn-primary" disabled={runStatus === 'running'} onClick={() => { setConfirmRerun([]); void runWorkflow(false, true, true, pendingRunModeRef.current); }}><Play size={13} /> Xác nhận chạy lại</button>
+              <button type="button" className="fg-btn" onClick={() => setConfirmRerun([])}>Hủy</button>
+              <button type="button" className="fg-btn fg-btn-primary" disabled={runStatus === 'running'} onClick={() => { setConfirmRerun([]); void runWorkflow(false, true, true, pendingRunModeRef.current); }}><Play size={13} aria-hidden="true" /> Xác nhận chạy lại</button>
             </div>
           </div>
         </div>
       )}
 
       {experimentalGate.open && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Experimental capability warning">
-          <div className="experimental-modal">
-            <div className="experimental-modal-icon">!</div>
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="experimental-gate-title">
+          <div ref={runtimeGateModalRef} className="experimental-modal" tabIndex={-1}>
+            <div className="experimental-modal-icon" aria-hidden="true">!</div>
             <div className="experimental-modal-copy">
               <span className="capability-badge experimental">Thử nghiệm</span>
-              <h3>Tính năng Google Flow đang thử nghiệm</h3>
+              <h3 id="experimental-gate-title">Tính năng Google Flow đang thử nghiệm</h3>
               <p>Quy trình này có những tính năng chưa ổn định trên runtime. Cấu trúc yêu cầu có thể đã biết, nhưng không đảm bảo chạy trọn vẹn trên phiên Google Flow hiện tại.</p>
               <div className="experimental-node-list">
                 {nodes.filter((node) => node.data.experimental).map((node) => (
@@ -2995,12 +3071,12 @@ const onConnect = useCallback((candidate: Connection) => {
               <p className="experimental-policy">FlowGraph sẽ không vượt qua reCAPTCHA, xác thực, hạn mức, thanh toán hay các cơ chế bảo mật của nhà cung cấp.</p>
             </div>
             <div className="experimental-modal-actions">
-              <button className="fg-btn" onClick={() => setExperimentalGate({ open: false, failureMode: false })}>Hủy</button>
-              <button className="fg-btn fg-btn-primary" onClick={() => {
+              <button type="button" className="fg-btn" onClick={() => setExperimentalGate({ open: false, failureMode: false })}>Hủy</button>
+              <button type="button" className="fg-btn fg-btn-primary" onClick={() => {
                 const failureMode = experimentalGate.failureMode;
                 setExperimentalGate({ open: false, failureMode: false });
                 void runWorkflow(failureMode, true, false, pendingRunModeRef.current);
-              }}><Play size={13} /> Vẫn chạy</button>
+              }}><Play size={13} aria-hidden="true" /> Vẫn chạy</button>
             </div>
           </div>
         </div>
@@ -3065,19 +3141,7 @@ const onConnect = useCallback((candidate: Connection) => {
             open={settingsModalOpen}
             onClose={closeSettingsModal}
             settings={settings}
-            onSave={(newSettings) => {
-              setSettings(newSettings);
-              // Cập nhật nóng vào adapter đang chạy mà không cần reload trang
-              try {
-                if ((window as any).__geminiAdapter?.updateConfig) {
-                  (window as any).__geminiAdapter.updateConfig({
-                    baseUrl: newSettings.aiGatewayUrl,
-                    apiKey: newSettings.aiApiKey,
-                    defaultModel: newSettings.aiModel,
-                  });
-                }
-              } catch { }
-            }}
+            onSave={handleSaveSettings}
           />
         )}
       </React.Suspense>

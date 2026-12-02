@@ -173,6 +173,13 @@ describe('upload identity', () => {
     document.body.innerHTML += `<img alt="op.png" src="https://flow-content.google/image/22222222-2222-4222-8222-222222222222">`;
     expect(uploadedImageIdentity('op.png', [])).toBe('');
   });
+  it('resolves /asb/ uploaded tiles via data-media-id and footer button aria-label', () => {
+    const id = '0d43d061-26c8-4a48-a8f4-e0d366beb9f0';
+    document.body.innerHTML = `<flow-image-tile><div class="container"><img alt="Ô hiển thị hình ảnh của người dùng" data-media-id="${id}" src="https://flow.google.com/asb/ANqvLOat"><flow-tile-hover-footer><button aria-label="op.jpg"></button></flow-tile-hover-footer></div></flow-image-tile>`;
+    expect(uploadedImageIdentity('op.jpg', [])).toBe(id);
+    expect(uploadedImageIdentity('op.jpg', [id])).toBe('');
+    expect(uploadedImageIdentity('other.jpg', [])).toBe('');
+  });
   it('selects only a uniquely new detached file input', () => {
     const old = document.createElement('input'); old.type = 'file';
     const fresh = document.createElement('input'); fresh.type = 'file';

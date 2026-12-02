@@ -180,10 +180,23 @@ function CustomComboboxImpl({
       }}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      <div className="custom-combobox-trigger">
-        {icon ? <span className="custom-combobox-icon">{icon}</span> : null}
-        <span className="custom-combobox-value">{currentOption?.label ?? value}</span>
-        <ChevronDown size={11} className="custom-combobox-arrow" />
+      <div className="custom-combobox-trigger" style={{ minWidth: 0 }}>
+        {icon ? <span className="custom-combobox-icon" aria-hidden="true" style={{ flexShrink: 0 }}>{icon}</span> : null}
+        <span
+          className="custom-combobox-value"
+          title={currentOption?.label ?? value}
+          style={{
+            minWidth: 0,
+            flex: '1 1 auto',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            fontVariantNumeric: 'tabular-nums',
+          }}
+        >
+          {currentOption?.label ?? value}
+        </span>
+        <ChevronDown size={11} className="custom-combobox-arrow" aria-hidden="true" style={{ flexShrink: 0 }} />
       </div>
       {open && typeof document !== 'undefined' && createPortal(
         <div
@@ -216,6 +229,7 @@ function CustomComboboxImpl({
                 role="option"
                 aria-selected={isSelected}
                 className={`custom-combobox-option custom-combobox-item ${isSelected ? 'selected is-selected' : ''} ${isActive ? 'active is-active' : ''}`}
+                style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0 }}
                 onClick={(e) => {
                   e.stopPropagation();
                   setActiveIndex(index);
@@ -224,8 +238,21 @@ function CustomComboboxImpl({
                 }}
                 onMouseEnter={() => setActiveIndex(index)}
               >
-                <span className="custom-combobox-item-label">{option.label}</span>
-                {isSelected && <span className="custom-combobox-check" aria-hidden="true">✓</span>}
+                <span
+                  className="custom-combobox-item-label"
+                  title={option.label}
+                  style={{
+                    minWidth: 0,
+                    flex: '1 1 auto',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                    fontVariantNumeric: 'tabular-nums',
+                  }}
+                >
+                  {option.label}
+                </span>
+                {isSelected && <span className="custom-combobox-check" aria-hidden="true" style={{ flexShrink: 0 }}>✓</span>}
               </div>
             );
           })}

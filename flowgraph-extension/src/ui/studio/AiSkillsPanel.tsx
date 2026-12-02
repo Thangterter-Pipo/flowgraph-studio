@@ -284,8 +284,8 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
     <div className="sk-workspace">
       {/* Compact single-row toolbar */}
       <div className="sk-toolbar">
-        <div className="sk-search-wrap">
-          <Search size={14} />
+        <div className="sk-search-wrap" style={{ minWidth: 0 }}>
+          <Search size={14} aria-hidden="true" />
           <input
             type="search"
             className="sk-search-input"
@@ -330,10 +330,10 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
             aria-expanded={showGithubImport}
             onClick={() => setShowGithubImport((prev) => !prev)}
           >
-            <Github size={14} /> Nhập GitHub
+            <Github size={14} aria-hidden="true" /> Nhập GitHub
           </button>
           <button type="button" className="fg-btn fg-btn-primary" onClick={handleOpenCreate}>
-            <Plus size={14} /> Tạo kỹ năng
+            <Plus size={14} aria-hidden="true" /> Tạo kỹ năng
           </button>
         </div>
       </div>
@@ -341,11 +341,12 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
       {/* Collapsible GitHub skill import drawer (hidden unless toggled) */}
       {showGithubImport && (
         <div className="sk-github-drawer">
-          <div className="sk-github-row">
-            <Github size={15} />
+          <div className="sk-github-row" style={{ minWidth: 0 }}>
+            <Github size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
             <input
               type="url"
               className="sk-input"
+              style={{ minWidth: 0 }}
               aria-label="Link GitHub skill"
               placeholder="Dán link repo/file GitHub skill (tự kiểm tra domain video & an toàn trước khi cài)..."
               value={githubUrl}
@@ -361,15 +362,16 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
             <button
               type="button"
               className="fg-btn fg-btn-primary"
+              style={{ flexShrink: 0 }}
               disabled={importingGithub || !githubUrl.trim()}
               onClick={() => void handleImportGitHub()}
             >
-              {importingGithub ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
+              {importingGithub ? <Loader2 size={13} className="spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
               Kiểm tra & cài
             </button>
           </div>
           {githubStatus && (
-            <div className={`sk-status is-${githubStatus.tone}`} role="status">
+            <div className={`sk-status is-${githubStatus.tone}`} role="status" style={{ overflowWrap: 'anywhere' }}>
               {githubStatus.text}
             </div>
           )}
@@ -381,9 +383,21 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
         <div className="sk-list" aria-label="Danh sách kỹ năng AI">
           {filteredItems.length === 0 ? (
             <div className="sk-empty">
-              <Sparkles size={28} />
+              <Sparkles size={28} aria-hidden="true" />
               <strong>Không tìm thấy kỹ năng phù hợp</strong>
               <span>Thử từ khóa khác hoặc tạo kỹ năng tùy biến mới.</span>
+              {(search || scopeFilter !== 'all') && (
+                <button
+                  type="button"
+                  className="fg-btn"
+                  onClick={() => {
+                    setSearch('');
+                    setScopeFilter('all');
+                  }}
+                >
+                  Xóa bộ lọc
+                </button>
+              )}
             </div>
           ) : (
             filteredItems.map((item) => {
@@ -397,7 +411,7 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                   onClick={() => handleSelectItem(item.id)}
                 >
                   <div className="sk-row-top">
-                    <span className="sk-row-cmd">/{item.command}</span>
+                    <span className="sk-row-cmd" title={`/${item.command}`}>/{item.command}</span>
                     <span className="sk-row-badges">
                       {!item.enabled && <span className="sk-badge is-off">Đang tắt</span>}
                       <span className={`sk-badge${item.kind === 'custom' ? ' is-custom' : ''}`}>
@@ -405,7 +419,7 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                       </span>
                     </span>
                   </div>
-                  {item.kind === 'custom' && <div className="sk-row-title">{item.title}</div>}
+                  {item.kind === 'custom' && <div className="sk-row-title" title={item.title}>{item.title}</div>}
                   <div className="sk-row-preview">{item.instruction}</div>
                 </button>
               );
@@ -511,10 +525,10 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
             <>
               <div className="sk-detail-head">
                 <div className="sk-detail-meta">
-                  <span className="sk-cmd-pill">/{selectedItem.command}</span>
+                  <span className="sk-cmd-pill" title={`/${selectedItem.command}`}>/{selectedItem.command}</span>
                   {selectedItem.kind === 'core' ? (
                     <span className="sk-badge">
-                      <ShieldCheck size={11} />
+                      <ShieldCheck size={11} aria-hidden="true" />
                       Kỹ năng lõi · Chỉ đọc ({selectedItem.departmentLabel})
                     </span>
                   ) : (
@@ -523,7 +537,9 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                     </span>
                   )}
                   {selectedItem.extendsId && (
-                    <span className="sk-badge is-ext">Kết hợp: {selectedItem.extendsId}</span>
+                    <span className="sk-badge is-ext" title={`Kết hợp: ${selectedItem.extendsId}`}>
+                      Kết hợp: {selectedItem.extendsId}
+                    </span>
                   )}
                   {!selectedItem.enabled && <span className="sk-badge is-off">Đang tắt</span>}
                 </div>
@@ -545,14 +561,14 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                       className="fg-btn"
                       onClick={() => handleOpenEdit(selectedItem)}
                     >
-                      <Pencil size={13} /> Sửa
+                      <Pencil size={13} aria-hidden="true" /> Sửa
                     </button>
                     <button
                       type="button"
                       className="fg-btn fg-btn-danger"
                       onClick={() => setPendingDeleteId(selectedItem.id)}
                     >
-                      <Trash2 size={13} /> Xóa
+                      <Trash2 size={13} aria-hidden="true" /> Xóa
                     </button>
                   </div>
                 )}
@@ -583,7 +599,7 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                         setPendingDeleteId(null);
                       }}
                     >
-                      <Trash2 size={13} /> Xác nhận xóa
+                      <Trash2 size={13} aria-hidden="true" /> Xác nhận xóa
                     </button>
                   </div>
                 </div>
@@ -621,11 +637,11 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                   >
                     {copiedCommand === selectedItem.command ? (
                       <>
-                        <Check size={13} /> Đã chép
+                        <Check size={13} aria-hidden="true" /> Đã chép
                       </>
                     ) : (
                       <>
-                        <Copy size={13} /> Sao chép lệnh
+                        <Copy size={13} aria-hidden="true" /> Sao chép lệnh
                       </>
                     )}
                   </button>
@@ -636,14 +652,14 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                     title={`Chèn /${selectedItem.command} vào ô chat AI Director`}
                     onClick={() => handleUseInChat(selectedItem)}
                   >
-                    <MessageSquarePlus size={14} /> Dùng trong chat
+                    <MessageSquarePlus size={14} aria-hidden="true" /> Dùng trong chat
                   </button>
                 </div>
               </div>
             </>
           ) : (
             <div className="sk-empty">
-              <Sparkles size={32} />
+              <Sparkles size={32} aria-hidden="true" />
               <strong>Chọn một kỹ năng để xem chi tiết</strong>
               <span>Bạn có thể xem toàn bộ hướng dẫn kỹ năng lõi hoặc tạo kỹ năng tùy biến mới.</span>
             </div>

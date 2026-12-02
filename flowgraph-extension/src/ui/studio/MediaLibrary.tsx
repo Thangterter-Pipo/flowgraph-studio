@@ -246,17 +246,21 @@ function MediaLibraryImpl({
       <div className="sidebar-modern-header">
         <div className="media-library-heading">
           <span className="sidebar-modern-title">{MEDIA_TAB_TITLE}</span>
-          {projectLabel ? <em className="media-library-project">{projectLabel}</em> : null}
+          {projectLabel ? (
+            <em className="media-library-project" title={projectLabel} style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {projectLabel}
+            </em>
+          ) : null}
         </div>
         {onClose ? (
-          <button className="sidebar-close-btn" onClick={onClose} title="Thu gọn" aria-label="Thu gọn Kho Media">
-            <X size={15} />
+          <button type="button" className="sidebar-close-btn" onClick={onClose} title="Thu gọn" aria-label="Thu gọn Kho Media">
+            <X size={15} aria-hidden="true" />
           </button>
         ) : null}
       </div>
 
       <div className="media-library-search">
-        <Search size={13} />
+        <Search size={13} aria-hidden="true" />
         <input
           id="media-library-search-input"
           type="search"
@@ -267,7 +271,7 @@ function MediaLibraryImpl({
         />
       </div>
 
-      <div className="media-library-filters">
+      <div className="media-library-filters" role="group" aria-label="Lọc loại media">
         {([
           ['all', 'Tất cả'],
           ['IMAGE', 'Ảnh'],
@@ -276,6 +280,7 @@ function MediaLibraryImpl({
           <button
             key={id}
             type="button"
+            aria-pressed={kind === id}
             className={`filter-pill-btn ${kind === id ? 'active' : ''}`}
             onClick={() => { setKind(id); setVisibleLimit(36); }}
           >
@@ -303,7 +308,7 @@ function MediaLibraryImpl({
             onDropFiles(Array.from(e.dataTransfer.files));
           }}
         >
-          <Upload size={14} />
+          <Upload size={14} aria-hidden="true" />
           <span>{uploading ? 'Đang tải lên…' : MEDIA_DROP_COPY}</span>
           {uploading ? <span className="media-add-progress" aria-hidden="true" /> : null}
         </div>
@@ -336,15 +341,22 @@ function MediaLibraryImpl({
         />
         {!enabled ? <div className="project-upload-hint">{disabledReason}</div> : null}
         {state !== 'idle' && !uploading ? (
-          <div className={`project-upload-status is-${state}`}>
-            {fileName ? <span>{fileName}</span> : null}
-            <span>{message}</span>
+          <div className={`project-upload-status is-${state}`} style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
+            {fileName ? (
+              <span
+                title={fileName}
+                style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}
+              >
+                {fileName}
+              </span>
+            ) : null}
+            <span style={{ overflowWrap: 'anywhere' }}>{message}</span>
           </div>
         ) : null}
       </div>
 
-      <div className="media-library-section-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <span>MEDIA DỰ ÁN ({visibleFlow.length})</span>
+      <div className="media-library-section-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>MEDIA DỰ ÁN ({visibleFlow.length})</span>
         <button
           type="button"
           className="fg-btn"
@@ -352,16 +364,16 @@ function MediaLibraryImpl({
           aria-label="Làm mới media dự án"
           onClick={() => { setVisibleLimit(36); setRefreshIndex(i => i + 1); }}
           disabled={listingState === 'loading'}
-          style={{ padding: '4px 6px' }}
+          style={{ minWidth: 28, minHeight: 28, padding: '4px 6px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
         >
-          <RefreshCw size={13} />
+          <RefreshCw size={13} className={listingState === 'loading' ? 'spin' : undefined} aria-hidden="true" />
         </button>
       </div>
       {listingState === 'loading' ? (
-        <div className="project-upload-hint" role="status">Đang tải ảnh và video của dự án Google Flow…</div>
+        <div className="project-upload-hint" role="status" style={{ padding: '0 12px 6px' }}>Đang tải ảnh và video của dự án Google Flow…</div>
       ) : null}
       {listingState === 'error' ? (
-        <div className="project-upload-hint" role="alert">
+        <div className="project-upload-hint" role="alert" style={{ padding: '0 12px 6px', overflowWrap: 'anywhere' }}>
           Không thể đồng bộ toàn bộ media: {listingError}. Đang hiển thị media đã ghi nhận.
         </div>
       ) : null}
@@ -406,14 +418,18 @@ function MediaLibraryImpl({
                   <MediaLibraryVideoThumb src={item.previewUrl} label={label} />
                 ) : (
                   <span className="project-upload-thumb" aria-label="Chưa có hình xem trước">
-                    {item.mediaType === 'VIDEO' ? <Play size={21} /> : <ImageIcon size={21} />}
+                    {item.mediaType === 'VIDEO' ? <Play size={21} aria-hidden="true" /> : <ImageIcon size={21} aria-hidden="true" />}
                   </span>
                 )}
-                {item.mediaType === 'VIDEO' ? <Play size={12} className="media-library-play" /> : <ImageIcon size={11} className="media-library-type-icon" />}
+                {item.mediaType === 'VIDEO' ? (
+                  <Play size={12} className="media-library-play" aria-hidden="true" />
+                ) : (
+                  <ImageIcon size={11} className="media-library-type-icon" aria-hidden="true" />
+                )}
               </span>
-              <span className="media-library-card-meta">
+              <span className="media-library-card-meta" style={{ fontVariantNumeric: 'tabular-nums' }}>
                 <strong>{item.mediaType === 'VIDEO' ? 'Video' : 'Ảnh'}</strong>
-                <em>{label}</em>
+                <em title={label}>{label}</em>
               </span>
             </button>
           );
@@ -421,14 +437,19 @@ function MediaLibraryImpl({
       </div>
 
       {visibleFlow.length > shownFlow.length ? (
-        <button type="button" className="project-upload-btn" onClick={() => setVisibleLimit(n => n + 36)}>
+        <button
+          type="button"
+          className="project-upload-btn"
+          style={{ flex: '0 0 auto', margin: '0 10px 8px', minHeight: 32, fontVariantNumeric: 'tabular-nums' }}
+          onClick={() => setVisibleLimit(n => n + 36)}
+        >
           Hiển thị thêm ({shownFlow.length}/{visibleFlow.length})
         </button>
       ) : null}
       {listingState === 'ready' ? (
-        <div className="media-storage-footer">
-          <span>{allFlow.filter(item => item.mediaType === 'IMAGE').length} ảnh · {allFlow.filter(item => item.mediaType === 'VIDEO').length} video</span>
-          <span>{allFlow.length} media</span>
+        <div className="media-storage-footer" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <span style={{ minWidth: 0 }}>{allFlow.filter(item => item.mediaType === 'IMAGE').length} ảnh · {allFlow.filter(item => item.mediaType === 'VIDEO').length} video</span>
+          <span style={{ flexShrink: 0 }}>{allFlow.length} media</span>
         </div>
       ) : null}
     </aside>

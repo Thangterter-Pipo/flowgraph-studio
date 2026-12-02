@@ -137,16 +137,18 @@ export function resolveFlowCapabilityRoute(
   }
 }
 
+const FALLBACK_ELIGIBLE_BATCH_CODES: ReadonlySet<string> = new Set([
+  'NO_AT_TOKEN',
+  // Only a proven pre-POST unavailability may submit via another transport.
+  // Missing injection results and HTTP errors can follow an accepted POST.
+  'BATCH_RPC_UNAVAILABLE',
+]);
+
 export function mayFallbackFromBatch(errorCode: string, reason?: string): boolean {
   // An RPC error may arrive after the provider accepted the generation. Never
   // submit the same request again over Flow UI without proving non-acceptance.
   if (reason !== undefined && reason !== errorCode) {
     return false;
   }
-  return new Set([
-    'NO_AT_TOKEN',
-    // Only a proven pre-POST unavailability may submit via another transport.
-    // Missing injection results and HTTP errors can follow an accepted POST.
-    'BATCH_RPC_UNAVAILABLE',
-  ]).has(errorCode);
+  return FALLBACK_ELIGIBLE_BATCH_CODES.has(errorCode);
 }

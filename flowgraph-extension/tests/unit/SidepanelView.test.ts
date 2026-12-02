@@ -79,8 +79,10 @@ describe('Sidepanel accessible view', () => {
     expect(dashboard).toContain('sp-header-project');
     expect(dashboard).toContain('aria-label="FlowGraph logo"');
     expect(dashboard).toContain('class="fg-symbol"');
-    expect(dashboard).toContain('class="branch top"');
-    expect(dashboard).toContain('class="point d"');
+    expect(dashboard).toContain('class="fg-symbol-svg"');
+    expect(dashboard).toContain('class="fg-logo-f"');
+    expect(dashboard).toContain('class="fg-logo-g"');
+    expect(dashboard).toContain('class="point"');
     expect(dashboard).toContain('sp-project-logo-mark');
     expect(welcome).not.toContain('sp-header-project');
     expect(dashboard).not.toContain('disabled=""');

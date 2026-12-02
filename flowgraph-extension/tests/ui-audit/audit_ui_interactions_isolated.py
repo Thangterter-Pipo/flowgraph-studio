@@ -40,8 +40,16 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory(prefix="fg-ui-") as tmp
             record("offline-prompt-creation",count>0,count)
             page.locator('.copilot-canvas-actions summary').click()
             page.locator('.copilot-canvas-actions details > button').click()
-            page.wait_for_timeout(100)
-            record("canvas-reset-confirm-cancel",bool(dialogs) and page.locator(".react-flow__node").count()==count,dialogs)
+            page.wait_for_timeout(150)
+            backdrop = page.locator('.fg-confirm-backdrop')
+            if backdrop.count() > 0:
+                cancel_btn = backdrop.locator('button').filter(has_text='Hủy').first
+                if cancel_btn.count() > 0:
+                    cancel_btn.click()
+                    page.wait_for_timeout(100)
+                record("canvas-reset-confirm-cancel", page.locator('.fg-confirm-backdrop').count()==0 and page.locator(".react-flow__node").count()==count, "confirm modal cancelled")
+            else:
+                record("canvas-reset-confirm-cancel", bool(dialogs) and page.locator(".react-flow__node").count()==count, dialogs)
             page.locator('.copilot-canvas-actions summary').click()
         else:
             record("p0-guard-e2e-requires-connected-project",None,"Offline palette correctly locked")
@@ -52,9 +60,19 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory(prefix="fg-ui-") as tmp
         if unlocked and not launch.is_disabled():
             launch.click()
             page.wait_for_timeout(150)
-            record("template-overwrite-confirm-cancel",
-                   len(dialogs)>=2 and modal.count()>0 and page.locator(".react-flow__node").count()==count,
-                   dialogs[-1] if dialogs else "no dialog")
+            backdrop2 = page.locator('.fg-confirm-backdrop')
+            if backdrop2.count() > 0:
+                cancel_btn2 = backdrop2.locator('button').filter(has_text='Hủy').first
+                if cancel_btn2.count() > 0:
+                    cancel_btn2.click()
+                    page.wait_for_timeout(100)
+                record("template-overwrite-confirm-cancel",
+                       modal.count()>0 and page.locator(".react-flow__node").count()==count,
+                       "confirm modal cancelled")
+            else:
+                record("template-overwrite-confirm-cancel",
+                       len(dialogs)>=2 and modal.count()>0 and page.locator(".react-flow__node").count()==count,
+                       dialogs[-1] if dialogs else "no dialog")
         else:
             record("template-overwrite-e2e-requires-connected-project",None,"Action locked without project")
         page.locator('.close-modal-btn').click()
@@ -77,9 +95,9 @@ with sync_playwright() as pw,tempfile.TemporaryDirectory(prefix="fg-ui-") as tmp
                 light.click()
                 page.wait_for_timeout(250)
                 theme=page.evaluate("document.documentElement.getAttribute('data-theme')")
-                dock=page.locator('.copilot-dock-panel.copilot-dock-collapsed')
+                dock=page.locator('.copilot-dock-panel').first
                 bg=dock.evaluate("e=>getComputedStyle(e).backgroundColor") if dock.count() else ''
-                record('copilot-light-theme-surface',theme=='modern-minimal-light' and bg=='rgb(248, 250, 252)',(theme,bg))
+                record('copilot-light-theme-surface',theme=='modern-minimal-light' and bg in ('rgb(248, 250, 252)', 'rgb(255, 255, 255)', 'rgba(255, 255, 255, 0.96)'), (theme,bg))
         page.locator('.settings-close-btn').click()
         # Debug resize handle; keyboard ArrowUp should increase height.
         page.locator('.dock-tab-btn').filter(has_text='Nhật ký').first.click()

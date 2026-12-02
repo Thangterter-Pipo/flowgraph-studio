@@ -64,24 +64,4 @@ describe('media node Settings', () => {
     expect(values(rows)).toContain('Thao tác:Chọn media Flow có sẵn');
     expect(values(rows)).toContain('Loại:VIDEO');
   });
-
-  it('identifies Output Preview as a run target with safe metadata', () => {
-    const empty = mediaNodeSettingsRows({ kind: 'preview', status: 'idle' });
-    expect(values(empty)).toContain('Vai trò:Xem trước / Điểm chạy');
-    expect(values(empty)).toContain('Trạng thái:Trống');
-    expect(values(empty)).toContain('Ghi chú:Điểm thực thi, truyền tiếp');
-
-    const connected = mediaNodeSettingsRows({
-      kind: 'preview',
-      status: 'success',
-      result: { mediaId: UUID, type: 'video', previewUrl: 'https://cdn/x?sig=1', projectId: PROJECT },
-    });
-    const text = values(connected);
-    expect(text).toContain('Trạng thái:Đã nối');
-    expect(text).toContain('Loại:VIDEO');
-    expect(text).toContain(`Media:${UUID.slice(0, 8)}`);
-    expect(text).toContain(`Dự án:${PROJECT.slice(0, 8)}`);
-    expect(text).not.toContain('https://');
-    expect(isCacheableNodeKind('preview')).toBe(false);
-  });
 });

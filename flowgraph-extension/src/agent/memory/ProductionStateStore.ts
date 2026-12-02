@@ -78,7 +78,7 @@ export function inspectProductionState(projectId:string,nodes:FlowNode[],edges:F
   });
   const count=(status:string)=>tasks.filter(t=>t.status===status).length;
   const delivery=tasks.find(t=>t.kind==='download');
-  const final=tasks.find(t=>t.kind==='videoConcat')??tasks.find(t=>t.kind==='preview');
+  const final=tasks.find(t=>t.kind==='videoConcat')??tasks.find(t=>t.kind==='download');
   const phase=count('missing')||count('changed')?'GRAPH_CHANGED':count('failed')?'FAILED':count('running')||count('queued')?'RUNNING':
    delivery?.status==='success'?'DOWNLOAD_REPORTED':final?.status==='success'?'OUTPUT_OBSERVED':tasks.every(t=>t.status==='success')?'OUTPUT_OBSERVED':'BUILT';
   return {id:p.id,createdAt:p.createdAt,descriptor:p.descriptor,phase,counts:{total:tasks.length,

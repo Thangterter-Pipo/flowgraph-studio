@@ -1,5 +1,15 @@
 import { removeWatermarkFromImageData } from '@pilio/gemini-watermark-remover/image-data';
+import { applyStoredTheme, THEME_SETTINGS_STORAGE_KEY } from '../themeSystem';
 import './watermark.css';
+
+applyStoredTheme();
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key === THEME_SETTINGS_STORAGE_KEY) {
+      applyStoredTheme();
+    }
+  });
+}
 
 const byId = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);

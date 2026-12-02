@@ -19,13 +19,15 @@ try {
  let ready=false;
  for(let i=0;i<80;i++){if(await call("Boolean(document.querySelector('button[aria-label=\\\"Mẫu quy trình\\\"]'))")){ready=true;break;}await sleep(250)}
  if(!ready)throw Error('Studio template button not present');
+ await call("(()=>{const b=[...document.querySelectorAll('button')].find(x=>/Làm việc Cục bộ|Offline/i.test(x.textContent||''));if(b)b.click();return Boolean(b)})()");
+ for(let i=0;i<20;i++){if(await call("!document.querySelector('.palette-node[aria-disabled=\"true\"]')"))break;await sleep(250)}
  await call("document.querySelector('button[aria-label=\\\"Mẫu quy trình\\\"]').click();true");
  let modal=false;
  for(let i=0;i<60;i++){if(await call("Boolean(document.querySelector('[role=\\\"dialog\\\"][aria-label=\\\"Templates Library\\\"]'))")){modal=true;break;}await sleep(250)}
  if(!modal)throw Error('Template modal not visible');
  const count=await call("document.querySelectorAll('.tpl-card-showcase').length");
  for(let i=0;i<count;i++){
-   const row=await call("(async()=>{const c=document.querySelectorAll('.tpl-card-showcase')["+i+"];const title=c.querySelector('h3')?.textContent?.trim();const text=c.querySelector('.tpl-node-count')?.textContent||'';const n=Number(text.match(/\\d+/)?.[0]||-1);c.click();await new Promise(r=>setTimeout(r,80));return {title,expectedNodes:n,inspectorTitle:document.querySelector('.tpl-inspector-panel h3')?.textContent?.trim(),inspectorNodes:document.querySelectorAll('.tpl-node-flow-list .tpl-flow-item').length,canApply:!document.querySelector('.tpl-primary-apply-btn')?.disabled}})()");
+   const row=await call("(async()=>{const c=document.querySelectorAll('.tpl-card-showcase')["+i+"];const title=c.querySelector('h3')?.textContent?.trim();const text=c.querySelector('.tpl-node-count')?.textContent||'';const n=Number(text.match(/\\d+/)?.[0]||-1);c.click();await new Promise(r=>setTimeout(r,80));const t=[...document.querySelectorAll('.tpl-inspector-tab')].find(b=>/Xem cấu trúc/i.test(b.textContent||''));if(t&&t.getAttribute('aria-expanded')!=='true'){t.click();await new Promise(r=>setTimeout(r,60));}return {title,expectedNodes:n,inspectorTitle:document.querySelector('.tpl-inspector-panel h3')?.textContent?.trim(),inspectorNodes:document.querySelectorAll('.tpl-node-flow-list .tpl-flow-item').length,canApply:!document.querySelector('.tpl-primary-apply-btn')?.disabled}})()");
    result.results.push({...row,ok:row.title===row.inspectorTitle&&row.expectedNodes===row.inspectorNodes&&row.canApply});
  }
  result.status='COMPLETE';

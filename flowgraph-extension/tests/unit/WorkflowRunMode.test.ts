@@ -64,11 +64,10 @@ describe('workflow run modes', () => {
   });
   it.each([
     ['t2i', 'image', 'VIDEO'], ['t2v', 'video', 'IMAGE'],
-    ['preview', 'image', 'VIDEO'], ['preview', 'video', 'IMAGE'],
   ] as const)('rejects %s outer %s / inner %s mismatch', (kind, type, inner) => {
     const n = node('a', kind);
     n.data.runReceipt = createRunReceipt(runNodeSignatures([n], [], 'p').get('a')!, {
-      [kind === 'preview' ? 'media' : type]: { type, value: { provider: 'GOOGLE_FLOW', type: inner, mediaId: 'm', projectId: 'p' } },
+      [type]: { type, value: { provider: 'GOOGLE_FLOW', type: inner, mediaId: 'm', projectId: 'p' } },
     });
     expect(buildRunModePlan('continue', [n], [], 'p').reuse).toEqual([]);
   });
@@ -84,7 +83,7 @@ describe('workflow run modes', () => {
     expect(JSON.stringify(n.data.runReceipt)).not.toContain('blob:');
   });
   it.each([undefined, null])('blocks legacy success without a receipt (%s) and all downstream without fabricating outputs', (receipt) => {
-    const nodes = [node('a', 't2i'), node('b', 'preview', 'idle'), node('c', 'preview', 'failed')];
+    const nodes = [node('a', 't2i'), node('b', 'download', 'idle'), node('c', 'download', 'failed')];
     nodes[0].data.runReceipt = receipt;
     const links = [...edges, { id: 'bc', source: 'b', target: 'c' }];
     const before = JSON.stringify(nodes);
@@ -102,12 +101,14 @@ describe('workflow run modes', () => {
     expect(restart.run).toEqual(['a', 'b', 'c']);
   });
   it.each(['failed', 'idle', 'queued', 'skipped'] as NodeStatus[])('reopens %s while preserving an independent success', (status) => {
-    const nodes = [node('a', 't2i', status), node('b', 'preview'), node('c', 't2i'), node('d', 'preview')];
+    const nodes = [node('a', 't2i', status), node('b', 'download'), node('c', 't2i'), node('d', 'download')];
     const links = [...edges, { id: 'cd', source: 'c', sourceHandle: 'image', target: 'd', targetHandle: 'media' }];
     const signatures = runNodeSignatures(nodes, links, 'p');
-    for (const n of nodes) n.data.runReceipt = createRunReceipt(signatures.get(n.id)!, {
-      [n.data.kind === 't2i' ? 'image' : 'media']: { type: 'image', value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'm', projectId: 'p' } },
-    });
+    for (const n of nodes) n.data.runReceipt = createRunReceipt(signatures.get(n.id)!,
+      n.data.kind === 't2i'
+        ? { image: { type: 'image', value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'm', projectId: 'p' } } }
+        : { file: { type: 'file', value: 'out.png' } },
+    );
     const plan = buildRunModePlan('continue', nodes, links, 'p');
     expect(plan.run).toEqual(['a', 'b']);
     expect(plan.reuse).toEqual(['c', 'd']);
@@ -134,9 +135,14 @@ describe('workflow run modes', () => {
     expect(character.value).toEqual({ name: 'A', image: { mediaId: 'm', projectId: 'p' } });
   });
   it('continue reuses completed sinks and media even with an expired URL; changes reopen downstream', () => {
-    const nodes = [node('a', 't2i'), node('b', 'preview')];
+    const nodes = [node('a', 't2i'), node('b', 'download')];
     const signatures = runNodeSignatures(nodes, edges, 'p');
-    for (const n of nodes) n.data.runReceipt = { signature: signatures.get(n.id), outputs: { [n.id === 'a' ? 'image' : 'media']: { type: 'image', value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'm', projectId: 'p' } } } };
+    for (const n of nodes) n.data.runReceipt = {
+      signature: signatures.get(n.id),
+      outputs: n.id === 'a'
+        ? { image: { type: 'image', value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'm', projectId: 'p' } } }
+        : { file: { type: 'file', value: 'out.png' } },
+    };
     expect(buildRunModePlan('continue', nodes, edges, 'p').run).toEqual([]);
     nodes[0].data.result!.previewUrl = 'https://expired.invalid';
     expect(buildRunModePlan('continue', nodes, edges, 'p').reuse).toEqual(['a', 'b']);
@@ -145,7 +151,7 @@ describe('workflow run modes', () => {
   });
 
   it('failed and pending nodes reopen downstream but preserve independent successes', () => {
-    const nodes = [node('a', 't2i'), node('b', 'preview')];
+    const nodes = [node('a', 't2i'), node('b', 'download')];
     const signatures = runNodeSignatures(nodes, edges, 'p');
     for (const n of nodes) n.data.runReceipt = { signature: signatures.get(n.id), outputs: {} };
     nodes[0].data.status = 'failed';
@@ -153,7 +159,7 @@ describe('workflow run modes', () => {
     expect(buildRunModePlan('continue', nodes, edges, 'other').reuse).toEqual([]);
   });
   it('restart runs output scope without seeding generated successes or touching the graph', () => {
-    const nodes = [node('a', 't2i'), node('b', 'preview'), node('outside', 't2i')];
+    const nodes = [node('a', 't2i'), node('b', 'download'), node('outside', 'note')];
     const before = JSON.stringify(nodes);
     const plan = buildRunModePlan('restart', nodes, edges, 'p');
     expect(plan.run).toEqual(['a', 'b']);

@@ -95,8 +95,8 @@
   cursor: pointer;
 }
 .copilot-director-compact .copilot-compact-collapse:hover {
-  color: #fff;
-  background: rgba(148, 163, 184, .13);
+  color: var(--text, #fff);
+  background: var(--surface-hover, rgba(148, 163, 184, .13));
 }
 .copilot-director-compact .copilot-textarea-wrapper { flex: 1 1 auto; }
 .copilot-director-compact .copilot-pure-textarea {
@@ -133,25 +133,25 @@
   max-width: min(520px, calc(100% - 180px));
   padding: 9px 13px;
   border-radius: 10px;
-  color: #e3edfa;
-  background: rgba(14, 23, 38, .93);
-  border: 1px solid rgba(104, 132, 174, .36);
-  box-shadow: 0 8px 25px rgba(0,0,0,.2);
-  font-size: 11px;
+  color: var(--text, #e3edfa);
+  background: var(--panel, rgba(14, 23, 38, .93));
+  border: 1px solid var(--line-strong, rgba(104, 132, 174, .36));
+  box-shadow: var(--shadow-panel, 0 8px 25px rgba(0,0,0,.2));
+  font-size: 11.5px;
 }
 .canvas-director-activity-dot {
   flex: 0 0 7px;
   width: 7px;
   height: 7px;
-  margin-top: 4px;
+  margin-top: 5px;
   border-radius: 50%;
-  background: #64748b;
+  background: var(--muted, #64748b);
 }
 .canvas-director-activity.is-running .canvas-director-activity-dot {
-  background: #38bdf8;
-  box-shadow: 0 0 0 3px rgba(56, 189, 248, .12);
+  background: var(--accent, #38bdf8);
+  box-shadow: 0 0 0 3px var(--accent-soft, rgba(56, 189, 248, .12));
 }
-.canvas-director-activity.is-error .canvas-director-activity-dot { background: #f87171; }
+.canvas-director-activity.is-error .canvas-director-activity-dot { background: var(--color-error, #f87171); }
 .canvas-director-activity-copy {
   display: flex;
   flex-direction: column;
@@ -159,12 +159,12 @@
   min-width: 0;
 }
 .canvas-director-activity-copy strong {
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 650;
   line-height: 1.35;
 }
 .canvas-director-activity-copy span {
-  color: #9eafc6;
+  color: var(--muted, #9eafc6);
   max-width: 480px;
   overflow: hidden;
   white-space: nowrap;
@@ -205,10 +205,10 @@
 .has-workflow-progress .canvas-director-activity-copy { flex: 1; gap: 6px; }
 .workflow-activity-heading,
 .workflow-activity-counts { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-.workflow-activity-heading b { color: #7dd3fc; font-size: 12px; font-variant-numeric: tabular-nums; }
-.canvas-director-activity-copy .workflow-activity-current { color: #dbeafe; font-size: 12px; font-weight: 500; }
-.workflow-activity-track { height: 5px; background: rgba(148,163,184,.22); border-radius: 999px; overflow: hidden; }
-.workflow-activity-fill { height: 100%; background: #38bdf8; border-radius: inherit; transition: width 180ms ease; }
+.workflow-activity-heading b { color: var(--accent, #7dd3fc); font-size: 12px; font-variant-numeric: tabular-nums; }
+.canvas-director-activity-copy .workflow-activity-current { color: var(--text, #dbeafe); font-size: 12px; font-weight: 500; }
+.workflow-activity-track { height: 5px; background: var(--panel-3, rgba(148,163,184,.22)); border-radius: 999px; overflow: hidden; }
+.workflow-activity-fill { height: 100%; background: var(--accent, #38bdf8); border-radius: inherit; transition: width 180ms ease; }
 .workflow-activity-counts { font-size: 10px; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .workflow-activity-fill { transition: none; } }
 }

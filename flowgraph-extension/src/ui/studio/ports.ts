@@ -151,11 +151,11 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('shot2', 'Shot 2', 'IMAGE', 'Cảnh 2 trung cảnh'),
       p('shot3', 'Shot 3', 'IMAGE', 'Cảnh 3 cận cảnh'),
       p('shot4', 'Shot 4', 'IMAGE', 'Cảnh 4 góc nghiêng'),
-      p('shot5', 'Shot 5', 'IMAGE', 'Cảnh 5 đặc tả'),
-      p('shot6', 'Shot 6', 'IMAGE', 'Cảnh 6 góc ngược'),
-      p('shot7', 'Shot 7', 'IMAGE', 'Cảnh 7 hành động'),
-      p('shot8', 'Shot 8', 'IMAGE', 'Cảnh 8 cao trào'),
-      p('shot9', 'Shot 9', 'IMAGE', 'Cảnh 9 kết thúc'),
+      p('shot5', 'Shot 5', 'IMAGE', 'Cảnh 5 đặc tả', { required: false }),
+      p('shot6', 'Shot 6', 'IMAGE', 'Cảnh 6 góc ngược', { required: false }),
+      p('shot7', 'Shot 7', 'IMAGE', 'Cảnh 7 hành động', { required: false }),
+      p('shot8', 'Shot 8', 'IMAGE', 'Cảnh 8 cao trào', { required: false }),
+      p('shot9', 'Shot 9', 'IMAGE', 'Cảnh 9 kết thúc', { required: false }),
     ],
   },
   cancelGeneration: {
@@ -200,10 +200,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
   audioInput: {
     inputs: [],
     outputs: [p('audio', 'Audio', 'AUDIO', 'Coming soon · audio runtime not verified', { connectable: false })],
-  },
-  preview: {
-    inputs: [p('media', 'Media', 'MEDIA', 'Run target', { required: true })],
-    outputs: [p('media', 'Media', 'MEDIA', 'Pass-through')],
   },
   condition: {
     inputs: [p('value', 'If', 'BOOLEAN', 'Điều kiện', { required: true })],

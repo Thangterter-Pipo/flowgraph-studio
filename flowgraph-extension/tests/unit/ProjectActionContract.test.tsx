@@ -7,9 +7,9 @@ import { ProjectDropdown, ProjectGateOverlay } from '../../src/ui/studio/Project
 import { useStudioConnection, type StudioConnection } from '../../src/ui/studio/useStudioConnection';
 import { CreateProjectDialog, SidepanelView } from '../../src/ui/sidepanel/Sidepanel';
 import { createSidepanelController } from '../../src/ui/sidepanel/controller';
-const mocks = vi.hoisted(() => ({ healthCheck: vi.fn(), selectProject: vi.fn(), createProject: vi.fn(), openStudio: vi.fn() }));
+const mocks = vi.hoisted(() => ({ healthCheck: vi.fn(), listProjects: vi.fn(), selectProject: vi.fn(), createProject: vi.fn(), openStudio: vi.fn() }));
 vi.mock('../../src/adapters/google-flow/GoogleFlowAdapter', () => ({ RealGoogleFlowAdapter: class {
-  healthCheck = mocks.healthCheck; selectProject = mocks.selectProject; createProject = mocks.createProject;
+  healthCheck = mocks.healthCheck; listProjects = mocks.listProjects; selectProject = mocks.selectProject; createProject = mocks.createProject;
 } }));
 vi.mock('../../src/ui/sidepanel/navigation', () => ({ openStudio: mocks.openStudio, openFlow: vi.fn(), studioIsOpen: vi.fn() }));
 const old = { projectId: 'old', projectName: 'Old', selectedAt: 'before' };
@@ -61,6 +61,17 @@ describe('explicit project action contract', () => {
     expect(result.current.activeProject).toEqual(old);
     await act(async () => { pending.resolve({ projectId: 'other', selectedAt: 'now' }); await work; });
     expect(result.current.activeProject?.projectId).toBe('other');
+  });
+  it('does not treat partial DOM project listings as a red projectsError', async () => {
+    mocks.listProjects.mockResolvedValue({
+      projects: [{ projectId: 'be520186-aaaa', projectTitle: 'Tháng 12 02 - 15:55' }],
+      partial: true,
+      source: 'flow-dom',
+    });
+    const { result } = renderHook(useStudioConnection);
+    await act(async () => { await result.current.refreshProjects(); });
+    expect(result.current.projects).toHaveLength(1);
+    expect(result.current.projectsError).toBeUndefined();
   });
 });
 function connection(overrides: Partial<StudioConnection> = {}): StudioConnection { return { ...health, activeProject: old, projects: [{ projectId: 'other', projectTitle: 'Other' }], projectsLoading: false, refreshing: false, refreshProjects: vi.fn().mockResolvedValue(undefined), refreshFlow: vi.fn(), refreshAccount: vi.fn(), selectProject: vi.fn(), createProject: vi.fn(), isCanvasUnlocked: false, runBlockReason: null, ...overrides }; }

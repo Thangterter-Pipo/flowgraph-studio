@@ -134,7 +134,7 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'blue',
     group: 'Image',
     preview: 'image',
-    experimental: false,
+    experimental: true,
     config: { model: '2K', serviceTier: 'SERVICE_TIER_INTERMEDIATE', targetResolution: '2K', mediaSource: 'Input MediaRef' },
   },
   {
@@ -334,14 +334,6 @@ const allPaletteSpecs: PaletteSpec[] = [
     group: 'Utility',
     preview: 'video',
     config: { mediaId: '', mediaType: 'VIDEO', projectId: '' },
-  },
-  {
-    kind: 'preview',
-    title: 'Output Preview',
-    subtitle: 'Run Target',
-    tone: 'blue',
-    group: 'Utility',
-    config: {},
   },
   {
     kind: 'condition',

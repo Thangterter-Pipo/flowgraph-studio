@@ -6,6 +6,9 @@
 
 export const BRIDGE_PREFIX = 'FLOWGRAPH_' as const;
 import { reportDiagnostic } from './devDiagnostics';
+import { redactSensitiveText } from './security';
+
+export { isSafeHttpsUrl, isSafeMediaDisplayUrl, redactSensitiveText, stripInvisibleAndControlChars } from './security';
 
 /** Pre-arranged correlation ids for one-shot UI → SW requests. */
 export const PRE_SIGNED_REQUEST_ID = 'ui:sw:request';
@@ -54,8 +57,50 @@ export type RequestType =
   | 'FLOWGRAPH_SYNC_EVENT'
   | 'FLOWGRAPH_SYNC_STATE';
 
+export const REQUEST_TYPES: ReadonlySet<RequestType> = new Set<RequestType>([
+  'FLOWGRAPH_ACCOUNT_STATUS',
+  'FLOWGRAPH_FLOW_STATUS',
+  'FLOWGRAPH_PROJECT_LIST',
+  'FLOWGRAPH_PROJECT_MEDIA_LIST',
+  'FLOWGRAPH_PROJECT_CREATE',
+  'FLOWGRAPH_PROJECT_SELECT',
+  'FLOWGRAPH_MEDIA_UPLOAD',
+  'FLOWGRAPH_GENERATE',
+  'FLOWGRAPH_GENERATE_BATCH',
+  'FLOWGRAPH_ABORT_GENERATE',
+  'FLOWGRAPH_GENERATE_PROGRESS',
+  'FLOWGRAPH_MEDIA_STATUS',
+  'FLOWGRAPH_MEDIA_DOWNLOAD',
+  'FLOWGRAPH_STITCH_CAPTURE',
+  'FLOWGRAPH_IMAGE_CAPTURE',
+  'FLOWGRAPH_CANCEL',
+  'FLOWGRAPH_PROXY_FETCH',
+  'FLOWGRAPH_CREDITS',
+  'FLOWGRAPH_EVENT',
+  'GET_FX_SESSION',
+  'RESOLVE_MEDIA_URL',
+  'FLOWGRAPH_UI_GENERATE',
+  'FLOWGRAPH_SYNC_SET_PROMPT',
+  'FLOWGRAPH_SYNC_SET_MODE',
+  'FLOWGRAPH_SYNC_SET_MODEL',
+  'FLOWGRAPH_SYNC_SET_ASPECT_RATIO',
+  'FLOWGRAPH_SYNC_SET_BATCH',
+  'FLOWGRAPH_SYNC_SET_BATCH_COUNT',
+  'FLOWGRAPH_SYNC_SET_DURATION',
+  'FLOWGRAPH_SYNC_SET_SEED',
+  'FLOWGRAPH_SYNC_SET_RESOLUTION',
+  'FLOWGRAPH_SYNC_BIND_MEDIA',
+  'FLOWGRAPH_SYNC_START_FRAME',
+  'FLOWGRAPH_SYNC_END_FRAME',
+  'FLOWGRAPH_SYNC_REFERENCE_MEDIA',
+  'FLOWGRAPH_SYNC_GENERATE',
+  'FLOWGRAPH_SYNC_CANCEL',
+  'FLOWGRAPH_SYNC_EVENT',
+  'FLOWGRAPH_SYNC_STATE',
+]);
+
 export function isRequestType(value: string): value is RequestType {
-  return value.startsWith(BRIDGE_PREFIX) || value === 'GET_FX_SESSION' || value === 'RESOLVE_MEDIA_URL';
+  return REQUEST_TYPES.has(value as RequestType);
 }
 
 export interface BridgeRequest {
@@ -97,7 +142,8 @@ export function makeResponse<T = unknown>(requestId: string, data?: T): BridgeRe
 export function makeError<T = unknown>(requestId: string, code: string, message: string, retryable = false, reason?: string): BridgeResponse<T> {
   reportDiagnostic('RPC_FAILED');
   const safeReason = sanitizeErrorReason(reason);
-  return { requestId, ok: false, error: { code, message, retryable, ...(safeReason ? { reason: safeReason } : {}) } };
+  const safeMessage = redactSensitiveText(message);
+  return { requestId, ok: false, error: { code, message: safeMessage, retryable, ...(safeReason ? { reason: safeReason } : {}) } };
 }
 
 export function normalizeError(error: unknown): BridgeError {
@@ -106,7 +152,7 @@ export function normalizeError(error: unknown): BridgeError {
     const safeReason = sanitizeErrorReason(candidate.reason);
     return {
       code: String(candidate.code ?? 'UNKNOWN'),
-      message: String(candidate.message ?? 'Unknown error'),
+      message: redactSensitiveText(String(candidate.message ?? 'Unknown error')),
       retryable: Boolean(candidate.retryable),
       ...(safeReason ? { reason: safeReason } : {}),
     };
@@ -116,12 +162,12 @@ export function normalizeError(error: unknown): BridgeError {
     const safeReason = sanitizeErrorReason(candidate.reason);
     return {
       code: 'UNKNOWN',
-      message: error.message,
+      message: redactSensitiveText(error.message),
       retryable: false,
       ...(safeReason ? { reason: safeReason } : {}),
     };
   }
-  return { code: 'UNKNOWN', message: String(error), retryable: false };
+  return { code: 'UNKNOWN', message: redactSensitiveText(String(error)), retryable: false };
 }
 
 export function timeoutable<T>(promise: Promise<T>, ms: number): Promise<T> {

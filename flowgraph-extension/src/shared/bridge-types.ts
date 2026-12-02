@@ -40,7 +40,6 @@ export type NodeKind =
   | 'imageInput'
   | 'videoInput'
   | 'audioInput'
-  | 'preview'
   | 'condition'
   | 'delay'
   | 'note';

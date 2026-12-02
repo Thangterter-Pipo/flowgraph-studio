@@ -56,6 +56,7 @@ export function mediaRefFromPayload(media: Omit<RuntimeMediaRef, 'provider'> & {
     mimeType: media.mimeType,
     fileName: media.fileName,
     watermarkStatus: media.watermarkStatus,
+    ...(media.segments?.length ? { segments: media.segments } : {}),
   });
 }
 

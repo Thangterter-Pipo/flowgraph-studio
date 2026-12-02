@@ -5,7 +5,6 @@ import {
 } from '../../src/runtime/executionPolicy';
 import { portsForKind, portTypesCompatible } from '../../src/ui/studio/ports';
 import { TextToVideoExecutor } from '../../src/runtime/executors/TextToVideoExecutor';
-import { ImageToVideoExecutor } from '../../src/runtime/executors/ImageToVideoExecutor';
 import { ExecutionContext } from '../../src/runtime/ExecutionContext';
 import { validateGraph } from '../../src/runtime/GraphValidator';
 import type { GoogleFlowAdapter } from '../../src/adapters/google-flow/GoogleFlowAdapter';
@@ -38,9 +37,8 @@ describe('Video Generation Speed Optimization (Unconstrained & Constrained)', ()
       expect(resolveEffectiveConcurrencyForStage(2, 10, { allowBurst: true })).toBe(1);
     });
 
-    it('allows Stage 4 (preview/download) to execute concurrently (up to 4)', () => {
+    it('allows Stage 4 (download) to execute concurrently (up to 4)', () => {
       expect(executionStage('download')).toBe(4);
-      expect(executionStage('preview')).toBe(4);
 
       expect(resolveEffectiveConcurrencyForStage(4, 4)).toBe(4);
       expect(resolveEffectiveConcurrencyForStage(4, 10)).toBe(4);

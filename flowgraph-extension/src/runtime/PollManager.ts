@@ -29,9 +29,12 @@ export class PollManager {
   private readonly backoffFactor: number;
 
   constructor(options: PollOptions = {}) {
-    this.intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
-    this.maxWaitMs = options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
-    this.backoffFactor = options.backoffFactor ?? DEFAULT_BACKOFF;
+    const rawInterval = options.intervalMs ?? DEFAULT_INTERVAL_MS;
+    const rawMaxWait = options.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
+    const rawBackoff = options.backoffFactor ?? DEFAULT_BACKOFF;
+    this.intervalMs = Math.max(1, Number.isFinite(rawInterval) ? rawInterval : DEFAULT_INTERVAL_MS);
+    this.maxWaitMs = Math.max(0, Number.isFinite(rawMaxWait) ? rawMaxWait : DEFAULT_MAX_WAIT_MS);
+    this.backoffFactor = Number.isFinite(rawBackoff) && rawBackoff > 1 ? rawBackoff : 1;
   }
 
   async untilTerminal(probe: () => Promise<PollProbe>, context: { abortSignal?: AbortSignal } = {}): Promise<PollProbe> {
@@ -41,7 +44,8 @@ export class PollManager {
 
     for (;;) {
       if (signal?.aborted) throw abortError();
-      const result = await probe();
+      const result = await probeWithAbort(probe, signal);
+      if (signal?.aborted) throw abortError();
       if (TERMINAL.has(result.status) || Date.now() - started >= this.maxWaitMs) {
         return Date.now() - started >= this.maxWaitMs && !TERMINAL.has(result.status)
           ? { status: 'UNKNOWN', errorMessage: `Polling timed out after ${this.maxWaitMs}ms` }
@@ -51,6 +55,40 @@ export class PollManager {
       interval = Math.min(interval * (this.backoffFactor > 1 ? this.backoffFactor : 1), this.maxWaitMs);
     }
   }
+}
+
+function invokeProbe(probe: () => Promise<PollProbe>): Promise<PollProbe> {
+  try {
+    return probe();
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+
+function probeWithAbort(probe: () => Promise<PollProbe>, signal?: AbortSignal): Promise<PollProbe> {
+  const probePromise = invokeProbe(probe);
+  if (!signal) return probePromise;
+  if (signal.aborted) {
+    probePromise.catch(() => undefined);
+    return Promise.reject(abortError());
+  }
+  return new Promise<PollProbe>((resolve, reject) => {
+    const onAbort = () => {
+      probePromise.catch(() => undefined);
+      reject(abortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    probePromise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function abortError(): Error & { code: string; retryable: boolean } {

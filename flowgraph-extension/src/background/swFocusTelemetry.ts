@@ -69,7 +69,7 @@ async function emitFocusTelemetry(activity: ProviderFocusActivity, activatedTabI
     windowId: activity.providerWindowId ?? activity.sourceWindowId,
     message: `Google Flow became the active tab while automatic provider action "${activity.action}" was running.`,
   };
-  console.warn('[FlowGraph Focus Telemetry]', payload);
+  console.info(`[FlowGraph Focus Telemetry] ${payload.message} ${JSON.stringify(payload)}`);
   await chrome.runtime.sendMessage({
     type: 'FLOWGRAPH_FOCUS_TELEMETRY',
     requestId: `sw:focus:${activity.id}`,

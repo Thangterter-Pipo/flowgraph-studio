@@ -32,9 +32,9 @@
   color: var(--text);
 }
 .sidepanel-nav-tab.active {
-  background: var(--panel);
-  border-color: var(--line);
-  color: var(--purple-2);
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-strong);
+  color: var(--accent);
   box-shadow: none;
 }
 
@@ -165,19 +165,19 @@
 
 .run-feedback-toast {
   position: fixed;
-  top: 58px;
+  top: 64px;
   left: 50%;
   z-index: 900;
-  max-width: min(560px, calc(100vw - 32px));
+  max-width: min(560px, calc(100% - 32px));
   transform: translateX(-50%);
-  padding: 8px 12px;
-  border: 1px solid var(--line);
+  padding: 8px 14px;
+  border: 1px solid var(--line-strong);
   border-radius: 9px;
   background: var(--panel);
-  color: var(--muted);
-  box-shadow: none;
-  font-size: 11px;
-  line-height: 1.35;
+  color: var(--text);
+  box-shadow: var(--shadow-panel);
+  font-size: 11.5px;
+  line-height: 1.4;
   pointer-events: none;
 }
 
@@ -203,7 +203,7 @@
   border-left: 1px solid var(--line);
 }
 
-/* Keep the Run button (and Export) on screen at narrow widths (audit H1).
+/* Keep the Run button and Project Folder control on screen at narrow widths (audit H1).
    The actions row must be allowed to shrink and the brand must not hog space. */
 @media (max-width: 1200px) {
   .studio-topbar {
@@ -226,7 +226,7 @@
   .workspace-select {
     max-width: 150px;
   }
-  /* Collapse the Save/Export labels to icons so the Run control never clips. */
+  /* Keep compact button typography so the Run control never clips. */
   .studio-topbar .fg-btn:not(.fg-btn-primary):not(.fg-icon-btn) span,
 .studio-topbar .fg-btn:not(.fg-btn-primary):not(.fg-icon-btn) {
     font-size: 12px;
@@ -240,9 +240,8 @@
   .fg-brand-project {
     display: none;
   }
-  /* Collapse Save/Export to icons and the account pill to its icon so the Run
-     control stays fully on screen in the narrow extension viewport (audit H1).
-     The Run button keeps its label. */
+  /* Collapse secondary action labels (Folder) and the account pill to icons
+     so the Run control stays fully on screen in narrow extension viewports. */
   .studio-topbar .fg-btn-label {
     display: none;
   }
@@ -262,7 +261,7 @@
     flex-wrap: nowrap;
   }
 }
-.connection-pill { min-height:34px; display:flex; align-items:center; gap:8px; padding:0 10px; border:1px solid var(--line); border-radius:9px; background:var(--panel-2); font-size:11px; color:var(--muted); }
+.connection-pill { height:34px; min-height:34px; min-block-size:34px; box-sizing:border-box; display:inline-flex; align-items:center; gap:7px; padding:0 10px; border:1px solid transparent; border-radius:8px; background:var(--panel-2); font-size:12px; color:var(--muted); }
 .studio-main {
   min-height: 0;
   display: flex;
@@ -327,15 +326,14 @@
 }
 
 .dock-tab-btn.active {
-  background: rgba(141, 77, 247, 0.12);
-  border-color: rgba(141, 77, 247, 0.5);
-  /* Was #c084fc (3.35:1 on the dark dock) — brighter lavender for >=4.5:1. */
-  color: #d8b4fe;
-  box-shadow: inset 0 0 8px rgba(141, 77, 247, 0.1);
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-strong);
+  color: var(--accent);
+  box-shadow: none;
 }
 
 .dock-tab-btn.active svg {
-  color: #d8b4fe;
+  color: var(--accent);
   filter: none;
 }
 
@@ -413,12 +411,15 @@
   height: 28px;
   margin: 0 0 10px;
   padding: 0 8px;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   border-radius: 6px;
   background: var(--surface-input, rgba(16, 21, 35, 0.7));
   color: var(--muted, #64748b);
   box-sizing: border-box;
   transition: border-color 0.15s ease, background 0.15s ease;
+}
+.sidebar-modern-search:hover {
+  border-color: color-mix(in oklab, var(--line) 75%, transparent);
 }
 .sidebar-modern-search .search-icon-left {
   flex-shrink: 0;
@@ -431,6 +432,7 @@
   border: 0;
   outline: 0;
   background: transparent;
+  box-shadow: none;
   color: var(--text);
   font-size: 11px;
   padding: 0;
@@ -440,11 +442,11 @@
   opacity: 0.65;
 }
 .sidebar-modern-search:focus-within {
-  border-color: var(--accent, rgba(141,77,247,.65));
+  border-color: var(--accent, #356be6);
   background: var(--surface-input-focus, rgba(14,20,31,.9));
 }
 .sidebar-modern-search:focus-within .search-icon-left {
-  color: var(--accent, #a855f7);
+  color: var(--accent, #356be6);
   opacity: 1;
 }
 
@@ -477,27 +479,37 @@
 }
 
 .filter-pill-btn {
-  padding: 5px 13px;
-  border-radius: 9999px;
+  height: 28px;
+  min-height: 28px;
+  min-block-size: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  border-radius: 7px;
   background: transparent;
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
+  line-height: 1.2;
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.15s ease;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .filter-pill-btn:hover {
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--surface-hover);
+  border-color: color-mix(in oklab, var(--line) 65%, transparent);
   color: var(--text);
 }
 
 .filter-pill-btn.active {
-  background: #141d2c;
-  border-color: #a855f7;
-  color: #ffffff;
+  background: var(--accent-soft);
+  border-color: var(--accent-soft-strong);
+  color: var(--accent-strong);
+  font-weight: 600;
   box-shadow: none;
 }
 
@@ -677,8 +689,8 @@
 }
 
 .sidebar-pill-btn.active {
-  background: #192438;
-  color: #a78bfa;
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 
 .sidebar-nodes-list {
@@ -770,8 +782,8 @@
 .canvas-wrap { position:relative; min-height:0; height:100%; overflow:hidden; background:var(--bg); }
 .canvas-toolbar { position:absolute; z-index:30; right:16px; bottom:16px; left:auto; top:auto; display:flex; gap:4px; background:var(--panel-2); border:1px solid var(--line); border-radius:9px; padding:4px; box-shadow:var(--shadow); }
 .canvas-state-actions { position:absolute; z-index:10; right:12px; top:11px; display:flex; gap:5px; }
-.demo-chip { min-height:29px; padding:0 9px; border-radius:7px; border:1px solid var(--line); background:var(--panel); font-size:9px; cursor:pointer; color:var(--muted); }
-.demo-chip.active { color:#d7c3ff; border-color:var(--purple-2); background:var(--panel-3); }
+.demo-chip { min-height:29px; padding:0 9px; border-radius:7px; border:1px solid transparent; background:var(--panel-2); font-size:9px; cursor:pointer; color:var(--muted); }
+.demo-chip.active { color:var(--accent); border-color:var(--accent-soft-strong); background:var(--accent-soft); }
 .react-flow__background { background:var(--bg); }
 .react-flow__controls { background:var(--panel-2); border:1px solid var(--line); border-radius:9px; overflow:hidden; box-shadow:var(--shadow); }
 .react-flow__controls-button { background:var(--panel-2); border-color:var(--line); fill:var(--muted); }

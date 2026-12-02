@@ -32,7 +32,7 @@ export class GatewayGeminiAdapter implements GeminiAdapter {
         const raw = localStorage.getItem(key);
         if (raw) {
           const parsed = JSON.parse(raw) as { aiGatewayUrl?: string; aiModel?: string; aiApiKey?: string };
-          if (parsed && typeof parsed === 'object') return parsed;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
         }
       } catch { /* ignore malformed settings */ }
     }
@@ -56,7 +56,7 @@ export class GatewayGeminiAdapter implements GeminiAdapter {
     }
     if (options.apiKey !== undefined) {
       this.explicitApiKey = options.apiKey;
-      this.apiKey = options.apiKey;
+      this.apiKey = String(options.apiKey).trim();
     }
     if (options.defaultModel) {
       this.explicitModel = options.defaultModel;
@@ -65,6 +65,9 @@ export class GatewayGeminiAdapter implements GeminiAdapter {
   }
 
   async enhancePrompt(prompt: string, options?: GeminiEnhanceOptions): Promise<string> {
+    if (options?.abortSignal?.aborted) {
+      throw new Error('AI Gateway request aborted.');
+    }
     this.refreshConfig();
     const style = options?.style || 'AUTO';
     const custom = options?.customInstruction ? ` Additional instructions: ${options.customInstruction}` : '';
@@ -100,6 +103,7 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
 
     interface ChatCompletionResponse {
       choices?: Array<{ message?: { content?: string | null } }>;
+      error?: { message?: string };
     }
     const parseCompletionOrSse = (rawText: string): ChatCompletionResponse | null => {
       const trimmed = (rawText ?? '').trim();
@@ -112,20 +116,30 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
         }
         let content = '';
         let parsedAny = false;
+        let sseErrorMessage: string | undefined;
         for (const line of trimmed.split(/\r?\n/)) {
           const m = line.match(/^data:\s*(.*)$/);
           if (!m) continue;
           const frame = m[1].trim();
           if (!frame || frame === '[DONE]') continue;
           try {
-            const chunk = JSON.parse(frame) as { choices?: Array<{ delta?: { content?: string | null }; message?: { content?: string | null } }> };
+            const chunk = JSON.parse(frame) as {
+              choices?: Array<{ delta?: { content?: string | null }; message?: { content?: string | null } }>;
+              error?: { message?: string };
+            };
             parsedAny = true;
+            if (!sseErrorMessage && typeof chunk?.error?.message === 'string' && chunk.error.message.trim()) {
+              sseErrorMessage = chunk.error.message.trim().slice(0, 180).replace(/[\r\n\t]+/g, ' ');
+            }
             const deltaText = chunk?.choices?.[0]?.delta?.content ?? chunk?.choices?.[0]?.message?.content;
             if (typeof deltaText === 'string') content += deltaText;
           } catch { /* skip malformed SSE frame */ }
         }
         if (!parsedAny) {
           throw new Error('AI Gateway trả về dữ liệu không phải JSON. Kiểm tra cấu hình model và nhật ký gateway.');
+        }
+        if (!content.trim() && sseErrorMessage) {
+          throw new Error(`AI Gateway SSE error: ${sseErrorMessage}`);
         }
         return { choices: [{ message: { content } }] };
       }
@@ -161,17 +175,46 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
         data?: ProxyFetchPayload;
         payload?: ProxyFetchPayload;
       }
-      const bridgeRes = await new Promise<ProxyFetchReply | undefined>((resolve) => {
-        chrome.runtime.sendMessage(
-          {
-            type: 'FLOWGRAPH_PROXY_FETCH',
-            payload: { url, method: 'POST', headers, body: bodyStr },
-          },
-          (reply) => {
-            const err = chrome.runtime?.lastError?.message;
-            resolve(err ? { ok: false, error: { message: err } } : (reply as ProxyFetchReply | undefined));
-          }
-        );
+      const abortSignal = options?.abortSignal;
+      const bridgeRes = await new Promise<ProxyFetchReply | undefined>((resolve, reject) => {
+        let settled = false;
+        const cleanup = () => {
+          clearTimeout(timer);
+          abortSignal?.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error('AI Gateway request aborted.'));
+        };
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve({ ok: false, error: { message: 'AI Gateway bridge request timed out.' } });
+        }, 120_000);
+        abortSignal?.addEventListener('abort', onAbort, { once: true });
+        try {
+          chrome.runtime.sendMessage(
+            {
+              type: 'FLOWGRAPH_PROXY_FETCH',
+              payload: { url, method: 'POST', headers, body: bodyStr },
+            },
+            (reply) => {
+              if (settled) return;
+              settled = true;
+              cleanup();
+              const err = chrome.runtime?.lastError?.message;
+              resolve(err ? { ok: false, error: { message: err } } : (reply as ProxyFetchReply | undefined));
+            }
+          );
+        } catch (err) {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve({ ok: false, error: { message: err instanceof Error ? err.message : 'Service worker message send failed' } });
+        }
       });
 
       if (bridgeRes?.error && !bridgeRes?.data) {
@@ -184,19 +227,22 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
       resData = parseCompletionOrSse(response.text ?? '');
     } else {
       const controller = new AbortController();
+      const abortSignal = options?.abortSignal;
+      const onAbort = () => controller.abort();
+      abortSignal?.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => controller.abort(), 4000);
-      let res: Response;
       try {
-        res = await fetch(url, { method: 'POST', headers, body: bodyStr, signal: controller.signal });
+        const res = await fetch(url, { method: 'POST', headers, body: bodyStr, signal: controller.signal });
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          throw providerFailure(res.status, errText || res.statusText);
+        }
+        const rawText = await res.text();
+        resData = parseCompletionOrSse(rawText);
       } finally {
         clearTimeout(timer);
+        abortSignal?.removeEventListener('abort', onAbort);
       }
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw providerFailure(res.status, errText || res.statusText);
-      }
-      const rawText = await res.text();
-      resData = parseCompletionOrSse(rawText);
     }
 
     const content = resData?.choices?.[0]?.message?.content?.trim();

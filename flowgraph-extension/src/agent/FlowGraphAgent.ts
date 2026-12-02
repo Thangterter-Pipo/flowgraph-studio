@@ -16,6 +16,45 @@ import type {
   AgentStep,
 } from './types';
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function buildFailureKey(name: string, args: Record<string, unknown>): string | undefined {
+  if (name === 'build_planned_video') {
+    return typeof args.planId === 'string' ? `plan:${args.planId}` : undefined;
+  }
+  if (!Array.isArray(args.nodes) || args.nodes.length === 0) return undefined;
+  const pairs: Array<[string, string]> = [];
+  for (const item of args.nodes) {
+    if (!isPlainObject(item) || typeof item.alias !== 'string' || typeof item.kind !== 'string') {
+      return undefined;
+    }
+    pairs.push([item.alias, item.kind]);
+  }
+  pairs.sort();
+  return JSON.stringify([args.mode ?? 'reconcile', pairs]);
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error && error.message) return error.message;
+  if (isPlainObject(error) && typeof error.message === 'string' && error.message) return error.message;
+  return fallback;
+}
+
+const GRAPH_EDIT_TOOLS = new Set([
+  'add_node',
+  'update_node_config',
+  'connect_nodes',
+  'disconnect_edge',
+  'remove_node',
+  'clear_canvas',
+  'auto_layout',
+  'build_workflow',
+  'build_planned_video',
+  'apply_selective_repair',
+]);
+
 export class FlowGraphAgent {
   private client: AgentClient;
   private toolRunner: FlowGraphAgentToolRunner;
@@ -168,44 +207,80 @@ export class FlowGraphAgent {
     let unresolvedErrorTool = '';
     let plannerError = '';
     let buildError = '';
-    let failedBuildKey:string|undefined;
-    const buildKey=(name:string,args:Record<string,any>)=>name==='build_planned_video'?(typeof args?.planId==='string'?'plan:'+args.planId:undefined):Array.isArray(args?.nodes)&&args.nodes.length&&args.nodes.every((n:any)=>typeof n?.alias==='string'&&typeof n?.kind==='string')?JSON.stringify([args.mode??'reconcile',args.nodes.map((n:any)=>[n.alias,n.kind]).sort()]):undefined;
-    const isBuildTool=(name:string)=>name==='build_workflow'||name==='build_planned_video';
-    const recordToolFailure=(name:string,message:string,args:Record<string,any>={})=>{
-      if(name==='plan_video_workflow')plannerError=message;
-      else if(isBuildTool(name)){buildError=message;failedBuildKey=buildKey(name,args);}
-      else {unresolvedError=message;unresolvedErrorTool=name;}
+    let failedBuildKey: string | undefined;
+    const isBuildTool = (name: string) => name === 'build_workflow' || name === 'build_planned_video';
+    const recordToolFailure = (name: string, message: string, args: Record<string, unknown> = {}) => {
+      if (name === 'plan_video_workflow') plannerError = message;
+      else if (isBuildTool(name)) {
+        buildError = message;
+        failedBuildKey = buildFailureKey(name, args);
+      } else {
+        unresolvedError = message;
+        unresolvedErrorTool = name;
+      }
     };
     let approvalDeclined = false;
 
     try {
       // Explicit sign-off is a bounded deterministic engine path. No LLM-generated
       // approval, extra Generate, or indefinite planning round trip.
-      if(explicitMasterSignoff(currentUserRequest)){
-        const execute=async(name:string,args:Record<string,any>={})=>{
-          if(signal.aborted)throw Error('AGENT_ABORTED');
-          this.emitStep({type:'tool_call',title:'Thực thi: '+name,toolName:name,toolArgs:args});
-          const result=name==='authorize_master_signoff'
-            ?this.toolRunner.authorizeMasterSignoff(currentUserRequest)
-            :await this.toolRunner.executeTool(name,args,signal);
-          this.emitStep({type:'tool_result',title:(result?.success===true?'Hoàn thành: ':'Lỗi: ')+name,toolName:name,toolResult:result});
-          if(result?.success!==true)throw Error(result?.error||'MASTER_TOOL_FAILED');
+      if (explicitMasterSignoff(currentUserRequest)) {
+        const execute = async (name: string, args: Record<string, unknown> = {}) => {
+          if (signal.aborted) throw Error('AGENT_ABORTED');
+          this.emitStep({ type: 'tool_call', title: 'Thực thi: ' + name, toolName: name, toolArgs: args });
+          const rawResult: unknown =
+            name === 'authorize_master_signoff'
+              ? this.toolRunner.authorizeMasterSignoff(currentUserRequest)
+              : await this.toolRunner.executeTool(name, args, signal);
+          const result = isPlainObject(rawResult) ? rawResult : {};
+          this.emitStep({
+            type: 'tool_result',
+            title: (result.success === true ? 'Hoàn thành: ' : 'Lỗi: ') + name,
+            toolName: name,
+            toolResult: result,
+          });
+          if (result.success !== true) {
+            throw Error(typeof result.error === 'string' ? result.error : 'MASTER_TOOL_FAILED');
+          }
           return result;
         };
         await execute('get_quality_action_plan');
-        const signoff=await execute('authorize_master_signoff');
-        const sources=await execute('get_master_sources');
-        if(sources.sources?.length!==1)throw Error('MASTER_SELECT_VERIFIED_STITCH');
-        const prepared=await execute('prepare_master',{nodeId:sources.sources[0].nodeId});
-        if(!prepared.downloadReady||typeof prepared.masterId!=='string')throw Error('MASTER_LOUDNESS_NOT_ACCEPTABLE');
-        const verified=await execute('verify_master',{masterId:prepared.masterId});
-        if(!verified.downloadReady||verified.receipt?.sha256!==prepared.receipt?.sha256)throw Error('MASTER_VERIFY_RECEIPT_MISMATCH');
-        const downloaded=await execute('download_master',{masterId:prepared.masterId,filename:'FlowGraph-master-signoff-review'});
-        if(!Number.isSafeInteger(downloaded.downloadId)||downloaded.sha256!==verified.receipt.sha256||downloaded.bytes!==verified.receipt.bytes)throw Error('MASTER_DOWNLOAD_RECEIPT_MISMATCH');
+        const signoff = await execute('authorize_master_signoff');
+        const sources = await execute('get_master_sources');
+        const sourceList = Array.isArray(sources.sources) ? sources.sources : [];
+        const firstSource = isPlainObject(sourceList[0]) ? sourceList[0] : undefined;
+        if (sourceList.length !== 1 || !firstSource) throw Error('MASTER_SELECT_VERIFIED_STITCH');
+        const prepared = await execute('prepare_master', { nodeId: firstSource.nodeId });
+        if (!prepared.downloadReady || typeof prepared.masterId !== 'string') {
+          throw Error('MASTER_LOUDNESS_NOT_ACCEPTABLE');
+        }
+        const preparedReceipt = isPlainObject(prepared.receipt) ? prepared.receipt : undefined;
+        const verified = await execute('verify_master', { masterId: prepared.masterId });
+        const verifiedReceipt = isPlainObject(verified.receipt) ? verified.receipt : undefined;
+        if (!verified.downloadReady || !verifiedReceipt || verifiedReceipt.sha256 !== preparedReceipt?.sha256) {
+          throw Error('MASTER_VERIFY_RECEIPT_MISMATCH');
+        }
+        const downloaded = await execute('download_master', {
+          masterId: prepared.masterId,
+          filename: 'FlowGraph-master-signoff-review',
+        });
+        if (
+          !Number.isSafeInteger(downloaded.downloadId) ||
+          downloaded.sha256 !== verifiedReceipt.sha256 ||
+          downloaded.bytes !== verifiedReceipt.bytes
+        ) {
+          throw Error('MASTER_DOWNLOAD_RECEIPT_MISMATCH');
+        }
         this.setStatus('success');
-        const summary='SIGN_OFF_OVERRIDE: Đã tải master kỹ thuật theo nghiệm thu bản dựng hiện tại; QC hình ảnh vẫn là '+signoff.sampleGate+'. File: '+downloaded.filename+' | SHA-256: '+downloaded.sha256;
-        this.emitStep({type:'success',title:'Master kỹ thuật đã tải xuống',details:summary});
-        return {success:true,summary};
+        const summary =
+          'SIGN_OFF_OVERRIDE: Đã tải master kỹ thuật theo nghiệm thu bản dựng hiện tại; QC hình ảnh vẫn là ' +
+          String(signoff.sampleGate ?? 'UNVERIFIED') +
+          '. File: ' +
+          String(downloaded.filename ?? '') +
+          ' | SHA-256: ' +
+          String(downloaded.sha256 ?? '');
+        this.emitStep({ type: 'success', title: 'Master kỹ thuật đã tải xuống', details: summary });
+        return { success: true, summary };
       }
       while (turnCount < maxTurns) {
         if (signal.aborted) {
@@ -268,9 +343,13 @@ export class FlowGraphAgent {
             return { success: false, error: 'Tác vụ đã bị hủy bởi người dùng.' };
           }
 
-          let args: Record<string, any> = {};
+          let args: Record<string, unknown> = {};
           try {
-            args = JSON.parse(call.function.arguments || '{}');
+            const parsedArgs: unknown = JSON.parse(call.function.arguments || '{}');
+            if (!isPlainObject(parsedArgs)) {
+              throw new Error('NON_OBJECT_TOOL_ARGUMENTS');
+            }
+            args = parsedArgs;
           } catch {
             const result = { success: false, error: 'INVALID_TOOL_ARGUMENTS',
               message: 'Công cụ trả tham số JSON không hợp lệ. Không thực thi thao tác; hãy gửi lại đúng định dạng.' };
@@ -290,35 +369,36 @@ export class FlowGraphAgent {
             details: `Tham số: ${JSON.stringify(args).slice(0, 220)}...`,
           });
 
-          let result: any;
+          let result: unknown;
           try {
             if(call.function.name==='trigger_render'&&(buildError||plannerError||(graphEditAttempted&&!validatedGraph)))result={success:false,error:'WORKFLOW_BUILD_NOT_VERIFIED'};
             else if(!completion.permits(call.function.name,args))result={success:false,error:'COMPLETION_GATE_ORDER_BLOCKED'};
             else result = await this.toolRunner.executeTool(call.function.name, args, signal);
             if(signal.aborted)return {success:false,error:'Tác vụ đã bị hủy bởi người dùng.'};
             completion.observe(call.function.name,result);
-            if(result?.success===true&&!result?.error){
+            const resultObj = isPlainObject(result) ? result : undefined;
+            if(resultObj?.success===true&&!resultObj.error){
               if(call.function.name==='plan_video_workflow')plannerError='';
               if(unresolvedError&&unresolvedErrorTool===call.function.name){unresolvedError='';unresolvedErrorTool='';}
-              if(isBuildTool(call.function.name)&&result.changed===true&&result.validated===true){
-                const compiled=call.function.name==='build_planned_video'||result.recovery==='COMPILED_PLAN_APPLIED';
+              if(isBuildTool(call.function.name)&&resultObj.changed===true&&resultObj.validated===true){
+                const compiled=call.function.name==='build_planned_video'||resultObj.recovery==='COMPILED_PLAN_APPLIED';
                 if(compiled){plannerError='';buildError='';failedBuildKey=undefined;}
-                else if(failedBuildKey!==undefined&&failedBuildKey===buildKey(call.function.name,args)){buildError='';failedBuildKey=undefined;}
+                else if(failedBuildKey!==undefined&&failedBuildKey===buildFailureKey(call.function.name,args)){buildError='';failedBuildKey=undefined;}
               }
             }
-            if (['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'build_workflow', 'build_planned_video','apply_selective_repair'].includes(call.function.name)) {
-              if (result?.success === true && result?.changed !== false) {
+            if (GRAPH_EDIT_TOOLS.has(call.function.name)) {
+              if (resultObj?.success === true && resultObj.changed !== false) {
                 graphEditAttempted = true;
                 builtGraphIdentity=this.toolRunner.getGraphIdentity();
                 // auto_layout only updates visual x/y positions, not graph structure or node config.
                 if (call.function.name !== 'auto_layout') {
                   // A candidate pass is not a receipt for the committed graph.
-                  validatedGraph = call.function.name==='apply_selective_repair' && result?.validated === true;
+                  validatedGraph = call.function.name==='apply_selective_repair' && resultObj.validated === true;
                 }
               }
             }
             if (call.function.name === 'validate_graph') {
-              validatedGraph = result?.valid === true;
+              validatedGraph = resultObj?.valid === true;
               if (validatedGraph) {
                 // Re-anchor builtGraphIdentity to the committed graph just validated so benign
                 // pre-validation UI normalizations (e.g. account serviceTier sync) do not trigger
@@ -326,40 +406,47 @@ export class FlowGraphAgent {
                 builtGraphIdentity = this.toolRunner.getGraphIdentity();
                 if (unresolvedError.startsWith('Đồ thị chưa hợp lệ: ')) { unresolvedError = ''; unresolvedErrorTool = ''; }
               } else {
-                unresolvedError = 'Đồ thị chưa hợp lệ: ' + (result?.errors?.map((issue:{message:string})=>issue.message).join('; ')||'Không có xác nhận hợp lệ.');
+                const rawErrors = Array.isArray(resultObj?.errors) ? resultObj.errors : [];
+                const errorText = rawErrors
+                  .map((issue) => (isPlainObject(issue) && typeof issue.message === 'string' ? issue.message : ''))
+                  .filter(Boolean)
+                  .join('; ');
+                unresolvedError = 'Đồ thị chưa hợp lệ: ' + (errorText || 'Không có xác nhận hợp lệ.');
                 unresolvedErrorTool = 'validate_graph';
               }
             }
             if (call.function.name === 'request_render_approval') {
-              approvalDeclined = result?.approved !== true;
+              approvalDeclined = resultObj?.approved !== true;
               if (approvalDeclined) unresolvedError = 'Người dùng không chấp thuận đề xuất render.';
               else if (unresolvedError === 'Người dùng không chấp thuận đề xuất render.') unresolvedError = '';
             }
-            if (call.function.name === 'trigger_render' && result?.success === true) {
+            if (call.function.name === 'trigger_render' && resultObj?.success === true) {
               validatedGraph = true; // trigger_render revalidates before requesting the actual run
               renderStarted = true;
               builtGraphIdentity = this.toolRunner.getGraphIdentity();
             }
-            if (result?.success === false || result?.error) {
-              recordToolFailure(call.function.name,String(result?.message || result?.error || 'Công cụ không thành công.'),args);
+            const hasToolFailure = resultObj?.success === false || Boolean(resultObj?.error);
+            if (hasToolFailure) {
+              recordToolFailure(call.function.name,String(resultObj?.message || resultObj?.error || 'Công cụ không thành công.'),args);
             }
             this.emitStep({
               type: 'tool_result',
-              title: result?.success === false || result?.error
+              title: hasToolFailure
                 ? `Không thể hoàn thành: ${call.function.name}`
                 : `✓ Hoàn thành: ${call.function.name}`,
               toolName: call.function.name,
               toolResult: result,
               details: typeof result === 'object' ? JSON.stringify(result).slice(0, 250) : String(result),
             });
-          } catch (toolErr: any) {
-            result = { error: toolErr?.message || 'Lỗi thực thi công cụ' };
-            recordToolFailure(call.function.name,result.error,args);
+          } catch (toolErr: unknown) {
+            const message = errorMessage(toolErr, 'Lỗi thực thi công cụ');
+            result = { error: message };
+            recordToolFailure(call.function.name, message, args);
             this.emitStep({
               type: 'error',
               title: `✗ Lỗi công cụ: ${call.function.name}`,
               toolName: call.function.name,
-              details: result.error,
+              details: message,
             });
           }
 
@@ -397,12 +484,12 @@ export class FlowGraphAgent {
             : 'Đã trả lời yêu cầu trò chuyện.'),
       });
       return { success: true, summary: finalSummary };
-    } catch (err: any) {
+    } catch (err: unknown) {
       if (signal.aborted) {
         return { success: false, error: 'Tác vụ đã bị hủy bởi người dùng.' };
       }
       this.setStatus('error');
-      const errMsg = err?.message || 'Lỗi không xác định khi chạy Agent';
+      const errMsg = errorMessage(err, 'Lỗi không xác định khi chạy Agent');
       this.emitStep({
         type: 'error',
         title: 'Lỗi trong quá trình Agent thực thi',

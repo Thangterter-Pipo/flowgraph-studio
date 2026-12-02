@@ -47,11 +47,10 @@ export class CacheStore implements RuntimeCache {
 
 /**
  * Fail-safe cache policy: transient URL resolvers and effectful sinks must always
- * execute. Preview needs a fresh signed previewUrl (CacheStore strips *url fields);
- * Download with autoDownload must call adapter.downloadMedia on every Run.
+ * execute. Download with autoDownload must call adapter.downloadMedia on every Run.
  * Generation / upload / Gemini credit-saving kinds stay cacheable.
  */
-const UNCACHABLE_SINK_KINDS = new Set(['preview', 'download']);
+const UNCACHABLE_SINK_KINDS = new Set(['download']);
 
 export function isCacheableNodeKind(kind: string): boolean {
   return !UNCACHABLE_SINK_KINDS.has(kind);

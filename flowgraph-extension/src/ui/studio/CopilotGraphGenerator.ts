@@ -330,8 +330,8 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
           subtitle: 'I2V Motion',
           tone: 'green',
           config: {
-            model: 'Omni 1.1 Flash',
-            duration: '10s',
+            model: 'Omni 1.2 Flash',
+            duration: '10 seconds',
             targetResolution: '720p',
             prompt: sceneData?.prompt || `Cinematic motion for shot ${i}`,
           },

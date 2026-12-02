@@ -1,16 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { getPresentationSpec, isVideoPresentationNode } from '../../src/ui/studio/nodePresentationSpec';
+import { palette } from '../../src/ui/studio/model';
 
 describe('PresentationSemantics & Renderer Verification', () => {
   const ALL_KINDS = [
     'prompt', 'uploadImage', 'mediaInput', 'imageInput', 'videoInput', 'audioInput',
     'gemini', 'creationAgent',
     't2i', 'imageTransform', 'imageUpscale',
-    't2v', 'i2v', 'extend', 'interpolation', 'reference', 'videoUpscale',
+    't2v', 'i2v', 'extend', 'interpolation', 'reference', 'videoUpscale', 'videoLastFrame',
     'characterAssign', 'likenessCheck', 'likenessList',
-    'download', 'preview',
+    'download',
     'condition', 'delay', 'note', 'cancelGeneration'
   ];
 
@@ -36,29 +35,19 @@ describe('PresentationSemantics & Renderer Verification', () => {
     }
   });
 
-  it('ensures preview and download nodes have clean semantic contracts', () => {
-    const previewSpec = getPresentationSpec('preview');
-    expect(previewSpec.controls).toEqual([]);
-    expect(previewSpec.isMediaHolder).toBe(true);
-    expect(previewSpec.category).toBe('OUTPUT');
-    expect(previewSpec.archetype).toBe('media-preview');
+  it('ensures videoLastFrame displays inline images, download keeps OUTPUT semantics, and preview is removed', () => {
+    const lastFrameSpec = getPresentationSpec('videoLastFrame');
+    expect(lastFrameSpec.controls).toEqual([]);
+    expect(lastFrameSpec.isMediaHolder).toBe(true);
+    expect(lastFrameSpec.isVideoMedia).toBe(false);
+    expect(lastFrameSpec.category).toBe('VIDEO');
 
     const downloadSpec = getPresentationSpec('download');
     expect(downloadSpec.controls).toEqual([]);
     expect(downloadSpec.archetype).toBe('download');
     expect(downloadSpec.category).toBe('OUTPUT');
-  });
 
-  it('presents Preview as Output Preview / Run Target, not generic pass-through', () => {
-    const modelSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/model.ts'), 'utf8');
-    const nodeSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/WorkflowNode.tsx'), 'utf8');
-    const portsSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/ports.ts'), 'utf8');
-    expect(modelSrc).toMatch(/kind: 'preview'[\s\S]{0,180}title: 'Output Preview'/);
-    expect(modelSrc).toMatch(/Run Target/);
-    // WorkflowNode renders the preview header as Vietnamese "Xem trước" (audit F copy).
-    expect(nodeSrc).toContain("'Xem trước'");
-    expect(portsSrc).toMatch(/preview:\s*\{[\s\S]*?required: true/);
-    expect(portsSrc).toMatch(/preview:\s*\{[\s\S]*?outputs: \[p\('media'/);
+    expect(palette.some((spec) => spec.kind === 'preview')).toBe(false);
   });
 
   it('ensures delay node has compact utility archetype and delay control', () => {

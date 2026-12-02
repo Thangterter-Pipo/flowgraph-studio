@@ -46,7 +46,8 @@ export interface PreflightReport {
 }
 const generation = new Set(['t2i','t2v','i2v','reference','extend','interpolation']);
 const upscale = new Set(['imageUpscale','videoUpscale']);
-const local = new Set(['prompt','mediaInput','videoInput','preview','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit']);
+const local = new Set(['prompt','mediaInput','videoInput','imageSelect','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit']);
+const zeroCreditKinds = new Set(['prompt','mediaInput','videoInput','imageSelect','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit','download','uploadImage','videoLastFrame','gemini']);
 const supported = new Set(runtimeCapabilityMatrix.filter(x=>x.executor).map(x=>x.kind));
 const providerDependent = (n:Node) => !local.has(n.kind) && n.kind!=='gemini';
 const issue = (code:string,message:string,nodeIds:string[]=[],severity:ValidationIssue['severity']='ERROR'):ValidationIssue=>({code,message,nodeIds,severity});
@@ -57,11 +58,17 @@ function exactVariants(n:Node){
   const c=n.config;
   const seconds=c.duration?.match(/^([1-9]\d*)\s*(?:seconds?|s)?$/i)?.[1];
   const ratio=ratioCodes[c.aspectRatio?.match(/\d+:\d+/)?.[0]??''];
-  return variantsForNode(n.kind,c).filter(v=>
+  const matches = variantsForNode(n.kind,c).filter(v=>
     !!c.model && normalizeFlowUiModelLabel(v.familyName)===normalizeFlowUiModelLabel(c.model) &&
     (!c.usageKey||v.usageKey===c.usageKey) &&
     (v.durationSeconds===null||!!seconds&&v.durationSeconds===Number(seconds)) &&
     (!ratio||!v.aspectRatios.length||v.aspectRatios.includes(ratio)));
+  if (!c.usageKey && c.model) {
+    const targetRaw = normalizeFlowUiModelLabel(c.model);
+    const exactRawMatches = matches.filter(v => normalizeFlowUiModelLabel(v.rawFamilyName ?? v.familyName) === targetRaw);
+    if (exactRawMatches.length) return exactRawMatches;
+  }
+  return matches;
 }
 export async function validateModelAvailability(nodes:Node[],provider?:ProviderSnapshot,projectId?:string):Promise<ModelValidationResult>{
   const issues:ValidationIssue[]=[],checkedNodeIds:string[]=[];
@@ -113,7 +120,9 @@ export function validateRequiredSockets(nodes:Node[],edges:Edge[]):SocketValidat
   const report=validateGraph(nodes,edges,{activeProject:{projectId:'preflight-socket-check'},supportedKinds:supported});
   const issues=[...report.errors.filter(x=>x.code!=='CYCLE_DETECTED'),...report.warnings];
   const ids=new Set<string>(),edgeIds=new Set<string>(),bindings=new Set<string>();
+  const nodeById=new Map<string,Node>();
   for(const n of nodes){
+    if(!nodeById.has(n.id))nodeById.set(n.id,n);
     if(!n.id||ids.has(n.id))issues.push(issue('DUPLICATE_NODE_ID','Missing or duplicate node ID.',[n.id]));
     ids.add(n.id);
     for(const p of n.inputs.filter(p=>p.required)){
@@ -127,8 +136,8 @@ export function validateRequiredSockets(nodes:Node[],edges:Edge[]):SocketValidat
   for(const e of edges){
     if(!e.id||edgeIds.has(e.id))issues.push(issue('DUPLICATE_EDGE_ID','Missing or duplicate edge ID.',[e.source,e.target]));
     edgeIds.add(e.id);
-    const out=nodes.find(n=>n.id===e.source)?.outputs.find(p=>p.id===e.sourceHandle);
-    const inp=nodes.find(n=>n.id===e.target)?.inputs.find(p=>p.id===e.targetHandle);
+    const out=nodeById.get(e.source)?.outputs.find(p=>p.id===e.sourceHandle);
+    const inp=nodeById.get(e.target)?.inputs.find(p=>p.id===e.targetHandle);
     if(out&&inp&&!portTypesCompatible(out.type,inp.type)&&!issues.some(i=>i.code==='TYPE_MISMATCH'&&i.message.includes('Edge "'+e.id+'"')))issues.push(issue('TYPE_MISMATCH','Edge "'+e.id+'" connects incompatible socket types.',[e.source,e.target]));
     const key=JSON.stringify([e.source,e.sourceHandle,e.target,e.targetHandle]);
     if(bindings.has(key))issues.push(issue('DUPLICATE_EDGE','Duplicate socket binding.',[e.source,e.target]));
@@ -139,15 +148,16 @@ export function validateRequiredSockets(nodes:Node[],edges:Edge[]):SocketValidat
 export function estimateCreditConsumption(nodes:Node[]):CreditEstimateResult{
   const lines:CreditEstimateResult['lines']=[];
   for(const n of nodes){
-    if(local.has(n.kind)){lines.push({nodeId:n.id,credits:0,source:'local'});continue;}
+    if(local.has(n.kind)||zeroCreditKinds.has(n.kind)){lines.push({nodeId:n.id,credits:0,source:'local'});continue;}
     const c=n.config,tier=(c.serviceTier??'SERVICE_TIER_INTERMEDIATE') as ServiceTier;
     const variants=generation.has(n.kind)?exactVariants(n):[];
     // Prices are per registered operation/duration/tier; resolution-specific
     // pricing is not exposed. Never invent a per-pixel multiplier or use UI cost strings.
     const costs=variants.map(v=>v.creditMapping[tier]);
+    const numericCosts=costs.filter(validNumber);
     const count=batch(c);
-    const credits=costs.length&&costs.every(validNumber)&&Number.isInteger(count)
-      ?Math.max(...costs as number[])*count:null;
+    const credits=costs.length&&numericCosts.length===costs.length&&Number.isInteger(count)
+      ?Math.max(...numericCosts)*count:null;
     lines.push({nodeId:n.id,credits,source:credits===null?'unknown':'registry'});
   }
   const knownCredits=lines.reduce((sum,l)=>sum+(l.credits??0),0);
@@ -166,35 +176,55 @@ export function validateTopologicalExecutionOrder(nodes:Node[],edges:Edge[]):Top
   if(!issues.length){
     const levels=new Map<string,number>();
     for(const id of plan.order){
-      const parents=edges.filter(e=>e.target===id&&levels.has(e.source));
-      const level=parents.reduce((m,e)=>Math.max(m,levels.get(e.source)!+1),0);
+      let level=0;
+      for(const e of edges){
+        if(e.target!==id)continue;
+        const srcLevel=levels.get(e.source);
+        if(srcLevel!==undefined)level=Math.max(level,srcLevel+1);
+      }
       levels.set(id,level);
       (layers[level]??=[]).push(id);
     }
   }
   return {valid:!issues.length,issues,order:issues.length?[]:plan.order,layers,disconnected:plan.disconnected,providerConcurrency:VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT};
 }
-async function probeBounded(probe:()=>Promise<ProviderSnapshot>):Promise<ProviderSnapshot>{
+async function probeBounded(probe:()=>Promise<ProviderSnapshot>,signal?:AbortSignal):Promise<ProviderSnapshot>{
+  if(signal?.aborted)throw Error('PREFLIGHT_CANCELLED');
   let timer:ReturnType<typeof setTimeout>|undefined;
-  try{return await Promise.race([Promise.resolve().then(probe),new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('PREFLIGHT_PROVIDER_TIMEOUT')),15000);})]);}
-  finally{if(timer)clearTimeout(timer);}
+  let onAbort:(()=>void)|undefined;
+  try{
+    return await Promise.race([
+      Promise.resolve().then(probe),
+      new Promise<never>((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('PREFLIGHT_PROVIDER_TIMEOUT')),15000);
+        if(signal){
+          onAbort=()=>reject(Error('PREFLIGHT_CANCELLED'));
+          signal.addEventListener('abort',onAbort,{once:true});
+        }
+      }),
+    ]);
+  }finally{
+    if(timer)clearTimeout(timer);
+    if(onAbort)signal?.removeEventListener('abort',onAbort);
+  }
 }
 export async function runPreflightCheck(dag:CompiledDagPlan,context:PreflightContext):Promise<PreflightReport>{
   const sockets=validateRequiredSockets(dag.nodes,dag.edges);
   const topology=validateTopologicalExecutionOrder(dag.nodes,dag.edges);
   const scoped=new Set(topology.order);
   const pending=dag.nodes.filter(n=>scoped.has(n.id)&&!context.completedNodeIds?.has(n.id));
+  const pendingIds=new Set(pending.map(n=>n.id));
   const issues=[...sockets.issues,...topology.issues];
   if(!context.projectId)issues.push(issue('PROJECT_REQUIRED','Select a project before running.'));
   let provider=context.provider;
   if(sockets.valid&&topology.valid&&context.projectId&&pending.some(providerDependent)&&context.probeProvider&&!context.signal?.aborted){
-    try{provider=await probeBounded(context.probeProvider);}
-    catch{provider=undefined;issues.push(issue('PROVIDER_PROBE_FAILED','Read-only provider health probe failed or timed out.'));}
+    try{provider=await probeBounded(context.probeProvider,context.signal);}
+    catch{provider=undefined;if(!context.signal?.aborted)issues.push(issue('PROVIDER_PROBE_FAILED','Read-only provider health probe failed or timed out.'));}
   }
   // Validate configuration even on reused nodes, but require live health only
   // for nodes scheduled to make a provider call.
   const models=await validateModelAvailability(pending,provider,context.projectId);
-  const reused=dag.nodes.filter(n=>!pending.includes(n));
+  const reused=dag.nodes.filter(n=>!pendingIds.has(n.id));
   for(const n of reused.filter(n=>generation.has(n.kind))){
     if(!registryModelResolver(n).valid||!exactVariants(n).length)models.issues.push(issue('INVALID_MODEL','Saved node has an invalid model variant.',[n.id]));
   }

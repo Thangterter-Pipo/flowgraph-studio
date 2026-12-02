@@ -18,6 +18,7 @@
  */
 
 import { type FlowEdge, type FlowNode, hydrateNodeData, paletteSpecForKind } from './model';
+import { isSafeMediaDisplayUrl } from '../../shared/security';
 import { portsForKind } from './ports';
 import {
   buildSavedWorkflow,
@@ -443,6 +444,16 @@ const VIDEO_NODE_KINDS = new Set([
   'videoInput',
 ]);
 
+const TRANSIENT_NODE_URL_KEYS = [
+  'signedPreviewUrl',
+  'transientUrl',
+  'previewDataUrl',
+  'resultUrl',
+  'outputUrl',
+  'thumbnailUrl',
+  'posterUrl',
+] as const;
+
 /** Remove sensitive runtime secrets/transient URLs from SavedWorkflow before writing to disk. */
 function sanitizeWorkflowForDisk(saved: SavedWorkflow): SavedWorkflow {
   return {
@@ -450,8 +461,9 @@ function sanitizeWorkflowForDisk(saved: SavedWorkflow): SavedWorkflow {
     schemaVersion: WORKFLOW_SCHEMA_VERSION,
     nodes: saved.nodes.map((node) => {
       const config = { ...node.data.config };
-      delete config.signedPreviewUrl;
-      delete config.transientUrl;
+      for (const key of TRANSIENT_NODE_URL_KEYS) {
+        delete config[key];
+      }
       delete config.localDataUrl;
       const result = node.data.result
         ? {
@@ -875,8 +887,15 @@ export async function applyBundleForTargetProject(args: {
 
     pendingNodeCount++;
     const config = { ...node.data.config };
-    delete config.signedPreviewUrl;
-    delete config.transientUrl;
+    for (const key of TRANSIENT_NODE_URL_KEYS) {
+      delete config[key];
+    }
+    if (
+      typeof config.localDataUrl === 'string' &&
+      !(config.localDataUrl.startsWith('data:') && isSafeMediaDisplayUrl(config.localDataUrl))
+    ) {
+      delete config.localDataUrl;
+    }
     if (config.projectId) config.projectId = targetProjectId;
     if (config.mediaId && !/^(?:local-|dropped-)/.test(config.mediaId) && (VIDEO_NODE_KINDS.has(node.data.kind) || IMAGE_NODE_KINDS.has(node.data.kind))) {
       // Cross-account provider IDs are invalid on the new account; clear stale mediaId

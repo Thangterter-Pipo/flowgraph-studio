@@ -199,4 +199,65 @@ describe('Sidepanel professional redesign UX & CSS architecture', () => {
       expect(header?.querySelector('.sp-header-ambient-img')?.getAttribute('src')).toBe('blob:thumb-1');
     });
   });
+
+  it('clears stale run error banner when clicking Làm mới kết nối or the dismiss button', async () => {
+    const controller = createSidepanelController(
+      {
+        healthCheck: async () => ({
+          account: { state: 'CONNECTED', email: 'creator@example.com' },
+          flow: { state: 'READY', projectId: 'p-1' },
+        }),
+        listProjects: async () => ({
+          projects: [{ projectId: 'p-1', projectTitle: 'Cinematic Short' }],
+          source: 'runtime',
+        }),
+        selectProject: async (projectId) => ({ projectId, selectedAt: '' }),
+      },
+      async () => false,
+    );
+    await controller.refresh();
+    await controller.loadProjects();
+
+    function Harness() {
+      const [snap, setSnap] = React.useState(() => controller.getSnapshot());
+      React.useEffect(() => controller.subscribe(() => setSnap(controller.getSnapshot())), []);
+      return <SidepanelView state={snap} controller={controller} lastRun={null} />;
+    }
+
+    render(<Harness />);
+
+    controller.runtimeEvent({
+      kind: 'run:error',
+      runId: 'run-15s',
+      error: { message: 'Flow duration slider supports 3s–10s, cannot set 15s.' },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain(
+        'Lỗi lượt chạy: Flow duration slider supports 3s–10s, cannot set 15s.',
+      );
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Làm mới kết nối' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Flow duration slider supports 3s–10s/)).toBeNull();
+    });
+
+    controller.runtimeEvent({
+      kind: 'run:error',
+      runId: 'run-15s-2',
+      error: { message: 'Flow duration slider supports 3s–10s, cannot set 15s.' },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain('Flow duration slider supports 3s–10s');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đóng thông báo lỗi lượt chạy' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText(/Flow duration slider supports 3s–10s/)).toBeNull();
+    });
+  });
 });

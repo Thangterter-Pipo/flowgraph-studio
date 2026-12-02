@@ -27,10 +27,34 @@ html[data-theme="modern-minimal-light"] body .node-library.modern-sidebar {
   border-radius:0;box-shadow:8px 0 22px rgba(37,55,85,.06);
 }
 html[data-theme="modern-minimal-light"] body .sidebar-modern-search {
-  background:#f5f7fb;border:1px solid #cbd5e1;
+  min-height:38px;height:38px;border-radius:9px;
+  padding-inline:10px;margin-bottom:14px;
+  background:#f5f7fb;border:1px solid transparent;
+}
+html[data-theme="modern-minimal-light"] body .sidebar-modern-search:hover {
+  border-color:#cbd5e1;
+}
+html[data-theme="modern-minimal-light"] body .sidebar-modern-search:focus-within {
+  background:#ffffff;border-color:#356be6;
+}
+html[data-theme="modern-minimal-light"] body .sidebar-modern-search input {
+  font-size:12.5px;border:0;background:transparent;box-shadow:none;outline:none;
+}
+html[data-theme="modern-minimal-light"] body .studio-app :is(.node-library:not(.media-library-sidebar) .sidebar-filter-pills, .media-library-filters) .filter-pill-btn {
+  background:transparent;border-color:transparent;color:#52627A;
+}
+html[data-theme="modern-minimal-light"] body .studio-app :is(.node-library:not(.media-library-sidebar) .sidebar-filter-pills, .media-library-filters) .filter-pill-btn:hover:not(.is-disabled) {
+  background:#e8eef7;border-color:color-mix(in oklab, #d0d9e5 75%, transparent);color:#1d2a3d;
+}
+html[data-theme="modern-minimal-light"] body .studio-app :is(.node-library:not(.media-library-sidebar) .sidebar-filter-pills, .media-library-filters) .filter-pill-btn:is(.active, [aria-pressed="true"]) {
+  background:rgba(53, 107, 230, 0.12);border-color:rgba(53, 107, 230, 0.26);color:#1d4ed8;font-weight:600;box-shadow:none;
 }
 html[data-theme="modern-minimal-light"] .sidebar-nodes-list {gap:16px;padding-right:2px;}
-html[data-theme="modern-minimal-light"] .sidebar-category-title {color:var(--text-muted);font-size:10.5px;font-weight:750;letter-spacing:.09em;}
+html[data-theme="modern-minimal-light"] .sidebar-category-group {gap:6px;}
+html[data-theme="modern-minimal-light"] .sidebar-category-title {
+  color:var(--text-muted);font-size:10.5px;font-weight:750;
+  letter-spacing:.09em;padding:7px 8px 4px;
+}
 html[data-theme="modern-minimal-light"] .palette-node.compact.modern-node-row {
   min-height:37px;padding:7px 9px;gap:10px;border-radius:8px;
 }
@@ -54,6 +78,13 @@ html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node:
 }
 html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node.selected:not(:hover):not(.running):not(.error) {
   outline:0;border-color:#bcc8d8;box-shadow:0 10px 26px rgba(39,57,83,.10);
+}
+html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node.running {
+  border-color:var(--color-success);
+  box-shadow:0 0 0 1px color-mix(in oklab, var(--color-success) 55%, transparent), 0 10px 26px rgba(39,57,83,.10);
+}
+html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node.error {
+  border-color:var(--color-error);
 }
 html[data-theme="modern-minimal-light"] body .flow-card-stitch.media-first-node .flow-card-header {
   background:#edf1f6;border-bottom:1px solid #d0d9e5;
@@ -155,6 +186,35 @@ html[data-theme="modern-minimal-light"] body .studio-app .media-first-node.image
 html[data-theme="modern-minimal-light"] body .theme-selector-grid-2 {
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;
 }
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .connection-pill,
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .project-folder-wrap > .project-folder-trigger,
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .workspace-select {
+  background:var(--panel-2);
+  border-color:transparent;
+  color:var(--text);
+  box-shadow:none;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .credits-pill.unknown {
+  color:var(--muted);
+}
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .connection-pill:hover,
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .project-folder-wrap > .project-folder-trigger:hover:not(:disabled),
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .workspace-select:hover {
+  background:#e8eef7;
+  border-color:color-mix(in oklab, #d0d9e5 85%, transparent);
+  color:#1d2a3d;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .fg-btn.fg-icon-btn {
+  background:transparent;
+  border-color:transparent;
+  color:#52627A;
+  box-shadow:none;
+}
+html[data-theme="modern-minimal-light"] body .studio-app .studio-topbar .topbar-actions > .fg-btn.fg-icon-btn:hover:not(:disabled) {
+  background:#e8eef7;
+  border-color:color-mix(in oklab, #d0d9e5 75%, transparent);
+  color:#1d2a3d;
+}
 html[data-theme="modern-minimal-light"] body .studio-app .fg-btn-primary:not(:disabled),
 html[data-theme="modern-minimal-light"] body .studio-app .run-split-btn:not(:disabled) {
   background: #356be6;
@@ -185,7 +245,28 @@ html[data-theme="modern-minimal-light"] body .studio-app .fg-btn-danger:hover:no
   border-color: var(--danger-text);
   color: #991b1b;
 }
+html[data-theme="modern-minimal-light"] body .studio-app .canvas-toolbar {
+  background: var(--panel);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-panel);
+}
+@media (max-width: 900px) {
+  html[data-theme="modern-minimal-light"] body .node-library.modern-sidebar {
+    width: min(248px, calc(100% - 90px));
+  }
+  html[data-theme="modern-minimal-light"] .studio-topbar {
+    padding-inline: 9px;
+  }
+}
 @media (max-width: 640px) {
   html[data-theme="modern-minimal-light"] body .theme-selector-grid-2 { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="modern-minimal-light"] .studio-app .flow-card-stitch,
+  html[data-theme="modern-minimal-light"] .studio-app .palette-node,
+  html[data-theme="modern-minimal-light"] .studio-app .dock-tab-btn {
+    transition: none;
+    animation: none;
+  }
 }
 }

@@ -10,14 +10,14 @@ const ctx:PreflightContext={projectId:'p',provider};
 const variant=variantsForNode('t2v',{serviceTier:tier}).find(v=>typeof v.creditMapping[tier]==='number'&&v.durationSeconds&&v.aspectRatios.includes('LANDSCAPE'))!;
 function spec(id:string,kind:string,config:Record<string,string>={}):Node{return {id,kind,config,inputs:nodePortCatalog[kind]?.inputs??[],outputs:nodePortCatalog[kind]?.outputs??[]};}
 function edge(id:string,source:string,sourceHandle:string,target:string,targetHandle:string){return {id,source,sourceHandle,target,targetHandle};}
-function validDag():CompiledDagPlan{return {nodes:[spec('p','prompt',{prompt:'A boat on water'}),spec('v','t2v',{model:variant.familyName,usageKey:variant.usageKey,serviceTier:tier,duration:variant.durationSeconds+' seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'2'}),spec('preview','preview')],edges:[edge('a','p','prompt','v','prompt'),edge('b','v','video','preview','media')]};}
+function validDag():CompiledDagPlan{return {nodes:[spec('p','prompt',{prompt:'A boat on water'}),spec('v','t2v',{model:variant.familyName,usageKey:variant.usageKey,serviceTier:tier,duration:variant.durationSeconds+' seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'2'}),spec('download','download')],edges:[edge('a','p','prompt','v','prompt'),edge('b','v','video','download','media')]};}
 const refConfig={model:'Omni 1.2 Flash',serviceTier:tier,duration:'5 seconds',aspectRatio:'16:9',resolution:'720p',prompt:'Use cat reference and kitchen reference.'};
 describe('WorkflowPreflightEngine',()=>{
  it('passes a complete DAG with registry credit estimate and ordered layers',async()=>{
   const probe=vi.fn().mockResolvedValue(provider);
   const r=await runPreflightCheck(validDag(),{projectId:'p',probeProvider:probe});
   expect(r.status,JSON.stringify(r.errors)).toBe('PASS');expect(r.credit.estimatedCredits).toBe(Number(variant.creditMapping[tier])*2);
-  expect(r.executionPlan?.layers).toEqual([['p'],['v'],['preview']]);expect(r.executionPlan?.providerConcurrency).toBe(1);expect(probe).toHaveBeenCalledOnce();
+  expect(r.executionPlan?.layers).toEqual([['p'],['v'],['download']]);expect(r.executionPlan?.providerConcurrency).toBe(1);expect(probe).toHaveBeenCalledOnce();
  });
  it('fails missing required Ref even on a disconnected node; no provider probe',async()=>{
   const dag=validDag();dag.nodes.push(spec('ref','reference',refConfig));
@@ -34,7 +34,7 @@ describe('WorkflowPreflightEngine',()=>{
   expect(r.status).toBe('FAILED');expect(r.errors.some(e=>e.code==='PROVIDER_OFFLINE')).toBe(true);
  });
  it('rejects cyclic dependencies without a runnable execution order',async()=>{
-  const dag={nodes:[spec('a','preview'),spec('b','preview')],edges:[edge('a-b','a','media','b','media'),edge('b-a','b','media','a','media')]};
+  const dag={nodes:[spec('a','videoUpscale'),spec('b','videoUpscale')],edges:[edge('a-b','a','video','b','video'),edge('b-a','b','video','a','video')]};
   const r=await runPreflightCheck(dag,ctx);expect(r.status).toBe('FAILED');expect(r.errors.some(e=>e.code==='CYCLE_DETECTED')).toBe(true);expect(r.topology.order).toEqual([]);expect(r.executionPlan).toBeNull();
  });
  it('passes after real cross-turn auto-wire, retaining unknown price warning',async()=>{
@@ -55,7 +55,7 @@ describe('WorkflowPreflightEngine',()=>{
   dag.nodes[1].config={...refConfig};expect((await runPreflightCheck(dag,{...ctx,requireKnownBudget:true})).errors.some(x=>x.code==='CREDIT_ESTIMATE_INCOMPLETE')).toBe(true);
  });
  it('rejects dangling connections, duplicate bindings and incompatible socket types',async()=>{
-  const dag=validDag();dag.edges.push(edge('bad','missing','image','v','prompt'),edge('dupe','p','prompt','v','prompt'),edge('wrong','p','prompt','preview','media'));
+  const dag=validDag();dag.edges.push(edge('bad','missing','image','v','prompt'),edge('dupe','p','prompt','v','prompt'),edge('wrong','p','prompt','download','media'));
   const result=await runPreflightCheck(dag,ctx);
   for(const code of ['DANGLING_EDGE','DUPLICATE_EDGE','TYPE_MISMATCH'])expect(result.errors.some(e=>e.code===code),code).toBe(true);
  });

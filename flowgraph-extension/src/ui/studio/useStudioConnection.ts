@@ -1,6 +1,6 @@
 // useStudioConnection — drives the topbar Account/Flow pills + project manager from the
 // REAL state over the SW bridge (FG-0101/0102, FG-0202-0206). No hard-coded "online".
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AccountStatus, CreditsData, FlowStatus, ProjectInfo } from '../../shared/bridge';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 
@@ -170,7 +170,7 @@ export function useStudioConnection(): StudioConnection {
       const message = error instanceof Error ? error.message : String(error);
       setFlow({ state: 'ERROR', error: message });
     }
-  }, [activeProject]);
+  }, []);
 
   const refreshProjects = useCallback(async () => {
     setProjectsLoading(true);
@@ -185,7 +185,6 @@ export function useStudioConnection(): StudioConnection {
         return;
       }
       setProjects(data.projects.filter(project => Boolean(project.projectId && project.projectTitle)));
-      if (data.partial) setProjectsError('Danh sách chỉ bao gồm các dự án đang hiển thị ở trang Google Flow.');
     } catch (error) {
       setProjects([]);
       setProjectsError(error instanceof Error ? error.message : String(error));
@@ -281,8 +280,7 @@ export function useStudioConnection(): StudioConnection {
   const blockReason = computeRunBlockReason(account, flow, activeProject);
   const isCanvasUnlocked = blockReason === null;
 
-
-  return {
+  return useMemo(() => ({
     account,
     flow,
     credits,
@@ -298,7 +296,23 @@ export function useStudioConnection(): StudioConnection {
     selectProject,
     isCanvasUnlocked,
     runBlockReason: blockReason,
-  };
+  }), [
+    account,
+    flow,
+    credits,
+    projects,
+    projectsLoading,
+    projectsError,
+    activeProject,
+    refreshing,
+    refreshAccount,
+    refreshFlow,
+    refreshProjects,
+    createProject,
+    selectProject,
+    isCanvasUnlocked,
+    blockReason,
+  ]);
 }
 
 function persistActiveProject(project: ActiveProjectState): void {

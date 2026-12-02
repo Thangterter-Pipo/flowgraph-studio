@@ -2,26 +2,11 @@ import type { NormalizedMediaRef } from '../../shared/bridge';
 import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import type { NodeExecutionContext } from '../../engine/execution/NodeExecutor';
 import type { ExecutionContext } from '../ExecutionContext';
+import { createMediaJobLease } from './generateCancellable';
 
 /** Own only IDs first reported by this request, never another job's tracking. */
 export function upscaleMediaLease(context: ExecutionContext) {
-  const seen = new Set<string>();
-  const owned = new Set<string>();
-  let active = true;
-  return {
-    track(mediaId: string): void {
-      if (!active || !mediaId || seen.has(mediaId)) return;
-      seen.add(mediaId);
-      if (context.activeMediaIds?.includes(mediaId)) return;
-      owned.add(mediaId);
-      context.trackMediaJob?.(mediaId);
-    },
-    close(): void {
-      active = false;
-      for (const mediaId of owned) context.completeMediaJob?.(mediaId);
-      owned.clear();
-    },
-  };
+  return createMediaJobLease(context);
 }
 
 export function checkUpscaleAbort(context: NodeExecutionContext, signal?: AbortSignal): void {
@@ -48,6 +33,9 @@ export function upscaleInput(context: NodeExecutionContext, type: 'IMAGE' | 'VID
   } catch (error) {
     if (error instanceof RuntimeError && error.code === 'PROJECT_ISOLATION') throw error;
     throw new RuntimeError('INVALID_INPUT', `Upscale requires a valid ${type} MediaRef.`, { nodeId: context.nodeId });
+  }
+  if (type === 'VIDEO' && /^(?:stitch-idb:|local-|dropped-|local-vid-|stitched-|concat-)/i.test(single.value.mediaId.trim())) {
+    throw new RuntimeError('INVALID_INPUT', 'Video Upscale requires a real Google Flow video mediaId; local stitched/watermark artifacts are rejected fail-closed.', { nodeId: context.nodeId });
   }
   return single.value;
 }

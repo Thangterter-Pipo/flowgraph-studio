@@ -3,37 +3,42 @@ import { buildProfessionalFilm60 } from './ProfessionalFilmWorkflow';
 import { buildCookingShortsWorkflow } from './CookingShortsWorkflow';
 import {
   CHARACTER_SHEET_BLUEPRINT_SECTIONS,
+  STANDARD_FLOW_MAX_DURATION_SECONDS,
+  STANDARD_FLOW_RECOMMENDED_SECONDS,
   VIDEO_TEMPLATE_VARIABLES,
-  type TemplateBlueprintSection,
   type VideoTemplateValues,
   type VideoTemplateVarKey,
 } from './videoTemplateVariables';
+import { defaultPreviewForTemplate } from './templatePreviewMedia';
 import {
-  cleanupTemplatePreviewMedia,
-  defaultPreviewForTemplate,
-  extractSafeCanvasPreview,
+  TEMPLATE_STORAGE_KEY,
+  attachSampleCharacterOutputToNodes,
+  deleteCustomTemplate,
+  ensureSampleCharacterOutput,
+  sanitizeTemplateNodes,
+  saveCustomTemplate,
+  updateCustomTemplate,
+  type SampleCharacterOutputSpec,
+  type StandardFlowDurationSpec,
   type TemplatePreviewMedia,
-} from './templatePreviewMedia';
+  type WorkflowDurationFormulaSpec,
+  type WorkflowTemplate,
+} from './customTemplateStorage';
 
-export type { TemplatePreviewMedia };
-
-export interface WorkflowTemplate {
-  id: string;
-  title: string;
-  description: string;
-  category: 'standard' | 'cinematic' | 'experimental' | 'custom';
-  templateKind?: 'character' | 'video' | 'workflow';
-  tags: string[];
-  nodes: FlowNode[];
-  edges: FlowEdge[];
-  variables?: VideoTemplateVarKey[];
-  defaultValues?: VideoTemplateValues;
-  promptTemplate?: string;
-  blueprintSections?: readonly TemplateBlueprintSection[];
-  preview?: TemplatePreviewMedia;
-}
-
-export const TEMPLATE_STORAGE_KEY = 'flowgraph.customTemplates.v1';
+export {
+  TEMPLATE_STORAGE_KEY,
+  attachSampleCharacterOutputToNodes,
+  deleteCustomTemplate,
+  ensureSampleCharacterOutput,
+  sanitizeTemplateNodes,
+  saveCustomTemplate,
+  updateCustomTemplate,
+  type SampleCharacterOutputSpec,
+  type StandardFlowDurationSpec,
+  type TemplatePreviewMedia,
+  type WorkflowDurationFormulaSpec,
+  type WorkflowTemplate,
+};
 
 // Edge palette — must match wire colors used across the studio.
 const W_PROMPT = { stroke: '#9a52f8' };
@@ -109,38 +114,51 @@ function buildCharacterSheetPromptText(): string {
 }
 
 function buildCharacterSheetStudioTemplate(): WorkflowTemplate {
+  const preview: TemplatePreviewMedia = {
+    kind: 'image',
+    src: 'template-previews/tpl-character-sheet-studio.jpg',
+    alt: 'Bảng thiết kế nhân vật chuẩn Studio (Bimo & Naya 6 khu vực)',
+    aspect: '16/9',
+  };
+  const sampleCharacterOutput: SampleCharacterOutputSpec = {
+    characterName: 'Bimo (27 tuổi · 3D Pixar)',
+    roleSummary: 'Nhân vật chính đời thường · Vui vẻ, hậu đậu nhưng tự tin',
+    visualAppearance: 'Tóc đen xoăn rối tự nhiên, áo thun cotton vàng mù tạt, quần short xanh navy, dép kẹp đen',
+    colorPalette: ['#EAB308', '#1E3A5F', '#1F2937', '#F5D0A9', '#F8FAFC'],
+    outputFormat: 'Bảng Character Sheet 6 khu vực (16:9 PNG)',
+    preview,
+    outputNodeId: 'cs-out',
+    highlights: ['Turnaround 4 góc', '8 Biểu cảm chuẩn', '8 Pose cử chỉ', 'Bảng 5 màu khóa DNA'],
+  };
+  const rawNodes: FlowNode[] = [
+    node('cs-p', 'prompt', 80, 140, {
+      title: '01 · Master Character Sheet Prompt',
+      config: { prompt: buildCharacterSheetPromptText() },
+    }),
+    node('cs-img', 't2i', 460, 140, {
+      title: '02 · Tạo Bảng Nhân Vật (Nano Banana Pro)',
+      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+    }),
+    node('cs-out', 'download', 860, 140, {
+      title: '03 · Xuất Character Sheet (Nhân vật mẫu)',
+      config: { format: 'Original media', fileName: 'character-sheet-master.png' },
+    }),
+  ];
   return {
     id: 'tpl-character-sheet-studio',
     title: 'Character Sheet Chuẩn Studio (Bimo/Naya)',
     description:
-      'Bảng thiết kế nhân vật 6 khu vực (Hồ sơ, Hero + Turnaround 4 góc + Bảng màu, 8 Biểu cảm, 8 Pose, 5 Chi tiết cận, 5 Cảnh ứng dụng) giúp AI khóa 100% tạo hình.',
+      'Bảng thiết kế nhân vật 6 khu vực (Hồ sơ, Hero + Turnaround 4 góc + Bảng màu, 8 Biểu cảm, 8 Pose, 5 Chi tiết cận, 5 Cảnh ứng dụng) kèm đầu ra nhân vật mẫu giúp AI khóa 100% tạo hình.',
     category: 'cinematic',
     templateKind: 'character',
     tags: ['CharacterSheet', 'NhânVật', 'Turnaround', 'Reference'],
-    preview: {
-      kind: 'image',
-      src: 'template-previews/tpl-character-sheet-studio.jpg',
-      alt: 'Bảng thiết kế nhân vật chuẩn Studio (Bimo & Naya 6 khu vực)',
-      aspect: '16/9',
-    },
+    preview,
+    sampleCharacterOutput,
     variables: ['nhân_vật', 'ngoại_hình', 'tính_cách', 'thế_giới', 'bối_cảnh', 'phong_cách_hình_ảnh', 'tỷ_lệ'],
     defaultValues: { ...CHARACTER_SHEET_DEFAULTS, 'tỷ_lệ': '16:9' },
     blueprintSections: CHARACTER_SHEET_BLUEPRINT_SECTIONS,
     promptTemplate: buildCharacterSheetPromptText(),
-    nodes: [
-      node('cs-p', 'prompt', 80, 140, {
-        title: '01 · Master Character Sheet Prompt',
-        config: { prompt: buildCharacterSheetPromptText() },
-      }),
-      node('cs-img', 't2i', 460, 140, {
-        title: '02 · Tạo Bảng Nhân Vật (Nano Banana Pro)',
-        config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
-      }),
-      node('cs-out', 'download', 860, 140, {
-        title: '03 · Xuất Character Sheet',
-        config: { format: 'Original media', fileName: 'character-sheet-master.png' },
-      }),
-    ],
+    nodes: attachSampleCharacterOutputToNodes(rawNodes, sampleCharacterOutput),
     edges: [
       edge('cs-e1', 'cs-p', 'prompt', 'cs-img', 'prompt', W_PROMPT),
       edge('cs-e2', 'cs-img', 'image', 'cs-out', 'media', W_IMAGE),
@@ -149,21 +167,69 @@ function buildCharacterSheetStudioTemplate(): WorkflowTemplate {
 }
 
 function buildCharacterSheetToVideoTemplate(): WorkflowTemplate {
+  const preview: TemplatePreviewMedia = {
+    kind: 'video',
+    src: 'template-previews/tpl-character-sheet-to-video.mp4',
+    poster: 'template-previews/tpl-character-sheet-to-video.jpg',
+    alt: 'Video mẫu Character Sheet khóa nhân vật 3D Pixar',
+    aspect: '16/9',
+  };
+  const sampleCharacterOutput: SampleCharacterOutputSpec = {
+    characterName: 'Bimo & Naya (3D Pixar · Sheet + Clip thử)',
+    roleSummary: 'Nhân vật mẫu khóa tạo hình sang khung cảnh chuyển động I2V',
+    visualAppearance: 'Áo thun vàng mù tạt / coral, tóc đen xoăn rối, ánh sáng phim hoạt hình 3D ấm áp',
+    colorPalette: ['#EAB308', '#FB7185', '#1E3A5F', '#FEF3C7', '#334155'],
+    outputFormat: 'Bảng Ref 16:9 + Clip thử chuyển động đồng nhất (9:16)',
+    preview,
+    outputNodeId: 'csv-sheet-img',
+    highlights: ['Bảng Ref 6 khu vực', 'Khóa khuôn mặt khi đổi cảnh', 'Kiểm thử chuyển động I2V'],
+  };
+  const rawNodes: FlowNode[] = [
+    node('csv-sheet-p', 'prompt', 60, 60, {
+      title: '01 · Prompt Character Sheet 6 Phần',
+      config: { prompt: buildCharacterSheetPromptText() },
+    }),
+    node('csv-sheet-img', 't2i', 420, 60, {
+      title: '02 · Bảng Nhân Vật Gốc (Ref mẫu)',
+      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+    }),
+    node('csv-scene-p', 'prompt', 60, 320, {
+      title: '03 · Prompt Khung Hình Cảnh',
+      config: {
+        prompt:
+          '{phong_cách_hình_ảnh}, {thời_gian}. Exact same character {nhân_vật} ({ngoại_hình}, {tính_cách}) inside {thế_giới}, {bối_cảnh}. Story beat: {câu_chuyện}. Lock exact face, hair, and outfit from attached Character Sheet reference.',
+      },
+    }),
+    node('csv-scene-img', 't2i', 420, 320, {
+      title: '04 · Ảnh Cảnh Khóa Nhân Vật (T2I + Ref)',
+      config: { model: 'Nano Banana Pro', aspectRatio: '9:16', batchCount: '1', promptSource: 'Input' },
+    }),
+    node('csv-motion-p', 'prompt', 780, 220, {
+      title: '05 · Prompt Chuyển Động I2V',
+      config: {
+        prompt:
+          'Natural {phong_cách_hình_ảnh} motion preserving exact character identity of {nhân_vật}: {câu_chuyện} at {bối_cảnh}. Smooth camera framing, expressive natural acting, clean audio, {tỷ_lệ}.',
+      },
+    }),
+    node('csv-vid', 'i2v', 1140, 320, {
+      title: '06 · Video Đồng Nhất Nhân Vật (Omni I2V)',
+      config: { model: 'Omni 1.2 Flash', duration: '10 seconds', aspectRatio: '9:16', targetResolution: '720p' },
+    }),
+    node('csv-out', 'download', 1520, 320, {
+      title: '07 · Xuất Video Nhân Vật',
+      config: { format: 'Original media', fileName: 'character-sheet-video.mp4' },
+    }),
+  ];
   return {
     id: 'tpl-character-sheet-to-video',
     title: 'Character Sheet → Video Đồng Nhất Nhân Vật',
     description:
-      'Sinh bảng Character Sheet 6 phần trước → nối trực tiếp làm ảnh tham chiếu (Ref) dựng cảnh mới và chuyển thành video I2V giữ nguyên khuôn mặt & trang phục.',
+      'Sinh bảng Character Sheet 6 phần trước (kèm đầu ra nhân vật mẫu) → nối trực tiếp làm ảnh tham chiếu (Ref) dựng cảnh mới và chuyển thành video I2V giữ nguyên khuôn mặt & trang phục.',
     category: 'cinematic',
     templateKind: 'character',
     tags: ['CharacterSheet', 'NhânVật', 'Ref→I2V', 'ĐồngNhất'],
-    preview: {
-      kind: 'video',
-      src: 'template-previews/tpl-character-sheet-to-video.mp4',
-      poster: 'template-previews/tpl-character-sheet-to-video.jpg',
-      alt: 'Video mẫu Character Sheet khóa nhân vật 3D Pixar',
-      aspect: '16/9',
-    },
+    preview,
+    sampleCharacterOutput,
     variables: [
       'nhân_vật',
       'ngoại_hình',
@@ -179,42 +245,7 @@ function buildCharacterSheetToVideoTemplate(): WorkflowTemplate {
     defaultValues: { ...CHARACTER_SHEET_DEFAULTS, 'thời_lượng': '10s', 'tỷ_lệ': '9:16' },
     blueprintSections: CHARACTER_SHEET_BLUEPRINT_SECTIONS,
     promptTemplate: buildCharacterSheetPromptText(),
-    nodes: [
-      node('csv-sheet-p', 'prompt', 60, 60, {
-        title: '01 · Prompt Character Sheet 6 Phần',
-        config: { prompt: buildCharacterSheetPromptText() },
-      }),
-      node('csv-sheet-img', 't2i', 420, 60, {
-        title: '02 · Bảng Nhân Vật Gốc (Ref)',
-        config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
-      }),
-      node('csv-scene-p', 'prompt', 60, 320, {
-        title: '03 · Prompt Khung Hình Cảnh',
-        config: {
-          prompt:
-            '{phong_cách_hình_ảnh}, {thời_gian}. Exact same character {nhân_vật} ({ngoại_hình}, {tính_cách}) inside {thế_giới}, {bối_cảnh}. Story beat: {câu_chuyện}. Lock exact face, hair, and outfit from attached Character Sheet reference.',
-        },
-      }),
-      node('csv-scene-img', 't2i', 420, 320, {
-        title: '04 · Ảnh Cảnh Khóa Nhân Vật (T2I + Ref)',
-        config: { model: 'Nano Banana Pro', aspectRatio: '9:16', batchCount: '1', promptSource: 'Input' },
-      }),
-      node('csv-motion-p', 'prompt', 780, 220, {
-        title: '05 · Prompt Chuyển Động I2V',
-        config: {
-          prompt:
-            'Natural {phong_cách_hình_ảnh} motion preserving exact character identity of {nhân_vật}: {câu_chuyện} at {bối_cảnh}. Smooth camera framing, expressive natural acting, clean audio, {tỷ_lệ}.',
-        },
-      }),
-      node('csv-vid', 'i2v', 1140, 320, {
-        title: '06 · Video Đồng Nhất Nhân Vật (Omni I2V)',
-        config: { model: 'Omni 1.2 Flash', duration: '10 seconds', aspectRatio: '9:16', targetResolution: '720p' },
-      }),
-      node('csv-out', 'download', 1520, 320, {
-        title: '07 · Xuất Video Nhân Vật',
-        config: { format: 'Original media', fileName: 'character-sheet-video.mp4' },
-      }),
-    ],
+    nodes: attachSampleCharacterOutputToNodes(rawNodes, sampleCharacterOutput),
     edges: [
       edge('csv-e1', 'csv-sheet-p', 'prompt', 'csv-sheet-img', 'prompt', W_PROMPT),
       edge('csv-e2', 'csv-scene-p', 'prompt', 'csv-scene-img', 'prompt', W_PROMPT),
@@ -229,18 +260,31 @@ function buildCharacterSheetToVideoTemplate(): WorkflowTemplate {
 function buildParameterizedStory3ActTemplate(): WorkflowTemplate {
   return {
     id: 'tpl-video-template-story-3act',
-    title: 'Video Template · Kịch Bản 3 Hồi (17 Biến)',
+    title: 'Phim Ngắn 3 Hồi · Kịch Bản 17 Biến',
     description:
-      'Mẫu kịch bản video chuẩn 17 biến thay thế linh hoạt: Tạo ảnh nhân vật nhất quán → 3 hồi Mở đầu / Cao trào / Kết thúc (I2V) → Ghép thành phim hoàn chỉnh.',
+      'Quy trình phim ngắn hoàn chỉnh có thể đổi nhanh Nhân vật, Bối cảnh, Câu chuyện và Công thức thời lượng: Tạo ảnh nhân vật nhất quán → 3 hồi Mở đầu / Cao trào / Kết thúc (I2V) → Ghép thành phim hoàn chỉnh.',
     category: 'cinematic',
-    templateKind: 'video',
-    tags: ['TemplateBiến', '17-Biến', '3-Hồi', 'T2I', 'I2V'],
+    templateKind: 'workflow',
+    tags: ['PhimNgắn', '17-Biến', '3-Hồi', 'T2I', 'I2V'],
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-video-template-story-3act.mp4',
       poster: 'template-previews/tpl-video-template-story-3act.jpg',
       alt: 'Video mẫu kịch bản 3 hồi viễn tưởng',
       aspect: '16/9',
+    },
+    durationFormula: {
+      mode: 'multi-scene-concat',
+      shotCount: 3,
+      secondsPerShot: 10,
+      totalSeconds: 30,
+      extendStages: 0,
+      formulaLabel: '3 hồi × 10s = 30s (Ghép liền mạch)',
+      presets: [
+        { label: '15s (3×5s)', totalDuration: '15s', formula: '3 hồi × 5s = 15s' },
+        { label: '24s (3×8s)', totalDuration: '24s', formula: '3 hồi × 8s = 24s' },
+        { label: '30s (3×10s)', totalDuration: '30s', formula: '3 hồi × 10s = 30s' },
+      ],
     },
     variables: ALL_VIDEO_VAR_KEYS,
     defaultValues: STORY_3ACT_DEFAULTS,
@@ -364,12 +408,18 @@ function buildParameterizedStory3ActTemplate(): WorkflowTemplate {
 function buildParameterizedShortT2vTemplate(): WorkflowTemplate {
   return {
     id: 'tpl-video-template-short-t2v',
-    title: 'Video Template · Clip Nhanh T2V (Đa biến)',
+    title: 'Clip Nhanh T2V · Chuẩn Flow 8s (17 Biến)',
     description:
-      'Mẫu tạo clip ngắn 15s chuẩn 17 biến: Prompt thay thế trực tiếp → Text-to-Video (Omni 1.2 Flash) → Tải về.',
+      'Video ngắn 1 lần tạo chuẩn Google Flow (8s, không extend) theo khung 17 biến: Prompt thay thế trực tiếp → Text-to-Video (Omni 1.2 Flash) → Tải về.',
     category: 'standard',
     templateKind: 'video',
-    tags: ['TemplateBiến', 'T2V', '17-Biến', 'Nhanh'],
+    tags: ['ChuẩnFlow', 'T2V', '17-Biến', 'KhôngExtend'],
+    durationSpec: {
+      seconds: STANDARD_FLOW_RECOMMENDED_SECONDS,
+      maxSeconds: STANDARD_FLOW_MAX_DURATION_SECONDS,
+      extended: false,
+      label: `Chuẩn Flow (${STANDARD_FLOW_RECOMMENDED_SECONDS}s)`,
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-video-template-short-t2v.mp4',
@@ -378,7 +428,7 @@ function buildParameterizedShortT2vTemplate(): WorkflowTemplate {
       aspect: '16/9',
     },
     variables: ALL_VIDEO_VAR_KEYS,
-    defaultValues: { ...STORY_3ACT_DEFAULTS, 'thời_lượng': '15s', 'tỷ_lệ': '9:16' },
+    defaultValues: { ...STORY_3ACT_DEFAULTS, 'thời_lượng': '8s', 'tỷ_lệ': '9:16' },
     promptTemplate:
       '{phong_cách_hình_ảnh}, {thể_loại}, theme {chủ_đề}, {thời_lượng}, aspect {tỷ_lệ}. World: {thế_giới}, setting: {bối_cảnh}, {thời_gian}. Main character {nhân_vật} ({ngoại_hình}, {tính_cách}) with {nhân_vật_phụ}. Plot: {câu_chuyện}. Goal: {mục_tiêu}; conflict: {xung_đột}; climax: {cao_trào}; ending: {kết_thúc}.',
     nodes: [
@@ -390,8 +440,8 @@ function buildParameterizedShortT2vTemplate(): WorkflowTemplate {
         },
       }),
       node('vt1-v', 't2v', 460, 160, {
-        title: '02 · Text to Video (Omni)',
-        config: { model: 'Omni 1.2 Flash', duration: '15 seconds', targetResolution: '720p', aspectRatio: '9:16' },
+        title: '02 · Text to Video (Chuẩn Flow 8s)',
+        config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '9:16' },
       }),
       node('vt1-out', 'download', 860, 160, {
         title: '03 · Xuất Video',
@@ -408,10 +458,48 @@ function buildParameterizedShortT2vTemplate(): WorkflowTemplate {
 export function buildTemplateNodesFromPromptTemplate(
   promptTemplate: string,
   defaults?: VideoTemplateValues,
+  templateKind?: WorkflowTemplate['templateKind'],
+  sampleCharacterOutput?: SampleCharacterOutputSpec,
 ): { nodes: FlowNode[]; edges: FlowEdge[] } {
   const aspectMatch = defaults?.['tỷ_lệ']?.match(/\b(16:9|9:16|1:1)\b/)?.[1] || '16:9';
-  const secRaw = Number.parseInt(defaults?.['thời_lượng']?.match(/(\d+)/)?.[1] || '10', 10);
-  const clampedSec = Number.isFinite(secRaw) ? Math.max(3, Math.min(15, secRaw)) : 10;
+
+  if (templateKind === 'character') {
+    const rawNodes: FlowNode[] = [
+      node('ctpl-char-p', 'prompt', 80, 160, {
+        title: '01 · Công thức Nhân vật',
+        config: { prompt: promptTemplate.trim() },
+      }),
+      node('ctpl-char-img', 't2i', 460, 160, {
+        title: '02 · Tạo Nhân vật mẫu (Nano Banana Pro)',
+        config: {
+          model: 'Nano Banana Pro',
+          aspectRatio: aspectMatch,
+          batchCount: '1',
+          promptSource: 'Input',
+        },
+      }),
+      node('ctpl-char-out', 'download', 860, 160, {
+        title: '03 · Xuất Nhân vật mẫu',
+        config: { format: 'Original media', fileName: 'custom-character-sample.png' },
+      }),
+    ];
+    const resolvedNodes = sampleCharacterOutput
+      ? attachSampleCharacterOutputToNodes(rawNodes, { ...sampleCharacterOutput, outputNodeId: 'ctpl-char-out' })
+      : rawNodes;
+    return {
+      nodes: resolvedNodes,
+      edges: [
+        edge('ctpl-char-e1', 'ctpl-char-p', 'prompt', 'ctpl-char-img', 'prompt', W_PROMPT),
+        edge('ctpl-char-e2', 'ctpl-char-img', 'image', 'ctpl-char-out', 'media', W_IMAGE),
+      ],
+    };
+  }
+
+  const defaultSec = templateKind === 'video' ? STANDARD_FLOW_RECOMMENDED_SECONDS : 10;
+  const secRaw = Number.parseInt(defaults?.['thời_lượng']?.match(/(\d+)/)?.[1] || String(defaultSec), 10);
+  const clampedSec = Number.isFinite(secRaw)
+    ? Math.max(3, Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, secRaw))
+    : defaultSec;
   return {
     nodes: [
       node('ctpl-p', 'prompt', 80, 160, {
@@ -419,7 +507,7 @@ export function buildTemplateNodesFromPromptTemplate(
         config: { prompt: promptTemplate.trim() },
       }),
       node('ctpl-v', 't2v', 460, 160, {
-        title: 'Text to Video',
+        title: templateKind === 'video' ? `Text to Video (Chuẩn Flow ${clampedSec}s)` : 'Text to Video',
         config: {
           model: 'Omni 1.2 Flash',
           duration: `${clampedSec} seconds`,
@@ -439,25 +527,105 @@ export function buildTemplateNodesFromPromptTemplate(
   };
 }
 
+function buildCharacterConsistencyTemplate(): WorkflowTemplate {
+  const preview: TemplatePreviewMedia = {
+    kind: 'image',
+    src: 'template-previews/tpl-character-consistency.jpg',
+    alt: 'Ảnh mẫu giữ nhất quán nhân vật thám tử qua nhiều cảnh',
+    aspect: '16/9',
+  };
+  const sampleCharacterOutput: SampleCharacterOutputSpec = {
+    characterName: 'Thám tử Cyberpunk (Tóc bạc · Mắt điện tử)',
+    roleSummary: 'Nhân vật mẫu khóa khuôn mặt từ chân dung 1:1 sang khung cảnh mới',
+    visualAppearance: 'Đường hàm sắc nét, tóc bạc ngắn, mắt phải điện tử phát sáng xanh, áo khoác dài cầm ô dưới mưa neon',
+    colorPalette: ['#38BDF8', '#94A3B8', '#0F172A', '#EC4899', '#1E293B'],
+    outputFormat: 'Chân dung gốc 1:1 + Ảnh cảnh khóa nhận diện (16:9 PNG)',
+    preview,
+    outputNodeId: 'char-out',
+    highlights: ['Chân dung gốc 1:1', 'Tham chiếu khóa khuôn mặt', 'Chuyển cảnh giữ nguyên tạo hình'],
+  };
+  // Keep exact 5 nodes, 4 edges, and default prompt wording per CharacterSimpleTemplate.test.ts.
+  const rawNodes: FlowNode[] = [
+    node('char-init-p', 'prompt', 60, 80, {
+      title: 'Character Concept Prompt',
+      config: { prompt: 'Portrait of a futuristic cyberpunk detective, sharp jawline, silver hair, cybernetic eye, neutral background.' },
+    }),
+    node('char-init-img', 't2i', 420, 80, {
+      title: 'Origin Face (T2I)',
+      config: { model: 'Nano Banana Pro', aspectRatio: '1:1' },
+    }),
+    node('char-prompt', 'prompt', 60, 360, {
+      title: 'New Scene Action Prompt',
+      config: { prompt: 'The same futuristic cyberpunk detective with sharp jawline, silver hair and cybernetic eye, standing on a rain-slicked neon rooftop at night, holding an umbrella, cinematic rim lighting. Preserve the face and identity from the reference image.' },
+    }),
+    node('char-t2i', 't2i', 780, 280, {
+      title: 'Consistent Scene T2I',
+      config: { model: 'Nano Banana Pro', aspectRatio: '16:9' },
+    }),
+    node('char-out', 'download', 1140, 280, {
+      title: 'Consistency Result',
+      config: { format: 'Original media', fileName: 'hero-detective-scene' },
+    }),
+  ];
+  return {
+    id: 'tpl-character-consistency',
+    title: 'Character Consistency (Reference → T2I)',
+    description: 'Tạo ảnh nhân vật gốc (kèm đầu ra nhân vật mẫu) → dùng ảnh đó trực tiếp làm tham chiếu khi tạo cảnh mới → tải ảnh cuối. Không yêu cầu Character Creation.',
+    category: 'cinematic',
+    templateKind: 'character',
+    tags: ['Character', 'Reference', 'Consistency', 'T2I', 'LiveTest'],
+    preview,
+    sampleCharacterOutput,
+    blueprintSections: CHARACTER_SHEET_BLUEPRINT_SECTIONS,
+    variables: ['nhân_vật', 'ngoại_hình', 'bối_cảnh', 'phong_cách_hình_ảnh', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'Thám tử cyberpunk tương lai',
+      'ngoại_hình': 'Đường hàm sắc nét, tóc bạc, mắt điện tử phát sáng',
+      'bối_cảnh': 'Sân thượng đèn neon ướt mưa ban đêm',
+      'phong_cách_hình_ảnh': 'Cinematic, rim lighting, photoreal',
+      'tỷ_lệ': '16:9',
+    },
+    nodes: attachSampleCharacterOutputToNodes(rawNodes, sampleCharacterOutput),
+    edges: [
+      edge('char-e1', 'char-init-p', 'prompt', 'char-init-img', 'prompt', W_PROMPT),
+      edge('char-e2', 'char-init-img', 'image', 'char-t2i', 'references', W_IMAGE),
+      edge('char-e4', 'char-prompt', 'prompt', 'char-t2i', 'prompt', W_PROMPT),
+      edge('char-e5', 'char-t2i', 'image', 'char-out', 'media', W_IMAGE),
+    ],
+  };
+}
+
 /**
  * BỘ TEMPLATE CHUẨN HOÁ 100% PHỤC VỤ LIVE TEST, BIẾN THAY THẾ & UI TEST
  */
 export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
   buildCharacterSheetStudioTemplate(),
   buildCharacterSheetToVideoTemplate(),
-  buildParameterizedStory3ActTemplate(),
+  buildCharacterConsistencyTemplate(),
   buildParameterizedShortT2vTemplate(),
-  // 60-second narrative filmmaking workflow with one shared character identity.
-  buildProfessionalFilm60(),
-  // Dynamic vertical food tutorial: step-specific cuts and 10s Omni source clips.
-  buildCookingShortsWorkflow(),
-  // 1. LIVE TEST 01: Standard T2I -> I2V (Kinh điển sinh ảnh tạo video)
+  // 1. LIVE TEST 01: Standard T2I -> I2V (Un-extended single-gen standard Google Flow 8s)
   {
     id: 'tpl-standard-t2i-i2v',
     title: 'Standard T2I → I2V Pipeline',
-    description: 'Quy trình chuẩn: Prompt → Text-to-Image (Nano Banana Pro) → Image-to-Video (Omni 1.2 Flash) → Final Video.',
+    description: 'Video ngắn 1 lần tạo chuẩn Google Flow (8s, không extend): Prompt → Text-to-Image (Nano Banana Pro) → Image-to-Video (Omni 1.2 Flash 8s) → Final Video.',
     category: 'standard',
-    tags: ['T2I', 'I2V', 'LiveTest', 'Banana', 'Omni'],
+    templateKind: 'video',
+    tags: ['ChuẩnFlow', 'T2I', 'I2V', 'KhôngExtend'],
+    durationSpec: {
+      seconds: 8,
+      maxSeconds: STANDARD_FLOW_MAX_DURATION_SECONDS,
+      extended: false,
+      label: 'Chuẩn Flow (8s)',
+    },
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'Siêu xe thể thao tương lai',
+      'bối_cảnh': 'Đường phố đêm mưa phản chiếu ánh đèn neon',
+      'câu_chuyện': 'Lướt nhanh qua phố đêm đầy ánh sáng phản chiếu điện ảnh',
+      'phong_cách_hình_ảnh': 'Cinematic, ultra realistic',
+      'thời_lượng': '8s',
+      'tỷ_lệ': '16:9',
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-standard-t2i-i2v.mp4',
@@ -469,13 +637,29 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     edges: initialEdges,
   },
 
-  // 2. LIVE TEST 02: Pure Text to Video (Direct T2V)
+  // 2. LIVE TEST 02: Pure Text to Video (Direct T2V — Un-extended standard Google Flow 8s)
   {
     id: 'tpl-pure-t2v',
     title: 'Pure Text → Video (Direct T2V)',
-    description: 'Sinh video trực tiếp từ Prompt văn bản: Prompt → Text-to-Video (Omni 1.2 Flash) → Output Preview / Download.',
+    description: 'Sinh video ngắn trực tiếp 1 lần tạo chuẩn Google Flow (8s, không extend): Prompt → Text-to-Video (Omni 1.2 Flash) → Output Preview / Download.',
     category: 'standard',
-    tags: ['T2V', 'LiveTest', 'Direct', 'Omni'],
+    templateKind: 'video',
+    tags: ['ChuẩnFlow', 'T2V', 'Direct', 'KhôngExtend'],
+    durationSpec: {
+      seconds: 8,
+      maxSeconds: STANDARD_FLOW_MAX_DURATION_SECONDS,
+      extended: false,
+      label: 'Chuẩn Flow (8s)',
+    },
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'A sleek cybernetic sports car',
+      'bối_cảnh': 'a wet neon-lit street at night',
+      'câu_chuyện': 'driving smoothly through glowing rain reflections',
+      'phong_cách_hình_ảnh': 'Cinematic, ultra realistic 8k',
+      'thời_lượng': '8s',
+      'tỷ_lệ': '16:9',
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-pure-t2v.mp4',
@@ -484,8 +668,14 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
       aspect: '16/9',
     },
     nodes: [
-      node('t2v-1', 'prompt', 80, 160, { config: { prompt: 'A sleek cybernetic sports car driving on a wet neon-lit street at night, cinematic, ultra realistic 8k.' } }),
-      node('t2v-2', 't2v', 460, 160, { config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p', aspectRatio: '16:9' } }),
+      node('t2v-1', 'prompt', 80, 160, {
+        config: {
+          prompt: '{nhân_vật} {câu_chuyện} on {bối_cảnh}, {phong_cách_hình_ảnh}.',
+        },
+      }),
+      node('t2v-2', 't2v', 460, 160, {
+        config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '16:9' },
+      }),
       node('t2v-3', 'download', 860, 160, { config: { format: 'Original media', fileName: 't2v-direct-live' } }),
     ],
     edges: [
@@ -494,39 +684,29 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     ],
   },
 
-  // 3. LIVE TEST 03: Gemini AI Enhance -> Text to Image
-  {
-    id: 'tpl-gemini-enhance-t2i',
-    title: 'Gemini Enhance → Text to Image',
-    description: 'Prompt thô → Gemini AI Enhance trau chuốt kịch bản → Text-to-Image (Nano Banana Pro) → Final Image.',
-    category: 'standard',
-    tags: ['AI', 'Gemini', 'T2I', 'LiveTest'],
-    preview: {
-      kind: 'image',
-      src: 'template-previews/tpl-gemini-enhance-t2i.jpg',
-      alt: 'Ảnh mẫu thành phố tương lai giờ vàng',
-      aspect: '16/9',
-    },
-    nodes: [
-      node('gem-1', 'prompt', 80, 160, { title: 'Raw Prompt', config: { prompt: 'A futuristic city with flying vehicles, golden hour, ultra high detail.' } }),
-      node('gem-2', 'gemini', 420, 160, { title: 'Gemini Enhance', config: { model: 'cx/gpt-5.6-luna', style: 'AUTO' } }),
-      node('gem-3', 't2i', 760, 160, { title: 'Text to Image', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
-      node('gem-4', 'download', 1100, 160, { title: 'Final Image', config: { format: 'Original media', fileName: 'gemini-t2i-result' } }),
-    ],
-    edges: [
-      edge('gem-e1-2', 'gem-1', 'prompt', 'gem-2', 'prompt', W_PROMPT),
-      edge('gem-e2-3', 'gem-2', 'enhancedPrompt', 'gem-3', 'prompt', W_PROMPT),
-      edge('gem-e3-4', 'gem-3', 'image', 'gem-4', 'media', W_IMAGE),
-    ],
-  },
-
-  // 4. LIVE TEST 04: Keyframe Scene Interpolation (Start - End Frame)
+  // 3. LIVE TEST 04: Keyframe Scene Interpolation (Start - End Frame — Un-extended 8s)
   {
     id: 'tpl-keyframe-interpolation',
     title: 'Keyframe Scene Interpolation (Start - End Frame)',
-    description: 'Nội suy chuyển cảnh hoàn chỉnh: 2 Prompt (Start/End) → 2 Ảnh Khung Đầu/Cuối + Prompt Chuyển Động → Tạo Cảnh (Interpolation) → Final Video.',
+    description: 'Video ngắn nội suy 1 lần tạo chuẩn Google Flow (8s, không extend): 2 ảnh khung Đầu/Cuối + Prompt chuyển động → Start-End Interpolation → Final Video.',
     category: 'cinematic',
-    tags: ['Interpolation', 'Scene', 'Keyframe', 'Veo', 'LiveTest'],
+    templateKind: 'video',
+    tags: ['ChuẩnFlow', 'Interpolation', 'Keyframe', 'KhôngExtend'],
+    durationSpec: {
+      seconds: 8,
+      maxSeconds: STANDARD_FLOW_MAX_DURATION_SECONDS,
+      extended: false,
+      label: 'Chuẩn Flow (8s)',
+    },
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'cyberpunk street racer',
+      'bối_cảnh': 'glowing sports car exterior to neon cockpit at dusk',
+      'câu_chuyện': 'Camera pans smoothly forward from exterior into the glowing vehicle cockpit',
+      'phong_cách_hình_ảnh': 'Cinematic neon dusk',
+      'thời_lượng': '8s',
+      'tỷ_lệ': '16:9',
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-keyframe-interpolation.mp4',
@@ -535,12 +715,12 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
       aspect: '16/9',
     },
     nodes: [
-      node('kf-1', 'prompt', 60, 60, { title: 'Prompt (Start Frame)', config: { prompt: 'Wide shot of a cyberpunk street racer standing near a glowing sports car, dusk atmosphere.' } }),
+      node('kf-1', 'prompt', 60, 60, { title: 'Prompt (Start Frame)', config: { prompt: 'Wide shot of {nhân_vật} standing near {bối_cảnh}, {phong_cách_hình_ảnh}.' } }),
       node('kf-2', 't2i', 420, 60, { title: 'Start Frame T2I', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
-      node('kf-3', 'prompt', 60, 360, { title: 'Prompt (End Frame)', config: { prompt: 'Close up of the same racer sitting inside the glowing cockpit, neon reflections on helmet visor.' } }),
+      node('kf-3', 'prompt', 60, 360, { title: 'Prompt (End Frame)', config: { prompt: 'Close up of the same {nhân_vật} inside {bối_cảnh}, neon reflections on helmet visor, {phong_cách_hình_ảnh}.' } }),
       node('kf-4', 't2i', 420, 360, { title: 'End Frame T2I', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
-      node('kf-5', 'prompt', 60, 620, { title: 'Motion Prompt', config: { prompt: 'Camera pans smoothly forward from the exterior into the vehicle cockpit.' } }),
-      node('kf-6', 'interpolation', 800, 220, { title: 'Start - End Frame', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p', aspectRatio: '16:9' } }),
+      node('kf-5', 'prompt', 60, 620, { title: 'Motion Prompt', config: { prompt: '{câu_chuyện}, {phong_cách_hình_ảnh}.' } }),
+      node('kf-6', 'interpolation', 800, 220, { title: 'Start - End Frame (8s)', config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '16:9' } }),
       node('kf-7', 'download', 1180, 220, { title: 'Final Video', config: { format: 'Original media', fileName: 'interpolation-scene' } }),
     ],
     edges: [
@@ -553,13 +733,29 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     ],
   },
 
-  // 5. LIVE TEST 05: Reference Images to Video (R2V Multi-Reference)
+  // 4. LIVE TEST 05: Reference Images to Video (R2V Multi-Reference — Un-extended 8s)
   {
     id: 'tpl-reference-video',
     title: 'Multi-Reference Images to Video (R2V)',
-    description: 'Tạo video từ nhiều ảnh tham chiếu phong cách/chủ thể: 2 Ảnh tham chiếu (T2I) + Prompt Chuyển động → Reference Images Video (Omni 1.2 Flash) → Final Video.',
+    description: 'Video ngắn R2V 1 lần tạo chuẩn Google Flow (8s, không extend): 2 ảnh tham chiếu chủ thể/phong cách + Prompt chuyển động → Reference Images Video → Final Video.',
     category: 'cinematic',
-    tags: ['R2V', 'MultiReference', 'Video', 'LiveTest'],
+    templateKind: 'video',
+    tags: ['ChuẩnFlow', 'R2V', 'MultiReference', 'KhôngExtend'],
+    durationSpec: {
+      seconds: 8,
+      maxSeconds: STANDARD_FLOW_MAX_DURATION_SECONDS,
+      extended: false,
+      label: 'Chuẩn Flow (8s)',
+    },
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'A mystical glowing deer',
+      'bối_cảnh': 'an enchanted bioluminescent forest and crystal ruins under aurora borealis',
+      'câu_chuyện': 'Drone shot circling smoothly around the subject with dramatic sunset rim lighting',
+      'phong_cách_hình_ảnh': 'Surreal fantasy cinematic',
+      'thời_lượng': '8s',
+      'tỷ_lệ': '16:9',
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-reference-video.mp4',
@@ -568,12 +764,12 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
       aspect: '16/9',
     },
     nodes: [
-      node('r2v-p1', 'prompt', 60, 60, { title: 'Style Reference 1 Prompt', config: { prompt: 'A mystical glowing deer standing in an enchanted bioluminescent forest, magical particles.' } }),
+      node('r2v-p1', 'prompt', 60, 60, { title: 'Style Reference 1 Prompt', config: { prompt: '{nhân_vật} standing in {bối_cảnh}, magical particles, {phong_cách_hình_ảnh}.' } }),
       node('r2v-ref-img1', 't2i', 420, 60, { title: 'Reference Image 1', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
-      node('r2v-p2', 'prompt', 60, 300, { title: 'Style Reference 2 Prompt', config: { prompt: 'An ancient crystal ruin illuminated by aurora borealis, surreal fantasy atmosphere.' } }),
+      node('r2v-p2', 'prompt', 60, 300, { title: 'Style Reference 2 Prompt', config: { prompt: '{bối_cảnh} illuminated by aurora borealis, {phong_cách_hình_ảnh}.' } }),
       node('r2v-ref-img2', 't2i', 420, 300, { title: 'Reference Image 2', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
-      node('r2v-p3', 'prompt', 60, 540, { title: 'Motion & Camera Prompt', config: { prompt: 'Drone shot circling around the subject in high velocity, dramatic sunset rim lighting.' } }),
-      node('r2v-gen', 'reference', 800, 200, { title: 'Reference Images Video', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p', aspectRatio: '16:9' } }),
+      node('r2v-p3', 'prompt', 60, 540, { title: 'Motion & Camera Prompt', config: { prompt: '{câu_chuyện} featuring {nhân_vật} in {bối_cảnh}.' } }),
+      node('r2v-gen', 'reference', 800, 200, { title: 'Reference Images Video (8s)', config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '16:9' } }),
       node('r2v-out', 'download', 1180, 200, { title: 'Final Video', config: { format: 'Original media', fileName: 'ref-video-live' } }),
     ],
     edges: [
@@ -586,13 +782,43 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     ],
   },
 
-  // 6. LIVE TEST 06: Two-Shot Continuity & Concat (Stitch Timeline)
+  // === QUY TRÌNH: COMPLETE EDITABLE & REUSABLE SHORT-FILM WORKFLOWS ===
+  buildParameterizedStory3ActTemplate(),
+  // 60-second narrative filmmaking workflow with one shared character identity.
+  buildProfessionalFilm60(),
+  // Dynamic vertical food tutorial: step-specific cuts and 10s Omni source clips.
+  buildCookingShortsWorkflow(),
+
+  // 5. LIVE TEST 06: Two-Shot Continuity & Concat (Stitch Timeline)
   {
     id: 'tpl-extend-sequence',
     title: 'Two-Shot Continuity & Concat (Stitch Timeline)',
-    description: 'Ghép nối liền mạch 2 cảnh qua Stitch Timeline: Cảnh 1 (T2V) + Cảnh 2 (T2V) → Stitch Video Concat → Final Movie.',
+    description: 'Quy trình phim ngắn 2 cảnh ghép nối liền mạch (Crossfade): thay đổi nhanh Nhân vật, Bối cảnh, Câu chuyện và công thức thời lượng trước khi nạp.',
     category: 'cinematic',
-    tags: ['Timeline', 'Stitch', 'Concat', 'Continuity', 'LiveTest'],
+    templateKind: 'workflow',
+    tags: ['PhimNgắn', 'Timeline', 'Stitch', 'Concat', 'Continuity'],
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'Siêu xe thể thao đỏ',
+      'bối_cảnh': 'Cao tốc sa mạc mở rộng lúc hoàng hôn',
+      'câu_chuyện': 'Cảnh 1 tăng tốc toàn cảnh trên cao tốc, cảnh 2 đặc tả bánh xe bốc khói và tia lửa',
+      'phong_cách_hình_ảnh': 'Wide angle cinematic sunset',
+      'thời_lượng': '16s',
+      'tỷ_lệ': '16:9',
+    },
+    durationFormula: {
+      mode: 'multi-scene-concat',
+      shotCount: 2,
+      secondsPerShot: 8,
+      totalSeconds: 16,
+      extendStages: 0,
+      formulaLabel: '2 cảnh × 8s = 16s (Crossfade)',
+      presets: [
+        { label: '10s (2×5s)', totalDuration: '10s', formula: '2 cảnh × 5s = 10s' },
+        { label: '16s (2×8s)', totalDuration: '16s', formula: '2 cảnh × 8s = 16s' },
+        { label: '20s (2×10s)', totalDuration: '20s', formula: '2 cảnh × 10s = 20s' },
+      ],
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-extend-sequence.mp4',
@@ -601,11 +827,11 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
       aspect: '16/9',
     },
     nodes: [
-      node('st-p1', 'prompt', 60, 80, { title: 'Shot 1 Prompt', config: { prompt: 'A sports car accelerating down an open desert highway at sunset, wide angle cinematic.' } }),
-      node('st-v1', 't2v', 420, 80, { title: 'Shot 1 (T2V)', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p' } }),
-      node('st-p2', 'prompt', 60, 340, { title: 'Shot 2 Prompt', config: { prompt: 'Close up of the front wheel spinning at high velocity with tire smoke and sparks.' } }),
-      node('st-v2', 't2v', 420, 340, { title: 'Shot 2 (T2V)', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p' } }),
-      node('st-concat', 'videoConcat', 800, 200, { title: 'Stitch / Timeline', config: { transition: 'crossfade' } }),
+      node('st-p1', 'prompt', 60, 80, { title: 'Shot 1 Prompt', config: { prompt: 'Shot 1 wide angle: {nhân_vật} at {bối_cảnh}. {câu_chuyện}. {phong_cách_hình_ảnh}.' } }),
+      node('st-v1', 't2v', 420, 80, { title: 'Shot 1 (T2V · 8s)', config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '16:9' } }),
+      node('st-p2', 'prompt', 60, 340, { title: 'Shot 2 Prompt', config: { prompt: 'Shot 2 dynamic close-up continuing {nhân_vật} at {bối_cảnh}: {câu_chuyện}. {phong_cách_hình_ảnh}.' } }),
+      node('st-v2', 't2v', 420, 340, { title: 'Shot 2 (T2V · 8s)', config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '16:9' } }),
+      node('st-concat', 'videoConcat', 800, 200, { title: 'Stitch / Timeline', config: { transition: 'crossfade', expectedClipCount: '2', expectedDurationSeconds: '16' } }),
       node('st-out', 'download', 1140, 200, { title: 'Final Movie', config: { format: 'Original media', fileName: 'stitched-two-shots' } }),
     ],
     edges: [
@@ -617,13 +843,36 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     ],
   },
 
-  // 7. LIVE TEST 07: Multi-Stage Video Extension (Extend Sequence)
+  // 6. LIVE TEST 07: Multi-Stage Video Extension (Extend Sequence)
   {
     id: 'tpl-multi-extend-sequence',
     title: 'Multi-Stage Video Extension (Extend Sequence)',
-    description: 'Mở rộng video liên tiếp nhiều chặng: Video gốc (T2V) → Mở rộng đoạn 1 (Extend Forward) → Mở rộng đoạn 2 (Extend Forward) → Final Extended Video.',
+    description: 'Quy trình phim nối dài liên tiếp bằng Extend: Clip gốc 8s → Extend chặng 1 (+8s) → Extend chặng 2 (+8s) = 24s, dễ dàng đổi Nhân vật, Bối cảnh và Câu chuyện.',
     category: 'cinematic',
-    tags: ['Extend', 'Sequence', 'Continuity', 'Video', 'LiveTest'],
+    templateKind: 'workflow',
+    tags: ['PhimNgắn', 'Extend', 'Sequence', 'Continuity'],
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'Phi hành gia đơn độc mặc bộ đồ thám hiểm trắng',
+      'bối_cảnh': 'Bề mặt sao Hỏa bão bụi đỏ và khối đá cổ ngoài hành tinh',
+      'câu_chuyện': 'Bước tới khối đá cổ, chạm vào ký tự phát sáng và mở ra cổng không gian vũ trụ',
+      'phong_cách_hình_ảnh': 'Cinematic sci-fi epic',
+      'thời_lượng': '24s',
+      'tỷ_lệ': '16:9',
+    },
+    durationFormula: {
+      mode: 'extend-chain',
+      shotCount: 3,
+      secondsPerShot: 8,
+      totalSeconds: 24,
+      extendStages: 2,
+      formulaLabel: '1 gốc 8s + 2 extend × 8s = 24s',
+      presets: [
+        { label: '21s (5s + 2×8s)', totalDuration: '21s', formula: '1 gốc 5s + 2 extend × 8s = 21s' },
+        { label: '24s (8s + 2×8s)', totalDuration: '24s', formula: '1 gốc 8s + 2 extend × 8s = 24s' },
+        { label: '26s (10s + 2×8s)', totalDuration: '26s', formula: '1 gốc 10s + 2 extend × 8s = 26s' },
+      ],
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-multi-extend-sequence.mp4',
@@ -632,12 +881,12 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
       aspect: '16/9',
     },
     nodes: [
-      node('ext-p0', 'prompt', 60, 80, { title: 'Initial Scene Prompt', config: { prompt: 'A lone astronaut walking toward an alien monolith on Mars, red dust storm rising.' } }),
-      node('ext-v0', 't2v', 420, 80, { title: 'Base Video (T2V)', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p' } }),
-      node('ext-p1', 'prompt', 60, 320, { title: 'Extension 1 Prompt', config: { prompt: 'The astronaut reaches the monolith and touches the glowing glyphs, blinding light.' } }),
-      node('ext-v1', 'extend', 800, 160, { title: 'Extend Stage 1', config: { model: 'Veo 3.1 - Lite', mode: 'Extend Forward', prompt: 'Touching glowing glyphs' } }),
-      node('ext-p2', 'prompt', 420, 480, { title: 'Extension 2 Prompt', config: { prompt: 'The monolith splits open revealing a swirling cosmic wormhole.' } }),
-      node('ext-v2', 'extend', 1160, 240, { title: 'Extend Stage 2', config: { model: 'Veo 3.1 - Lite', mode: 'Extend Forward', prompt: 'Monolith opens into wormhole' } }),
+      node('ext-p0', 'prompt', 60, 80, { title: 'Initial Scene Prompt', config: { prompt: 'Opening beat: {nhân_vật} in {bối_cảnh}. {câu_chuyện}. {phong_cách_hình_ảnh}.' } }),
+      node('ext-v0', 't2v', 420, 80, { title: 'Base Video (T2V · 8s)', config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '16:9' } }),
+      node('ext-p1', 'prompt', 60, 320, { title: 'Extension 1 Prompt', config: { prompt: 'Continuation stage 1 of {nhân_vật} at {bối_cảnh}: {câu_chuyện}, glowing reaction, {phong_cách_hình_ảnh}.' } }),
+      node('ext-v1', 'extend', 800, 160, { title: 'Extend Stage 1 (+8s)', config: { model: 'Veo 3.1 - Lite', mode: 'Extend Forward', prompt: 'Touching glowing glyphs' } }),
+      node('ext-p2', 'prompt', 420, 480, { title: 'Extension 2 Prompt', config: { prompt: 'Final climax continuation of {nhân_vật} at {bối_cảnh}: {câu_chuyện}, dramatic finale, {phong_cách_hình_ảnh}.' } }),
+      node('ext-v2', 'extend', 1160, 240, { title: 'Extend Stage 2 (+8s)', config: { model: 'Veo 3.1 - Lite', mode: 'Extend Forward', prompt: 'Monolith opens into wormhole' } }),
       node('ext-out', 'download', 1520, 240, { title: 'Final Extended Video', config: { format: 'Original media', fileName: 'extended-mars-sequence' } }),
     ],
     edges: [
@@ -650,85 +899,36 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     ],
   },
 
-  // 7. Character consistency for ordinary image workflows: direct image reference.
-  // Keep the stable template ID for backwards compatibility with saved templates.
-  // Character Creation stays available as an optional advanced/film-production node.
-  {
-    id: 'tpl-character-consistency',
-    title: 'Character Consistency (Reference → T2I)',
-    description: 'Tạo ảnh nhân vật gốc → dùng ảnh đó trực tiếp làm tham chiếu khi tạo cảnh mới → tải ảnh cuối. Không yêu cầu Character Creation.',
-    category: 'cinematic',
-    tags: ['Character', 'Reference', 'Consistency', 'T2I', 'LiveTest'],
-    preview: {
-      kind: 'image',
-      src: 'template-previews/tpl-character-consistency.jpg',
-      alt: 'Ảnh mẫu giữ nhất quán nhân vật thám tử qua nhiều cảnh',
-      aspect: '16/9',
-    },
-    nodes: [
-      node('char-init-p', 'prompt', 60, 80, { title: 'Character Concept Prompt', config: { prompt: 'Portrait of a futuristic cyberpunk detective, sharp jawline, silver hair, cybernetic eye, neutral background.' } }),
-      node('char-init-img', 't2i', 420, 80, { title: 'Origin Face (T2I)', config: { model: 'Nano Banana Pro', aspectRatio: '1:1' } }),
-      node('char-prompt', 'prompt', 60, 360, { title: 'New Scene Action Prompt', config: { prompt: 'The same futuristic cyberpunk detective with sharp jawline, silver hair and cybernetic eye, standing on a rain-slicked neon rooftop at night, holding an umbrella, cinematic rim lighting. Preserve the face and identity from the reference image.' } }),
-      node('char-t2i', 't2i', 780, 280, { title: 'Consistent Scene T2I', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
-      node('char-out', 'download', 1140, 280, { title: 'Consistency Result', config: { format: 'Original media', fileName: 'hero-detective-scene' } }),
-    ],
-    edges: [
-      edge('char-e1', 'char-init-p', 'prompt', 'char-init-img', 'prompt', W_PROMPT),
-      edge('char-e2', 'char-init-img', 'image', 'char-t2i', 'references', W_IMAGE),
-      edge('char-e4', 'char-prompt', 'prompt', 'char-t2i', 'prompt', W_PROMPT),
-      edge('char-e5', 'char-t2i', 'image', 'char-out', 'media', W_IMAGE),
-    ],
-  },
-
-  // 8. LIVE TEST 08: All Nodes Master Pipeline (Live & Benchmark)
-  {
-    id: 'tpl-all-nodes-benchmark',
-    title: 'All Nodes Master Pipeline (Live & Benchmark)',
-    description: 'Template tổng hợp chuẩn mực kết nối đầy đủ toàn bộ các loại Node thực thi của hệ thống, chuẩn 100% input và dây cáp.',
-    category: 'cinematic',
-    tags: ['Benchmark', 'All-Nodes', 'Full-Test', 'LiveTest'],
-    preview: {
-      kind: 'video',
-      src: 'template-previews/tpl-all-nodes-benchmark.mp4',
-      poster: 'template-previews/tpl-all-nodes-benchmark.jpg',
-      alt: 'Video mẫu tổng hợp đa nhánh các loại node thực thi',
-      aspect: '16/9',
-    },
-    nodes: [
-      node('bm-p1', 'prompt', 40, 60, { title: 'Prompt (Start Frame)', config: { prompt: 'A futuristic electric hypercar speeding through a neo-tokyo highway, wet reflections, ultra sharp.' } }),
-      node('bm-gemini', 'gemini', 240, 60, { title: 'Gemini Enhance', config: { model: 'cx/gpt-5.6-luna', style: 'AUTO' } }),
-      node('bm-t2i-1', 't2i', 460, 60, { title: 'T2I Start Frame', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
-      node('bm-p2', 'prompt', 40, 320, { title: 'Prompt (End Frame)', config: { prompt: 'The same hypercar parked in an underground neon garage, steam rising, atmospheric.' } }),
-      node('bm-t2i-2', 't2i', 460, 320, { title: 'T2I End Frame', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
-      node('bm-p3', 'prompt', 40, 560, { title: 'Prompt (Motion)', config: { prompt: 'Smooth camera dolly forward tracking the car seamlessly.' } }),
-      node('bm-interp', 'interpolation', 800, 200, { title: 'Start - End Frame', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p' } }),
-      node('bm-prev', 'preview', 1140, 140, { title: 'Live Preview' }),
-      node('bm-dl', 'download', 1140, 280, { title: 'Export Master MP4', config: { fileName: 'master-benchmark-video' } }),
-      node('bm-p4', 'prompt', 40, 780, { title: 'Prompt (Direct T2V)', config: { prompt: 'Aerial drone view of cyberpunk skyscrapers, neon nightscape.' } }),
-      node('bm-t2v', 't2v', 460, 780, { title: 'Direct T2V', config: { model: 'Omni 1.2 Flash', duration: '3s', targetResolution: '720p' } }),
-      node('bm-dl-t2v', 'download', 800, 780, { title: 'Download T2V', config: { fileName: 'direct-t2v' } }),
-    ],
-    edges: [
-      edge('bm-e-p1-gem', 'bm-p1', 'prompt', 'bm-gemini', 'prompt', W_PROMPT),
-      edge('bm-e-gem-t2i1', 'bm-gemini', 'enhancedPrompt', 'bm-t2i-1', 'prompt', W_PROMPT),
-      edge('bm-e-p2-t2i2', 'bm-p2', 'prompt', 'bm-t2i-2', 'prompt', W_PROMPT),
-      edge('bm-e-t2i1-int', 'bm-t2i-1', 'image', 'bm-interp', 'startImage', W_IMAGE),
-      edge('bm-e-t2i2-int', 'bm-t2i-2', 'image', 'bm-interp', 'endImage', W_IMAGE),
-      edge('bm-e-p3-int', 'bm-p3', 'prompt', 'bm-interp', 'prompt', W_PROMPT),
-      edge('bm-e-int-prev', 'bm-interp', 'video', 'bm-prev', 'media', W_VIDEO),
-      edge('bm-e-int-dl', 'bm-interp', 'video', 'bm-dl', 'media', W_VIDEO),
-      edge('bm-e-p4-t2v', 'bm-p4', 'prompt', 'bm-t2v', 'prompt', W_PROMPT),
-      edge('bm-e-t2v-dl', 'bm-t2v', 'video', 'bm-dl-t2v', 'media', W_VIDEO),
-    ],
-  },
-
-  // 9. STORYBOARD 9-GRID PIPELINE (Theo phong cách LibTV)
+  // 7. STORYBOARD 9-GRID PIPELINE (Theo phong cách LibTV)
   {
     id: 'tpl-libtv-storyboard-grid',
     title: 'Storyboard 9-Grid Pipeline (LibTV Style)',
-    description: 'Quy trình điện ảnh chuẩn LibTV: Prompt Grid → T2I 3x3 → Storyboard Splitter → I2V → Final Concat.',
+    description: 'Quy trình điện ảnh chuẩn LibTV có thể chỉnh sửa Nhân vật, Bối cảnh, Câu chuyện & Công thức thời lượng: Prompt Grid 3×3 → T2I → Storyboard Splitter → I2V → Final Concat.',
     category: 'cinematic',
+    templateKind: 'workflow',
     tags: ['Storyboard', 'LibTV', '9-Grid', 'I2V', 'Continuity'],
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'An, người phụ nữ 27 tuổi mặc áo khoác dạ màu than',
+      'bối_cảnh': 'Bưu điện số 17 đêm mưa ánh đèn tungsten ấm',
+      'câu_chuyện': 'An bước vào bưu điện đêm mưa và run nhẹ tay cầm tấm bưu thiếp cũ',
+      'phong_cách_hình_ảnh': 'Cinematic warm tungsten rainy night film still',
+      'thời_lượng': '16s',
+      'tỷ_lệ': '16:9',
+    },
+    durationFormula: {
+      mode: 'storyboard-grid',
+      shotCount: 2,
+      secondsPerShot: 8,
+      totalSeconds: 16,
+      extendStages: 0,
+      formulaLabel: 'Lưới 3×3 → 2 cảnh I2V × 8s = 16s',
+      presets: [
+        { label: '10s (2×5s)', totalDuration: '10s', formula: 'Lưới 3×3 → 2 cảnh × 5s = 10s' },
+        { label: '16s (2×8s)', totalDuration: '16s', formula: 'Lưới 3×3 → 2 cảnh × 8s = 16s' },
+        { label: '20s (2×10s)', totalDuration: '20s', formula: 'Lưới 3×3 → 2 cảnh × 10s = 20s' },
+      ],
+    },
     preview: {
       kind: 'video',
       src: 'template-previews/tpl-libtv-storyboard-grid.mp4',
@@ -739,7 +939,7 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
     nodes: [
       node('sb-p1', 'prompt', 420, 260, {
         title: 'Master Storyboard Grid Prompt',
-        config: { prompt: '3x3 cinematic storyboard grid, 9 sequential panels of An 27yo woman in charcoal coat inside post office 17, from establishing wide shot, medium profile, to dramatic macro close-up, warm tungsten lighting, rainy night, highly detailed film still.' },
+        config: { prompt: '3x3 cinematic storyboard grid, 9 sequential panels of {nhân_vật} inside {bối_cảnh}, story: {câu_chuyện}, from establishing wide shot, medium profile, to dramatic macro close-up, {phong_cách_hình_ảnh}.' },
       }),
       node('sb-t2i', 't2i', 820, 260, {
         title: 'T2I Master 9-Grid',
@@ -751,15 +951,15 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
       }),
       node('sb-i2v-1', 'i2v', 1720, 80, {
         title: 'Shot 1: Toàn Cảnh Mưa',
-        config: { model: 'Omni 1.2 Flash', prompt: 'Cinematic slow dolly forward through the rainy window.' },
+        config: { model: 'Omni 1.2 Flash', duration: '8 seconds', prompt: 'Cinematic slow dolly forward establishing {nhân_vật} at {bối_cảnh}: {câu_chuyện}.' },
       }),
       node('sb-i2v-2', 'i2v', 1720, 460, {
         title: 'Shot 2: Cận Cảnh Thư',
-        config: { model: 'Omni 1.2 Flash', prompt: 'Close up on An holding the postcard, fingers trembling gently.' },
+        config: { model: 'Omni 1.2 Flash', duration: '8 seconds', prompt: 'Close up on {nhân_vật} in {bối_cảnh}: {câu_chuyện}.' },
       }),
       node('sb-concat', 'videoConcat', 2140, 260, {
         title: 'Stitch / Timeline',
-        config: { transition: 'crossfade' },
+        config: { transition: 'crossfade', expectedClipCount: '2', expectedDurationSeconds: '16' },
       }),
       node('sb-dl', 'download', 2500, 260, {
         title: 'Export Master Film',
@@ -776,71 +976,113 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
       edge('sb-e-concat-dl', 'sb-concat', 'video', 'sb-dl', 'media', W_VIDEO),
     ],
   },
+
+  // 8. LIVE TEST 03: Gemini AI Enhance -> Text to Image (Concept Keyframe Workflow)
+  {
+    id: 'tpl-gemini-enhance-t2i',
+    title: 'Gemini Enhance → Text to Image',
+    description: 'Quy trình phát triển concept tiền kỳ: Prompt thô (Nhân vật, Bối cảnh, Câu chuyện) → Gemini AI Enhance trau chuốt kịch bản → Text-to-Image (Nano Banana Pro) → Final Image.',
+    category: 'standard',
+    templateKind: 'workflow',
+    tags: ['AI', 'Gemini', 'T2I', 'Concept'],
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'Đoàn xe bay tương lai',
+      'bối_cảnh': 'Thành phố tương lai giờ vàng rực rỡ',
+      'câu_chuyện': 'Khung cảnh thiết lập thế giới mở đầu cho bộ phim viễn tưởng',
+      'phong_cách_hình_ảnh': 'Ultra high detail golden hour cinematic',
+      'tỷ_lệ': '16:9',
+    },
+    durationFormula: {
+      mode: 'hybrid',
+      shotCount: 1,
+      secondsPerShot: 0,
+      totalSeconds: 0,
+      extendStages: 0,
+      formulaLabel: 'Tiền kỳ Concept: Gemini Enhance → Keyframe Ảnh (16:9)',
+    },
+    preview: {
+      kind: 'image',
+      src: 'template-previews/tpl-gemini-enhance-t2i.jpg',
+      alt: 'Ảnh mẫu thành phố tương lai giờ vàng',
+      aspect: '16/9',
+    },
+    nodes: [
+      node('gem-1', 'prompt', 80, 160, { title: 'Raw Prompt', config: { prompt: '{nhân_vật} in {bối_cảnh}, {câu_chuyện}, {phong_cách_hình_ảnh}.' } }),
+      node('gem-2', 'gemini', 420, 160, { title: 'Gemini Enhance', config: { model: 'cx/gpt-5.6-luna', style: 'AUTO' } }),
+      node('gem-3', 't2i', 760, 160, { title: 'Text to Image', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
+      node('gem-4', 'download', 1100, 160, { title: 'Final Image', config: { format: 'Original media', fileName: 'gemini-t2i-result' } }),
+    ],
+    edges: [
+      edge('gem-e1-2', 'gem-1', 'prompt', 'gem-2', 'prompt', W_PROMPT),
+      edge('gem-e2-3', 'gem-2', 'enhancedPrompt', 'gem-3', 'prompt', W_PROMPT),
+      edge('gem-e3-4', 'gem-3', 'image', 'gem-4', 'media', W_IMAGE),
+    ],
+  },
+
+  // 9. LIVE TEST 08: All Nodes Master Pipeline (Live & Benchmark)
+  {
+    id: 'tpl-all-nodes-benchmark',
+    title: 'All Nodes Master Pipeline (Live & Benchmark)',
+    description: 'Quy trình đa nhánh hoàn chỉnh kết nối đồng thời Gemini Enhance + Start/End Interpolation + Direct T2V, hỗ trợ tùy biến Nhân vật, Bối cảnh, Câu chuyện và Thời lượng.',
+    category: 'cinematic',
+    templateKind: 'workflow',
+    tags: ['Benchmark', 'All-Nodes', 'MultiBranch', 'Workflow'],
+    variables: ['nhân_vật', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'nhân_vật': 'Siêu xe điện tương lai',
+      'bối_cảnh': 'Cao tốc Neo-Tokyo đêm mưa và hầm đỗ xe ánh neon',
+      'câu_chuyện': 'Siêu xe lao qua cao tốc rồi tiến vào gara ngầm bốc hơi nước, kèm nhánh flycam thành phố',
+      'phong_cách_hình_ảnh': 'Neo-tokyo ultra sharp cinematic',
+      'thời_lượng': '16s',
+      'tỷ_lệ': '16:9',
+    },
+    durationFormula: {
+      mode: 'hybrid',
+      shotCount: 2,
+      secondsPerShot: 8,
+      totalSeconds: 16,
+      extendStages: 0,
+      formulaLabel: '2 nhánh song song (Interp 8s + T2V 8s = 16s)',
+      presets: [
+        { label: '10s (2×5s)', totalDuration: '10s', formula: '2 nhánh × 5s = 10s' },
+        { label: '16s (2×8s)', totalDuration: '16s', formula: '2 nhánh × 8s = 16s' },
+        { label: '20s (2×10s)', totalDuration: '20s', formula: '2 nhánh × 10s = 20s' },
+      ],
+    },
+    preview: {
+      kind: 'video',
+      src: 'template-previews/tpl-all-nodes-benchmark.mp4',
+      poster: 'template-previews/tpl-all-nodes-benchmark.jpg',
+      alt: 'Video mẫu tổng hợp đa nhánh các loại node thực thi',
+      aspect: '16/9',
+    },
+    nodes: [
+      node('bm-p1', 'prompt', 40, 60, { title: 'Prompt (Start Frame)', config: { prompt: '{nhân_vật} speeding through {bối_cảnh}, {câu_chuyện}, {phong_cách_hình_ảnh}.' } }),
+      node('bm-gemini', 'gemini', 240, 60, { title: 'Gemini Enhance', config: { model: 'cx/gpt-5.6-luna', style: 'AUTO' } }),
+      node('bm-t2i-1', 't2i', 460, 60, { title: 'T2I Start Frame', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
+      node('bm-p2', 'prompt', 40, 320, { title: 'Prompt (End Frame)', config: { prompt: 'The same {nhân_vật} parked inside {bối_cảnh}, steam rising, {phong_cách_hình_ảnh}.' } }),
+      node('bm-t2i-2', 't2i', 460, 320, { title: 'T2I End Frame', config: { model: 'Nano Banana Pro', aspectRatio: '16:9' } }),
+      node('bm-p3', 'prompt', 40, 560, { title: 'Prompt (Motion)', config: { prompt: 'Smooth camera dolly forward tracking {nhân_vật} seamlessly: {câu_chuyện}.' } }),
+      node('bm-interp', 'interpolation', 800, 200, { title: 'Start - End Frame', config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '16:9' } }),
+      node('bm-dl', 'download', 1140, 280, { title: 'Export Master MP4', config: { fileName: 'master-benchmark-video' } }),
+      node('bm-p4', 'prompt', 40, 780, { title: 'Prompt (Direct T2V)', config: { prompt: 'Aerial drone view over {bối_cảnh}, {phong_cách_hình_ảnh}.' } }),
+      node('bm-t2v', 't2v', 460, 780, { title: 'Direct T2V', config: { model: 'Omni 1.2 Flash', duration: '8 seconds', targetResolution: '720p', aspectRatio: '16:9' } }),
+      node('bm-dl-t2v', 'download', 800, 780, { title: 'Download T2V', config: { fileName: 'direct-t2v' } }),
+    ],
+    edges: [
+      edge('bm-e-p1-gem', 'bm-p1', 'prompt', 'bm-gemini', 'prompt', W_PROMPT),
+      edge('bm-e-gem-t2i1', 'bm-gemini', 'enhancedPrompt', 'bm-t2i-1', 'prompt', W_PROMPT),
+      edge('bm-e-p2-t2i2', 'bm-p2', 'prompt', 'bm-t2i-2', 'prompt', W_PROMPT),
+      edge('bm-e-t2i1-int', 'bm-t2i-1', 'image', 'bm-interp', 'startImage', W_IMAGE),
+      edge('bm-e-t2i2-int', 'bm-t2i-2', 'image', 'bm-interp', 'endImage', W_IMAGE),
+      edge('bm-e-p3-int', 'bm-p3', 'prompt', 'bm-interp', 'prompt', W_PROMPT),
+      edge('bm-e-int-dl', 'bm-interp', 'video', 'bm-dl', 'media', W_VIDEO),
+      edge('bm-e-p4-t2v', 'bm-p4', 'prompt', 'bm-t2v', 'prompt', W_PROMPT),
+      edge('bm-e-t2v-dl', 'bm-t2v', 'video', 'bm-dl-t2v', 'media', W_VIDEO),
+    ],
+  },
 ];
-
-function getStorage(storage?: Pick<Storage, 'getItem' | 'setItem'>): Pick<Storage, 'getItem' | 'setItem'> | null {
-  if (storage) return storage;
-  if (typeof localStorage !== 'undefined') return localStorage;
-  return null;
-}
-
-const TRANSIENT_TEMPLATE_CONFIG_KEYS = [
-  'signedPreviewUrl',
-  'transientUrl',
-  'localDataUrl',
-  'previewDataUrl',
-  'resultUrl',
-  'previewUrl',
-  'outputUrl',
-  'thumbnailUrl',
-  'posterUrl',
-  'mediaId',
-  'projectId',
-] as const;
-
-/**
- * Strip runtime receipts, cross-project media identities, and transient signed
- * URLs before persisting or applying a template so templates stay portable and
- * never leak signed CDN URLs or stale provider state across projects.
- */
-export function sanitizeTemplateNodes(nodes: readonly FlowNode[]): FlowNode[] {
-  const cloned: FlowNode[] = JSON.parse(JSON.stringify(nodes));
-  return cloned.map((n) => {
-    const config = { ...(n.data?.config || {}) };
-    for (const key of TRANSIENT_TEMPLATE_CONFIG_KEYS) {
-      delete config[key];
-    }
-    return {
-      ...n,
-      data: {
-        ...n.data,
-        config,
-        status: 'idle' as const,
-        result: undefined,
-        runReceipt: undefined,
-        cacheHit: false,
-        errorMessage: undefined,
-        errorCode: undefined,
-        errorRetryable: undefined,
-        diagnosticId: undefined,
-      },
-    };
-  });
-}
-
-function isPreviewStillReferenced(
-  custom: readonly WorkflowTemplate[],
-  preview: TemplatePreviewMedia,
-  ignoreId?: string,
-): boolean {
-  return custom.some((tpl) => {
-    if (ignoreId && tpl.id === ignoreId) return false;
-    return (
-      (preview.src?.startsWith('idb:') && tpl.preview?.src === preview.src) ||
-      (preview.poster?.startsWith('idb:') && tpl.preview?.poster === preview.poster)
-    );
-  });
-}
 
 export function loadAllTemplates(storage?: Pick<Storage, 'getItem'>): WorkflowTemplate[] {
   try {
@@ -849,92 +1091,27 @@ export function loadAllTemplates(storage?: Pick<Storage, 'getItem'>): WorkflowTe
     const raw = s.getItem(TEMPLATE_STORAGE_KEY);
     const parsed: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
     const custom = Array.isArray(parsed)
-      ? parsed.map((tpl) => ({
-          ...tpl,
-          nodes: Array.isArray(tpl.nodes) ? sanitizeTemplateNodes(tpl.nodes) : [],
-          preview: tpl.preview ?? defaultPreviewForTemplate(tpl),
-        }))
+      ? parsed.map((tpl) => {
+          const sanitizedNodes = Array.isArray(tpl.nodes) ? sanitizeTemplateNodes(tpl.nodes) : [];
+          const preview = tpl.preview ?? defaultPreviewForTemplate(tpl);
+          const sampleCharacterOutput = ensureSampleCharacterOutput(
+            { ...tpl, nodes: sanitizedNodes, preview },
+            preview,
+          );
+          return {
+            ...tpl,
+            nodes:
+              tpl.templateKind === 'character' && sampleCharacterOutput
+                ? attachSampleCharacterOutputToNodes(sanitizedNodes, sampleCharacterOutput)
+                : sanitizedNodes,
+            preview,
+            ...(sampleCharacterOutput ? { sampleCharacterOutput } : {}),
+          };
+        })
       : [];
     return [...BUILTIN_TEMPLATES, ...custom];
   } catch {
     return BUILTIN_TEMPLATES;
-  }
-}
-
-export function saveCustomTemplate(
-  template: Omit<WorkflowTemplate, 'id'>,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): WorkflowTemplate {
-  const s = getStorage(storage);
-  const id = `custom-tpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const preview =
-    template.preview ??
-    extractSafeCanvasPreview(template.nodes) ??
-    defaultPreviewForTemplate(template);
-  const sanitizedNodes = sanitizeTemplateNodes(template.nodes);
-  const newTpl: WorkflowTemplate = {
-    ...template,
-    nodes: sanitizedNodes,
-    edges: JSON.parse(JSON.stringify(template.edges)),
-    id,
-    category: 'custom',
-    preview,
-  };
-  if (!s) return newTpl;
-  try {
-    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
-    const custom: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
-    custom.unshift(newTpl);
-    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
-  } catch (err) {
-    console.warn('Failed to save custom template:', err);
-  }
-  return newTpl;
-}
-
-export function updateCustomTemplate(
-  id: string,
-  updates: Partial<Omit<WorkflowTemplate, 'id'>>,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): WorkflowTemplate | null {
-  const s = getStorage(storage);
-  if (!s) return null;
-  try {
-    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
-    if (!raw) return null;
-    const custom: WorkflowTemplate[] = JSON.parse(raw);
-    const index = custom.findIndex((t) => t.id === id);
-    if (index === -1) return null;
-
-    const previous = custom[index];
-    const sanitizedUpdates: Partial<Omit<WorkflowTemplate, 'id'>> = {
-      ...updates,
-      ...(updates.nodes ? { nodes: sanitizeTemplateNodes(updates.nodes) } : {}),
-      ...(updates.edges ? { edges: JSON.parse(JSON.stringify(updates.edges)) } : {}),
-    };
-
-    const updated: WorkflowTemplate = {
-      ...previous,
-      ...sanitizedUpdates,
-      id, // id bất biến
-    };
-    custom[index] = updated;
-    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
-
-    const prevPreview = previous.preview;
-    if (
-      prevPreview &&
-      (prevPreview.src?.startsWith('idb:') || prevPreview.poster?.startsWith('idb:')) &&
-      (prevPreview.src !== updated.preview?.src || prevPreview.poster !== updated.preview?.poster) &&
-      !isPreviewStillReferenced(custom, prevPreview)
-    ) {
-      void cleanupTemplatePreviewMedia(prevPreview);
-    }
-
-    return updated;
-  } catch (err) {
-    console.warn('Failed to update custom template:', err);
-    return null;
   }
 }
 
@@ -958,29 +1135,28 @@ export function cloneAsCustomTemplate(
       ...(source.variables ? { variables: [...source.variables] } : {}),
       ...(source.defaultValues ? { defaultValues: { ...source.defaultValues } } : {}),
       ...(source.promptTemplate ? { promptTemplate: source.promptTemplate } : {}),
+      ...(source.sampleCharacterOutput
+        ? {
+            sampleCharacterOutput: {
+              ...source.sampleCharacterOutput,
+              colorPalette: [...source.sampleCharacterOutput.colorPalette],
+              highlights: [...source.sampleCharacterOutput.highlights],
+              preview: { ...source.sampleCharacterOutput.preview },
+            },
+          }
+        : {}),
+      ...(source.durationSpec ? { durationSpec: { ...source.durationSpec } } : {}),
+      ...(source.durationFormula
+        ? {
+            durationFormula: {
+              ...source.durationFormula,
+              ...(source.durationFormula.presets
+                ? { presets: source.durationFormula.presets.map((p) => ({ ...p })) }
+                : {}),
+            },
+          }
+        : {}),
     },
     storage,
   );
-}
-
-export function deleteCustomTemplate(
-  id: string,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>,
-): boolean {
-  const s = getStorage(storage);
-  if (!s) return false;
-  try {
-    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
-    if (!raw) return false;
-    const custom: WorkflowTemplate[] = JSON.parse(raw);
-    const removed = custom.find((t) => t.id === id);
-    const filtered = custom.filter((t) => t.id !== id);
-    s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(filtered));
-    if (removed?.preview && !isPreviewStillReferenced(filtered, removed.preview)) {
-      void cleanupTemplatePreviewMedia(removed.preview);
-    }
-    return true;
-  } catch {
-    return false;
-  }
 }

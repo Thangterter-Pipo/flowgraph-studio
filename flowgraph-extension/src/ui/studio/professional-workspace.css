@@ -70,11 +70,23 @@ html:not([data-theme*="light"]) .sidebar-modern-search {
 
 html:not([data-theme*="light"]) body .sidebar-modern-search {
   background: #141b25;
-  border: 1px solid #3a485b;
+  border: 1px solid transparent;
 }
 
-html:not([data-theme*="light"]) .sidebar-modern-search input {
+html:not([data-theme*="light"]) body .sidebar-modern-search:hover {
+  border-color: #3a485b;
+}
+
+html:not([data-theme*="light"]) body .sidebar-modern-search:focus-within {
+  border-color: var(--accent, #598dff);
+}
+
+html:not([data-theme*="light"]) body .sidebar-modern-search input {
   font-size: 12.5px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
 }
 
 html:not([data-theme*="light"]) .sidebar-nodes-list {
@@ -200,7 +212,7 @@ html:not([data-theme*="light"]) body .flow-card-stitch.media-first-node .custom-
 html:not([data-theme*="light"]) body .studio-app .fg-btn-primary:not(:disabled),
 html:not([data-theme*="light"]) body .studio-app .run-split-btn:not(:disabled) {
   background: #315fc3;
-  border-color: #527ecf;
+  border-color: #315fc3;
   color: #ffffff;
   box-shadow: none;
 }
@@ -208,6 +220,7 @@ html:not([data-theme*="light"]) body .studio-app .run-split-btn:not(:disabled) {
 html:not([data-theme*="light"]) body .studio-app .fg-btn-primary:hover:not(:disabled),
 html:not([data-theme*="light"]) body .studio-app .run-split-btn:hover:not(:disabled) {
   background: #2855b3;
+  border-color: #2855b3;
   box-shadow: none;
 }
 html:not([data-theme*="light"]) body .studio-app .fg-btn-primary:disabled,
@@ -562,13 +575,22 @@ html body .theme-selector-grid.theme-selector-grid-2 {
   width: 100%;
   min-height: 40px;
   padding: 7px 8px;
-  border: 1px solid var(--line, #303d4f);
+  border: 1px solid transparent;
   border-radius: 8px;
   background: var(--surface-input, #171f2b);
   color: var(--text, #f1f4fb);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
+  transition: border-color var(--transition-fast, 120ms ease);
+}
+
+.studio-app .fg-node-inspector-field select:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--line-strong, #4a5d76) 75%, transparent);
+}
+
+.studio-app .fg-node-inspector-field select:focus {
+  border-color: var(--accent, #598dff);
 }
 
 .studio-app .fg-node-inspector-field select:focus-visible,
@@ -660,12 +682,21 @@ html body .theme-selector-grid.theme-selector-grid-2 {
   width: 100%;
   min-height: 40px;
   padding: 8px 10px;
-  border: 1px solid var(--line, #303d4f);
+  border: 1px solid transparent;
   border-radius: 8px;
   background: var(--surface-input, #171f2b);
   color: var(--text, #f1f4fb);
   font: inherit;
   font-size: 13px;
+  transition: border-color var(--transition-fast, 120ms ease);
+}
+
+.studio-app .fg-node-inspector-field :is(input, textarea):hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--line-strong, #4a5d76) 75%, transparent);
+}
+
+.studio-app .fg-node-inspector-field :is(input, textarea):focus {
+  border-color: var(--accent, #598dff);
 }
 
 .studio-app .fg-node-inspector-field textarea {
@@ -957,15 +988,90 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
   background: #222b38;
 }
 
+/* ==========================================================================
+   UNIFIED STUDIO TOPBAR CONTROLS (34px height, 8px radius, restrained borders)
+   Primary solid FlowGraph Blue fill is reserved strictly for Run split CTA.
+   ========================================================================== */
+.studio-app .studio-topbar .topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.studio-app .studio-topbar .topbar-actions > [role="group"] {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.studio-app .studio-topbar .topbar-actions > .connection-pill,
+.studio-app .studio-topbar .topbar-actions > .fg-btn,
+.studio-app .studio-topbar .topbar-actions > .project-folder-wrap > .project-folder-trigger,
+.studio-app .studio-topbar .topbar-actions > [role="group"] > .fg-btn,
+.studio-app .studio-topbar .topbar-actions > .workspace-select,
+.studio-app .studio-topbar .topbar-actions .run-split-btn,
+.studio-app .studio-topbar .topbar-actions .run-split-caret {
+  height: 34px;
+  min-height: 34px;
+  min-block-size: 34px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.2;
+  font-size: 12px;
+}
+
+.studio-app .studio-topbar .topbar-actions > .connection-pill,
+.studio-app .studio-topbar .topbar-actions > .project-folder-wrap > .project-folder-trigger,
+.studio-app .studio-topbar .topbar-actions > .workspace-select {
+  padding: 0 10px;
+  background: var(--panel-2);
+  border: 1px solid transparent;
+  color: var(--text);
+  box-shadow: none;
+}
+
+.studio-app .studio-topbar .topbar-actions > .connection-pill:hover,
+.studio-app .studio-topbar .topbar-actions > .project-folder-wrap > .project-folder-trigger:hover:not(:disabled),
+.studio-app .studio-topbar .topbar-actions > .workspace-select:hover {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line) 70%, transparent);
+  color: var(--text);
+}
+
+.studio-app .studio-topbar .topbar-actions > .fg-btn.fg-icon-btn {
+  width: 34px;
+  min-width: 34px;
+  min-inline-size: 34px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-color: transparent;
+  color: var(--muted);
+  box-shadow: none;
+}
+
+.studio-app .studio-topbar .topbar-actions > .fg-btn.fg-icon-btn:hover:not(:disabled) {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line) 60%, transparent);
+  color: var(--text);
+}
+
 /* Monochrome topbar credits balance pill (never clipped by email ellipsis). */
 .studio-app .studio-topbar .credits-pill {
   flex: 0 0 auto;
   flex-shrink: 0;
   gap: 5px;
   padding: 0 10px;
-  min-height: 32px;
-  background: var(--panel-2, var(--surface-input));
-  border: 1px solid var(--line);
+  height: 34px;
+  min-height: 34px;
+  min-block-size: 34px;
+  box-sizing: border-box;
+  background: var(--panel-2);
+  border: 1px solid transparent;
   border-radius: 8px;
   color: var(--text);
   font-size: 12px;
@@ -977,7 +1083,8 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
 }
 
 .studio-app .studio-topbar .credits-pill:hover {
-  border-color: var(--text-muted, var(--muted));
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line) 70%, transparent);
 }
 
 .studio-app .studio-topbar .credits-pill.unknown {
@@ -990,9 +1097,9 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
 }
 
 /* ==========================================================================
-   PROJECT FOLDER SYNC & CROSS-ACCOUNT HANDOFF (MONOCHROME MINIMAL)
-   Solid var(--panel) / var(--panel-2) surfaces, 1px solid var(--line),
-   no glow, no backdrop-filter blur, Dark & Light theme contrast, >= 28px hits.
+   PROJECT FOLDER SYNC & CROSS-ACCOUNT HANDOFF (RESTRAINED TONAL)
+   Solid var(--panel) / var(--panel-2) surfaces, borderless at rest on topbar,
+   no glow, no backdrop-filter blur, Dark & Light theme contrast, 34px trigger.
    ========================================================================== */
 .project-folder-wrap {
   position: relative;
@@ -1004,12 +1111,17 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
 .studio-topbar .fg-btn.project-folder-trigger,
 .project-folder-trigger {
   position: relative;
-  min-inline-size: 28px;
-  min-block-size: 28px;
+  height: 34px;
+  min-height: 34px;
+  min-inline-size: 34px;
+  min-block-size: 34px;
   max-inline-size: 184px;
+  padding: 0 11px;
+  box-sizing: border-box;
+  border-radius: 8px;
   background: var(--panel-2);
   color: var(--text);
-  border: 1px solid var(--line);
+  border: 1px solid transparent;
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -1025,14 +1137,60 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
 
 .studio-topbar .fg-btn.project-folder-trigger.is-bound,
 .project-folder-trigger.is-bound {
-  border-color: var(--line-strong);
+  border-color: color-mix(in oklab, var(--line) 55%, transparent);
 }
 
 .studio-topbar .fg-btn.project-folder-trigger:hover:not(:disabled),
 .project-folder-trigger:hover:not(:disabled) {
   background: var(--surface-hover, var(--panel-3));
-  border-color: var(--line-strong);
+  border-color: color-mix(in oklab, var(--line) 75%, transparent);
   color: var(--text);
+}
+
+/* ==========================================================================
+   UNIFIED SIDEBAR FILTER PILLS (28px, FlowGraph Blue soft-active, WCAG AA)
+   ========================================================================== */
+html body .studio-app :is(.node-library:not(.media-library-sidebar) .sidebar-filter-pills, .media-library-filters) .filter-pill-btn {
+  height: 28px;
+  min-height: 28px;
+  min-block-size: 28px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+html body .studio-app :is(.node-library:not(.media-library-sidebar) .sidebar-filter-pills, .media-library-filters) .filter-pill-btn:hover:not(.is-disabled) {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--line) 65%, transparent);
+  color: var(--text);
+}
+
+html:not([data-theme*="light"]) body .studio-app :is(.node-library:not(.media-library-sidebar) .sidebar-filter-pills, .media-library-filters) .filter-pill-btn:is(.active, [aria-pressed="true"]) {
+  background: rgba(89, 141, 255, 0.16);
+  border-color: rgba(89, 141, 255, 0.32);
+  color: #9fbfff;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  .studio-app .studio-topbar .topbar-actions > :is(.connection-pill, .fg-btn, .workspace-select),
+  .studio-app .studio-topbar .project-folder-trigger,
+  .studio-app :is(.node-library .sidebar-filter-pills, .media-library-filters) .filter-pill-btn:is(.active, [aria-pressed="true"]) {
+    border: 1px solid ButtonText;
+  }
 }
 
 .project-folder-trigger:focus-visible {
@@ -1059,7 +1217,7 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
 .project-folder-popover {
   position: fixed;
   z-index: 1200;
-  inline-size: min(332px, calc(100vw - 24px));
+  inline-size: min(332px, calc(100% - 24px));
   padding: 6px;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -1068,6 +1226,7 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
   box-shadow: var(--shadow-panel, 0 8px 24px rgba(0, 0, 0, 0.22));
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1213,6 +1372,27 @@ html:not([data-theme*="light"]) body .studio-app .flow-card-stitch.media-first-n
   gap: 2px;
   min-inline-size: 0;
   flex: 1 1 auto;
+}
+
+.project-folder-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-inline-size: 0;
+}
+
+.project-folder-kbd {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 .project-folder-item-copy strong {

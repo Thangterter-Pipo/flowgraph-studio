@@ -26,8 +26,13 @@ export class DownloadExecutor implements NodeExecutor {
     return { valid: true, errors: [] };
   }
 
-  async execute(context: NodeExecutionContext): Promise<NodeExecutorOutput> {
-    context.context.throwIfAborted();
+  async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
+    const signal = abortSignal ?? context.context?.abortSignal;
+    const checkAborted = () => {
+      context.context?.throwIfAborted?.();
+      if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Download cancelled.', { nodeId: context.nodeId });
+    };
+    checkAborted();
     const media = asMedia(context.inputs.media);
     if (!media) throw new RuntimeError('INVALID_INPUT', 'Download received no media input.', { nodeId: context.nodeId });
 
@@ -60,15 +65,9 @@ export class DownloadExecutor implements NodeExecutor {
         const id = await chrome.downloads.download({ url: lease!.url, filename: safeName,
           saveAs: false, conflictAction: 'uniquify' });
         if (!Number.isSafeInteger(id) || id <= 0) throw new RuntimeError('MEDIA_FAILED', 'Local image download was rejected.');
-        const started = Date.now();
-        for (;;) {
-          context.context.throwIfAborted();
-          const [item] = await chrome.downloads.search({ id });
-          if (item?.state === 'complete') { savedFile = item.filename || safeName; break; }
-          if (item?.state === 'interrupted') throw new RuntimeError('MEDIA_FAILED', 'Local image download failed.');
-          if (Date.now() - started > 90_000) throw new RuntimeError('TIMEOUT', 'Local image download timed out.');
-          await new Promise(resolve => setTimeout(resolve, 250));
-        }
+        savedFile = await awaitChromeDownload(
+          id, safeName, 'Local image download failed.', 'Local image download timed out.', context.nodeId, checkAborted,
+        );
       }
       return { outputs: { file: { type: 'file', value: savedFile } },
         result: { type: 'image', mediaId: media.mediaId, projectId: activeProject,
@@ -82,7 +81,7 @@ export class DownloadExecutor implements NodeExecutor {
       let savedFile = media.mediaId;
       if (autoDownload) {
         if (typeof chrome === 'undefined' || !chrome.downloads?.download) {
-          throw new RuntimeError('MEDIA_FAILED', 'Native Stitch export requires the Chrome downloads permission.');
+          throw new RuntimeError('MEDIA_FAILED', 'Native Stitch export requires the Chrome downloads permission.', { nodeId: context.nodeId });
         }
         const baseName = fileName.replace(/[\\/]/g, '/').split('/').pop() || 'FlowGraph_Stitch';
         // Intentionally strips ASCII control characters (0x00–0x1F) along with
@@ -98,22 +97,9 @@ export class DownloadExecutor implements NodeExecutor {
         if (!Number.isSafeInteger(id) || id <= 0) {
           throw new RuntimeError('MEDIA_FAILED', 'Chrome did not accept the Stitch artifact download.');
         }
-        const startedAt = Date.now();
-        let completed: string | undefined;
-        while (Date.now() - startedAt < 90_000) {
-          context.context.throwIfAborted();
-          const [item] = await chrome.downloads.search({ id });
-          if (item?.state === 'interrupted') {
-            throw new RuntimeError('MEDIA_FAILED', 'Stitch artifact download was interrupted.');
-          }
-          if (item?.state === 'complete') {
-            completed = item.filename || filename;
-            break;
-          }
-          await new Promise((resolve) => setTimeout(resolve, 250));
-        }
-        if (!completed) throw new RuntimeError('TIMEOUT', 'Stitch artifact browser download did not complete.');
-        savedFile = completed;
+        savedFile = await awaitChromeDownload(
+          id, filename, 'Stitch artifact download was interrupted.', 'Stitch artifact browser download did not complete.', context.nodeId, checkAborted,
+        );
       }
       return { outputs: { file: { type: 'file', value: savedFile } },
         result: { type: 'video', mediaId: media.mediaId, projectId: activeProject,
@@ -137,8 +123,16 @@ export class DownloadExecutor implements NodeExecutor {
         }
         if (result.filename) savedFilename = result.filename;
       } catch (err) {
+        checkAborted();
+        const errCode = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+        if (errCode === 'CANCELLED' || errCode === 'PROJECT_ISOLATION') throw err;
         if (media.type === 'IMAGE' && this.adapter.captureImageBytes && typeof chrome !== 'undefined' && chrome.downloads?.download) {
           const captured = await this.adapter.captureImageBytes(media.mediaId, media.projectId, media.previewUrl);
+          checkAborted();
+          if (captured?.mediaId !== media.mediaId || captured?.projectId !== media.projectId
+            || !captured.dataUrl?.startsWith('data:image/')) {
+            throw new RuntimeError('MEDIA_FAILED', 'Captured image did not match the requested project media.', { nodeId: context.nodeId });
+          }
           const ext = captured.mimeType === 'image/webp' ? '.webp' : captured.mimeType === 'image/png' ? '.png' : '.jpg';
           const safeName = fileName.replace(/[\\/:*?"<>|]/g, '_').replace(/\.(?:png|jpe?g|webp)$/i, '') + ext;
           const id = await chrome.downloads.download({
@@ -148,16 +142,9 @@ export class DownloadExecutor implements NodeExecutor {
             conflictAction: 'uniquify',
           });
           if (!Number.isSafeInteger(id) || id <= 0) throw err;
-          const started = Date.now();
-          let completed: string | undefined;
-          while (Date.now() - started < 90_000) {
-            context.context.throwIfAborted();
-            const [item] = await chrome.downloads.search({ id });
-            if (item?.state === 'complete') { completed = item.filename || safeName; break; }
-            if (item?.state === 'interrupted') throw new RuntimeError('MEDIA_FAILED', item.error || 'Image download interrupted.', { nodeId: context.nodeId });
-            await new Promise((resolve) => setTimeout(resolve, 250));
-          }
-          savedFilename = completed || safeName;
+          savedFilename = await awaitChromeDownload(
+            id, safeName, 'Image download interrupted.', 'Image download timed out.', context.nodeId, checkAborted,
+          );
         } else {
           throw err;
         }
@@ -181,4 +168,25 @@ export class DownloadExecutor implements NodeExecutor {
       },
     };
   }
+}
+
+async function awaitChromeDownload(
+  id: number,
+  fallbackFilename: string,
+  interruptedMessage: string,
+  timeoutMessage: string,
+  nodeId: string,
+  checkAborted: () => void,
+): Promise<string> {
+  const started = Date.now();
+  while (Date.now() - started < 90_000) {
+    checkAborted();
+    const [item] = await chrome.downloads.search({ id });
+    if (item?.state === 'complete') return item.filename || fallbackFilename;
+    if (item?.state === 'interrupted') {
+      throw new RuntimeError('MEDIA_FAILED', item.error || interruptedMessage, { nodeId });
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new RuntimeError('TIMEOUT', timeoutMessage, { nodeId, retryable: false });
 }

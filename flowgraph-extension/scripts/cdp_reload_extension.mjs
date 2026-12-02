@@ -1,8 +1,25 @@
 /** Reload unpacked FlowGraph via its service worker chrome.runtime.reload(). */
+import fs from 'node:fs';
+import path from 'node:path';
+
 const EXT = 'doibgbebcgbecadimjcclbbhpaodijdp';
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
+}
+
+function readDevToolsActiveBrowserWs() {
+  const profileDir = process.env.FLOW_CHROME_PROFILE || 'E:/Flow_veo/chrome-profile';
+  const portFile = path.join(profileDir, 'DevToolsActivePort');
+  try {
+    const lines = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
+    const port = Number(lines[0]?.trim());
+    const wsPath = lines[1]?.trim();
+    if (!Number.isInteger(port) || port <= 0 || !wsPath?.startsWith('/')) return null;
+    return `ws://127.0.0.1:${port}${wsPath}`;
+  } catch {
+    return null;
+  }
 }
 
 async function connect(wsUrl) {
@@ -12,7 +29,7 @@ async function connect(wsUrl) {
     ws.addEventListener('error', rej, { once: true });
   });
   let id = 1;
-  async function call(method, params = {}, limit = 30_000) {
+  async function call(method, params = {}, limit = 30_000, sessionId) {
     const my = id++;
     const p = new Promise((res, rej) => {
       const tm = setTimeout(() => rej(new Error('timeout ' + method)), limit);
@@ -26,7 +43,8 @@ async function connect(wsUrl) {
       }
       ws.addEventListener('message', h);
     });
-    ws.send(JSON.stringify({ id: my, method, params }));
+    const payload = sessionId ? { id: my, sessionId, method, params } : { id: my, method, params };
+    ws.send(JSON.stringify(payload));
     return p;
   }
   return { ws, call };
@@ -37,7 +55,41 @@ async function listTabs() {
 }
 
 async function reloadViaServiceWorker() {
-  const tabs = await listTabs();
+  let tabs = null;
+  try {
+    tabs = await listTabs();
+  } catch {
+    tabs = null;
+  }
+  if (!tabs) {
+    const browserWs = readDevToolsActiveBrowserWs();
+    if (!browserWs) return { ok: false, reason: 'cdp-unreachable' };
+    const { ws, call } = await connect(browserWs);
+    try {
+      const { targetInfos = [] } = await call('Target.getTargets', {});
+      const sw = targetInfos.find(
+        (t) => t.type === 'service_worker' && (t.url || '').includes(`chrome-extension://${EXT}/`),
+      );
+      if (!sw?.targetId) return { ok: false, reason: 'no-sw' };
+      const { sessionId } = await call('Target.attachToTarget', {
+        targetId: sw.targetId,
+        flatten: true,
+      });
+      await call(
+        'Runtime.evaluate',
+        { expression: 'chrome.runtime.reload()', returnByValue: true },
+        5_000,
+        sessionId,
+      ).catch(() => undefined);
+      return { ok: true, via: 'devtools-active-port-sw-reload' };
+    } finally {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
   const sw = tabs.find(
     (t) => t.type === 'service_worker' && (t.url || '').includes(`chrome-extension://${EXT}/`),
   );
@@ -111,10 +163,28 @@ async function reloadViaExtensionsPage() {
 }
 
 let result = await reloadViaServiceWorker();
-if (!result.ok) result = await reloadViaExtensionsPage();
+if (!result.ok && result.reason !== 'cdp-unreachable') result = await reloadViaExtensionsPage().catch(() => result);
 console.log(JSON.stringify(result));
 await sleep(4000);
-const after = await listTabs();
+let after = [];
+try {
+  after = await listTabs();
+} catch {
+  const browserWs = readDevToolsActiveBrowserWs();
+  if (browserWs) {
+    const { ws, call } = await connect(browserWs);
+    try {
+      const { targetInfos = [] } = await call('Target.getTargets', {});
+      after = targetInfos;
+    } finally {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+}
 console.log(
   after
     .filter((t) => t.type === 'service_worker' && (t.url || '').includes(EXT))

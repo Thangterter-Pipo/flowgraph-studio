@@ -6,7 +6,7 @@ import { asText, mediaRefFromPayload, mergeCharacterDna } from '../RuntimeValue'
 import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { generateCancellable } from './generateCancellable';
+import { createMediaJobLease, generateCancellable } from './generateCancellable';
 import { parseOptionalInt, parseOptionalSeed } from './modelKeyPolicy';
 import { isImageArtifact } from '../image/ImageArtifactStore';
 import { resolveFlowUpscaleInput } from './ImageToVideoExecutor';
@@ -99,59 +99,68 @@ export class ReferenceVideoExecutor implements NodeExecutor {
     }
 
     const modelKey = String(context.config.usageKey ?? context.config.model ?? 'veo_3_1_reference');
+    const seenRawIds = new Set<string>();
+    const seenResolvedIds = new Set<string>();
     const imageRefs: Array<{ mediaId: string; imageUsageType: string }> = [];
     for (const refItem of refs) {
-      let mediaId = refItem.mediaId!;
+      const rawId = refItem.mediaId!.trim();
+      if (seenRawIds.has(rawId)) continue;
+      seenRawIds.add(rawId);
+      let mediaId = rawId;
       if (isImageArtifact(mediaId)) {
         if (!this.adapter.uploadImage) {
           throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local upscale image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
         }
         mediaId = await resolveFlowUpscaleInput(this.adapter, mediaId, projectId, context, abortSignal);
       }
+      const dedupeKey = mediaId.toLowerCase();
+      if (seenResolvedIds.has(dedupeKey)) continue;
+      seenResolvedIds.add(dedupeKey);
       imageRefs.push({
         mediaId,
         imageUsageType: 'IMAGE_USAGE_TYPE_ASSET',
       });
     }
 
-    let ref;
+    const lease = createMediaJobLease(context.context);
     try {
-      ref = await generateCancellable(this.adapter, {
-        kind: 'reference',
-        projectId,
-        prompt: prompt.trim(),
-        modelKey,
-        modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
-        aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        durationSeconds: parseOptionalInt(context.config.duration),
-        targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
-          ? String(context.config.targetResolution ?? context.config.resolution)
-          : undefined,
-        batchCount: parseOptionalInt(context.config.batchCount),
-        seed: parseOptionalSeed(context.config.seed),
-        imageRefs,
-      }, context.context, abortSignal);
-    } catch (error) {
-      throw toRuntime(error, context.nodeId);
-    }
-    context.context.throwIfAborted();
-
-    if (ref.completedViaUi || ref.previewUrl) {
-      const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
-      return {
-        outputs: { video: media },
-        result: {
-          type: 'video',
-          mediaId: ref.mediaId,
+      let ref;
+      try {
+        ref = await generateCancellable(this.adapter, {
+          kind: 'reference',
           projectId,
-          previewUrl: ref.previewUrl ?? '',
-          mimeType: 'video/mp4',
-        },
-      };
-    }
+          prompt: prompt.trim(),
+          modelKey,
+          modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
+          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
+          durationSeconds: parseOptionalInt(context.config.duration),
+          targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
+            ? String(context.config.targetResolution ?? context.config.resolution)
+            : undefined,
+          batchCount: parseOptionalInt(context.config.batchCount),
+          seed: parseOptionalSeed(context.config.seed),
+          imageRefs,
+        }, context.context, abortSignal, lease.track);
+      } catch (error) {
+        throw toRuntimeError(error, context.nodeId);
+      }
+      context.context.throwIfAborted();
 
-    context.context.trackMediaJob?.(ref.mediaId);
-    try {
+      if (ref.completedViaUi || ref.previewUrl) {
+        const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
+        return {
+          outputs: { video: media },
+          result: {
+            type: 'video',
+            mediaId: ref.mediaId,
+            projectId,
+            previewUrl: ref.previewUrl ?? '',
+            mimeType: 'video/mp4',
+          },
+        };
+      }
+
+      lease.track(ref.mediaId);
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
         const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
@@ -175,15 +184,11 @@ export class ReferenceVideoExecutor implements NodeExecutor {
         },
       };
     } finally {
-      context.context.completeMediaJob?.(ref.mediaId);
+      lease.close();
     }
   }
 
   retryable(error: { code: string }): boolean {
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED' || error.code === 'TIMEOUT';
+    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
   }
-}
-
-function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  return toRuntimeError(error, nodeId);
 }

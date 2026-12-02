@@ -2,7 +2,7 @@
 // When the canvas is locked the user sees PROJECT REQUIRED and can select or
 // create a real Google Flow project before the runtime will accept a Run.
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Coins, FolderKanban, Plus, RefreshCcw, X } from 'lucide-react';
+import { Check, ChevronDown, Coins, FolderKanban, Plus, RefreshCcw } from 'lucide-react';
 import type { CreditsData, ProjectInfo } from '../../shared/bridge';
 import { formatCreditsResetLabel } from '../../background/flowCreditsRpc';
 import type { ActiveProjectState, StudioConnection } from './useStudioConnection';
@@ -17,10 +17,22 @@ export function ConnectionPill({ state, label, onRefresh, icon, title, className
   className?: string;
 }) {
   const content = <>
-    <span className={`fg-status-dot ${state}`} />
-    {icon}
-    <span className="connection-label">{label}</span>
-    {onRefresh && <RefreshCcw size={11} className="connection-refresh" />}
+    <span className={`fg-status-dot ${state}`} aria-hidden="true" />
+    <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0 }}>{icon}</span>
+    <span
+      className="connection-label"
+      title={label}
+      style={{
+        minWidth: 0,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        whiteSpace: 'nowrap',
+        fontVariantNumeric: 'tabular-nums',
+      }}
+    >
+      {label}
+    </span>
+    {onRefresh && <RefreshCcw size={11} className="connection-refresh" aria-hidden="true" style={{ flexShrink: 0 }} />}
   </>;
 
   if (onRefresh) {
@@ -30,13 +42,14 @@ export function ConnectionPill({ state, label, onRefresh, icon, title, className
         className={`connection-pill ${state} ${className ?? ''}`}
         onClick={onRefresh}
         title={title ?? 'Bấm để làm mới'}
+        aria-label={title ? `${label} — ${title}` : label}
       >
         {content}
       </button>
     );
   }
 
-  return <div className={`connection-pill ${state} ${className ?? ''}`} title={title} role="status">{content}</div>;
+  return <div className={`connection-pill ${state} ${className ?? ''}`} title={title} role="status" aria-label={label}>{content}</div>;
 }
 
 function accountPillLabel(state: string, email?: string, credits?: number): string {
@@ -66,6 +79,7 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
   const [creating, setCreating] = useState(false);
   const [actionError, setActionError] = useState<string>();
   const busy = useRef(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const close = () => { setOpen(false); trigger.current?.focus(); };
@@ -73,6 +87,18 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
   const isOpen = open && !runLocked;
 
   useEffect(() => { if (isOpen) menu.current?.querySelector<HTMLElement>('button:not(:disabled), input:not(:disabled)')?.focus(); }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (busy.current) return;
+      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [isOpen]);
 
   async function refresh() {
     try { await connection.refreshProjects(); }
@@ -104,46 +130,51 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
   const activeId = connection.activeProject?.projectId;
 
   return (
-    <div className="project-dropdown" onKeyDown={event => {
+    <div ref={dropdownRef} className="project-dropdown" onKeyDown={event => {
       event.stopPropagation();
       if (isImeComposing(event)) return;
       if (event.key === 'Escape' && isOpen) { event.preventDefault(); if (!busy.current) close(); }
     }} onKeyUp={event => event.stopPropagation()}>
       <button
         ref={trigger}
+        type="button"
         className="fg-btn project-dropdown-trigger"
         disabled={runLocked}
-        title={runLocked ? 'Dừng workflow trước khi đổi dự án' : undefined}
+        title={runLocked ? 'Dừng workflow trước khi đổi dự án' : activeId ? (connection.activeProject?.projectName ?? 'Dự án Flow') : undefined}
         aria-haspopup="menu"
         aria-expanded={isOpen}
         onClick={() => { if (runLocked || busy.current) return; if (isOpen) close(); else { setOpen(true); setActionError(undefined); if (!connection.projects.length && !connection.projectsLoading) void refresh(); } }}
       >
-        <FolderKanban size={13} />
+        <FolderKanban size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
         <span className="project-dropdown-active">{activeId ? connection.activeProject?.projectName ?? 'Dự án Flow' : 'Chọn dự án'}</span>
-        <ChevronDown size={12} />
+        <ChevronDown size={12} aria-hidden="true" style={{ flexShrink: 0 }} />
       </button>
       {isOpen && (
         <div ref={menu} className="project-dropdown-menu" role="menu" aria-busy={creating}>
           <div className="project-menu-head">
             <strong>DỰ ÁN GOOGLE FLOW</strong>
-            <button className="fg-icon-btn" disabled={creating || connection.projectsLoading} onClick={() => void refresh()} title="Làm mới danh sách dự án" aria-label="Làm mới danh sách dự án"><RefreshCcw size={12} /></button>
-            <button className="fg-icon-btn" disabled={creating} onClick={close} aria-label="Đóng danh sách dự án"><X size={12} /></button>
+            <button type="button" className="fg-icon-btn" disabled={creating || connection.projectsLoading} onClick={() => void refresh()} title="Làm mới danh sách dự án" aria-label="Làm mới danh sách dự án"><RefreshCcw size={13} aria-hidden="true" /></button>
           </div>
-          {actionError && <p role="alert">{actionError}</p>}
+          {actionError && <p role="alert" style={{ padding: '6px 10px', margin: 0, fontSize: 11, color: 'var(--danger-text)', overflowWrap: 'anywhere' }}>{actionError}</p>}
           <div className="project-menu-list">
-            {connection.projectsLoading && <div className="project-menu-note" role="status" aria-live="polite">Đang tải danh sách dự án…</div>}
-            {!connection.projectsLoading && connection.projectsError && <div className="project-menu-note error">{connection.projectsError}</div>}
-            {!connection.projectsLoading && !connection.projectsError && connection.projects.length === 0 && <div className="project-menu-note">Chưa có dự án — tạo một dự án bên dưới.</div>}
+            {connection.projectsLoading && connection.projects.length === 0 && (
+              <div className="project-menu-note" role="status" aria-live="polite">Đang tải…</div>
+            )}
+            {!connection.projectsLoading && connection.projects.length === 0 && (
+              connection.projectsError
+                ? <div className="project-menu-note error" role="alert" style={{ overflowWrap: 'anywhere' }}>{connection.projectsError}</div>
+                : <div className="project-menu-note">Chưa có dự án</div>
+            )}
             {connection.projects.map((project: ProjectInfo) => (
               <button
+                type="button"
                 className={`project-menu-item ${project.projectId === activeId ? 'active' : ''}`}
                 key={project.projectId}
                 onClick={() => void select(project.projectId)}
                 disabled={runLocked || creating}
               >
-                <span className="project-menu-item-name">{project.projectTitle}</span>
-                <span className="project-menu-item-id">{project.projectId.slice(0, 8)}…</span>
-                {project.projectId === activeId && <Check size={12} className="project-menu-item-check" />}
+                <span className="project-menu-item-name" title={project.projectTitle}>{project.projectTitle}</span>
+                {project.projectId === activeId && <Check size={13} className="project-menu-item-check" aria-hidden="true" />}
               </button>
             ))}
           </div>
@@ -155,7 +186,7 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
               onClick={() => void createAndSelect()}
               disabled={runLocked || creating}
             >
-              <Plus size={13} /> {creating ? 'Đang tạo…' : 'Tạo dự án mới'}
+              <Plus size={13} aria-hidden="true" /> {creating ? 'Đang tạo…' : 'Tạo dự án mới'}
             </button>
           </div>
         </div>
@@ -164,23 +195,73 @@ export function ProjectDropdown({ connection, runLocked = false }: { connection:
   );
 }
 
-export function ProjectGateOverlay({ connection, onOfflineBypassChange, children }: {
+export function ProjectGateOverlay({ connection, children }: {
   connection: StudioConnection;
-  onOfflineBypassChange?: (active: boolean) => void;
   children: React.ReactNode;
 }) {
-  const [localBypass, setLocalBypass] = useState(false);
   const [gateCreating, setGateCreating] = useState(false);
   const [gateError, setGateError] = useState<string>();
   const block = connection.runBlockReason;
   const isMismatch = block?.code === 'PROJECT_MISMATCH';
-  const effectiveOfflineBypass = localBypass && !isMismatch && !connection.isCanvasUnlocked;
+  const isGateDialogOpen =
+    !connection.isCanvasUnlocked
+    && Boolean(connection.activeProject?.projectId);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
+  const gateCardRef = useRef<HTMLDivElement | null>(null);
   const canQuickCreate =
     connection.account.state === 'CONNECTED'
     && connection.flow.state !== 'DISCONNECTED'
     && connection.flow.state !== 'ERROR'
     && Boolean(connection.flow.url)
     && !isMismatch;
+
+  useEffect(() => {
+    const el = backdropRef.current;
+    if (!el || !isGateDialogOpen) return;
+    el.inert = true;
+    return () => {
+      el.inert = false;
+    };
+  }, [isGateDialogOpen]);
+
+  useEffect(() => {
+    if (!isGateDialogOpen) return;
+    const prevActive = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const card = gateCardRef.current;
+    if (card && !card.contains(prevActive)) {
+      const firstFocusable = card.querySelector<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      (firstFocusable ?? card).focus();
+    }
+    return () => {
+      if (prevActive && prevActive.isConnected) prevActive.focus();
+    };
+  }, [isGateDialogOpen]);
+
+  const handleGateKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isImeComposing(event)) return;
+    if (event.key !== 'Tab') return;
+    const card = gateCardRef.current;
+    if (!card) return;
+    const focusables = Array.from(
+      card.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (event.shiftKey) {
+      if (document.activeElement === first || !card.contains(document.activeElement)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (document.activeElement === last || !card.contains(document.activeElement)) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
 
   const handleGateCreate = async () => {
     if (gateCreating) return;
@@ -195,23 +276,16 @@ export function ProjectGateOverlay({ connection, onOfflineBypassChange, children
     }
   };
 
-  useEffect(() => {
-    onOfflineBypassChange?.(effectiveOfflineBypass);
-  }, [effectiveOfflineBypass, onOfflineBypassChange]);
-
-  // Fail-closed: PROJECT KHÔNG KHỚP mismatch gate must never be bypassed by offline mode.
-  if (connection.isCanvasUnlocked || effectiveOfflineBypass) return <>{children}</>;
-  // Studio chỉ được mở từ lịch sử hoặc sau khi tạo Project trong Sidepanel.
-  // Nếu người dùng mở trực tiếp studio.html, không dựng canvas/gate card giả;
-  // giữ một màn hình khóa tối giản cho tới khi có Project được chọn thật, hoặc cho phép chuyển sang chế độ cục bộ.
+  if (connection.isCanvasUnlocked) return <>{children}</>;
+  // Studio chỉ mở khóa khi đã kết nối và chọn một Project thật trên Google Flow.
   if (!connection.activeProject?.projectId) {
     return (
       <div className="canvas-project-required" role="status" aria-live="polite">
-        <FolderKanban size={32} style={{ opacity: 0.6, marginBottom: 8 }} />
+        <FolderKanban size={32} aria-hidden="true" style={{ opacity: 0.6, marginBottom: 8 }} />
         <strong>Chưa có dự án</strong>
-        <span>Chọn hoặc tạo dự án trên Google Flow, hoặc làm việc ở chế độ Cục bộ để tạo đồ thị và dùng Thư viện Media máy tính.</span>
-        {gateError && <p role="alert" style={{ color: 'var(--danger-text)', marginTop: 8 }}>{gateError}</p>}
-        <div style={{ marginTop: 14, display: 'flex', gap: 8 }}>
+        <span>Chọn hoặc tạo dự án trên Google Flow để bắt đầu làm việc trên Studio.</span>
+        {gateError && <p role="alert" style={{ color: 'var(--danger-text)', marginTop: 8, overflowWrap: 'anywhere' }}>{gateError}</p>}
+        <div className="canvas-gate-actions" style={{ marginTop: 14 }}>
           {canQuickCreate && (
             <button
               type="button"
@@ -219,15 +293,11 @@ export function ProjectGateOverlay({ connection, onOfflineBypassChange, children
               disabled={gateCreating}
               onClick={() => void handleGateCreate()}
             >
-              <Plus size={14} /> {gateCreating ? 'Đang tạo dự án…' : 'Tạo dự án mới'}
+              <Plus size={14} aria-hidden="true" /> {gateCreating ? 'Đang tạo dự án…' : 'Tạo dự án mới'}
             </button>
           )}
-          <button
-            type="button"
-            className={canQuickCreate ? 'fg-btn' : 'fg-btn fg-btn-primary'}
-            onClick={() => setLocalBypass(true)}
-          >
-            Làm việc Cục bộ (Offline)
+          <button type="button" className="fg-btn" onClick={() => { void connection.refreshFlow(); void connection.refreshAccount(); }}>
+            Làm mới trạng thái
           </button>
         </div>
       </div>
@@ -247,22 +317,22 @@ export function ProjectGateOverlay({ connection, onOfflineBypassChange, children
       if (connection.account.state === 'ERROR') {
         return connection.account.error || 'Không xác minh được tài khoản Google. Hãy làm mới tab Flow.';
       }
-      return 'Hãy kết nối tài khoản Google và mở Google Flow để mở khóa không gian làm việc, hoặc tiếp tục làm việc độc lập ở chế độ Cục bộ.';
+      return 'Hãy kết nối tài khoản Google và mở Google Flow để mở khóa không gian làm việc.';
     }
     if (connection.flow.state === 'ERROR') {
       return connection.flow.error || 'Tab Google Flow đang báo lỗi. Hãy kiểm tra tab Flow và làm mới.';
     }
     if (connection.flow.state === 'DISCONNECTED' || !connection.flow.url) {
-      return 'Chưa tìm thấy tab Google Flow. Hãy mở https://flow.google.com/ trong tab khác hoặc làm việc Cục bộ.';
+      return 'Chưa tìm thấy tab Google Flow. Hãy mở https://flow.google.com/ trong tab khác rồi làm mới trạng thái.';
     }
     if (connection.flow.state === 'PROJECT_REQUIRED' || !connection.flow.projectId) {
-      return 'Google Flow đã mở nhưng chưa ở trong dự án. Hãy mở một dự án trong Flow hoặc làm việc Cục bộ.';
+      return 'Google Flow đã mở nhưng chưa ở trong dự án. Hãy chọn hoặc tạo một dự án trong Flow.';
     }
     if (block?.code === 'PROJECT_MISMATCH') {
       return block.message;
     }
     if (!connection.activeProject?.projectId) {
-      return 'Chọn hoặc tạo dự án Google Flow để mở khóa không gian làm việc, hoặc bấm làm việc Cục bộ.';
+      return 'Chọn hoặc tạo dự án Google Flow để mở khóa không gian làm việc.';
     }
     return block?.message || 'Chọn hoặc tạo dự án Google Flow để mở khóa không gian làm việc.';
   };
@@ -288,24 +358,23 @@ export function ProjectGateOverlay({ connection, onOfflineBypassChange, children
 
   return (
     <div className="canvas-gate">
-      {children}
-      <div className="canvas-gate-overlay" role="dialog" aria-modal="true" aria-labelledby="canvas-gate-title" aria-describedby="canvas-gate-description" aria-busy={connection.account.state === 'CHECKING' || connection.flow.state === 'CHECKING'}>
-        <div className="canvas-gate-card">
-          {!isMismatch && (
-            <button
-              type="button"
-              className="canvas-gate-close-btn"
-              onClick={() => setLocalBypass(true)}
-              title="Bỏ qua & Làm việc Cục bộ"
-              aria-label="Đóng"
-            >
-              <X size={15} />
-            </button>
-          )}
-          <FolderKanban size={30} />
+      <div ref={backdropRef} style={{ minHeight: 0, height: '100%' }}>
+        {children}
+      </div>
+      <div
+        className="canvas-gate-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="canvas-gate-title"
+        aria-describedby="canvas-gate-description"
+        aria-busy={connection.account.state === 'CHECKING' || connection.flow.state === 'CHECKING'}
+        onKeyDown={handleGateKeyDown}
+      >
+        <div ref={gateCardRef} className="canvas-gate-card" tabIndex={-1}>
+          <FolderKanban size={30} aria-hidden="true" />
           <h2 id="canvas-gate-title">{getTitle()}</h2>
-          <p id="canvas-gate-description" role="status" aria-live="polite">{getExplanation()}</p>
-          {gateError && <p role="alert" style={{ color: 'var(--danger-text)', marginTop: 8 }}>{gateError}</p>}
+          <p id="canvas-gate-description" role="status" aria-live="polite" style={{ overflowWrap: 'anywhere' }}>{getExplanation()}</p>
+          {gateError && <p role="alert" style={{ color: 'var(--danger-text)', marginTop: 8, overflowWrap: 'anywhere' }}>{gateError}</p>}
           <div className="canvas-gate-actions">
             {canQuickCreate && (
               <button
@@ -314,18 +383,13 @@ export function ProjectGateOverlay({ connection, onOfflineBypassChange, children
                 disabled={gateCreating}
                 onClick={() => void handleGateCreate()}
               >
-                <Plus size={14} /> {gateCreating ? 'Đang tạo dự án…' : 'Tạo dự án mới'}
+                <Plus size={14} aria-hidden="true" /> {gateCreating ? 'Đang tạo dự án…' : 'Tạo dự án mới'}
               </button>
             )}
             <ProjectDropdown connection={connection} />
             <button type="button" className="fg-btn" onClick={() => { void connection.refreshFlow(); void connection.refreshAccount(); }}>
               Làm mới trạng thái
             </button>
-            {!isMismatch && (
-              <button type="button" className={canQuickCreate ? 'fg-btn' : 'fg-btn fg-btn-primary'} onClick={() => setLocalBypass(true)}>
-                Làm việc Cục bộ (Offline)
-              </button>
-            )}
           </div>
         </div>
       </div>

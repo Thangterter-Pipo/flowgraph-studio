@@ -87,18 +87,18 @@ export function isSyncGenerationNode(nodeKind: string): boolean {
 }
 
 export function getSyncNodeCapability(nodeKind: string): SyncNodeCapability | undefined {
-  return SYNC_NODE_CAPABILITIES[nodeKind];
+  return isSyncGenerationNode(nodeKind) ? SYNC_NODE_CAPABILITIES[nodeKind] : undefined;
 }
 
 export function modeForSyncNode(nodeKind: string): FlowSyncMode | undefined {
-  return SYNC_NODE_CAPABILITIES[nodeKind]?.mode;
+  return getSyncNodeCapability(nodeKind)?.mode;
 }
 
 export function isSyncFieldSupported(nodeKind: string, field: FlowSyncField): boolean {
   if (field === 'mode' || field === 'generationStatus' || field === 'resultMedia') {
     return isSyncGenerationNode(nodeKind);
   }
-  return SYNC_NODE_CAPABILITIES[nodeKind]?.fields.includes(field) ?? false;
+  return getSyncNodeCapability(nodeKind)?.fields.includes(field) ?? false;
 }
 
 export function nonSyncNodeReason(nodeKind: string): { code: FlowSyncErrorCode; reason: string } {
@@ -112,9 +112,12 @@ export function validateSyncFieldValue(
   field: FlowSyncField,
   value: unknown,
 ): { ok: true } | { ok: false; code: FlowSyncErrorCode; reason: string } {
-  const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+  const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
   const isMediaBinding = (v: unknown): v is { mediaId: string } =>
-    typeof v === 'object' && v !== null && isNonEmptyString((v as { mediaId?: unknown }).mediaId);
+    typeof v === 'object'
+    && v !== null
+    && isNonEmptyString((v as { mediaId?: unknown }).mediaId)
+    && (v as { mediaId: string }).mediaId.length <= 256;
 
   switch (field) {
     case 'prompt':

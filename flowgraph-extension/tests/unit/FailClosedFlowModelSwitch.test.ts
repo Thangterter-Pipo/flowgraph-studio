@@ -73,6 +73,7 @@ function switchHarness(readChip: (reads: number, clicks: number) => string, miss
     chrome: { debugger: { attach: vi.fn(async () => undefined), detach, sendCommand } },
     ensureDesktopViewport: async () => undefined,
     ensureInputReachable: async () => undefined,
+    dismissFlowOnboardingPopup: async () => false,
     waitWhileNotAborted: async (ms: number) => { await new Promise((r) => setTimeout(r, ms)); },
     composerChipMatchesRequestedModel,
     flowModelOptionMatchesRequested,

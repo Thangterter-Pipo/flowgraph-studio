@@ -19,7 +19,7 @@ import {
 } from '../../shared/bridge';
 import type { FlowSyncEvent } from '../../shared/sync/FlowSyncTypes';
 import { DOWNLOAD_BRIDGE_CEILING_MS, GENERATE_BRIDGE_CEILING_MS } from '../../shared/timeouts';
-import { raceWithSignal } from '../../runtime/ExecutionContext';
+import { cancelledError, raceWithSignal } from '../../runtime/ExecutionContext';
 import { ABORT_GENERATE_TYPE, applyGenerateProgress } from '../../shared/generationAbort';
 
 export type { AccountStatus, CreditsData, FlowStatus, GeneratePayload, NormalizedMediaRef, ProjectCreateData, ProjectListData };
@@ -64,11 +64,53 @@ export interface BridgeTransport {
   request<T = unknown>(type: RequestType, payload?: unknown, requestId?: string): Promise<BridgeResponse<T>>;
 }
 
-function timeout(source: () => Promise<unknown>, maxMs: number): Promise<unknown> {
-  return Promise.race([
-    source(),
-    new Promise((_resolve, reject) => setTimeout(() => reject(makeBridgeError('TIMEOUT', `Provider request timed out`, true)), maxMs)),
-  ]);
+function timeout<T>(source: () => Promise<T>, maxMs: number, abortSignal?: AbortSignal): Promise<T> {
+  if (abortSignal?.aborted) {
+    return Promise.reject(cancelledError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer);
+      abortSignal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(cancelledError());
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(makeBridgeError('TIMEOUT', 'Provider request timed out', true));
+    }, maxMs);
+    abortSignal?.addEventListener('abort', onAbort, { once: true });
+    let pending: Promise<T>;
+    try {
+      pending = Promise.resolve(source());
+    } catch (error) {
+      settled = true;
+      cleanup();
+      reject(error);
+      return;
+    }
+    pending.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }
 
 function makeBridgeError(code: string, message: string, retryable: boolean, reason?: string) {
@@ -77,6 +119,24 @@ function makeBridgeError(code: string, message: string, retryable: boolean, reas
   error.retryable = retryable;
   if (reason) error.reason = reason;
   return error;
+}
+
+function unwrapBridgeResponse<T>(
+  response: BridgeResponse<T> | undefined,
+  options: { unavailableMessage: string; unavailableRetryable: boolean; fallbackMessage: string; preserveRetryable: boolean },
+): T {
+  if (!response) {
+    throw makeBridgeError('BRIDGE_UNAVAILABLE', options.unavailableMessage, options.unavailableRetryable);
+  }
+  if (!response.ok) {
+    throw makeBridgeError(
+      response.error?.code ?? 'PROVIDER_ERROR',
+      response.error?.message ?? options.fallbackMessage,
+      options.preserveRetryable ? (response.error?.retryable ?? false) : false,
+      response.error?.reason,
+    );
+  }
+  return response.data as T;
 }
 
 /** Real adapter driven by chrome.runtime messaging (works in the extension context). */
@@ -99,9 +159,9 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
   private readonly downloadTimeoutMs = DOWNLOAD_BRIDGE_CEILING_MS;
 
   constructor(transport?: BridgeTransport) {
-    const inExtension = typeof chrome !== 'undefined' && Boolean(chrome.runtime?.sendMessage);
     this.transport = transport ?? {
       request: <T>(type: RequestType, payload?: unknown, givenId?: string) => new Promise<BridgeResponse<T>>((resolve) => {
+        const inExtension = typeof chrome !== 'undefined' && Boolean(chrome.runtime?.sendMessage);
         if (!inExtension) {
           resolve(makeError(makeRequest<T>(type, payload).requestId, 'BRIDGE_UNAVAILABLE', 'FlowGraph đang chạy ở chế độ preview web. Hãy mở Sidepanel từ Chrome Extension để kết nối Google Flow và Project thật.'));
           return;
@@ -123,12 +183,24 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
     };
   }
 
+  private sendAbortRequest(requestId: string): void {
+    try {
+      void Promise.resolve(this.transport.request(ABORT_GENERATE_TYPE, { requestId })).catch(() => undefined);
+    } catch {
+      // Best-effort abort notification must never throw synchronously inside an event handler.
+    }
+  }
+
   private async call<T>(type: RequestType, payload?: unknown, maxMs = this.requestTimeoutMs, abortSignal?: AbortSignal): Promise<T> {
-    const work = timeout(() => this.transport.request<T>(type, payload), maxMs);
-    const response = (await raceWithSignal(work, abortSignal)) as BridgeResponse<T>;
-    if (!response) throw makeBridgeError('BRIDGE_UNAVAILABLE', 'No response from service worker.', true);
-    if (!response.ok) throw makeBridgeError(response.error?.code ?? 'PROVIDER_ERROR', response.error?.message ?? 'Provider error', response.error?.retryable ?? false, response.error?.reason);
-    return response.data as T;
+    if (abortSignal?.aborted) throw cancelledError();
+    const work = timeout(() => this.transport.request<T>(type, payload), maxMs, abortSignal);
+    const response = await raceWithSignal(work, abortSignal);
+    return unwrapBridgeResponse(response, {
+      unavailableMessage: 'No response from service worker.',
+      unavailableRetryable: true,
+      fallbackMessage: 'Provider error',
+      preserveRetryable: true,
+    });
   }
 
   async healthCheck() {
@@ -158,21 +230,22 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
 
   async generate(payload: GeneratePayload, abortOrOptions?: GenerateAbort) {
     const { abortSignal, onMediaId } = resolveGenerateCall(abortOrOptions);
+    if (abortSignal?.aborted) throw cancelledError();
     const requestId = crypto.randomUUID();
     const onProgress = (message: unknown) => applyGenerateProgress(message, requestId, onMediaId);
     const runtime = typeof chrome !== 'undefined' ? chrome.runtime : undefined;
     if (runtime?.onMessage) runtime.onMessage.addListener(onProgress);
-    const sendAbort = () => {
-      void this.transport.request(ABORT_GENERATE_TYPE, { requestId });
-    };
-    if (abortSignal?.aborted) sendAbort();
-    else abortSignal?.addEventListener('abort', sendAbort, { once: true });
+    const sendAbort = () => this.sendAbortRequest(requestId);
+    abortSignal?.addEventListener('abort', sendAbort, { once: true });
     try {
-      const work = timeout(() => this.transport.request('FLOWGRAPH_GENERATE', payload, requestId), this.generateTimeoutMs);
-      const response = (await raceWithSignal(work, abortSignal)) as BridgeResponse<NormalizedMediaRef>;
-      if (!response) throw makeBridgeError('BRIDGE_UNAVAILABLE', 'No response from service worker.', true);
-      if (!response.ok) throw makeBridgeError(response.error?.code ?? 'PROVIDER_ERROR', response.error?.message ?? 'Provider error', response.error?.retryable ?? false, response.error?.reason);
-      const ref = response.data as NormalizedMediaRef;
+      const work = timeout(() => this.transport.request<NormalizedMediaRef>('FLOWGRAPH_GENERATE', payload, requestId), this.generateTimeoutMs, abortSignal);
+      const response = await raceWithSignal(work, abortSignal);
+      const ref = unwrapBridgeResponse(response, {
+        unavailableMessage: 'No response from service worker.',
+        unavailableRetryable: true,
+        fallbackMessage: 'Provider error',
+        preserveRetryable: true,
+      });
       if (ref?.mediaId) onMediaId?.(ref.mediaId);
       return ref;
     } finally {
@@ -183,20 +256,24 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
 
   async generateBatch(payload: GeneratePayload, abortOrOptions?: GenerateAbort): Promise<NormalizedMediaRef[]> {
     const count = payload.batchCount;
-    if (payload.kind !== 't2i' || !Number.isInteger(count) || count! < 2 || count! > 4) {
+    if (payload.kind !== 't2i' || typeof count !== 'number' || !Number.isInteger(count) || count < 2 || count > 4) {
       throw makeBridgeError('INVALID_INPUT', 'Batch collection requires T2I x2–x4.', false);
     }
     const { abortSignal, onMediaId } = resolveGenerateCall(abortOrOptions);
+    if (abortSignal?.aborted) throw cancelledError();
     const requestId = crypto.randomUUID();
-    const sendAbort = () => { void this.transport.request(ABORT_GENERATE_TYPE, { requestId }); };
-    if (abortSignal?.aborted) sendAbort();
-    else abortSignal?.addEventListener('abort', sendAbort, { once: true });
+    const sendAbort = () => this.sendAbortRequest(requestId);
+    abortSignal?.addEventListener('abort', sendAbort, { once: true });
     try {
-      const work = timeout(() => this.transport.request('FLOWGRAPH_GENERATE_BATCH', payload, requestId), this.generateTimeoutMs);
-      const response = (await raceWithSignal(work, abortSignal)) as BridgeResponse<{ images: NormalizedMediaRef[] }>;
-      if (!response) throw makeBridgeError('BRIDGE_UNAVAILABLE', 'No batch response from service worker.', false);
-      if (!response.ok) throw makeBridgeError(response.error?.code ?? 'PROVIDER_ERROR', response.error?.message ?? 'Batch provider error', false, response.error?.reason);
-      const images = response.data?.images;
+      const work = timeout(() => this.transport.request<{ images: NormalizedMediaRef[] }>('FLOWGRAPH_GENERATE_BATCH', payload, requestId), this.generateTimeoutMs, abortSignal);
+      const response = await raceWithSignal(work, abortSignal);
+      const data = unwrapBridgeResponse(response, {
+        unavailableMessage: 'No batch response from service worker.',
+        unavailableRetryable: false,
+        fallbackMessage: 'Batch provider error',
+        preserveRetryable: false,
+      });
+      const images = data?.images;
       if (!Array.isArray(images) || images.length !== count || new Set(images.map((image) => image?.mediaId)).size !== count
         || images.some((image) => !image || typeof image.mediaId !== 'string' || !image.mediaId.trim()
           || image.type !== 'IMAGE' || image.projectId !== payload.projectId)) {
@@ -275,14 +352,18 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
     }
     const type = typeByField[event.field];
     if (!type) return Promise.resolve({ ok: false, message: `No sync write for ${event.field}.` });
-    return timeout(() => this.call<Record<string, unknown>>(type, {
-      syncId: event.syncId,
-      projectId: event.projectId,
-      nodeId: event.nodeId,
-      value: event.value,
-      sequence: event.sequence,
-      originEventId: event.originEventId,
-    }), this.syncRequestTimeoutMs) as Promise<Record<string, unknown>>;
+    return this.call<Record<string, unknown>>(
+      type,
+      {
+        syncId: event.syncId,
+        projectId: event.projectId,
+        nodeId: event.nodeId,
+        value: event.value,
+        sequence: event.sequence,
+        originEventId: event.originEventId,
+      },
+      this.syncRequestTimeoutMs,
+    );
   }
 }
 

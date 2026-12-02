@@ -6,13 +6,13 @@ const original = node('input', 'imageInput', 0, 0, {
   config: { mediaId: 'dropped-real-image', mediaType: 'IMAGE', projectId: 'p1' },
 });
 const watermark = node('clean', 'imageWatermarkRemove', 300, 0);
-const preview = node('preview', 'preview', 600, 0);
+const dl = node('dl', 'download', 600, 0);
 const t2v = node('t2v', 'i2v', 900, 0);
 const edges: FlowEdge[] = [{ id: 'c', source: 'input', target: 'clean', sourceHandle: 'image', targetHandle: 'image' }];
 
 describe('Image Input local watermark routing', () => {
   it('routes a cached dropped image directly to local-only watermark when this is its only consumer', () => {
-    expect(isLocalWatermarkOnlyImageInput(original, [original, watermark, preview], edges)).toBe(true);
+    expect(isLocalWatermarkOnlyImageInput(original, [original, watermark, dl], edges)).toBe(true);
   });
   it('keeps provider upload behavior when any other provider/generation consumer is connected', () => {
     expect(isLocalWatermarkOnlyImageInput(original, [original, watermark, t2v], [
@@ -24,8 +24,8 @@ describe('Image Input local watermark routing', () => {
       mediaId: '8cafa59a-0a13-46c1-acbd-97e0b2d57b2b', mediaType: 'IMAGE', projectId: 'p1',
     }});
     expect(isLocalWatermarkOnlyImageInput(fromFlow, [fromFlow, watermark], edges)).toBe(false);
-    expect(isLocalWatermarkOnlyImageInput(original, [original, watermark, preview], [
-      { id: 'other', source: 'input', target: 'preview', targetHandle: 'media' },
+    expect(isLocalWatermarkOnlyImageInput(original, [original, watermark, dl], [
+      { id: 'other', source: 'input', target: 'dl', targetHandle: 'media' },
     ])).toBe(false);
   });
   it('requires a connected watermark node, not an empty or dangling connection', () => {

@@ -19,17 +19,11 @@ const FOREIGN = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const IMAGE_ID = '65bdee87-426f-432c-8b5c-8272bb5fb9fd';
 const VIDEO_ID = '40e8547b-9bee-4cd9-b0a4-39dbf906f368';
 
-function ports(kind: 'uploadImage' | 'imageInput' | 'videoInput' | 'mediaInput' | 'preview' | 'download'): Pick<NodeSpecForValidation, 'inputs' | 'outputs'> {
+function ports(kind: 'uploadImage' | 'imageInput' | 'videoInput' | 'mediaInput' | 'download'): Pick<NodeSpecForValidation, 'inputs' | 'outputs'> {
   if (kind === 'uploadImage') return { inputs: [], outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' }] };
   if (kind === 'imageInput') return { inputs: [], outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' }] };
   if (kind === 'videoInput') return { inputs: [], outputs: [{ id: 'video', label: 'Video', type: 'VIDEO' }] };
   if (kind === 'mediaInput') return { inputs: [], outputs: [{ id: 'media', label: 'Media', type: 'MEDIA' }] };
-  if (kind === 'preview') {
-    return {
-      inputs: [{ id: 'media', label: 'Media', type: 'MEDIA', required: true }],
-      outputs: [{ id: 'media', label: 'Media', type: 'MEDIA' }],
-    };
-  }
   return {
     inputs: [{ id: 'media', label: 'Media', type: 'MEDIA', required: true }],
     outputs: [{ id: 'file', label: 'File', type: 'FILE' }],
@@ -56,7 +50,7 @@ const runOpts = {
 };
 
 describe('P1 media workflow acceptance', () => {
-  it('uploads a staged local PNG and Preview receives provider media, not the local key', async () => {
+  it('uploads a staged local PNG and Download receives provider media, not the local key', async () => {
     const { getMediaBlob } = await import('../../src/ui/studio/mediaStorage');
     vi.mocked(getMediaBlob).mockResolvedValue('data:image/png;base64,aaa');
     const uploadImage = vi.fn(async () => ({ mediaId: 'uploaded-live', type: 'IMAGE' as const, projectId: PROJECT }));
@@ -64,18 +58,18 @@ describe('P1 media workflow acceptance', () => {
     const rt = runtime({ uploadImage, generate });
     const nodes: NodeSpecForValidation[] = [
       { id: 'up', kind: 'uploadImage', config: { mediaId: 'dropped-hero', fileName: 'hero.png' }, ...ports('uploadImage') },
-      { id: 'pv', kind: 'preview', config: {}, ...ports('preview') },
+      { id: 'dl', kind: 'download', config: { autoDownload: 'false' }, ...ports('download') },
     ];
     const events: Array<{ nodeId?: string; state?: string; result?: { mediaId?: string; projectId?: string } }> = [];
-    await rt.run(nodes, [{ id: 'e1', source: 'up', sourceHandle: 'image', target: 'pv', targetHandle: 'media' }], runOpts, (event) => {
+    await rt.run(nodes, [{ id: 'e1', source: 'up', sourceHandle: 'image', target: 'dl', targetHandle: 'media' }], runOpts, (event) => {
       if (event.type === 'node') events.push(event);
     });
     expect(generate).not.toHaveBeenCalled();
     expect(uploadImage).toHaveBeenCalledWith(expect.objectContaining({ projectId: PROJECT, mimeType: 'image/png' }));
-    const preview = events.find((event) => event.nodeId === 'pv' && event.state === 'success');
-    expect(preview?.result?.mediaId).toBe('uploaded-live');
-    expect(preview?.result?.mediaId).not.toMatch(/^dropped-/);
-    expect(preview?.result?.projectId).toBe(PROJECT);
+    const dl = events.find((event) => event.nodeId === 'dl' && event.state === 'success');
+    expect(dl?.result?.mediaId).toBe('uploaded-live');
+    expect(dl?.result?.mediaId).not.toMatch(/^dropped-/);
+    expect(dl?.result?.projectId).toBe(PROJECT);
   });
 
   it('uploads a local Image Input on Run through the verified upload path', async () => {
@@ -86,46 +80,46 @@ describe('P1 media workflow acceptance', () => {
     const rt = runtime({ uploadImage, generate });
     const nodes: NodeSpecForValidation[] = [
       { id: 'in', kind: 'imageInput', config: { mediaId: 'dropped-hero', fileName: 'hero.png', mediaType: 'IMAGE' }, ...ports('imageInput') },
-      { id: 'pv', kind: 'preview', config: {}, ...ports('preview') },
+      { id: 'dl', kind: 'download', config: { autoDownload: 'false' }, ...ports('download') },
     ];
     const events: Array<{ nodeId?: string; state?: string; result?: { mediaId?: string; projectId?: string } }> = [];
-    await rt.run(nodes, [{ id: 'e1', source: 'in', sourceHandle: 'image', target: 'pv', targetHandle: 'media' }], runOpts, (event) => {
+    await rt.run(nodes, [{ id: 'e1', source: 'in', sourceHandle: 'image', target: 'dl', targetHandle: 'media' }], runOpts, (event) => {
       if (event.type === 'node') events.push(event);
     });
     expect(generate).not.toHaveBeenCalled();
     expect(uploadImage).toHaveBeenCalledWith(expect.objectContaining({ projectId: PROJECT, mimeType: 'image/png' }));
-    const preview = events.find((event) => event.nodeId === 'pv' && event.state === 'success');
-    expect(preview?.result?.mediaId).toBe('uploaded-from-image-input');
-    expect(preview?.result?.mediaId).not.toMatch(/^dropped-/);
+    const dl = events.find((event) => event.nodeId === 'dl' && event.state === 'success');
+    expect(dl?.result?.mediaId).toBe('uploaded-from-image-input');
+    expect(dl?.result?.mediaId).not.toMatch(/^dropped-/);
   });
 
-  it('routes trusted Image Input and Video Input into Preview with exact provenance', async () => {
+  it('routes trusted Image Input and Video Input into Download with exact provenance', async () => {
     const generate = vi.fn();
     const downloadMedia = vi.fn();
     const rt = runtime({ generate, downloadMedia });
     const imageNodes: NodeSpecForValidation[] = [
       { id: 'in', kind: 'imageInput', config: { mediaId: IMAGE_ID, mediaType: 'IMAGE', projectId: PROJECT }, ...ports('imageInput') },
-      { id: 'pv', kind: 'preview', config: {}, ...ports('preview') },
+      { id: 'dl', kind: 'download', config: { autoDownload: 'false' }, ...ports('download') },
     ];
     const imageEvents: Array<{ nodeId?: string; state?: string; result?: { mediaId?: string; projectId?: string; type?: string } }> = [];
-    await rt.run(imageNodes, [{ id: 'e1', source: 'in', sourceHandle: 'image', target: 'pv', targetHandle: 'media' }], runOpts, (event) => {
+    await rt.run(imageNodes, [{ id: 'e1', source: 'in', sourceHandle: 'image', target: 'dl', targetHandle: 'media' }], runOpts, (event) => {
       if (event.type === 'node') imageEvents.push(event);
     });
-    const imagePreview = imageEvents.find((event) => event.nodeId === 'pv' && event.state === 'success');
-    expect(imagePreview?.result?.mediaId).toBe(IMAGE_ID);
-    expect(imagePreview?.result?.projectId).toBe(PROJECT);
+    const imageDl = imageEvents.find((event) => event.nodeId === 'dl' && event.state === 'success');
+    expect(imageDl?.result?.mediaId).toBe(IMAGE_ID);
+    expect(imageDl?.result?.projectId).toBe(PROJECT);
 
     const videoNodes: NodeSpecForValidation[] = [
       { id: 'in', kind: 'videoInput', config: { mediaId: VIDEO_ID, mediaType: 'VIDEO', projectId: PROJECT }, ...ports('videoInput') },
-      { id: 'pv', kind: 'preview', config: {}, ...ports('preview') },
+      { id: 'dl', kind: 'download', config: { autoDownload: 'false' }, ...ports('download') },
     ];
     const videoEvents: Array<{ nodeId?: string; result?: { mediaId?: string; projectId?: string; type?: string }; state?: string }> = [];
-    await rt.run(videoNodes, [{ id: 'e1', source: 'in', sourceHandle: 'video', target: 'pv', targetHandle: 'media' }], runOpts, (event) => {
+    await rt.run(videoNodes, [{ id: 'e1', source: 'in', sourceHandle: 'video', target: 'dl', targetHandle: 'media' }], runOpts, (event) => {
       if (event.type === 'node') videoEvents.push(event);
     });
-    const videoPreview = videoEvents.find((event) => event.nodeId === 'pv' && event.state === 'success');
-    expect(videoPreview?.result?.mediaId).toBe(VIDEO_ID);
-    expect(videoPreview?.result?.projectId).toBe(PROJECT);
+    const videoDl = videoEvents.find((event) => event.nodeId === 'dl' && event.state === 'success');
+    expect(videoDl?.result?.mediaId).toBe(VIDEO_ID);
+    expect(videoDl?.result?.projectId).toBe(PROJECT);
     expect(generate).not.toHaveBeenCalled();
     expect(downloadMedia).not.toHaveBeenCalled();
   });
@@ -135,15 +129,15 @@ describe('P1 media workflow acceptance', () => {
     for (const [mediaType, mediaId] of [['IMAGE', IMAGE_ID], ['VIDEO', VIDEO_ID]] as const) {
       const nodes: NodeSpecForValidation[] = [
         { id: 'in', kind: 'mediaInput', config: { mediaId, mediaType, projectId: PROJECT }, ...ports('mediaInput') },
-        { id: 'pv', kind: 'preview', config: {}, ...ports('preview') },
+        { id: 'dl', kind: 'download', config: { autoDownload: 'false' }, ...ports('download') },
       ];
       const events: Array<{ nodeId?: string; state?: string; result?: { mediaId?: string; type?: string } }> = [];
-      await rt.run(nodes, [{ id: 'e1', source: 'in', sourceHandle: 'media', target: 'pv', targetHandle: 'media' }], runOpts, (event) => {
+      await rt.run(nodes, [{ id: 'e1', source: 'in', sourceHandle: 'media', target: 'dl', targetHandle: 'media' }], runOpts, (event) => {
         if (event.type === 'node') events.push(event);
       });
-      const preview = events.find((event) => event.nodeId === 'pv' && event.state === 'success');
-      expect(preview?.result?.mediaId).toBe(mediaId);
-      expect(preview?.result?.type).toBe(mediaType === 'IMAGE' ? 'image' : 'video');
+      const dl = events.find((event) => event.nodeId === 'dl' && event.state === 'success');
+      expect(dl?.result?.mediaId).toBe(mediaId);
+      expect(dl?.result?.type).toBe(mediaType === 'IMAGE' ? 'image' : 'video');
     }
   });
 
@@ -177,28 +171,29 @@ describe('P1 media workflow acceptance', () => {
     expect(uploadImage).not.toHaveBeenCalled();
   });
 
-  it('keeps Preview as a sink and excludes Preview/Download from cache', () => {
-    const withPreview = planGraph(
+  it('keeps active multi-branch leaves in scope, drops unconnected passive leaves, and excludes Download from cache', () => {
+    const withBranches = planGraph(
       [
         { id: 'a', kind: 'prompt' },
         { id: 'b', kind: 't2i' },
-        { id: 'p', kind: 'preview' },
+        { id: 'd', kind: 'download' },
         { id: 'x', kind: 'prompt' },
         { id: 'y', kind: 't2v' },
+        { id: 'unused', kind: 'prompt' },
       ],
       [
         { id: 'e1', source: 'a', target: 'b' },
-        { id: 'e2', source: 'b', target: 'p' },
+        { id: 'e2', source: 'b', target: 'd' },
         { id: 'e3', source: 'x', target: 'y' },
       ],
     );
-    expect(withPreview.order).toEqual(['a', 'b', 'p']);
+    expect(withBranches.order).toEqual(['a', 'x', 'b', 'y', 'd']);
+    expect(withBranches.disconnected).toEqual(['unused']);
     const sinkless = planGraph(
       [{ id: 'a', kind: 'prompt' }, { id: 'b', kind: 't2i' }, { id: 'x', kind: 'prompt' }, { id: 'y', kind: 't2i' }],
       [{ id: 'e1', source: 'a', target: 'b' }, { id: 'e3', source: 'x', target: 'y' }],
     );
     expect(sinkless.order.length).toBe(4);
-    expect(isCacheableNodeKind('preview')).toBe(false);
     expect(isCacheableNodeKind('download')).toBe(false);
     expect(isCacheableNodeKind('t2i')).toBe(true);
     expect(isCacheableNodeKind('uploadImage')).toBe(true);

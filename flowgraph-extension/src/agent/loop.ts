@@ -11,11 +11,19 @@
  *   - Non-blocking error recovery (ApiResult handling without crashing)
  */
 
-import type { RuntimeApi, CreateNodeInput, UpdateNodePatch, ConnectEdgeInput } from '../shared/bridge-types';
+import type { RuntimeApi, CreateNodeInput, UpdateNodePatch, ConnectEdgeInput, SubmitRenderInput, ReadLogOpts } from '../shared/bridge-types';
 import type { RenderPlan } from '../shared/approval-types';
 import { canonicalJson } from '../shared/canonical-json';
 import { AgentClient } from './AgentClient';
 import type { AgentMessage, AgentTool, AgentStep } from './types';
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isToolResultOk(value: unknown): boolean {
+  return isPlainRecord(value) && Boolean(value.ok);
+}
 
 export interface AgentLoopOptions {
   maxTurns?: number;
@@ -44,7 +52,7 @@ BẠN CÓ TOÀN QUYỀN SÁNG TẠO VÀ SỬ DỤNG TẤT CẢ 31 LOẠI NODE TR
 - Đồng nhất Nhân vật: 'characterAssign' (khóa tạo hình nhân vật qua các shot), 'likenessCheck', 'likenessList'.
 - Xử lý Ảnh & Storyboard: 'storyboardSplit' (tách lưới 9 ô thành 9 shot song song), 'imageTransform', 'imageUpscale' (2K/4K), 'imageSelect', 'uploadImage', 'imageInput'.
 - Video & Mạch nối: 'videoLastFrame' (lấy frame cuối cảnh trước làm start frame cảnh sau - liền mạch 100%), 'videoConcat' (ghép timeline), 'videoUpscale' (1080p/4K), 'videoInput', 'mediaInput'.
-- Tiện ích & Đóng gói: 'note' (ghi chú kịch bản trên canvas), 'preview', 'download' (xuất file), 'condition', 'delay', 'cancelGeneration'.
+- Tiện ích & Đóng gói: 'note' (ghi chú kịch bản trên canvas), 'download' (xuất file), 'condition', 'delay', 'cancelGeneration'.
 
 QUY TẮC CỐT LÕI (BẮT BUỘC TUÂN THỦ):
 1. GIỚI HẠN THỜI LƯỢNG VEO:
@@ -118,7 +126,7 @@ export const AGENT_TOOLS: AgentTool[] = [
         properties: {
           kind: {
             type: 'string',
-            description: 'Loại node trong 32 loại (prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, videoConcat, storyboardSplit, characterAssign, videoLastFrame, imageUpscale, videoUpscale, preview, download, note, ...).',
+            description: 'Loại node trong 31 loại (prompt, gemini, t2i, t2v, i2v, extend, interpolation, reference, videoConcat, storyboardSplit, characterAssign, videoLastFrame, imageUpscale, videoUpscale, download, note, ...).',
           },
           label: {
             type: 'string',
@@ -415,9 +423,10 @@ export async function runAgentLoop(
       if (signal?.aborted) break;
 
       const fnName = toolCall.function.name;
-      let args: Record<string, any> = {};
+      let args: Record<string, unknown> = {};
       try {
-        args = JSON.parse(toolCall.function.arguments || '{}');
+        const parsed: unknown = JSON.parse(toolCall.function.arguments || '{}');
+        args = isPlainRecord(parsed) ? parsed : {};
       } catch {
         args = {};
       }
@@ -461,28 +470,28 @@ export async function runAgentLoop(
             break;
           }
           case 'create_node': {
-            toolOutput = await runtime.createNode(args as CreateNodeInput);
+            toolOutput = await runtime.createNode(args as unknown as CreateNodeInput);
             break;
           }
           case 'update_node': {
             const { nodeId, ...patch } = args;
-            toolOutput = await runtime.updateNode(nodeId, patch as UpdateNodePatch);
+            toolOutput = await runtime.updateNode(String(nodeId ?? ''), patch as unknown as UpdateNodePatch);
             break;
           }
           case 'delete_node': {
-            toolOutput = await runtime.deleteNode(args.nodeId);
+            toolOutput = await runtime.deleteNode(String(args.nodeId ?? ''));
             break;
           }
           case 'connect_edge': {
-            toolOutput = await runtime.connectEdge(args as ConnectEdgeInput);
+            toolOutput = await runtime.connectEdge(args as unknown as ConnectEdgeInput);
             break;
           }
           case 'disconnect_edge': {
-            toolOutput = await runtime.disconnectEdge(args.edgeId);
+            toolOutput = await runtime.disconnectEdge(String(args.edgeId ?? ''));
             break;
           }
           case 'propose_render': {
-            const res = await runtime.proposeRender(args as RenderPlan);
+            const res = await runtime.proposeRender(args as unknown as RenderPlan);
             toolOutput = res;
             if (res.ok) {
               emitStep({
@@ -497,11 +506,14 @@ export async function runAgentLoop(
             break;
           }
           case 'await_approval': {
-            toolOutput = await runtime.awaitApproval(args.proposalId, args.timeoutMs);
+            toolOutput = await runtime.awaitApproval(
+              String(args.proposalId ?? ''),
+              typeof args.timeoutMs === 'number' ? args.timeoutMs : undefined,
+            );
             break;
           }
           case 'submit_render': {
-            const res = await runtime.submitRender(args as any);
+            const res = await runtime.submitRender(args as unknown as SubmitRenderInput);
             toolOutput = res;
             if (res.ok) {
               submittedBatchId = res.value.batchId;
@@ -518,7 +530,7 @@ export async function runAgentLoop(
             break;
           }
           case 'get_render_status': {
-            toolOutput = await runtime.getRenderStatus(args.batchId);
+            toolOutput = await runtime.getRenderStatus(String(args.batchId ?? ''));
             break;
           }
           case 'list_artifacts': {
@@ -526,7 +538,7 @@ export async function runAgentLoop(
             break;
           }
           case 'read_cdp_log': {
-            toolOutput = await runtime.readCdpLog(args);
+            toolOutput = await runtime.readCdpLog(args as ReadLogOpts);
             break;
           }
           default: {
@@ -563,7 +575,7 @@ export async function runAgentLoop(
     }
   }
 
-  const isSuccess = Boolean(submittedBatchId || steps.some((s) => s.type === 'tool_result' && (s.toolResult as any)?.ok));
+  const isSuccess = Boolean(submittedBatchId || steps.some((s) => s.type === 'tool_result' && isToolResultOk(s.toolResult)));
 
   emitStep({
     id: crypto.randomUUID(),

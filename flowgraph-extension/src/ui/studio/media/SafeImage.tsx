@@ -6,7 +6,21 @@ import {
 } from '../../../runtime/assets/ProviderMediaCache';
 import { isImageArtifact, acquireImageArtifactUrl } from '../../../runtime/image/ImageArtifactStore';
 import { RealGoogleFlowAdapter } from '../../../adapters/google-flow/GoogleFlowAdapter';
+import { isSafeHttpsUrl, isSafeMediaDisplayUrl } from '../../../shared/security';
 import { getMediaBlob } from '../mediaStorage';
+
+function isFlowProjectTabUrl(tabUrl: string | undefined, projectId: string): boolean {
+  if (!tabUrl || !projectId) return false;
+  try {
+    const parsed = new URL(tabUrl);
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'flow.google.com') return false;
+    const match = parsed.pathname.match(/\/project\/([^/?#]+)/);
+    if (!match) return false;
+    return decodeURIComponent(match[1]) === projectId;
+  } catch {
+    return false;
+  }
+}
 
 export interface SafeImageProps {
   src: string;
@@ -24,7 +38,7 @@ function SafeImageImpl({
   onAspectDetected,
 }: SafeImageProps) {
   const hasUsableInlineSrc = Boolean(
-    src && (src.startsWith('blob:') || (src.startsWith('data:') && !src.includes('ZHVtbXk='))),
+    src && (src.startsWith('blob:') || src.startsWith('data:')) && isSafeMediaDisplayUrl(src) && !src.includes('ZHVtbXk='),
   );
   const [blobUrl, setBlobUrl] = React.useState<string | null>(() => (hasUsableInlineSrc ? src : null));
   const [isLoading, setIsLoading] = React.useState(() => Boolean((src || mediaId) && !hasUsableInlineSrc && !(src && src.includes('ZHVtbXk='))));
@@ -64,8 +78,8 @@ function SafeImageImpl({
       };
     }
 
-    // 1. Direct valid Blob or Data URL (ignoring dummy sentinel payload)
-    if (src && (src.startsWith('blob:') || (src.startsWith('data:') && !src.includes('ZHVtbXk=')))) {
+    // 1. Direct valid Blob or raster Data URL (ignoring dummy sentinel payload)
+    if (src && (src.startsWith('blob:') || src.startsWith('data:')) && isSafeMediaDisplayUrl(src) && !src.includes('ZHVtbXk=')) {
       setBlobUrl(src);
       setIsLoading(false);
       return;
@@ -102,21 +116,27 @@ function SafeImageImpl({
         if (typeof chrome !== 'undefined' && chrome.tabs && mediaId) {
           const tabs = await chrome.tabs.query({ url: '*://flow.google.com/*' });
           const flowTab = projectId
-            ? tabs.find((tab) => (tab.url || '').includes('/project/' + projectId))
+            ? tabs.find((tab) => isFlowProjectTabUrl(tab.url, projectId))
             : undefined;
           if (flowTab?.id) {
             const injected = await chrome.scripting.executeScript({
               target: { tabId: flowTab.id },
               func: (id: string) => {
-                const img = document.querySelector(`img[src*="${id}"]`)
-                  || document.querySelector(`[data-media-id="${id}"] img`)
-                  || document.querySelector(`[data-media-id="${id}"]`);
+                const imgs = Array.from(document.querySelectorAll('img'));
+                const directImg = imgs.find((el) => {
+                  const attrSrc = el.getAttribute('src') || '';
+                  return attrSrc.includes(id) || el.currentSrc?.includes(id) || el.src?.includes(id);
+                });
+                const holder = Array.from(document.querySelectorAll('[data-media-id]')).find(
+                  (el) => el.getAttribute('data-media-id') === id,
+                );
+                const img = directImg || holder?.querySelector('img') || holder;
                 return img?.getAttribute('src') || (img as HTMLImageElement | null)?.currentSrc || (img as HTMLImageElement | null)?.src || null;
               },
               args: [mediaId],
             });
             const domSrc = injected?.[0]?.result;
-            if (domSrc && (domSrc.includes('/asb/') || domSrc.includes('flow-content.google')) && active) {
+            if (domSrc && isSafeMediaDisplayUrl(domSrc) && (domSrc.includes('/asb/') || domSrc.includes('flow-content.google')) && active) {
               try {
                 const res = await fetch(domSrc);
                 if (!res.ok) throw new Error('Preview request failed');
@@ -162,7 +182,7 @@ function SafeImageImpl({
         }
       }
 
-      if (src && !src.includes('/asb/') && (src.startsWith('http://') || src.startsWith('https://'))) {
+      if (src && !src.includes('/asb/') && isSafeHttpsUrl(src)) {
         fetch(src)
           .then((res) => res.blob())
           .then((blob) => {

@@ -1,6 +1,7 @@
-import {fetchDirectorStream} from './directorStreaming';
+import { assertSafeGatewayEndpoint, fetchDirectorStream } from './directorStreaming';
 import type {AgentStreamSnapshot} from './streamTypes';
 import { loadSettings } from '../ui/studio/SettingsModal';
+import { redactSensitiveText } from '../shared/security';
 import type { AgentMessage, AgentChatMessage, AgentTool, ToolCall } from './types';
 
 export interface AgentClientConfig {
@@ -26,6 +27,67 @@ function sanitizeLogUrl(rawUrl: string): string {
   } catch {
     return rawUrl;
   }
+}
+
+interface RawUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+}
+
+interface RawToolCall {
+  id?: string;
+  type?: string;
+  index?: number;
+  function?: {
+    name?: string;
+    arguments?: unknown;
+  };
+}
+
+interface RawChatPayload {
+  choices?: Array<{
+    message?: {
+      role?: string;
+      content?: string | null;
+      tool_calls?: RawToolCall[];
+    };
+    finish_reason?: string;
+  }>;
+  usage?: RawUsage;
+}
+
+interface ProxyBridgeReply {
+  data?: { ok?: boolean; status?: number; text?: string; statusText?: string };
+  payload?: { ok?: boolean; status?: number; text?: string; statusText?: string };
+}
+
+interface GatewayHttpError extends Error {
+  status?: number;
+  responseText?: string;
+}
+
+function createHttpError(message: string, status: number, responseText: string): GatewayHttpError {
+  const err: GatewayHttpError = new Error(message);
+  err.status = status;
+  err.responseText = responseText;
+  return err;
+}
+
+function readHttpError(err: unknown): { status?: number; responseText?: string; message?: string } {
+  if (err && typeof err === 'object') {
+    const record = err as Record<string, unknown>;
+    return {
+      status: typeof record.status === 'number' ? record.status : undefined,
+      responseText: typeof record.responseText === 'string' ? record.responseText : undefined,
+      message: typeof record.message === 'string' ? record.message : undefined,
+    };
+  }
+  return { message: typeof err === 'string' ? err : undefined };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 // AUTO: omit max_tokens so each model/gateway selects its supported output budget.
@@ -62,11 +124,11 @@ export class AgentClient {
     };
   }
 
-  private parseSsePayload(raw: string): any | null {
+  private parseSsePayload(raw: string): RawChatPayload | null {
     if (!/^data:\s*/m.test(raw)) return null;
     let content = '';
     let finishReason: string | undefined;
-    let usage: any;
+    let usage: RawUsage | undefined;
     let parsedAny = false;
     const calls = new Map<number, { id: string; type: 'function'; function: { name: string; arguments: string } }>();
     for (const line of raw.split(/\r?\n/)) {
@@ -75,21 +137,26 @@ export class AgentClient {
       const frame = m[1].trim();
       if (!frame || frame === '[DONE]') continue;
       try {
-        const chunk = JSON.parse(frame);
+        const chunk: unknown = JSON.parse(frame);
         parsedAny = true;
-        if (chunk?.usage) usage = chunk.usage;
-        const ch = chunk?.choices?.[0];
+        if (!isPlainRecord(chunk)) continue;
+        if (isPlainRecord(chunk.usage)) usage = chunk.usage as RawUsage;
+        const choices = Array.isArray(chunk.choices) ? chunk.choices : undefined;
+        const ch = choices && isPlainRecord(choices[0]) ? choices[0] : undefined;
         if (!ch) continue;
-        if (ch.finish_reason) finishReason = ch.finish_reason;
-        const delta = ch.delta || ch.message || {};
+        if (typeof ch.finish_reason === 'string') finishReason = ch.finish_reason;
+        const delta = isPlainRecord(ch.delta) ? ch.delta : isPlainRecord(ch.message) ? ch.message : {};
         if (typeof delta.content === 'string') content += delta.content;
         if (Array.isArray(delta.tool_calls)) {
           for (const tc of delta.tool_calls) {
-            const idx = Number.isInteger(tc.index) ? tc.index : 0;
-            const entry = calls.get(idx) ?? { id: tc.id || '', type: 'function' as const, function: { name: '', arguments: '' } };
-            if (tc.id) entry.id = tc.id;
-            if (tc.function?.name) entry.function.name += tc.function.name;
-            if (tc.function?.arguments) entry.function.arguments += tc.function.arguments;
+            if (!isPlainRecord(tc)) continue;
+            const idx = Number.isInteger(tc.index) ? Number(tc.index) : 0;
+            const tcId = typeof tc.id === 'string' ? tc.id : '';
+            const fn = isPlainRecord(tc.function) ? tc.function : undefined;
+            const entry = calls.get(idx) ?? { id: tcId, type: 'function' as const, function: { name: '', arguments: '' } };
+            if (tcId) entry.id = tcId;
+            if (typeof fn?.name === 'string') entry.function.name += fn.name;
+            if (typeof fn?.arguments === 'string') entry.function.arguments += fn.arguments;
             calls.set(idx, entry);
           }
         }
@@ -110,7 +177,7 @@ export class AgentClient {
     };
   }
 
-  private cleanJsonPayload(text: string): any {
+  private cleanJsonPayload(text: string): RawChatPayload {
     let clean = (text || '').trim();
     if (clean.endsWith('data: [DONE]')) {
       clean = clean.slice(0, -12).trim();
@@ -119,17 +186,22 @@ export class AgentClient {
       clean = clean.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
     }
     try {
-      return JSON.parse(clean);
+      const parsed: unknown = JSON.parse(clean);
+      return isPlainRecord(parsed) ? (parsed as RawChatPayload) : {};
     } catch {
       const sseObj = this.parseSsePayload(text || '');
       if (sseObj) return sseObj;
       const first = clean.indexOf('{');
       const last = clean.lastIndexOf('}');
       if (first !== -1 && last !== -1 && last > first) {
-        try { return JSON.parse(clean.slice(first, last + 1)); }
-        catch { throw new Error('AI Gateway trả về phản hồi JSON không hợp lệ hoặc chứa nhiều sự kiện. Chưa xác nhận model đã nhận được media; hãy chọn model/gateway có hỗ trợ multimodal.'); }
+        try {
+          const parsed: unknown = JSON.parse(clean.slice(first, last + 1));
+          return isPlainRecord(parsed) ? (parsed as RawChatPayload) : {};
+        } catch {
+          throw new Error('AI Gateway trả về phản hồi JSON không hợp lệ hoặc chứa nhiều sự kiện. Chưa xác nhận model đã nhận được media; hãy chọn model/gateway có hỗ trợ multimodal.');
+        }
       }
-      throw new Error(`Invalid JSON returned from AI Gateway: ${clean.slice(0, 150)}...`);
+      throw new Error(`Invalid JSON returned from AI Gateway: ${redactSensitiveText(clean.slice(0, 150))}...`);
     }
   }
 
@@ -139,55 +211,68 @@ export class AgentClient {
     bodyStr: string,
     signal?: AbortSignal
   ): Promise<string> {
+    assertSafeGatewayEndpoint(url, 'AI_GATEWAY_ENDPOINT_INVALID');
     if (typeof chrome !== 'undefined' && chrome?.runtime?.sendMessage) {
-      const bridgeRes: any = await new Promise((resolve, reject) => {
+      const bridgeRes = await new Promise<ProxyBridgeReply | undefined>((resolve, reject) => {
         if (signal?.aborted) {
           return reject(new Error('Aborted'));
         }
-        const cleanup=()=>{clearTimeout(timer);signal?.removeEventListener('abort',onAbort);};
-        const onAbort = () => {cleanup();reject(new Error('Aborted'));};
-        const timer=setTimeout(()=>{cleanup();reject(new Error('AI_GATEWAY_TIMEOUT'));},180000);
+        const cleanup = () => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+        };
+        const onAbort = () => {
+          cleanup();
+          reject(new Error('Aborted'));
+        };
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error('AI_GATEWAY_TIMEOUT'));
+        }, 180000);
         signal?.addEventListener('abort', onAbort, { once: true });
 
-        chrome.runtime.sendMessage(
-          {
-            type: 'FLOWGRAPH_PROXY_FETCH',
-            payload: { url, method: 'POST', headers, body: bodyStr },
-          },
-          (reply) => {
-            cleanup();
-            const error=chrome.runtime.lastError;
-            if(error){reject(new Error('AI_GATEWAY_BRIDGE_UNAVAILABLE'));return;}
-            resolve(reply);
-          }
-        );
+        try {
+          chrome.runtime.sendMessage(
+            {
+              type: 'FLOWGRAPH_PROXY_FETCH',
+              payload: { url, method: 'POST', headers, body: bodyStr },
+            },
+            (reply) => {
+              cleanup();
+              const error = chrome.runtime.lastError;
+              if (error) {
+                reject(new Error('AI_GATEWAY_BRIDGE_UNAVAILABLE'));
+                return;
+              }
+              resolve(isPlainRecord(reply) ? (reply as ProxyBridgeReply) : undefined);
+            }
+          );
+        } catch (syncError) {
+          cleanup();
+          reject(syncError);
+        }
       });
 
       const response = bridgeRes?.data || bridgeRes?.payload;
       if (!response?.ok) {
         const status = response?.status || 500;
-        const msg = response?.text || response?.statusText || 'Bridge fetch failed';
-        const err = new Error(`AI Gateway error HTTP ${status}: ${msg}`);
-        (err as any).status = status;
-        (err as any).responseText = msg;
-        throw err;
+        const msg = redactSensitiveText(response?.text || response?.statusText || 'Bridge fetch failed');
+        throw createHttpError(`AI Gateway error HTTP ${status}: ${msg}`, status, msg);
       }
-      return response.text;
+      return response.text ?? '';
     }
 
     const res = await fetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: bodyStr,
       signal,
     });
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      const err = new Error(`AI Gateway error HTTP ${res.status}: ${errText || res.statusText}`);
-      (err as any).status = res.status;
-      (err as any).responseText = errText;
-      throw err;
+      const errText = redactSensitiveText(await res.text().catch(() => ''));
+      throw createHttpError(`AI Gateway error HTTP ${res.status}: ${errText || res.statusText}`, res.status, errText);
     }
     return await res.text();
   }
@@ -254,8 +339,7 @@ export class AgentClient {
     });
 
     const url = `${this.baseUrl}/chat/completions`;
-
-    let activeModel = this.model;
+    const activeModel = this.model;
     let rawText: string;
 
     const request = (modelName:string,budget?:number)=>onStream
@@ -264,9 +348,10 @@ export class AgentClient {
     const requestWithBudgetFallback = async (modelName: string): Promise<string> => {
       try {
         return await request(modelName);
-      } catch (error: any) {
-        const detail = String(error?.responseText || error?.message || '').slice(0, 1200);
-        const requiresBudget = [400, 422].includes(Number(error?.status))
+      } catch (error: unknown) {
+        const parsed = readHttpError(error);
+        const detail = String(parsed.responseText || parsed.message || '').slice(0, 1200);
+        const requiresBudget = [400, 422].includes(Number(parsed.status))
           && /max_tokens|max_completion_tokens/i.test(detail)
           && /(required|missing|must.be.provided|field.required|is.required)/i.test(detail);
         if (!requiresBudget || signal?.aborted) throw error;
@@ -276,9 +361,10 @@ export class AgentClient {
       for (const budget of DIRECTOR_REQUIRED_TOKEN_BUDGETS) {
         try {
           return await request(modelName,budget);
-        } catch (error: any) {
-          const detail = String(error?.responseText || error?.message || '').slice(0, 1200);
-          const rejected = [400, 413, 422].includes(Number(error?.status))
+        } catch (error: unknown) {
+          const parsed = readHttpError(error);
+          const detail = String(parsed.responseText || parsed.message || '').slice(0, 1200);
+          const rejected = [400, 413, 422].includes(Number(parsed.status))
             && /max_tokens|max_completion_tokens|token.limit|context.length|too.many.tokens/i.test(detail);
           if (!rejected || signal?.aborted || budget === DIRECTOR_REQUIRED_TOKEN_BUDGETS.at(-1)) throw error;
         }
@@ -287,24 +373,32 @@ export class AgentClient {
     };
     try {
       rawText = await requestWithBudgetFallback(activeModel);
-    } catch (err: any) {
-      if (err?.status === 404 && activeModel.startsWith('cx/')) {
+    } catch (err: unknown) {
+      const parsed = readHttpError(err);
+      if (parsed.status === 404 && activeModel.startsWith('cx/')) {
         const fallbackModel = activeModel.replace(/^cx\//, 'x/');
         console.warn('[AgentClient] Model alias not found (404); trying fallback alias.');
         try {
           rawText = await requestWithBudgetFallback(fallbackModel);
-          activeModel = fallbackModel;
         } catch {
           throw err;
         }
       } else {
-        if(hasMedia && [400, 415, 422].includes(Number(err?.status))
-          && /image|audio|multimodal|content.?type|input_audio|unsupported/i.test(
-            String(err?.responseText || err?.message || '').slice(0,1500))) {
+        const detail = String(parsed.responseText || parsed.message || '');
+        if (
+          hasMedia &&
+          [400, 415, 422].includes(Number(parsed.status)) &&
+          /image|audio|multimodal|content.?type|input_audio|unsupported/i.test(detail.slice(0, 1500))
+        ) {
           throw new Error('Model/Gateway hiện tại không nhận được media đính kèm. Hãy chọn model có hỗ trợ Vision/Audio trong Cài đặt AI; chưa có nội dung media nào được phân tích.');
         }
-        const detail=String(err?.responseText||err?.message||'');
-        if(err?.status===413||([400,422].includes(Number(err?.status))&&/context.length|context.window|maximum.context|too.many.tokens|input.too.long|prompt.too.long/i.test(detail)))throw new Error('AI Gateway từ chối do yêu cầu vượt dung lượng hoặc context window của model. Nội dung đã gửi vẫn trong lịch sử; hãy chọn model context lớn hơn hoặc chia yêu cầu theo nhiệm vụ. Không tự động gửi lại.');
+        if (
+          parsed.status === 413 ||
+          ([400, 422].includes(Number(parsed.status)) &&
+            /context.length|context.window|maximum.context|too.many.tokens|input.too.long|prompt.too.long/i.test(detail))
+        ) {
+          throw new Error('AI Gateway từ chối do yêu cầu vượt dung lượng hoặc context window của model. Nội dung đã gửi vẫn trong lịch sử; hãy chọn model context lớn hơn hoặc chia yêu cầu theo nhiệm vụ. Không tự động gửi lại.');
+        }
         throw err;
       }
     }

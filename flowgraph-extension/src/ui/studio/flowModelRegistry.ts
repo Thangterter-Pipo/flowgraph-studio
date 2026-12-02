@@ -23,6 +23,7 @@ export interface FlowModelVariant {
   usageKey: string;
   familyId: string;
   familyName: string;
+  rawFamilyName?: string;
   kind: 'image' | 'video';
   mode: FlowModelMode;
   durationSeconds: number | null;
@@ -63,6 +64,7 @@ const registryVariants: FlowModelVariant[] = Object.values(registry)
     usageKey: model.usageKey,
     familyId: model.family,
     familyName: canonicalFamilyName(model.familyName),
+    rawFamilyName: model.familyName.replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim(),
     kind: model.kind,
     mode: classifyModel(model),
     durationSeconds: model.durationSeconds,

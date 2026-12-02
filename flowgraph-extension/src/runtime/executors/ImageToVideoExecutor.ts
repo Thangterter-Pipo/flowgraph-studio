@@ -6,7 +6,7 @@ import { asMedia, asText, mediaRefFromPayload, mergeCharacterDna } from '../Runt
 import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { generateCancellable } from './generateCancellable';
+import { createMediaJobLease, generateCancellable } from './generateCancellable';
 import { parseOptionalInt, parseOptionalSeed, resolveExecutorModelKey, resolveVideoDurationSeconds } from './modelKeyPolicy';
 import { isImageArtifact, loadImageArtifact, linkedFlowImageArtifact, linkFlowImageArtifact } from '../image/ImageArtifactStore';
 
@@ -29,6 +29,8 @@ export class ImageToVideoExecutor implements NodeExecutor {
     const image = asMedia(context.inputs.image);
     if (!image) return { valid: false, errors: ['Image-to-Video requires an image from a connected node.'] };
     if (image.type !== 'IMAGE') return { valid: false, errors: [`Image-to-Video requires an IMAGE input, received ${image.type}.`] };
+    const rawPrompt = asText(context.inputs.prompt) ?? String(context.config.prompt ?? '');
+    if (!rawPrompt.trim()) return { valid: false, errors: ['Image-to-Video requires a prompt from a connected node or node configuration.'] };
     if (!context.context.activeProject.projectId) return { valid: false, errors: ['Image-to-Video requires an active project.'] };
     return { valid: true, errors: [] };
   }
@@ -73,52 +75,53 @@ export class ImageToVideoExecutor implements NodeExecutor {
       ? await resolveFlowUpscaleInput(this.adapter, image.mediaId, projectId, context, abortSignal)
       : image.mediaId;
 
-    let ref;
+    const lease = createMediaJobLease(context.context);
     try {
-      ref = await generateCancellable(this.adapter, {
-        kind: 'i2v',
-        projectId,
-        prompt: prompt || undefined,
-        modelKey,
-        modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
-        aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        durationSeconds: duration,
-        targetResolution,
-        batchCount: parseOptionalInt(context.config.batchCount),
-        seed: parseOptionalSeed(context.config.seed),
-        startImage: { mediaId: flowStartImageId },
-      }, context.context, abortSignal);
-    } catch (error) {
-      throw toRuntime(error, context.nodeId);
-    }
-    context.context.throwIfAborted();
-
-    // The CDP generate path confirms completion directly on the signed-in Flow
-    // UI (a new video tile appeared and its mediaId was recovered from the
-    // /edit/<mediaId> URL), so the render is already proven done. The legacy
-    // aisandbox-pa bearer status API is dead for migrated flow.google accounts
-    // (AUTH_EXPIRED), so we skip polling whenever generate reports completion or
-    // hands back a resolved URL. The download step re-resolves the URL from the
-    // page when previewUrl is empty. Only when neither signal is present do we
-    // fall back to the poller below.
-    if (ref.completedViaUi || ref.previewUrl) {
-      const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
-      // A provider VIDEO mediaId or thumbnail is not an actual last frame IMAGE.
-      // Do not expose fabricated continuity references to downstream I2V nodes.
-      return {
-        outputs: { video: media },
-        result: {
-          type: 'video',
-          mediaId: ref.mediaId,
+      let ref;
+      try {
+        ref = await generateCancellable(this.adapter, {
+          kind: 'i2v',
           projectId,
-          previewUrl: ref.previewUrl ?? '',
-          mimeType: 'video/mp4',
-        },
-      };
-    }
+          prompt: prompt || undefined,
+          modelKey,
+          modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
+          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
+          durationSeconds: duration,
+          targetResolution,
+          batchCount: parseOptionalInt(context.config.batchCount),
+          seed: parseOptionalSeed(context.config.seed),
+          startImage: { mediaId: flowStartImageId },
+        }, context.context, abortSignal, lease.track);
+      } catch (error) {
+        throw toRuntimeError(error, context.nodeId);
+      }
+      context.context.throwIfAborted();
 
-    context.context.trackMediaJob?.(ref.mediaId);
-    try {
+      // The CDP generate path confirms completion directly on the signed-in Flow
+      // UI (a new video tile appeared and its mediaId was recovered from the
+      // /edit/<mediaId> URL), so the render is already proven done. The legacy
+      // aisandbox-pa bearer status API is dead for migrated flow.google accounts
+      // (AUTH_EXPIRED), so we skip polling whenever generate reports completion or
+      // hands back a resolved URL. The download step re-resolves the URL from the
+      // page when previewUrl is empty. Only when neither signal is present do we
+      // fall back to the poller below.
+      if (ref.completedViaUi || ref.previewUrl) {
+        const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
+        // A provider VIDEO mediaId or thumbnail is not an actual last frame IMAGE.
+        // Do not expose fabricated continuity references to downstream I2V nodes.
+        return {
+          outputs: { video: media },
+          result: {
+            type: 'video',
+            mediaId: ref.mediaId,
+            projectId,
+            previewUrl: ref.previewUrl ?? '',
+            mimeType: 'video/mp4',
+          },
+        };
+      }
+
+      lease.track(ref.mediaId);
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
         const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
@@ -144,7 +147,7 @@ export class ImageToVideoExecutor implements NodeExecutor {
         },
       };
     } finally {
-      context.context.completeMediaJob?.(ref.mediaId);
+      lease.close();
     }
   }
 
@@ -155,13 +158,32 @@ export class ImageToVideoExecutor implements NodeExecutor {
   }
 }
 
-function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  return toRuntimeError(error, nodeId);
-}
-
 
 const providerImageId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const uploadFlights = new Map<string, Promise<string>>();
+
+async function transcodeWebpToPng(blob: Blob, nodeId: string): Promise<Blob> {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') {
+    throw new RuntimeError('INVALID_INPUT', 'WebP transcoding requires browser canvas support before Flow upload.', { nodeId });
+  }
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new RuntimeError('MEDIA_FAILED', 'Canvas 2D context unavailable for WebP conversion.', { nodeId });
+    ctx.drawImage(bitmap, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((out) => {
+        if (out && out.size > 0) resolve(out);
+        else reject(new RuntimeError('MEDIA_FAILED', 'Could not encode WebP image as PNG.', { nodeId }));
+      }, 'image/png');
+    });
+  } finally {
+    bitmap.close();
+  }
+}
 
 export async function resolveFlowUpscaleInput(
   adapter: Pick<GoogleFlowAdapter, 'uploadImage'>,
@@ -179,7 +201,10 @@ export async function resolveFlowUpscaleInput(
     if (abortSignal?.aborted) throw new RuntimeError('CANCELLED', 'Image upload was cancelled.', { nodeId: context.nodeId });
     const linked = await linkedFlowImageArtifact(artifactId, projectId);
     if (linked) return linked;
-    const blob = await loadImageArtifact(artifactId, projectId);
+    let blob = await loadImageArtifact(artifactId, projectId);
+    if (blob.type === 'image/webp') {
+      blob = await transcodeWebpToPng(blob, context.nodeId);
+    }
     if (!['image/jpeg', 'image/png'].includes(blob.type)) {
       throw new RuntimeError('INVALID_INPUT', 'Google Flow only accepts PNG/JPEG from this pipeline.', { nodeId: context.nodeId });
     }

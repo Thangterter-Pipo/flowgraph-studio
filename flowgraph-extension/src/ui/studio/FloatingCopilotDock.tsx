@@ -22,7 +22,7 @@ import { DirectorChatContent } from './DirectorChatContent';
 import { normalizeDirectorOutput } from './directorOutput';
 import { loadSettings, saveSettings } from './SettingsModal';
 import { isImeComposing } from './canvasKeyboard';
-import { validateWorkflowGraph } from './runWorkflowExecution';
+import { validateWorkflowGraph } from './studioGraphValidation';
 import type {
   AgentApprovalRequest,
   AgentStatus,
@@ -49,70 +49,17 @@ import {
   MessageSquare,
   EyeOff,
   Zap,
-  PanelRight,
-  PanelLeft,
-  PanelBottom,
-  PanelLeftClose,
-  PanelRightClose,
-  PanelRightOpen,
   Copy,
   CornerUpLeft,
   RotateCcw,
 } from 'lucide-react';
 
-export type CopilotDockPosition = 'right' | 'left' | 'bottom' | 'collapsed';
+export type CopilotDockPosition = 'bottom';
 const DOCK_POS_STORAGE_KEY = 'flowgraph.copilotDockPosition.v1';
-const DOCK_WIDTH_STORAGE_KEY = 'flowgraph.copilotDockWidth.v1';
-const DOCK_HEIGHT_STORAGE_KEY = 'flowgraph.copilotDockHeight.v1';
-const MIN_DOCK_WIDTH = 320;
-const MAX_DOCK_WIDTH = 520;
-const DEFAULT_DOCK_WIDTH = 380;
+const DOCK_HEIGHT_STORAGE_KEY = 'flowgraph.copilotDockHeight.v2';
 const MIN_DOCK_HEIGHT = 200;
-const MAX_DOCK_HEIGHT = 480;
-const DEFAULT_DOCK_HEIGHT = 280;
-
-const DOCK_POSITION_OPTIONS: Array<{ value: CopilotDockPosition; label: string }> = [
-  { value: 'right', label: 'Bên phải' },
-  { value: 'left', label: 'Bên trái' },
-  { value: 'bottom', label: 'Dưới đáy' },
-  { value: 'collapsed', label: 'Thu gọn' },
-];
-
-function clampDockWidth(width: number): number {
-  if (!Number.isFinite(width)) return DEFAULT_DOCK_WIDTH;
-  return Math.round(Math.max(MIN_DOCK_WIDTH, Math.min(MAX_DOCK_WIDTH, width)));
-}
-
-function clampDockHeight(height: number): number {
-  if (!Number.isFinite(height)) return DEFAULT_DOCK_HEIGHT;
-  return Math.round(Math.max(MIN_DOCK_HEIGHT, Math.min(MAX_DOCK_HEIGHT, height)));
-}
-
-function readStoredDockPosition(): CopilotDockPosition {
-  try {
-    const raw = localStorage.getItem(DOCK_POS_STORAGE_KEY);
-    if (raw === 'right' || raw === 'left' || raw === 'bottom' || raw === 'collapsed') {
-      return raw;
-    }
-  } catch { /* ignore */ }
-  return 'right';
-}
-
-function readStoredDockWidth(): number {
-  try {
-    const raw = Number(localStorage.getItem(DOCK_WIDTH_STORAGE_KEY));
-    if (Number.isFinite(raw) && raw > 0) return clampDockWidth(raw);
-  } catch { /* ignore */ }
-  return DEFAULT_DOCK_WIDTH;
-}
-
-function readStoredDockHeight(): number {
-  try {
-    const raw = Number(localStorage.getItem(DOCK_HEIGHT_STORAGE_KEY));
-    if (Number.isFinite(raw) && raw > 0) return clampDockHeight(raw);
-  } catch { /* ignore */ }
-  return DEFAULT_DOCK_HEIGHT;
-}
+const MAX_DOCK_HEIGHT = 1600;
+const DEFAULT_DOCK_HEIGHT = MAX_DOCK_HEIGHT;
 
 type DirectorMessage = { id: string; role: 'user' | 'assistant'; text: string; error?: boolean };
 const MAX_DIRECTOR_TEXT_BYTES = 512 * 1024;
@@ -301,80 +248,61 @@ function FloatingCopilotDockImpl({
   onAgentBusyChange,
 }: FloatingCopilotDockProps) {
   const panelRef = useRef<HTMLElement>(null);
-  const [dockPosition, setDockPosition] = useState<CopilotDockPosition>(readStoredDockPosition);
-  const [lastExpandedDock, setLastExpandedDock] = useState<'right' | 'left' | 'bottom'>(() => {
-    const initial = readStoredDockPosition();
-    return initial === 'collapsed' ? 'right' : initial;
-  });
-  const [dockWidth, setDockWidth] = useState<number>(readStoredDockWidth);
-  const [dockHeight, setDockHeight] = useState<number>(readStoredDockHeight);
+  const dockPosition: CopilotDockPosition = 'bottom';
+  const [dockHeight, setDockHeight] = useState<number>(DEFAULT_DOCK_HEIGHT);
   const [chatVisible, setChatVisible] = useState(true);
-  const effectiveChatVisible = dockPosition === 'bottom' ? chatVisible : true;
-  const [showDockMenu, setShowDockMenu] = useState(false);
+  const effectiveChatVisible = chatVisible;
   const [confirmClearChat, setConfirmClearChat] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const copyMsgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dockMenuRef = useRef<HTMLDivElement>(null);
-  const dockMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const dockResizeAbortRef = useRef<AbortController | null>(null);
-  const dockPositionRef = useRef(dockPosition);
-  const lastExpandedDockRef = useRef(lastExpandedDock);
 
   useEffect(() => () => dockResizeAbortRef.current?.abort(), []);
 
-  useLayoutEffect(() => {
-    dockPositionRef.current = dockPosition;
-    lastExpandedDockRef.current = lastExpandedDock;
-    const host = panelRef.current?.parentElement;
-    if (!host) return;
-    host.dataset.copilotDock = dockPosition;
-    host.dataset.copilotChatVisible = effectiveChatVisible ? 'true' : 'false';
-    host.style.setProperty('--copilot-width', `${dockWidth}px`);
-    host.style.setProperty('--copilot-height', `${dockHeight}px`);
-    delete host.dataset.dockPreview;
-  }, [dockPosition, lastExpandedDock, effectiveChatVisible, dockWidth, dockHeight]);
-
-  const selectDockPosition = useCallback((next: CopilotDockPosition, restoreTriggerFocus = false) => {
-    if (next !== 'collapsed') {
-      setLastExpandedDock(next);
-    }
-    if (next === 'right' || next === 'left') {
-      setChatVisible(true);
-    }
-    setDockPosition(next);
-    setShowDockMenu(false);
-    try {
-      localStorage.setItem(DOCK_POS_STORAGE_KEY, next);
-    } catch { /* ignore */ }
-    if (restoreTriggerFocus) {
-      window.requestAnimationFrame(() => dockMenuTriggerRef.current?.focus());
-    }
+  const openChatAtMaxHeight = useCallback(() => {
+    setDockHeight(MAX_DOCK_HEIGHT);
+    setChatVisible(true);
   }, []);
 
-  const toggleDockCollapsed = useCallback(() => {
-    const next: CopilotDockPosition =
-      dockPositionRef.current === 'collapsed' ? lastExpandedDockRef.current : 'collapsed';
-    selectDockPosition(next);
-  }, [selectDockPosition]);
+  const toggleChatDialog = useCallback(() => {
+    setChatVisible((prev) => {
+      const next = !prev;
+      if (next) setDockHeight(MAX_DOCK_HEIGHT);
+      return next;
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    const host = panelRef.current?.parentElement;
+    if (!host) return;
+    host.dataset.copilotDock = 'bottom';
+    host.dataset.copilotChatVisible = effectiveChatVisible ? 'true' : 'false';
+    host.style.removeProperty('--copilot-width');
+    host.style.setProperty('--copilot-height', `${dockHeight}px`);
+    delete host.dataset.dockPreview;
+    try {
+      localStorage.setItem(DOCK_POS_STORAGE_KEY, 'bottom');
+    } catch { /* ignore */ }
+  }, [effectiveChatVisible, dockHeight]);
 
   useEffect(() => {
     window.dispatchEvent(
       new CustomEvent('flowgraph:director-dock-changed', {
-        detail: { dockPosition },
+        detail: { dockPosition: 'bottom', chatVisible: effectiveChatVisible },
       }),
     );
-  }, [dockPosition]);
+  }, [effectiveChatVisible]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isImeComposing(e)) return;
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'j') {
         e.preventDefault();
-        toggleDockCollapsed();
+        toggleChatDialog();
       }
     };
     const onToggleEvent = () => {
-      toggleDockCollapsed();
+      toggleChatDialog();
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('flowgraph:toggle-director-dock', onToggleEvent);
@@ -382,10 +310,10 @@ function FloatingCopilotDockImpl({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('flowgraph:toggle-director-dock', onToggleEvent);
     };
-  }, [toggleDockCollapsed]);
+  }, [toggleChatDialog]);
 
   const beginDockResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || dockPosition === 'collapsed') return;
+    if (event.button !== 0 || !effectiveChatVisible) return;
     const host = panelRef.current?.parentElement;
     if (!host) return;
     event.preventDefault();
@@ -393,50 +321,27 @@ function FloatingCopilotDockImpl({
     dockResizeAbortRef.current?.abort();
     const controller = new AbortController();
     dockResizeAbortRef.current = controller;
-    const startX = event.clientX;
     const startY = event.clientY;
-    const startWidth = dockWidth;
-    const startHeight = dockHeight;
-    let latestWidth = startWidth;
+    const measuredHeight = panelRef.current?.getBoundingClientRect().height;
+    const startHeight = measuredHeight ? Math.round(measuredHeight) : dockHeight;
     let latestHeight = startHeight;
 
     const onMove = (moveEvent: PointerEvent) => {
-      if (dockPosition === 'bottom') {
-        const maxH = Math.min(MAX_DOCK_HEIGHT, Math.max(MIN_DOCK_HEIGHT, host.clientHeight * 0.6));
-        latestHeight = Math.round(Math.max(MIN_DOCK_HEIGHT, Math.min(maxH, startHeight + (startY - moveEvent.clientY))));
-        setDockHeight(latestHeight);
-      } else {
-        const delta = dockPosition === 'left' ? moveEvent.clientX - startX : startX - moveEvent.clientX;
-        const maxW = Math.min(MAX_DOCK_WIDTH, Math.max(MIN_DOCK_WIDTH, host.clientWidth * 0.55));
-        latestWidth = Math.round(Math.max(MIN_DOCK_WIDTH, Math.min(maxW, startWidth + delta)));
-        setDockWidth(latestWidth);
-      }
+      const maxH = Math.min(MAX_DOCK_HEIGHT, Math.max(MIN_DOCK_HEIGHT, host.clientHeight - 28));
+      latestHeight = Math.round(Math.max(MIN_DOCK_HEIGHT, Math.min(maxH, startHeight + (startY - moveEvent.clientY))));
+      setDockHeight(latestHeight);
     };
     const onDone = () => {
       controller.abort();
       try {
-        if (dockPosition === 'bottom') {
-          localStorage.setItem(DOCK_HEIGHT_STORAGE_KEY, String(latestHeight));
-        } else {
-          localStorage.setItem(DOCK_WIDTH_STORAGE_KEY, String(latestWidth));
-        }
+        localStorage.setItem(DOCK_HEIGHT_STORAGE_KEY, String(latestHeight));
       } catch { /* ignore */ }
     };
     window.addEventListener('pointermove', onMove, { signal: controller.signal });
     window.addEventListener('pointerup', onDone, { once: true, signal: controller.signal });
     window.addEventListener('pointercancel', onDone, { once: true, signal: controller.signal });
-  }, [dockHeight, dockPosition, dockWidth]);
-
-  useEffect(() => {
-    if (!showDockMenu) return;
-    const handleOutside = (e: MouseEvent) => {
-      if (dockMenuRef.current && !dockMenuRef.current.contains(e.target as Node)) {
-        setShowDockMenu(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, [showDockMenu]);
+    window.addEventListener('blur', onDone, { once: true, signal: controller.signal });
+  }, [dockHeight, effectiveChatVisible]);
 
   const [prompt, setPrompt] = useState('');
   const [agentStatus, setAgentStatus] = useState<AgentStatus>('idle');
@@ -469,7 +374,7 @@ function FloatingCopilotDockImpl({
       : defaultScenesExpanded;
 
   useEffect(() => {
-    if (dockPosition !== 'bottom' || !chatVisible || approvalRequest || agentStatus === 'running') return;
+    if (!chatVisible || approvalRequest || agentStatus === 'running') return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
@@ -480,7 +385,7 @@ function FloatingCopilotDockImpl({
     };
     window.addEventListener('pointerdown', onPointerDown, true);
     return () => window.removeEventListener('pointerdown', onPointerDown, true);
-  }, [dockPosition, chatVisible, approvalRequest, agentStatus]);
+  }, [chatVisible, approvalRequest, agentStatus]);
 
   const [currentModel, setCurrentModel] = useState<string>(() => {
     try {
@@ -573,8 +478,8 @@ function FloatingCopilotDockImpl({
     setChatHistory(readDirectorHistory(key));
     setTurnTraces({});
     setSteps([]);
-    setChatVisible(true);
-  }, [activeProject?.projectId, streamClear]);
+    openChatAtMaxHeight();
+  }, [activeProject?.projectId, streamClear, openChatAtMaxHeight]);
 
   useEffect(() => {
     if (skipHistoryWriteRef.current) { skipHistoryWriteRef.current = false; return; }
@@ -994,7 +899,7 @@ function FloatingCopilotDockImpl({
     const displayedPrompt = [rawPrompt.trim(), fileLabels].filter(Boolean).join(' ') || 'Yêu cầu mới';
     setChatHistory(previous => [...previous,
       { id: messageId, role: 'user' as const, text: displayedPrompt }].slice(-40));
-    setChatVisible(true);
+    openChatAtMaxHeight();
     setApprovalRequest(null);
     setSubmittedApprovalId(null);
     setSteps([]);
@@ -1066,9 +971,7 @@ function FloatingCopilotDockImpl({
           setApprovalRequest(request);
           setSubmittedApprovalId(null);
           setAgentStatus('awaiting_approval');
-          if (dockPositionRef.current === 'collapsed') {
-            selectDockPosition(lastExpandedDockRef.current);
-          }
+          openChatAtMaxHeight();
           return new Promise<boolean>((resolve) => {
             approvalResolverRef.current = resolve;
           });
@@ -1192,8 +1095,7 @@ function FloatingCopilotDockImpl({
       const detail = (ev as CustomEvent<{ prompt?: string; autoSend?: boolean }>).detail;
       const raw = detail?.prompt;
       if (!raw || !raw.trim()) return;
-      setDockPosition((current) => (current === 'collapsed' ? lastExpandedDockRef.current : current));
-      setChatVisible(true);
+      openChatAtMaxHeight();
       if (detail?.autoSend) {
         void handleSendRef.current(raw.trim());
       } else {
@@ -1210,7 +1112,7 @@ function FloatingCopilotDockImpl({
     };
     window.addEventListener('flowgraph:director-prompt', onDirectorPrompt);
     return () => window.removeEventListener('flowgraph:director-prompt', onDirectorPrompt);
-  }, []);
+  }, [openChatAtMaxHeight]);
 
   const handleStop = () => {
     sendTicketRef.current = null;
@@ -1350,7 +1252,7 @@ function FloatingCopilotDockImpl({
     const sourceNodes: FlowNode[] =
       (approvalRequest.graphSnapshot?.nodes as FlowNode[] | undefined) ?? nodes;
     for (const n of sourceNodes) {
-      if (['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extendVideo', 'videoUpscale', 'imageUpscale'].includes(n?.data?.kind)) {
+      if (['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend', 'videoUpscale', 'imageUpscale'].includes(n?.data?.kind)) {
         const m = n?.data?.config?.model;
         if (typeof m === 'string' && m.trim()) seen.add(m.trim());
       }
@@ -1371,46 +1273,17 @@ function FloatingCopilotDockImpl({
 
   const handleDockResizeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (isImeComposing(e)) return;
-    if (dockPosition === 'bottom') {
-      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        const next = clampDockHeight(dockHeight + (e.key === 'ArrowUp' ? 20 : -20));
-        setDockHeight(next);
-        try { localStorage.setItem(DOCK_HEIGHT_STORAGE_KEY, String(next)); } catch { /* ignore */ }
-      }
-      return;
-    }
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault();
-      const delta = dockPosition === 'left'
-        ? (e.key === 'ArrowRight' ? 20 : -20)
-        : (e.key === 'ArrowLeft' ? 20 : -20);
-      const next = clampDockWidth(dockWidth + delta);
-      setDockWidth(next);
-      try { localStorage.setItem(DOCK_WIDTH_STORAGE_KEY, String(next)); } catch { /* ignore */ }
+      const hostHeight = panelRef.current?.parentElement?.clientHeight ?? 0;
+      const hostMaxH = hostHeight > 0 ? Math.min(MAX_DOCK_HEIGHT, Math.max(MIN_DOCK_HEIGHT, hostHeight - 28)) : MAX_DOCK_HEIGHT;
+      const currentH = panelRef.current
+        ? Math.round(panelRef.current.getBoundingClientRect().height || dockHeight)
+        : dockHeight;
+      const next = Math.round(Math.max(MIN_DOCK_HEIGHT, Math.min(hostMaxH, currentH + (e.key === 'ArrowUp' ? 20 : -20))));
+      setDockHeight(next);
+      try { localStorage.setItem(DOCK_HEIGHT_STORAGE_KEY, String(next)); } catch { /* ignore */ }
     }
-  };
-
-  const handleDockMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (isImeComposing(e)) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      setShowDockMenu(false);
-      dockMenuTriggerRef.current?.focus();
-      return;
-    }
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
-    const items = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)')];
-    if (!items.length) return;
-    e.preventDefault();
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    const next = e.key === 'Home'
-      ? 0
-      : e.key === 'End'
-        ? items.length - 1
-        : (current + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
-    items[next]?.focus();
   };
 
   const { lastAssistantIndex, lastUserBeforeLastAssistant } = useMemo(() => {
@@ -1433,11 +1306,10 @@ function FloatingCopilotDockImpl({
     return { lastAssistantIndex: assistantIdx, lastUserBeforeLastAssistant: prevUser };
   }, [chatHistory]);
 
-  const DockPosIcon = dockPosition === 'left'
-    ? PanelLeft
-    : dockPosition === 'bottom'
-      ? PanelBottom
-      : PanelRight;
+  const failedNodeId = useMemo(
+    () => nodes.find((n) => n.data.status === 'failed')?.id,
+    [nodes],
+  );
 
   const latestStep = steps.at(-1);
   useEffect(() => {
@@ -1458,56 +1330,30 @@ function FloatingCopilotDockImpl({
 
   return (
     <aside
-      className={`copilot-dock-panel copilot-director-compact copilot-docked-sidebar ${approvalRequest ? 'has-approval' : ''} ${effectiveChatVisible ? 'director-chat-visible' : 'director-chat-hidden'} ${dockPosition === 'collapsed' ? 'copilot-dock-collapsed' : ''} dock-${dockPosition} nodrag nopan`}
+      className={`copilot-dock-panel copilot-director-compact copilot-docked-sidebar ${approvalRequest ? 'has-approval' : ''} ${effectiveChatVisible ? 'director-chat-visible' : 'director-chat-hidden'} dock-bottom nodrag nopan`}
       data-dock-position={dockPosition}
       ref={panelRef}
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
-      {/* Thanh kéo thay đổi kích thước (320px–520px cho sidebar, 200px–480px cho đáy) */}
-      {dockPosition !== 'collapsed' && (
-        <div
-          className={`copilot-resize-divider ${dockPosition === 'right'
-            ? 'divider-left'
-            : dockPosition === 'left'
-              ? 'divider-right'
-              : 'divider-top'
-          }`}
-          role="separator"
-          tabIndex={0}
-          aria-label="Thay đổi kích thước khung AI Director"
-          aria-orientation={dockPosition === 'bottom' ? 'horizontal' : 'vertical'}
-          aria-valuemin={dockPosition === 'bottom' ? MIN_DOCK_HEIGHT : MIN_DOCK_WIDTH}
-          aria-valuemax={dockPosition === 'bottom' ? MAX_DOCK_HEIGHT : MAX_DOCK_WIDTH}
-          aria-valuenow={dockPosition === 'bottom' ? dockHeight : dockWidth}
-          onPointerDown={beginDockResize}
-          onKeyDown={handleDockResizeKeyDown}
-        />
-      )}
+      {/* Thanh kéo thay đổi chiều cao khung AI Director ở đáy màn hình */}
+      <div
+        className="copilot-resize-divider divider-top"
+        role="separator"
+        tabIndex={0}
+        title="Kéo để chỉnh chiều cao khung AI Director"
+        aria-label="Thay đổi kích thước khung AI Director"
+        aria-orientation="horizontal"
+        aria-valuemin={MIN_DOCK_HEIGHT}
+        aria-valuemax={MAX_DOCK_HEIGHT}
+        aria-valuenow={dockHeight}
+        onPointerDown={beginDockResize}
+        onKeyDown={handleDockResizeKeyDown}
+      />
 
-      {/* Thanh thu gọn dạng rail (không unmount nội dung để giữ nguyên draft, tệp & cuộn) */}
-      {dockPosition === 'collapsed' && (
-        <div className="director-collapsed-rail">
-          <button
-            type="button"
-            className="director-collapsed-expand-btn"
-            onClick={() => selectDockPosition(lastExpandedDock)}
-            title="Mở khung AI Director"
-            aria-label="Mở khung AI Director"
-          >
-            <PanelRightOpen size={16} aria-hidden="true" />
-          </button>
-          <span
-            className={`director-collapsed-dot is-${effectiveDisplayStatus}`}
-            title={`AI Director: ${statusLabel(effectiveDisplayStatus)}`}
-          />
-          <span className="director-collapsed-label">AI Director</span>
-        </div>
-      )}
-
-      {/* Toàn bộ nội dung chính giữ mounted bằng thuộc tính hidden khi thu gọn */}
-      <div className="director-dock-body" hidden={dockPosition === 'collapsed'}>
+      {/* Toàn bộ nội dung chính giữ mounted bằng thuộc tính hidden khi ẩn lịch sử hội thoại */}
+      <div className="director-dock-body">
         {isDraggingOver && (
           <div className="copilot-drop-target-overlay">
             <Plus size={16} aria-hidden="true" />
@@ -1527,7 +1373,7 @@ function FloatingCopilotDockImpl({
           }}
         />
 
-        {/* Header cố định của Docked Sidebar kèm menu chọn vị trí & xác nhận xóa 2 bước */}
+        {/* Header cố định của khung chat ở đáy kèm nút thu xuống thanh nhập & xác nhận xóa 2 bước */}
         <header className="director-dock-header">
           <div className="director-dock-header-title">
             <Sparkles size={15} aria-hidden="true" />
@@ -1537,17 +1383,15 @@ function FloatingCopilotDockImpl({
             </span>
           </div>
           <div className="director-dock-header-actions">
-            {dockPosition === 'bottom' && (
-              <button
-                type="button"
-                className="director-dock-icon-btn"
-                onClick={() => setChatVisible(false)}
-                title="Thu gọn xuống thanh nhập"
-                aria-label="Thu gọn lịch sử hội thoại"
-              >
-                <ChevronDown size={15} aria-hidden="true" />
-              </button>
-            )}
+            <button
+              type="button"
+              className="director-dock-icon-btn"
+              onClick={() => setChatVisible(false)}
+              title="Thu gọn xuống thanh nhập"
+              aria-label="Thu gọn lịch sử hội thoại"
+            >
+              <ChevronDown size={15} aria-hidden="true" />
+            </button>
 
             {showConfirmClear ? (
               <div className="director-clear-confirm-group" role="group" aria-label="Xác nhận xóa hội thoại">
@@ -1580,68 +1424,6 @@ function FloatingCopilotDockImpl({
                 <Trash2 size={14} aria-hidden="true" />
               </button>
             )}
-
-            <div className="director-dock-menu-wrap" ref={dockMenuRef}>
-              <button
-                ref={dockMenuTriggerRef}
-                type="button"
-                className="director-dock-icon-btn"
-                aria-haspopup="menu"
-                aria-expanded={showDockMenu}
-                aria-label="Vị trí khung AI Director"
-                title="Đổi vị trí khung AI Director"
-                onClick={() => setShowDockMenu((v) => !v)}
-              >
-                <DockPosIcon size={15} aria-hidden="true" />
-              </button>
-              {showDockMenu && (
-                <div
-                  role="menu"
-                  aria-label="Chọn vị trí khung AI Director"
-                  className="director-dock-position-menu"
-                  onKeyDown={handleDockMenuKeyDown}
-                >
-                  {DOCK_POSITION_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={dockPosition === opt.value}
-                      className="director-dock-position-item"
-                      onClick={() => selectDockPosition(opt.value, opt.value !== 'collapsed')}
-                    >
-                      {opt.value === 'right' ? (
-                        <PanelRight size={13} aria-hidden="true" />
-                      ) : opt.value === 'left' ? (
-                        <PanelLeft size={13} aria-hidden="true" />
-                      ) : opt.value === 'bottom' ? (
-                        <PanelBottom size={13} aria-hidden="true" />
-                      ) : (
-                        <PanelRightClose size={13} aria-hidden="true" />
-                      )}
-                      <span>{opt.label}</span>
-                      {dockPosition === opt.value && (
-                        <Check size={12} className="director-dock-position-check" aria-hidden="true" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              className="director-dock-icon-btn"
-              onClick={() => selectDockPosition('collapsed')}
-              title="Thu gọn AI Director (Ctrl+J)"
-              aria-label="Thu gọn khung AI Director"
-            >
-              {dockPosition === 'left' ? (
-                <PanelLeftClose size={15} aria-hidden="true" />
-              ) : (
-                <PanelRightClose size={15} aria-hidden="true" />
-              )}
-            </button>
           </div>
         </header>
 
@@ -1672,7 +1454,7 @@ function FloatingCopilotDockImpl({
                           <>
                             <button
                               type="button"
-                              className="director-msg-action-btn"
+                              className={`director-msg-action-btn${copiedMessageId === message.id ? ' is-copied' : ''}`}
                               aria-label="Sao chép tin nhắn"
                               onClick={() => void handleCopyMessage(message.id, message.text)}
                             >
@@ -1694,7 +1476,7 @@ function FloatingCopilotDockImpl({
                           <>
                             <button
                               type="button"
-                              className="director-msg-action-btn"
+                              className={`director-msg-action-btn${copiedMessageId === message.id ? ' is-copied' : ''}`}
                               aria-label="Sao chép phản hồi"
                               onClick={() => void handleCopyMessage(message.id, message.text)}
                             >
@@ -1704,7 +1486,7 @@ function FloatingCopilotDockImpl({
                             {msgIndex === lastAssistantIndex && lastUserBeforeLastAssistant && (
                               <button
                                 type="button"
-                                className="director-msg-action-btn"
+                                className="director-msg-action-btn is-retry"
                                 aria-label="Thử lại yêu cầu gần nhất"
                                 disabled={Boolean(isCanvasLocked || isAiBusy)}
                                 onClick={() => void handleSend(lastUserBeforeLastAssistant.text)}
@@ -1723,7 +1505,7 @@ function FloatingCopilotDockImpl({
                         status={agentStatus}
                         active={activeMessageId === message.id}
                         pendingTools={streamDraft?.messageId === message.id && streamDraft.phase === 'receiving' ? streamDraft.tools : []}
-                        fallbackNodeId={nodes.find((n) => n.data.status === 'failed')?.id}
+                        fallbackNodeId={failedNodeId}
                       />
                     )}
                     {message.role === 'user' && streamDraft?.messageId === message.id && streamDraft.text && (
@@ -2029,7 +1811,7 @@ function FloatingCopilotDockImpl({
           {isCanvasLocked && (
             <div className="copilot-locked-banner" role="status">
               <AlertCircle size={13} aria-hidden="true" />
-              <span>Kết nối dự án Google Flow hoặc chọn Làm việc Cục bộ (Offline) để trò chuyện với AI Director.</span>
+              <span>Kết nối dự án Google Flow để trò chuyện với AI Director.</span>
             </div>
           )}
 
@@ -2201,18 +1983,16 @@ function FloatingCopilotDockImpl({
             </div>
 
             <div className="composer-right-tools">
-              {dockPosition === 'bottom' && (
-                <button
-                  type="button"
-                  className="director-chat-toggle composer-ghost-btn"
-                  aria-label={chatVisible ? 'Ẩn hội thoại AI Director' : 'Hiện hội thoại AI Director'}
-                  aria-pressed={chatVisible}
-                  title={chatVisible ? 'Ẩn hội thoại' : 'Hiện hội thoại'}
-                  onClick={() => setChatVisible(visible => !visible)}
-                >
-                  {chatVisible ? <EyeOff size={15} aria-hidden="true" /> : <MessageSquare size={15} aria-hidden="true" />}
-                </button>
-              )}
+              <button
+                type="button"
+                className="director-chat-toggle composer-ghost-btn"
+                aria-label={chatVisible ? 'Ẩn hội thoại AI Director' : 'Hiện hội thoại AI Director'}
+                aria-pressed={chatVisible}
+                title={chatVisible ? 'Ẩn hội thoại' : 'Hiện hội thoại'}
+                onClick={toggleChatDialog}
+              >
+                {chatVisible ? <EyeOff size={15} aria-hidden="true" /> : <MessageSquare size={15} aria-hidden="true" />}
+              </button>
               {agentStatus === 'running' ? (
                 <button
                   type="button"

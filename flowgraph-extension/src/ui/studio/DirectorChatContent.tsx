@@ -32,7 +32,7 @@ function DirectorCodeBlock({ code, language }: { code: string; language?: string
     catch { if (!mounted.current) return; setStatus('error'); }
     timer.current = setTimeout(() => setStatus('idle'), 2300);
   };
-  return <div className="director-code-card"><div className="director-code-toolbar"><span>{language || 'Mã'}</span><button type="button" aria-label="Sao chép mã" onClick={() => void copy()}>{status === 'copied' ? <Check size={13} /> : <Copy size={13} />}<span>{status === 'copied' ? 'Đã sao chép' : status === 'error' ? 'Sao chép thất bại' : 'Sao chép'}</span></button></div><pre className="director-chat-code" tabIndex={0}><code>{code}</code></pre></div>;
+  return <div className="director-code-card"><div className="director-code-toolbar"><span>{language || 'Mã'}</span><button type="button" aria-label="Sao chép mã" data-copy-state={status} onClick={() => void copy()}>{status === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}<span>{status === 'copied' ? 'Đã sao chép' : status === 'error' ? 'Sao chép thất bại' : 'Sao chép'}</span></button></div><pre className="director-chat-code" tabIndex={0}><code>{code}</code></pre></div>;
 }
 
 function DirectorTableBlock({ lines, allowExpand = true }: { lines: string[]; allowExpand?: boolean }) {

@@ -1,6 +1,7 @@
 // Manifest V3 background service worker — FlowGraph provider bridge.
 import { installDiagnostics } from '../shared/devDiagnostics';
 import { FlowUiLease, FlowUiMutex, GenerationAdmissionGate } from './FlowUiLease';
+import { dismissFlowOnboardingPopup } from './flowOnboardingDismiss';
 import { saveImageArtifact } from '../runtime/image/ImageArtifactStore';
 import {
   // isDebuggerSessionError available in ./handlers/cdpDebugger
@@ -448,65 +449,6 @@ async function ensureInputReachable(
     .catch(() => undefined);
 }
 
-async function dismissFlowOnboardingPopup(tabId: number): Promise<boolean> {
-  try {
-    const results = await chrome.scripting.executeScript({
-      target: { tabId },
-      world: 'ISOLATED',
-      func: () => {
-        const dialogs = Array.from(
-          document.querySelectorAll<HTMLElement>(
-            '[role="dialog"], [aria-modal="true"], .mdc-dialog--open, mat-dialog-container',
-          ),
-        ).filter((el) => {
-          const rect = el.getBoundingClientRect();
-          const style = window.getComputedStyle(el);
-          return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
-        });
-        if (!dialogs.length) return false;
-
-        const dismissLabels = [
-          'bắt đầu',
-          'get started',
-          'got it',
-          'đã hiểu',
-          'đóng',
-          'close',
-          'skip',
-          'bỏ qua',
-          'dismiss',
-        ];
-
-        for (const dialog of dialogs) {
-          const buttons = Array.from(
-            dialog.querySelectorAll<HTMLElement>('button, [role="button"]'),
-          ).filter((btn) => {
-            const rect = btn.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0 && !(btn as HTMLButtonElement).disabled;
-          });
-          const targetBtn = buttons.find((btn) => {
-            const text = (btn.innerText || btn.getAttribute('aria-label') || '')
-              .replace(/\s+/g, ' ')
-              .trim()
-              .toLowerCase();
-            return text.length > 0 && text.length <= 40 && dismissLabels.some((label) => text.includes(label));
-          });
-          if (targetBtn) {
-            targetBtn.click();
-            return true;
-          }
-        }
-
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
-        return false;
-      },
-    });
-    return Boolean(results?.[0]?.result);
-  } catch {
-    return false;
-  }
-}
-
 async function ensureFlowProjectComposerReady(
   tab: chrome.tabs.Tab,
   projectId: string,
@@ -525,6 +467,8 @@ async function ensureFlowProjectComposerReady(
   // the real composer to mount; merely calling tabs.update() is not enough.
   if ((current.url ?? '').includes('/edit/')) {
     current = await chrome.tabs.update(tabId, { url: projectUrl });
+  } else if ((current.url ?? '').includes('/scene/')) {
+    current = await chrome.tabs.update(tabId, { url: projectUrl });
   }
 
   const deadline = Date.now() + timeoutMs;
@@ -538,11 +482,25 @@ async function ensureFlowProjectComposerReady(
         false,
       );
     }
-    if ((current.url ?? '').includes(`/project/${projectId}`) && !(current.url ?? '').includes('/edit/')) {
+    if ((current.url ?? '').includes(`/project/${projectId}`) && !(current.url ?? '').includes('/edit/') && !(current.url ?? '').includes('/scene/')) {
+      await dismissFlowOnboardingPopup(tabId);
       const ready = await chrome.scripting.executeScript({
         target: { tabId },
         world: 'MAIN',
         func: () => {
+          const blockingChangelog = Array.from(
+            document.querySelectorAll<HTMLElement>('dialog[open], [role="dialog"], [aria-modal="true"]'),
+          ).some((el) => {
+            const rect = el.getBoundingClientRect();
+            return rect.width > 0
+              && rect.height > 0
+              && Boolean(
+                el.querySelector(
+                  'iframe[src*="/flow/changelogs/"], iframe[title*="Nhật ký thay đổi" i], iframe[title*="Changelog" i]',
+                ),
+              );
+          });
+          if (blockingChangelog) return false;
           const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
             || document.querySelector('.ProseMirror[contenteditable="true"]')
             || document.querySelector('[role="textbox"][contenteditable="true"]');
@@ -671,13 +629,12 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
         return r.width > 2 && r.height > 2 && !b.disabled;
       });
       const iconText = (b: HTMLButtonElement) =>
-        (b.querySelector('mat-icon,i,.google-symbols,.material-icons')?.textContent || '').trim();
-      const pick = buttons.find((b) => b.getAttribute('aria-label') === 'Download media')
-        || buttons.find((b) => b.getAttribute('aria-label') === 'Download')
+        (b.querySelector('mat-icon,i,.google-symbols,.material-icons,.material-symbols-outlined')?.textContent || '').trim();
+      const pick = buttons.find((b) => /^(Download media|Tải nội dung nghe nhìn xuống|Download|Tải xuống)$/i.test((b.getAttribute('aria-label') || '').trim()))
         || buttons.find((b) => iconText(b) === 'download')
         || buttons.find((b) =>
           iconText(b) === 'more_vert'
-          || /Khác|More options|More/i.test((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')));
+          || /Khác|More options|Tuỳ chọn khác|Tùy chọn khác|\bMore\b/i.test((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')));
       if (!pick) return null;
       const r = pick.getBoundingClientRect();
       return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
@@ -721,7 +678,7 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
           urls: new Set(),
         };
         const capture = (blob: Blob) => {
-          if (blob.size >= 1_000 && blob.size <= 24 * 1024 * 1024 && !state.blobs.includes(blob)) {
+          if (blob.size >= 1_000 && blob.size <= 128 * 1024 * 1024 && !state.blobs.includes(blob)) {
             state.blobs.push(blob);
           }
         };
@@ -816,7 +773,7 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
           }
           const valid: Array<{ blob: Blob; buffer: Uint8Array }> = [];
           for (const blob of state.blobs) {
-            if (blob.size < 1_000 || blob.size > 24 * 1024 * 1024) continue;
+            if (blob.size < 1_000 || blob.size > 128 * 1024 * 1024) continue;
             const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
             if (header.length < 12 || header[4] !== 0x66 || header[5] !== 0x74
               || header[6] !== 0x79 || header[7] !== 0x70) continue;
@@ -925,13 +882,12 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
             return r.width > 2 && r.height > 2 && !b.disabled;
           });
           const iconText = (b: HTMLButtonElement) =>
-            (b.querySelector('mat-icon,i,.google-symbols,.material-icons')?.textContent || '').trim();
-          const pick = buttons.find((b) => b.getAttribute('aria-label') === 'Download media')
-            || buttons.find((b) => b.getAttribute('aria-label') === 'Download')
+            (b.querySelector('mat-icon,i,.google-symbols,.material-icons,.material-symbols-outlined')?.textContent || '').trim();
+          const pick = buttons.find((b) => /^(Download media|Tải nội dung nghe nhìn xuống|Download|Tải xuống)$/i.test((b.getAttribute('aria-label') || '').trim()))
             || buttons.find((b) => iconText(b) === 'download')
             || buttons.find((b) =>
               iconText(b) === 'more_vert'
-              || /Khác|More options|More/i.test((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')));
+              || /Khác|More options|Tuỳ chọn khác|Tùy chọn khác|\bMore\b/i.test((b.innerText || '') + ' ' + (b.getAttribute('aria-label') || '')));
           if (!pick) return false;
           pick.click();
           return true;
@@ -953,8 +909,8 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
             return { alreadyHasResolution: true };
           }
           const dl = items.find((x) =>
-            (x.querySelector('mat-icon,i,.google-symbols,.material-icons')?.textContent || '').trim() === 'download'
-            || /\b(download|tải xuống)\b/i.test(x.textContent || ''),
+            (x.querySelector('mat-icon,i,.google-symbols,.material-icons,.material-symbols-outlined')?.textContent || '').trim() === 'download'
+            || /\b(download|tải xuống)\b|tải nội dung nghe nhìn xuống/i.test((x.textContent || '').normalize('NFC')),
           );
           if (!dl) return null;
           const r = dl.getBoundingClientRect();
@@ -979,8 +935,8 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
               return r.width > 2 && r.height > 2 && !x.hasAttribute('disabled') && x.getAttribute('aria-disabled') !== 'true';
             });
             const dl = items.find((x) =>
-              (x.querySelector('mat-icon,i,.google-symbols,.material-icons')?.textContent || '').trim() === 'download'
-              || /\b(download|tải xuống)\b/i.test(x.textContent || ''),
+              (x.querySelector('mat-icon,i,.google-symbols,.material-icons,.material-symbols-outlined')?.textContent || '').trim() === 'download'
+              || /\b(download|tải xuống)\b|tải nội dung nghe nhìn xuống/i.test((x.textContent || '').normalize('NFC')),
             );
             if (!dl) return false;
             dl.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
@@ -1007,8 +963,8 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
             return r.width > 2 && r.height > 2
               && labelRe.test(txt)
               && (upscale
-                ? /Upscaled|Nâng cấp/i.test(txt)
-                : (/Original size|Kích thước gốc/i.test(txt) || !/Upscaled|Nâng cấp|GIF/i.test(txt)))
+                ? /Upscaled|Nâng cấp|Đã tăng độ phân giải/i.test(txt)
+                : (/Original size|Kích thước gốc/i.test(txt) || !/Upscaled|Nâng cấp|Đã tăng độ phân giải|GIF/i.test(txt)))
               && !x.hasAttribute('disabled')
               && x.getAttribute('aria-disabled') !== 'true';
           });
@@ -1026,7 +982,11 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
         await new Promise((r) => setTimeout(r, 160));
         gallerySignedUrl = (await checkGalleryUiDownload()) ?? gallerySignedUrl;
       }
-      console.info('[FlowGraph][GALLERY_RESOLVE]', JSON.stringify({ mediaId, captureForStitch, stage: gallerySignedUrl ? 'ok' : (galleryCaptureFailed ? 'capture-aborted' : 'capture-timeout') }));
+      const stage = gallerySignedUrl ? 'ok' : (galleryCaptureFailed ? 'capture-aborted' : 'capture-timeout');
+      console.info('[FlowGraph][GALLERY_RESOLVE]', JSON.stringify({ mediaId, captureForStitch, stage }));
+      if (!gallerySignedUrl && !galleryCaptureFailed && (upscaleResolution === '1080p' || upscaleResolution === '4K')) {
+        throw bridgeError('MEDIA_FAILED', 'Flow gallery upscale timed out after action click; refusing duplicate upscale trigger.', false);
+      }
       return gallerySignedUrl || undefined;
     }
 
@@ -1203,7 +1163,12 @@ async function resolveVideoUrlViaDebuggerExclusive(
     if (!currentPath.includes('/edit/')) {
       const galleryResolved = await tryResolveVideoOnGalleryViaDebugger({
         tabId, target, projectId: exactProjectId, mediaId, downloadToDisk, captureForStitch, upscaleResolution, evalOnPage, clickAt,
-      }).catch(() => undefined);
+      }).catch((err) => {
+        if (err && typeof err === 'object' && 'retryable' in err && (err as { retryable?: boolean }).retryable === false) {
+          throw err;
+        }
+        return undefined;
+      });
       if (galleryResolved) return galleryResolved;
     }
     // The download button only exists once Angular has rendered the clip tile in
@@ -1275,7 +1240,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
           const capture = (blob: Blob) => {
             // MIME may be empty / octet-stream on Flow's streamed download.
             // Prove the MP4 ftyp header on readback instead of discarding it here.
-            if (blob.size >= 1_000 && blob.size <= 24 * 1024 * 1024
+            if (blob.size >= 1_000 && blob.size <= 128 * 1024 * 1024
               && !state.blobs.includes(blob)) state.blobs.push(blob);
           };
           const captureUrl = (href: string) => {
@@ -1343,7 +1308,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
             }
             const valid: Array<{ blob: Blob; buffer: Uint8Array }> = [];
             for (const blob of state.blobs) {
-              if (blob.size < 1_000 || blob.size > 24 * 1024 * 1024) continue;
+              if (blob.size < 1_000 || blob.size > 128 * 1024 * 1024) continue;
               const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
               if (header.length < 12 || header[4] !== 0x66 || header[5] !== 0x74
                 || header[6] !== 0x79 || header[7] !== 0x70) continue;
@@ -1503,7 +1468,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
         // Never pick the first non-GIF item: that can be Share/Delete/Upscale.
         for (let stage = 0; stage < 3; stage += 1) {
           const item = await evalOnPage<{ x: number; y: number; original: boolean } | null>(
-            `(()=>{const its=[...document.querySelectorAll('mat-menu-item,[role="menuitem"]')].filter(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2&&!x.disabled&&x.getAttribute('aria-disabled')!=='true'});const original=its.find(x=>/\\b720p\\b/i.test(x.textContent||'')&&!/gif/i.test(x.textContent||''));const pick=original||its.find(x=>(x.querySelector('mat-icon,i,.google-symbols')?.textContent||'').trim()==='download');if(!pick)return null;const r=pick.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2),original:!!original}})()`,
+            `(()=>{const its=[...document.querySelectorAll('mat-menu-item,[role="menuitem"]')].filter(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2&&!x.disabled&&x.getAttribute('aria-disabled')!=='true'});const original=its.find(x=>/\\b720p\\b/i.test(x.textContent||'')&&!/gif/i.test(x.textContent||''));const pick=original||its.find(x=>(x.querySelector('mat-icon,i,.google-symbols,.material-icons,.material-symbols-outlined')?.textContent||'').trim()==='download'||/\\b(download|tải xuống)\\b|tải nội dung nghe nhìn xuống/i.test((x.textContent||'').normalize('NFC')));if(!pick)return null;const r=pick.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2),original:!!original}})()`,
           );
           if (!item) return false;
           await clickAt(item.x, item.y);
@@ -1623,6 +1588,7 @@ configureAccountAndProjectDeps({
   fxApiPost,
   bridgeError,
   providerError,
+  dismissFlowOnboardingPopup,
 });
 
 type T2VPhase = 'pickerOnly' | 'all' | 'verify';
@@ -2217,6 +2183,7 @@ async function handleGenerate(payload: GeneratePayload, requestId?: string): Pro
     ? await generationAdmissionGate.acquirePipelined(2, check)
     : await generationAdmissionGate.acquireExclusive(check);
   let releaseOnWorkSettlement = false;
+  let deferLeaseYieldToWork = false;
   let watch: ReturnType<typeof watchFlowTab> | undefined;
   try {
     await lease.acquire();
@@ -2226,7 +2193,11 @@ async function handleGenerate(payload: GeneratePayload, requestId?: string): Pro
     const watchedTab = await findFlowTab(payload.projectId).catch(() => undefined);
     const work = handleGenerateWithLease(payload, requestId, lease);
     releaseOnWorkSettlement = true;
-    void work.finally(releaseGeneration).catch(() => undefined);
+    deferLeaseYieldToWork = true;
+    void work.finally(() => {
+      lease.yield();
+      releaseGeneration();
+    }).catch(() => undefined);
     if (watchedTab?.id === undefined) return await work;
     const watchedTabId = watchedTab.id;
     watch = watchFlowTab(watchedTabId, {
@@ -2243,13 +2214,14 @@ async function handleGenerate(payload: GeneratePayload, requestId?: string): Pro
       work,
       watch.lost.catch((error: Error) => {
         markGenerationTabLost(requestId, error);
+        if (requestId) markGenerationAborted(requestId);
         console.warn('[FlowGraph] Flow tab lost during generation:', error.message);
         throw error;
       }),
     ]);
   } finally {
     watch?.stop();
-    lease.yield();
+    if (!deferLeaseYieldToWork) lease.yield();
     if (!releaseOnWorkSettlement) releaseGeneration();
   }
 }
@@ -2514,7 +2486,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
   }
   // Canonical gallery URL (project root, no /edit/... suffix) so the video-tile
   // recovery helper can always return to the grid after opening an editor.
-  const galleryUrl = (composerTab.url ?? tab.url ?? '').replace(/\/edit\/[0-9a-zA-Z_-]+.*$/, '');
+  const galleryUrl = (composerTab.url ?? tab.url ?? '').replace(/\/(?:edit|scene)\/[0-9a-zA-Z_-]+.*$/, '');
 
   const target: chrome.debugger.Debuggee = { tabId };
   let attached = false;
@@ -2624,6 +2596,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       })()`);
 
       if (tabCoords?.ok && tabCoords.x !== undefined && tabCoords.y !== undefined) {
+        clearModelProof();
         await clickAt(tabCoords.x, tabCoords.y);
         await waitWhileNotAborted(400, requestId);
       }
@@ -2865,7 +2838,9 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
 
       // Explicitly set the composer mode before interacting with media / prompt.
       throwIfGenerationAborted(requestId);
-      await setComposerMode(payload.kind);
+      if (!isExtendForwardPayload(payload)) {
+        await setComposerMode(payload.kind);
+      }
 
       // syncAndVerifyBeforeGenerate already binds and verifies the semantic
       // Start slot. Keep the older tile path only as a recovery path if that
@@ -2952,7 +2927,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           if (!tile) return { ok: false, reason: 'source-media-not-clickable' };
           const scopes = [tile, tile.parentElement].filter(Boolean);
           const btn = scopes.flatMap((s) => Array.from(s.querySelectorAll('button')))
-            .find((b) => (b.innerText || '').includes('Khác') || (b.textContent || '').includes('more_vert') || /tuỳ chọn khác|tùy chọn khác|more options/i.test(b.getAttribute('aria-label') || ''));
+            .find((b) => (b.innerText || '').includes('Khác') || (b.textContent || '').includes('more_vert') || /tuỳ chọn khác|tùy chọn khác|more options|\bmore\b/i.test(b.getAttribute('aria-label') || ''));
           if (!btn) return { ok: false, reason: 'tile-menu-button-not-found' };
           const rect = btn.getBoundingClientRect();
           if (!rect.width || !rect.height) return { ok: false, reason: 'tile-menu-button-not-visible' };
@@ -2973,7 +2948,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         const motionItem = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number }>(`(() => {
           for (const menu of Array.from(document.querySelectorAll('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [data-radix-menu-content], .cdk-overlay-pane'))) {
             const item = Array.from(menu.querySelectorAll('[role="menuitem"], button'))
-              .find((it) => (it.innerText || '').includes('Tạo ảnh động') || (it.innerText || '').includes('motion_blur'));
+              .find((it) => /Tạo ảnh động|Animate|Khung hình bắt đầu|Start frame|motion_blur/i.test((it.innerText || it.textContent || '').normalize('NFC')));
             if (item) {
               const rect = item.getBoundingClientRect();
               if (!rect.width || !rect.height) continue;
@@ -3122,7 +3097,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           }
         }
         if (payload.kind === 'reference' && payload.imageRefs && payload.imageRefs.length > 0) {
-          const expected = payload.imageRefs.map((ref) => ref.mediaId);
+          const expected = payload.imageRefs.map((ref) => ref.mediaId.trim().toLowerCase());
           const applied = await evalOnPage<string[]>(`(() => {
             const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
             const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
@@ -3162,7 +3137,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
                   element.currentSrc, element.src,
                 ].filter(Boolean).map(String))
                 .map((value) => {
-                  const direct = value.match(uuid)?.[0];
+                  const direct = value.match(uuid)?.[0]?.toLowerCase();
                   if (direct) return direct;
                   const fp = value.match(asbRe)?.[1];
                   const mapped = fp ? asbToId.get(fp) : undefined;
@@ -4622,8 +4597,8 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     check();
     const { uploadedImageIdentity, confirmGeneratedImageRightsDialog } = await import('./flowImageUpscaleUi');
     const isTrustedGeneratedUpscale = payload.autoConfirmGeneratedImageRights === true
-      && /^flowgraph-upscale-[0-9a-f]{8}-[0-9a-f-]{27}\.(png|jpg)$/i.test(payload.fileName || '')
-      && /^(image\/png|image\/jpeg)$/.test(payload.mimeType || '');
+      && /^(flowgraph-upscale-[0-9a-f]{8}-[0-9a-f-]{27}|last-frame-[a-z0-9._-]+|storyboard-[a-z0-9._-]+-shot-[a-z0-9._-]+)\.(png|jpg|jpeg|webp)$/i.test(payload.fileName || '')
+      && /^image\/(png|jpeg|webp)$/i.test(payload.mimeType || '');
     if (!target) {
       const tab = await findFlowTab(payload.projectId);
       if (tab?.id === undefined) throw bridgeError('NO_FLOW_TAB', 'Open Google Flow first.', false);
@@ -4658,7 +4633,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
       check();
       const url = await evaluate<string>('location.href');
       if (!url || !isFlowUrl(url) || projectIdFromUrl(url) !== payload.projectId) throw bridgeError('PROJECT_MISMATCH', 'Flow project changed during image upload.', false);
-      const consent = await evaluate<boolean>(`[...document.querySelectorAll('[role="dialog"],mat-dialog-container')].some((el)=>el.getBoundingClientRect().width>0&&/Quyền sử dụng hình ảnh này|rights to this image|rights to use this image|I agree|Tôi đồng ý/i.test(el.textContent||''))`);
+      const consent = await evaluate<boolean>(`[...document.querySelectorAll('[role="dialog"],mat-dialog-container')].some((el)=>el.getBoundingClientRect().width>0&&/(?:rights to this image|rights to use this image|quyền sử dụng hình ảnh này)/i.test((el.textContent||'').normalize('NFC')))`);
       if (consent) {
         if (!isTrustedGeneratedUpscale) throw bridgeError('USER_ACTION_REQUIRED',
           'Google Flow requires image-rights confirmation for an external or unverified image.', false);
@@ -4671,7 +4646,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
         let closed = false;
         while (Date.now() < deadline) {
           check();
-          const remaining = await evaluate<boolean>(`[...document.querySelectorAll('[role="dialog"],mat-dialog-container')].some(el=>el.getBoundingClientRect().width>0&&/rights to use this image|quyền sử dụng hình ảnh này/i.test(el.textContent||''))`);
+          const remaining = await evaluate<boolean>(`[...document.querySelectorAll('[role="dialog"],mat-dialog-container')].some(el=>el.getBoundingClientRect().width>0&&/(?:rights to this image|rights to use this image|quyền sử dụng hình ảnh này)/i.test((el.textContent||'').normalize('NFC')))`);
           if (!remaining) { closed = true; break; }
           await new Promise(resolve => setTimeout(resolve, 160));
         }
@@ -4694,7 +4669,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
       }
-      await evaluate<boolean>(`(()=>{if(document.querySelector('.cdk-overlay-container [role="menu"], .mat-mdc-menu-panel')){document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}return true})()`).catch(() => false);
+      await evaluate<boolean>(`(()=>{const hasPopover=Boolean(document.querySelector('.cdk-overlay-container [role="menu"], .mat-mdc-menu-panel'))||[...document.querySelectorAll('.cdk-overlay-container [role="dialog"]')].some((d)=>!/(?:rights to this image|rights to use this image|quyền sử dụng hình ảnh này)/i.test((d.textContent||'').normalize('NFC')));if(hasPopover){document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}return true})()`).catch(() => false);
     }
     const baseFileName = (payload.fileName || 'upload.png').replace(/[^a-zA-Z0-9._-]/g, '_');
     const ext = payload.mimeType === 'image/jpeg' ? '.jpg' : payload.mimeType === 'image/webp' ? '.webp' : payload.mimeType === 'image/gif' ? '.gif' : '.png';
@@ -4717,14 +4692,15 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
       return undefined;
     };
 
-    const beforeIds = await evaluate<string[]>(`[...document.querySelectorAll('img[src*="/image/"]')].map((img)=>((img.currentSrc||img.src||'').match(/\\/image\\/([0-9a-f-]{36})/i)||[])[1]).filter(Boolean)`);
+    const beforeIds = await evaluate<string[]>(`[...document.querySelectorAll('img[src*="/image/"], img[data-media-id]')].map((img)=>((img.currentSrc||img.src||'').match(/\\/image\\/([0-9a-f-]{36})/i)||[])[1]||img.getAttribute('data-media-id')||'').filter((id)=>/^[0-9a-f-]{36}$/i.test(id))`);
     const opened = await waitForUpload(() => evaluate<boolean>(`(()=>{const ready=(x)=>x.getBoundingClientRect().width>0&&!x.disabled&&x.getAttribute('aria-disabled')!=='true';const all=[...document.querySelectorAll('button')];const mediaMenus=all.filter((x)=>/add media|trình đơn thêm nội dung nghe nhìn/i.test(x.getAttribute('aria-label')||'')&&ready(x));const buttons=mediaMenus.length>0?mediaMenus:all.filter((x)=>x.matches('.add-menu-trigger')&&ready(x));if(buttons.length!==1)return false;buttons[0].click();return true})()`), Boolean, 20_000);
     if (!opened) throw bridgeError('UI_NOT_READY', 'Could not open Flow add-media menu.', true);
 
     const uploadPointExpression = `(()=>{
       const buttons=[...document.querySelectorAll('.cdk-overlay-container button')].filter((b)=>{
         const r=b.getBoundingClientRect(),s=getComputedStyle(b);
-        return /tải lên|upload/i.test(b.innerText||'')&&!b.disabled&&!b.matches(':disabled')&&b.getAttribute('aria-disabled')!=='true'&&!b.hidden&&r.width>0&&r.height>0&&s.display!=='none'&&s.visibility==='visible'&&s.opacity!=='0';
+        const label=(b.innerText||'').normalize('NFC').replace(/\\s+/g,' ').trim();
+        return b.getAttribute('role')!=='tab'&&!/tệp tải lên|uploaded|assets|library/i.test(label)&&/tải lên|upload/i.test(label)&&!b.disabled&&!b.matches(':disabled')&&b.getAttribute('aria-disabled')!=='true'&&!b.hidden&&r.width>0&&r.height>0&&s.display!=='none'&&s.visibility==='visible'&&s.opacity!=='0';
       });
       if(buttons.length!==1)return null;
       const button=buttons[0],r=button.getBoundingClientRect();
@@ -4834,6 +4810,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
       15_000,
     );
     if (!mediaId) throw bridgeError('MEDIA_FAILED', 'Uploaded image appeared, but its provider media id could not be resolved.', true);
+    await evaluate<boolean>(`(()=>{if(document.querySelector('.cdk-overlay-container [role="menu"], .mat-mdc-menu-panel')){document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}return true})()`).catch(() => false);
     await assertProject();
     return { mediaId };
   } finally {
@@ -4843,7 +4820,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     }
     if (target && attachedHere) {
       await debuggerSendCommand(target, 'Runtime.evaluate', {
-        expression: `(() => { const dlg = [...document.querySelectorAll('[role="dialog"],mat-dialog-container')].find(el => el.getBoundingClientRect().width > 0 && /rights to use this image|quyền sử dụng hình ảnh này/i.test(el.textContent || '')); if (!dlg) return false; const cancel = [...dlg.querySelectorAll('button')].find(b => /^(cancel|hủy|huỷ)$/i.test((b.textContent || '').trim())); cancel?.click(); return Boolean(cancel); })()`,
+        expression: `(() => { const dlg = [...document.querySelectorAll('[role="dialog"],mat-dialog-container')].find(el => el.getBoundingClientRect().width > 0 && /(?:rights to this image|rights to use this image|quyền sử dụng hình ảnh này)/i.test((el.textContent || '').normalize('NFC'))); if (!dlg) return false; const cancel = [...dlg.querySelectorAll('button')].find(b => /^(cancel|hủy|huỷ)$/i.test((b.textContent || '').trim())); cancel?.click(); return Boolean(cancel); })()`,
         returnByValue: true,
       }).catch(() => undefined);
     }
@@ -5014,6 +4991,7 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
               const observed = probe[0]?.result;
               if (observed && isTargetProjectUrl(observed.url, payload.projectId, accountSlot) &&
                   !observed.notFound && observed.hasProjectSurface) {
+                await dismissFlowOnboardingPopup(targetTabId);
                 confirmed = true;
                 break;
               }
@@ -5187,25 +5165,144 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
       case 'FLOWGRAPH_CANCEL':
         return makeResponse(request.requestId, await handleCancel(request.payload as { projectId: string; mediaId: string }));
       case 'FLOWGRAPH_PROXY_FETCH': {
-        const payload = request.payload as { url: string; method?: string; headers?: Record<string, string>; body?: string };
-        const target = new URL(payload.url);
-        const hostname = target.hostname.toLowerCase();
-        const isLocalGateway = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname.endsWith('.localhost');
-        if ((target.protocol !== 'http:' && target.protocol !== 'https:') || (!isLocalGateway && !PROXY_FETCH_ALLOWED_HOSTS.has(hostname))) {
-          return makeError(request.requestId, 'FORBIDDEN', `Proxy fetch blocked for non-allowlisted host: ${target.hostname}`, false);
+        const payload = request.payload as { url?: string; method?: string; headers?: Record<string, string>; body?: string } | undefined;
+        if (!payload || typeof payload.url !== 'string' || !payload.url.trim()) {
+          return makeError(request.requestId, 'INVALID_INPUT', 'Proxy fetch URL is required.', false);
         }
-        const response = await fetch(target.toString(), {
-          method: payload.method || 'GET',
-          headers: payload.headers,
-          body: payload.body,
-        });
-        const text = await response.text();
-        return makeResponse(request.requestId, {
-          ok: response.ok,
-          status: response.status,
-          statusText: response.statusText,
-          text,
-        });
+        const validateProxyTarget = (rawUrl: string, base?: URL): { ok: true; url: URL } | { ok: false; code: 'INVALID_INPUT' | 'FORBIDDEN'; message: string } => {
+          let parsed: URL;
+          try {
+            parsed = base ? new URL(rawUrl, base) : new URL(rawUrl);
+          } catch {
+            return { ok: false, code: 'INVALID_INPUT', message: 'Proxy fetch URL is invalid.' };
+          }
+          if (parsed.username || parsed.password) {
+            return { ok: false, code: 'FORBIDDEN', message: 'Proxy fetch blocked: embedded URL credentials are not allowed.' };
+          }
+          const host = parsed.hostname.toLowerCase();
+          const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.localhost');
+          if (isLocal) {
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+              return { ok: false, code: 'FORBIDDEN', message: `Proxy fetch blocked for unsupported scheme: ${parsed.protocol}` };
+            }
+          } else {
+            if (parsed.protocol !== 'https:') {
+              return { ok: false, code: 'FORBIDDEN', message: `Proxy fetch blocked for insecure remote scheme: ${parsed.protocol}` };
+            }
+            if (!PROXY_FETCH_ALLOWED_HOSTS.has(host)) {
+              return { ok: false, code: 'FORBIDDEN', message: `Proxy fetch blocked for non-allowlisted host: ${parsed.hostname}` };
+            }
+          }
+          return { ok: true, url: parsed };
+        };
+
+        const initialCheck = validateProxyTarget(payload.url.trim());
+        if (!initialCheck.ok) {
+          return makeError(request.requestId, initialCheck.code, initialCheck.message, false);
+        }
+        const method = typeof payload.method === 'string' && payload.method.trim() ? payload.method.trim().toUpperCase() : 'GET';
+        if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(method)) {
+          return makeError(request.requestId, 'INVALID_INPUT', `Unsupported HTTP method: ${method}`, false);
+        }
+        const cleanHeaders: Record<string, string> = {};
+        if (payload.headers && typeof payload.headers === 'object') {
+          for (const [k, v] of Object.entries(payload.headers)) {
+            const lower = k.toLowerCase();
+            if (lower === 'cookie' || lower === 'host' || lower === 'origin' || lower === 'referer') continue;
+            if (typeof v === 'string') cleanHeaders[k] = v;
+          }
+        }
+
+        const MAX_PROXY_RESPONSE_BYTES = 8 * 1024 * 1024;
+        const PROXY_TIMEOUT_MS = 180_000;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
+        try {
+          let currentUrl = initialCheck.url;
+          let currentMethod = method;
+          let currentHeaders = cleanHeaders;
+          let currentBody = currentMethod === 'GET' || currentMethod === 'HEAD' ? undefined : payload.body;
+          let response: Response | undefined;
+          for (let hop = 0; hop <= 2; hop += 1) {
+            response = await fetch(currentUrl.toString(), {
+              method: currentMethod,
+              headers: currentHeaders,
+              body: currentBody,
+              credentials: 'omit',
+              redirect: 'manual',
+              signal: controller.signal,
+            });
+            if (response.type === 'opaqueredirect') {
+              return makeError(request.requestId, 'FORBIDDEN', 'Proxy fetch blocked opaque redirect.', false);
+            }
+            if (response.status >= 300 && response.status < 400) {
+              const location = response.headers.get('location');
+              if (!location || hop === 2) {
+                return makeError(request.requestId, 'FORBIDDEN', 'Proxy fetch blocked unsafe or excessive redirect.', false);
+              }
+              const nextCheck = validateProxyTarget(location, currentUrl);
+              if (!nextCheck.ok) {
+                return makeError(request.requestId, nextCheck.code, nextCheck.message, false);
+              }
+              if (nextCheck.url.hostname.toLowerCase() !== currentUrl.hostname.toLowerCase()) {
+                const stripped: Record<string, string> = {};
+                for (const [k, v] of Object.entries(currentHeaders)) {
+                  const lower = k.toLowerCase();
+                  if (lower === 'authorization' || lower === 'x-api-key' || lower === 'x-goog-api-key') continue;
+                  stripped[k] = v;
+                }
+                currentHeaders = stripped;
+              }
+              if ((response.status === 301 || response.status === 302 || response.status === 303)
+                && currentMethod !== 'GET' && currentMethod !== 'HEAD') {
+                currentMethod = 'GET';
+                currentBody = undefined;
+              }
+              currentUrl = nextCheck.url;
+              continue;
+            }
+            break;
+          }
+          if (!response) {
+            return makeError(request.requestId, 'PROXY_FAILED', 'Proxy fetch did not produce a response.', false);
+          }
+
+          let text = '';
+          if (response.body) {
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let totalBytes = 0;
+            const parts: string[] = [];
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                totalBytes += value.byteLength;
+                if (totalBytes > MAX_PROXY_RESPONSE_BYTES) {
+                  await reader.cancel().catch(() => {});
+                  return makeError(request.requestId, 'RESPONSE_TOO_LARGE', 'Proxy response exceeded 8MB limit.', false);
+                }
+                parts.push(decoder.decode(value, { stream: true }));
+              }
+            }
+            parts.push(decoder.decode());
+            text = parts.join('');
+          } else {
+            text = await response.text();
+            if (text.length > MAX_PROXY_RESPONSE_BYTES) {
+              return makeError(request.requestId, 'RESPONSE_TOO_LARGE', 'Proxy response exceeded 8MB limit.', false);
+            }
+          }
+
+          return makeResponse(request.requestId, {
+            ok: response.ok,
+            status: response.status,
+            statusText: response.statusText,
+            text,
+          });
+        } finally {
+          clearTimeout(timer);
+        }
       }
       case 'FLOWGRAPH_SYNC_SET_BATCH':
       case 'FLOWGRAPH_SYNC_SET_BATCH_COUNT':
@@ -5243,7 +5340,6 @@ async function clearRealtimeFrameBindings(
       if (!/already attached/i.test(message)) {
         throw bridgeError('UI_NOT_READY', `Cannot attach debugger to clear frame bindings: ${message}`, true);
       }
-      attached = true;
     }
     await ensureInputReachable(target);
     const inspectField = async (field: 'startImage' | 'endImage') => {
@@ -5259,7 +5355,7 @@ async function clearRealtimeFrameBindings(
               || document.querySelector('.ProseMirror[contenteditable="true"]')
               || document.querySelector('[role="textbox"][contenteditable="true"]');
             const videoChip = [...document.querySelectorAll('button')]
-              .some((button) => /Video ·/.test(button.innerText || '')
+              .some((button) => /^(?:video|veo|omni)\\b|video\\s*·/i.test((button.innerText || '').trim())
                 && (button.getAttribute('aria-haspopup') === 'menu' || button.classList.contains('settings-trigger-button')));
             const generate = [...document.querySelectorAll('button')].some((button) =>
               (button.classList.contains('prompt-warning-button') && button.getBoundingClientRect().width > 0)
@@ -5365,7 +5461,7 @@ async function clearRealtimeFrameBindings(
             || document.querySelector('.ProseMirror[contenteditable="true"]')
             || document.querySelector('[role="textbox"][contenteditable="true"]');
           const videoChip = [...document.querySelectorAll('button')]
-            .some((button) => /Video ·/.test(button.innerText || '')
+            .some((button) => /^(?:video|veo|omni)\\b|video\\s*·/i.test((button.innerText || '').trim())
               && (button.getAttribute('aria-haspopup') === 'menu' || button.classList.contains('settings-trigger-button')));
           const generate = [...document.querySelectorAll('button')].some((button) =>
             (button.classList.contains('prompt-warning-button') && button.getBoundingClientRect().width > 0)
@@ -5420,6 +5516,7 @@ async function bindRealtimeStartImage(
   if (tab.id === undefined || !mediaId) {
     throw bridgeError('INVALID_VALUE', 'Start Frame requires an exact mediaId.', false);
   }
+  clearModelProof();
   await ensureDesktopViewport(tab);
   // Không giật active: true sang tab Flow
   await timeoutable(chrome.tabs.sendMessage(tab.id, {
@@ -5451,7 +5548,6 @@ async function bindRealtimeStartImage(
       if (!/already attached/i.test(message)) {
         throw bridgeError('UI_NOT_READY', `Cannot attach debugger to bind start frame: ${message}`, true);
       }
-      attached = true;
     }
     await ensureInputReachable(target);
     if (await evaluate<boolean>(boundExpression)) return { ok: true, mediaId };
@@ -5738,7 +5834,6 @@ async function bindRealtimeEndImage(
       if (!/already attached/i.test(message)) {
         throw bridgeError('UI_NOT_READY', `Cannot attach debugger to bind end frame: ${message}`, true);
       }
-      attached = true;
     }
     await ensureInputReachable(target);
     if (await evaluate<boolean>(endBoundExpression)) return { ok: true, mediaId };
@@ -5768,9 +5863,17 @@ async function bindRealtimeEndImage(
       // Radix trigger. Invoke only the exact semantic End trigger, then verify
       // that its dialog opened before interacting with any media.
       const opened = await evaluate<boolean>(`(() => {
-        const element = [...document.querySelectorAll('[type="button"][aria-haspopup="dialog"], .frame-trigger, button, div')]
-          .find((candidate) => /^(Kết thúc|End)$/i.test((candidate.textContent || '').trim())
-            || candidate.classList.contains('frame-trigger'));
+        const swap = [...document.querySelectorAll('button')].find((button) =>
+          [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
+            .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
+        const endRoot = swap?.nextElementSibling;
+        const triggers = Array.from(document.querySelectorAll('.frame-trigger'));
+        const element = endRoot?.querySelector('button')
+          || endRoot
+          || triggers[1]?.querySelector('button')
+          || triggers[1]
+          || [...document.querySelectorAll('[type="button"][aria-haspopup="dialog"], button, div')]
+            .find((candidate) => /^(Kết thúc|End)$/i.test((candidate.textContent || '').trim()));
         element?.click();
         return Boolean(element);
       })()`);
@@ -5858,7 +5961,8 @@ async function bindRealtimeVideoInput(
   if (tab.id === undefined || !mediaId) {
     throw bridgeError('INVALID_VALUE', 'Extend/Edit Video requires an exact mediaId.', false);
   }
-  const projectUrl = (tab.url ?? '').replace(/\/edit\/[0-9a-zA-Z_-]+.*$/, '');
+  clearModelProof();
+  const projectUrl = (tab.url ?? '').replace(/\/(?:edit|scene)\/[0-9a-zA-Z_-]+.*$/, '');
   await ensureDesktopViewport(tab);
   // Không cướp active: true
   const target: chrome.debugger.Debuggee = { tabId: tab.id };
@@ -5883,9 +5987,9 @@ async function bindRealtimeVideoInput(
       if (!/already attached/i.test(message)) {
         throw bridgeError('UI_NOT_READY', `Cannot attach debugger to bind video input: ${message}`, true);
       }
-      attached = true;
     }
     await ensureInputReachable(target);
+    if (mode === 'Extend Forward') await debuggerSendCommand(target, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined);
 
     // Navigate directly to the video's editor URL: /edit/<mediaId>
     // This allows exact, deterministic binding of the requested mediaId even if the
@@ -5894,45 +5998,217 @@ async function bindRealtimeVideoInput(
     const alreadyThere = String(await evaluate<string>('location.href').catch(() => '')).includes(`/edit/${mediaId}`);
     if (!alreadyThere) {
       await debuggerSendCommand(target, 'Page.navigate', { url: editUrl }).catch(() => {});
+      if (mode === 'Extend Forward') await debuggerSendCommand(target, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined);
     }
     // Wait for the editor to actually mount (instead of a fixed 3s sleep).
-    for (let wait = 0; wait < 60; wait += 1) {
+    const isExtendMode = mode === 'Extend Forward';
+    const maxEditorWait = isExtendMode ? 16 : 60;
+    for (let wait = 0; wait < maxEditorWait; wait += 1) {
       const ready = await evaluate<boolean>(`(() => document.readyState === 'complete'
-        && location.href.includes(${JSON.stringify(`/edit/${mediaId}`)})
+        && (location.href.includes(${JSON.stringify(`/edit/${mediaId}`)}) || location.href.includes('/scene/'))
         && (!!document.querySelector('button.settings-trigger-button')
-          || Array.from(document.querySelectorAll('button')).some((b) => (b.getAttribute('aria-label') || '').trim() === 'Add clip' || (b.innerText || '').trim() === 'add_2')))()`).catch(() => false);
+          || Array.from(document.querySelectorAll('button')).some((b) => {
+            const aria = (b.getAttribute('aria-label') || '').trim();
+            return aria === 'Add clip' || aria === 'Thêm đoạn video' || (b.innerText || '').trim() === 'add_2';
+          })))()`).catch(() => false);
       if (ready) break;
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
 
+    const openSceneViaGalleryForVideo = async (): Promise<{ ok: boolean; diag: string }> => {
+      // Read the exact /asb/ fingerprint while still on /edit/<mediaId> because gallery
+      // <flow-video-tile> cards no longer carry data-media-id in the DOM.
+      let targetAsbPrefix = '';
+      for (let w = 0; w < 36 && !targetAsbPrefix; w += 1) {
+        const rawSrc = await evaluate<string>(`(() => {
+          const media = document.querySelector('flow-editor-history-step-video img, flow-video-editor video, flow-editor-history-step-video video');
+          return media?.getAttribute('src') || media?.currentSrc || media?.src || '';
+        })()`).catch(() => '');
+        const fp = asbFingerprint(String(rawSrc || ''));
+        if (fp) {
+          // Gallery thumbnails and full video posters share the first ~32 token characters.
+          targetAsbPrefix = fp.slice(0, 32);
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!targetAsbPrefix) {
+        console.warn('[FlowGraph] extend openScene: no-asb', JSON.stringify({ mediaId }));
+        return { ok: false, diag: 'no-asb' };
+      }
+      await debuggerSendCommand(target, 'Page.navigate', { url: projectUrl }).catch(() => {});
+      await debuggerSendCommand(target, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined);
+      let tileCenter: { cx: number; cy: number } | null = null;
+      for (let wait = 0; wait < 40; wait += 1) {
+        tileCenter = await evaluate<{ cx: number; cy: number } | null>(`((id, fpPrefix, clickVideoTab) => {
+          if (document.readyState !== 'complete') return null;
+          const byAttr = document.querySelector('[data-media-id="' + id + '"]');
+          const byAsb = fpPrefix
+            ? [...document.querySelectorAll('flow-video-tile')].find((tile) => {
+                const srcs = [...tile.querySelectorAll('img, video')].map((m) => m.getAttribute('src') || m.currentSrc || m.src || '');
+                return srcs.some((s) => s.includes('/asb/' + fpPrefix));
+              })
+            : null;
+          const el = byAttr || byAsb;
+          if (el) {
+            const tile = el.closest('flow-video-tile, flow-tile-container') || el;
+            tile.scrollIntoView({ block: 'center', inline: 'center' });
+            const r = tile.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 ? { cx: r.left + r.width / 2, cy: r.top + r.height / 2 } : { cx: 300, cy: 300 };
+          }
+          if (clickVideoTab) {
+            const videoTab = [...document.querySelectorAll('button')].find((b) => /videocam\\s+Video|\\bVideo$/i.test((b.innerText || '').replace(/\\s+/g, ' ').trim()));
+            videoTab?.click();
+          }
+          return null;
+        })(${JSON.stringify(mediaId)}, ${JSON.stringify(targetAsbPrefix)}, ${wait === 8})`).catch(() => null);
+        if (tileCenter) break;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!tileCenter) {
+        console.warn('[FlowGraph] extend openScene: tile not matched', JSON.stringify({ mediaId, hasAsb: Boolean(targetAsbPrefix) }));
+        return { ok: false, diag: 'no-gallery-tile' };
+      }
+      await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
+        type: 'mouseMoved',
+        x: Math.round(tileCenter.cx),
+        y: Math.round(tileCenter.cy),
+      }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const morePt = await evaluate<{ x: number; y: number } | null>(`((id, fpPrefix) => {
+        const byAttr = document.querySelector('[data-media-id="' + id + '"]');
+        const byAsb = fpPrefix
+          ? [...document.querySelectorAll('flow-video-tile')].find((tile) => {
+              const srcs = [...tile.querySelectorAll('img, video')].map((m) => m.getAttribute('src') || m.currentSrc || m.src || '');
+              return srcs.some((s) => s.includes('/asb/' + fpPrefix));
+            })
+          : null;
+        const el = byAttr || byAsb;
+        const tile = el?.closest('flow-video-tile, flow-tile-container') || el?.parentElement;
+        const btn = tile?.querySelector('button[aria-label*="Tuỳ chọn" i], button[aria-label*="More" i], button.mat-mdc-menu-trigger');
+        if (!btn) return null;
+        btn.click();
+        const r = btn.getBoundingClientRect();
+        return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+      })(${JSON.stringify(mediaId)}, ${JSON.stringify(targetAsbPrefix)})`).catch(() => null);
+      if (!morePt) return { ok: false, diag: 'no-more-btn' };
+      await new Promise((resolve) => setTimeout(resolve, 450));
+      const readAddScenePt = () => evaluate<{ x: number; y: number } | null>(`(() => {
+        const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+        const item = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane button')]
+          .find((b) => /Thêm vào cảnh|Add to scene/i.test(clean(b.innerText)));
+        if (!item) return null;
+        const r = item.getBoundingClientRect();
+        return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+      })()`).catch(() => null);
+      let addScenePt = await readAddScenePt();
+      if (!addScenePt) {
+        await clickAt(morePt.x, morePt.y).catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        addScenePt = await readAddScenePt();
+      }
+      if (!addScenePt) return { ok: false, diag: 'no-add-scene-item' };
+      await clickAt(addScenePt.x, addScenePt.y).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      const readNewScenePt = () => evaluate<{ x: number; y: number } | null>(`(() => {
+        const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+        const sub = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane button')]
+          .find((b) => /Cảnh mới|New scene/i.test(clean(b.innerText)));
+        if (!sub) return null;
+        const r = sub.getBoundingClientRect();
+        return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+      })()`).catch(() => null);
+      let newScenePt = await readNewScenePt();
+      if (!newScenePt) {
+        await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x: Math.round(addScenePt.x),
+          y: Math.round(addScenePt.y),
+        }).catch(() => undefined);
+        await evaluate<boolean>(`(() => {
+          const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+          const item = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane button')]
+            .find((b) => /Thêm vào cảnh|Add to scene/i.test(clean(b.innerText)));
+          item?.click();
+          return Boolean(item);
+        })()`).catch(() => false);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        newScenePt = await readNewScenePt();
+      }
+      if (newScenePt) {
+        await clickAt(newScenePt.x, newScenePt.y).catch(() => undefined);
+      }
+      for (let wait = 0; wait < 10; wait += 1) {
+        const ready = await evaluate<boolean>(`location.href.includes('/scene/') && [...document.querySelectorAll('button')].some((b) => /^(Thêm đoạn video|Add clip)$/i.test((b.getAttribute('aria-label') || '').trim()))`).catch(() => false);
+        if (ready) return { ok: true, diag: 'scene-ready' };
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      // Flow often stays on the gallery after "Cảnh mới": dismiss any open menu, switch to "Cảnh" rail tab and open the first scene tile.
+      await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+      await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+      const sceneTabPt = await evaluate<{ x: number; y: number } | null>(`(() => {
+        const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+        const sceneTab = [...document.querySelectorAll('button')].find((b) => /movie\\s+Cảnh|\\bCảnh$|\\bScenes$/i.test(clean(b.innerText)));
+        if (!sceneTab) return null;
+        sceneTab.click();
+        const r = sceneTab.getBoundingClientRect();
+        return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+      })()`).catch(() => null);
+      if (sceneTabPt) {
+        await clickAt(sceneTabPt.x, sceneTabPt.y).catch(() => undefined);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      let tilePt: { x: number; y: number } | null = null;
+      for (let wait = 0; wait < 16 && !tilePt; wait += 1) {
+        tilePt = await evaluate<{ x: number; y: number } | null>(`(() => {
+          const t = document.querySelector('flow-scene-tile');
+          if (!t) return null;
+          t.click();
+          const r = t.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 ? { x: r.left + 80, y: r.top + 80 } : null;
+        })()`).catch(() => null);
+        if (!tilePt) await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      if (!tilePt) return { ok: false, diag: 'scene-timeout' };
+      for (let wait = 0; wait < 48; wait += 1) {
+        const ready = await evaluate<boolean>(`location.href.includes('/scene/') && [...document.querySelectorAll('button')].some((b) => /^(Thêm đoạn video|Add clip)$/i.test((b.getAttribute('aria-label') || '').trim()))`).catch(() => false);
+        if (ready) return { ok: true, diag: 'scene-ready' };
+        if (wait === 6 || wait === 16) {
+          const alreadyInScene = await evaluate<boolean>("location.href.includes('/scene/')").catch(() => false);
+          if (!alreadyInScene) {
+            await evaluate("document.querySelector('flow-scene-tile')?.click()").catch(() => undefined);
+            await clickAt(tilePt.x, tilePt.y).catch(() => undefined);
+          }
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      return { ok: false, diag: 'scene-timeout' };
+    };
+
     // In /edit/<mediaId> editor, the video is ALREADY the active canvas media!
-    // Extend Forward must engage Flow's real Extend mode: the timeline button
-    // "Thêm đoạn video" (legacy aria "Add clip" / icon "add_2") opens a menu whose
-    // "Mở rộng (Veo …)" item switches the composer to "Tiếp theo là gì?" with a
-    // "Mở rộng" chip. Live 2026-10-30 23:33 the old lookup missed the Vietnamese
-    // button and our prompt went into the EDIT composer, which Flow refused with
-    // "Không thành công". Edit Video keeps the edit composer.
-    const isExtendMode = mode === 'Extend Forward';
     // Flow's menus animate on requestAnimationFrame, which a hidden/minimised
     // Chrome window never runs; focus emulation keeps the page "visible".
     if (isExtendMode) await debuggerSendCommand(target, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined);
     if (isExtendMode) {
       // Engage Flow's real Extend mode with DOM clicks (see flowExtendMode.ts):
-      // timeline "Thêm đoạn video" -> menu item "Mở rộng (Veo …)" -> composer
-      // chip "Thoát khỏi chế độ mở rộng". A CDP pointer click on the timeline
-      // button only showed its tooltip live (2026-10-31 09:40), and coordinate
-      // clicks into the animating menu could land on the sibling "Thêm đoạn
-      // video" item, which creates a NEW T2V clip (YhhmEf + veo_3_1_t2v_lite).
-      // Self-heals with bounded retries; never submits unless the chip is proven.
+      // timeline "Thêm đoạn video" -> menu item "Mở rộng (Veo …)" / "Kéo dài" ->
+      // composer chip "Thoát khỏi chế độ mở rộng". Self-heals via SceneBuilder
+      // gallery path when /edit/<mediaId> no longer renders the timeline add button.
       let engage: { ok: boolean; stage: string; chip: string; itemRect?: { x: number; y: number } | null } = { ok: false, stage: 'not-run', chip: '' };
+      let triedGalleryScene = false;
+      let sceneDiag = '';
       for (let attempt = 0; attempt < EXTEND_ENGAGE_ATTEMPTS && !engage.ok; attempt += 1) {
         if (attempt > 0) {
           await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
           await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
-          if (engage.stage === 'no-add-button') {
+          if (engage.stage === 'no-add-button' && !triedGalleryScene) {
+            triedGalleryScene = true;
+            const sceneRes = await openSceneViaGalleryForVideo().catch((e) => ({ ok: false, diag: String(e) }));
+            sceneDiag = sceneRes.diag;
+          } else if (engage.stage === 'no-add-button' && !(await evaluate<boolean>(`location.href.includes('/scene/')`).catch(() => false))) {
             await debuggerSendCommand(target, 'Page.navigate', { url: editUrl }).catch(() => undefined);
-            for (let wait = 0; wait < 60; wait += 1) {
-              const ready = await evaluate<boolean>(`document.readyState === 'complete' && location.href.includes(${JSON.stringify(`/edit/${mediaId}`)})`).catch(() => false);
+            for (let wait = 0; wait < 20; wait += 1) {
+              const ready = await evaluate<boolean>(`document.readyState === 'complete' && (location.href.includes(${JSON.stringify(`/edit/${mediaId}`)}) || location.href.includes('/scene/'))`).catch(() => false);
               if (ready) break;
               await new Promise((resolve) => setTimeout(resolve, 250));
             }
@@ -5941,6 +6217,15 @@ async function bindRealtimeVideoInput(
         }
         engage = await evaluate<{ ok: boolean; stage: string; chip: string; itemRect?: { x: number; y: number } | null }>(EXTEND_ENGAGE_EXPRESSION)
           .catch((error) => ({ ok: false, stage: `eval:${error instanceof Error ? error.message : String(error)}`, chip: '', itemRect: null }));
+        if (!engage.ok && engage.stage === 'no-add-button' && !triedGalleryScene) {
+          triedGalleryScene = true;
+          const sceneRes = await openSceneViaGalleryForVideo().catch((e) => ({ ok: false, diag: String(e) }));
+          sceneDiag = sceneRes.diag;
+          if (sceneRes.ok) {
+            engage = await evaluate<{ ok: boolean; stage: string; chip: string; itemRect?: { x: number; y: number } | null }>(EXTEND_ENGAGE_EXPRESSION)
+              .catch((error) => ({ ok: false, stage: `eval:${error instanceof Error ? error.message : String(error)}`, chip: '', itemRect: null }));
+          }
+        }
         if (!engage.ok && engage.stage === 'chip-not-visible' && engage.itemRect) {
           // Angular Material submenu triggers on "Kéo dài" may ignore synthetic DOM .click() and require a real pointer click.
           await clickAt(engage.itemRect.x, engage.itemRect.y).catch(() => undefined);
@@ -5953,12 +6238,13 @@ async function bindRealtimeVideoInput(
             }
           }
         }
-        console.info('[FlowGraph] extend engage', JSON.stringify({ attempt, ok: engage.ok, stage: engage.stage, chip: engage.chip }));
+        console.info('[FlowGraph] extend engage', JSON.stringify({ attempt, ok: engage.ok, stage: engage.stage, chip: engage.chip, sceneDiag }));
       }
       if (!engage.ok) {
+        const stageWithDiag = sceneDiag ? `${engage.stage}:${sceneDiag}` : engage.stage;
         throw bridgeError(
           'MEDIA_FAILED',
-          `EXTEND_MODE_NOT_ENGAGED: Flow editor did not switch to Extend ("Mở rộng") mode after ${EXTEND_ENGAGE_ATTEMPTS} attempts (${engage.stage}), so nothing was submitted (refusing to send the prompt through the edit composer).`,
+          `EXTEND_MODE_NOT_ENGAGED: Flow editor did not switch to Extend ("Mở rộng") mode after ${EXTEND_ENGAGE_ATTEMPTS} attempts (${stageWithDiag}), so nothing was submitted (refusing to send the prompt through the edit composer).`,
           false,
         );
       }
@@ -5972,6 +6258,7 @@ async function bindRealtimeVideoInput(
     if (!hereUrl || (!hereUrl.includes(`/edit/${mediaId}`) && !onScene)) {
       throw bridgeError('MEDIA_FAILED', `Flow did not navigate to editor for video ${mediaId} (current: ${hereUrl}).`, true);
     }
+    await ensureFlowContentScript(tab.id).catch(() => undefined);
 
     return { ok: true, mediaId };
   } finally {
@@ -5986,6 +6273,7 @@ async function bindRealtimeReferenceMedia(
   if (tab.id === undefined) {
     throw bridgeError('NO_FLOW_TAB', 'No Google Flow tab is open.', false);
   }
+  clearModelProof();
   const expectedProjectId = projectIdFromUrl(tab.url ?? '');
   const mediaIds = [...new Set(values.map((value) => value.mediaId.trim().toLowerCase()).filter(Boolean))];
   if (mediaIds.some((id) => chipReferenceIdentity('', id) !== id)) {
@@ -6078,7 +6366,6 @@ async function bindRealtimeReferenceMedia(
       if (!/already attached/i.test(message)) {
         throw bridgeError('UI_NOT_READY', `Cannot attach debugger to sync reference media: ${message}`, true);
       }
-      attached = true;
     }
     await ensureInputReachable(target);
     // Idempotency: an exact bound set is already valid. Do not destroy it.
@@ -6256,7 +6543,7 @@ async function bindRealtimeReferenceMedia(
         const buttons=[...document.querySelectorAll('button')].filter(b=>{
           const r=b.getBoundingClientRect();
           return r.width&&r.height&&!b.disabled&&getComputedStyle(b).visibility!=='hidden'&&
-            (b.matches('.settings-trigger-button,[data-testid="flow-settings"]')||/^(Settings trigger|Settings|Cài đặt)$/i.test(b.getAttribute('aria-label')||''));
+            (b.matches('.settings-trigger-button,[data-testid="flow-settings"]')||/^(Settings trigger|Settings|Cài đặt|Điều kiện kích hoạt cài đặt)$/i.test(b.getAttribute('aria-label')||''));
         });
         if(buttons.length!==1)return null;
         const b=buttons[0],r=b.getBoundingClientRect();
@@ -6268,13 +6555,15 @@ async function bindRealtimeReferenceMedia(
         const panes=[...document.querySelectorAll('.cdk-overlay-pane,[role="dialog"],[role="menu"],.mobile-overlay')].filter(p=>p.getBoundingClientRect().width>0);
         const controls=[...new Set(panes.flatMap(p=>[...p.querySelectorAll('button,[role="switch"],[role="radio"],[role="tab"],[role="checkbox"]')]))];
         const matches=controls.filter(b=>{
-          const r=b.getBoundingClientRect(), label=(b.getAttribute('aria-label')||b.innerText||'').trim();
+          const r=b.getBoundingClientRect();
+          const raw=(b.getAttribute('aria-label')||b.innerText||'').replace(/\\s+/g,' ').trim();
+          const label=raw.replace(/^(?:chrome_extension|extension|widgets|category|view_module|crop_free)\\s+/i,'').trim();
           return r.width&&r.height&&!b.disabled&&b.getAttribute('aria-disabled')!=='true'&&
             (/^(Thành phần|Components|Ingredients)$/i.test(label)||b.matches('[data-testid="components-mode"]'));
         });
         if(matches.length!==1)return null;
-        const b=matches[0],r=b.getBoundingClientRect();
-        return {x:r.x+r.width/2,y:r.y+r.height/2,active:b.getAttribute('aria-checked')==='true'||b.getAttribute('aria-selected')==='true'||b.getAttribute('aria-pressed')==='true'||b.matches('.active,.selected,:checked')||Boolean(b.querySelector('input:checked'))};
+        const b=matches[0],r=b.getBoundingClientRect(),toggle=b.closest('mat-button-toggle');
+        return {x:r.x+r.width/2,y:r.y+r.height/2,active:b.getAttribute('aria-checked')==='true'||b.getAttribute('aria-selected')==='true'||b.getAttribute('aria-pressed')==='true'||b.matches('.active,.selected,:checked')||Boolean(b.querySelector('input:checked'))||Boolean(toggle?.classList.contains('mat-button-toggle-checked'))};
       })()`;
       // Avoid toggling an already open popover or active mode.
       let components=await evaluate<{x:number;y:number;active:boolean}|null>(componentsExpression);
@@ -6534,6 +6823,7 @@ async function bindRealtimeMode(
       }
     }
     await ensureInputReachable(target);
+    if (tab.id !== undefined) await dismissFlowOnboardingPopup(tab.id);
     await closeOverlays();
     await ensureClassicComposerExposed();
 
@@ -6688,6 +6978,7 @@ async function bindRealtimeDuration(
       }
     }
     await ensureInputReachable(target);
+    if (tab.id !== undefined) await dismissFlowOnboardingPopup(tab.id);
     await closeOverlays();
     if (await readDuration() === requested) return { ok: true, value: requested };
 
@@ -6941,6 +7232,7 @@ async function bindRealtimeModel(
     // Model changes are realtime Studio sync. Keep Google Flow fully in the
     // background; never activate/foreground its tab just to mirror a combobox.
     await ensureInputReachable(target);
+    if (tab.id !== undefined) await dismissFlowOnboardingPopup(tab.id);
     // The Extend/Edit flow navigates the Flow tab to /edit/<mediaId> via
     // bindRealtimeVideoInput right before submit. If that navigation is still in
     // flight, document.readyState is not 'complete' and button.settings-trigger-button
@@ -7130,9 +7422,22 @@ async function forwardSyncWrite(request: BridgeRequest): Promise<BridgeResponse<
       false,
     );
   }
+  if ((tab.url ?? '').includes('/edit/') || (tab.url ?? '').includes('/scene/')) {
+    return makeError(
+      request.requestId,
+      'UI_NOT_READY',
+      'Flow tab is currently on an editor/scene sub-view without a project composer.',
+      false,
+    );
+  }
   if (request.type === 'FLOWGRAPH_SYNC_SET_MODE') {
     try {
-      return makeResponse(request.requestId, await bindRealtimeMode(tab, payload.value));
+      const releaseUi = await generationUiMutex.acquire();
+      try {
+        return makeResponse(request.requestId, await bindRealtimeMode(tab, payload.value));
+      } finally {
+        releaseUi();
+      }
     } catch (error) {
       const normalized = normalizeError(error);
       return makeError(request.requestId, normalized.code, normalized.message, normalized.retryable, normalized.reason);
@@ -7140,7 +7445,12 @@ async function forwardSyncWrite(request: BridgeRequest): Promise<BridgeResponse<
   }
   if (request.type === 'FLOWGRAPH_SYNC_SET_MODEL') {
     try {
-      return makeResponse(request.requestId, await bindRealtimeModel(tab, String(payload.value ?? '')));
+      const releaseUi = await generationUiMutex.acquire();
+      try {
+        return makeResponse(request.requestId, await bindRealtimeModel(tab, String(payload.value ?? '')));
+      } finally {
+        releaseUi();
+      }
     } catch (error) {
       const normalized = normalizeError(error);
       return makeError(request.requestId, normalized.code, normalized.message, normalized.retryable, normalized.reason);
@@ -7148,7 +7458,12 @@ async function forwardSyncWrite(request: BridgeRequest): Promise<BridgeResponse<
   }
   if (request.type === 'FLOWGRAPH_SYNC_SET_DURATION') {
     try {
-      return makeResponse(request.requestId, await bindRealtimeDuration(tab, payload.value));
+      const releaseUi = await generationUiMutex.acquire();
+      try {
+        return makeResponse(request.requestId, await bindRealtimeDuration(tab, payload.value));
+      } finally {
+        releaseUi();
+      }
     } catch (error) {
       const normalized = normalizeError(error);
       return makeError(request.requestId, normalized.code, normalized.message, normalized.retryable, normalized.reason);
@@ -7249,7 +7564,29 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (sender?.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) {
+    return false;
+  }
   const untrustedTab = isUntrustedTabSender(sender, chrome.runtime?.id);
+  const isTrustedFlowOrigin = (candidate?: string): boolean => {
+    if (!candidate || !isFlowUrl(candidate)) return false;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'https:') return false;
+      const h = parsed.hostname.toLowerCase();
+      return h === 'flow.google.com'
+        || h === 'www.flow.google.com'
+        || (h === 'labs.google' && parsed.pathname.startsWith('/fx'));
+    } catch {
+      return false;
+    }
+  };
+  const isTopFrame = sender?.frameId === undefined || sender.frameId === 0;
+  const isTrustedFlowTabSender =
+    isTopFrame
+    && Boolean(sender?.tab)
+    && isTrustedFlowOrigin(sender.url ?? sender.tab?.url)
+    && (!sender.url || isTrustedFlowOrigin(sender.url));
   if (isSyncRelayMessage(message)) {
     const request = message;
     if (SYNC_WRITE_TYPES.has(request.type)) {
@@ -7271,6 +7608,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return true;
     }
     if (!SYNC_RELAY_TYPES.has(request.type)) return false;
+    const trustedRelaySender = !untrustedTab || isTrustedFlowTabSender;
+    if (!trustedRelaySender) return false;
     const notification = message as unknown as { payload?: unknown };
     void chrome.runtime
       .sendMessage({ type: request.type, requestId: `sw:sync:${request.requestId ?? 'notification'}`, payload: notification.payload })
@@ -7278,6 +7617,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         // No Studio is currently listening; next sync state will catch up.
       });
     return false;
+  }
+  if (message?.type === 'FLOWGRAPH_CONTENT_ONBOARDING_DETECTED') {
+    const tabId = sender?.tab?.id;
+    if (!isTrustedFlowTabSender || typeof tabId !== 'number') {
+      return false;
+    }
+    void dismissFlowOnboardingPopup(tabId)
+      .then((dismissed) => sendResponse({ ok: true, dismissed }))
+      .catch(() => sendResponse({ ok: false }));
+    return true;
   }
   const request = message as BridgeRequest;
   if (request?.type?.startsWith('FLOWGRAPH_')) {
@@ -7303,6 +7652,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
   if (!changeInfo.url && changeInfo.status !== 'complete') return;
   const url = tab?.url ?? changeInfo.url ?? '';
+  if (changeInfo.status === 'complete' && typeof _tabId === 'number' && isFlowGoogleOrigin(url)) {
+    void dismissFlowOnboardingPopup(_tabId);
+  }
   if (isFlowUrl(url) || changeInfo.status === 'complete') void broadcastCurrentFlow();
 });
 

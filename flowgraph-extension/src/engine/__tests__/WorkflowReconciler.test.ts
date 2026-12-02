@@ -12,10 +12,10 @@ function graph():WorkflowSnapshot{
  mk('5','prompt',{config:{prompt:'Cat reference'}}),mk('6','t2i'),mk('7','prompt',{config:{prompt:'Kitchen reference'}}),mk('8','t2i'),
  ...[9,11,13,15,17,19].map(i=>mk(String(i),'prompt',{config:{prompt:'Shot '+i}})),
  ...[10,12,14,16,18,20].map(i=>mk(String(i),'reference',{config:{model:'Omni 1.2 Flash',duration:'5 seconds',aspectRatio:'9:16'}})),
- mk('21','videoConcat'),mk('22','preview'),mk('23','download')];
+ mk('21','videoConcat'),mk('23','download')];
  const edges=[edge('1','prompt','2','prompt'),edge('3','prompt','4','prompt'),edge('5','prompt','6','prompt'),edge('7','prompt','8','prompt')];
  for(const i of [10,12,14,16,18,20])edges.push(edge(String(i-1),'prompt',String(i),'prompt'),edge('6','image',String(i),'references'),edge('8','image',String(i),'references'),edge(String(i),'video','21','videos'));
- edges.push(edge('21','video','22','media'),edge('22','media','23','media'));
+ edges.push(edge('21','video','23','media'));
  const g={projectId:'p',revision:4,nodes,edges};
  const sig=runNodeSignatures(nodes,edges,'p');
  for(const n of nodes.filter(n=>['5','6','7','8'].includes(n.id))){
@@ -37,7 +37,7 @@ describe('WorkflowReconciler',()=>{
  it('prunes exactly the obsolete two branches, preserving all seven media outputs',()=>{
   const g=graph();const before=structuredClone(g);
   const r=new WorkflowReconciler({managedNodeIds:['1','2','3','4']}).pruneOrphanNodes(g);
-  expect(r.prunedNodeIds).toEqual(['1','2','3','4']);expect(r.prunedEdgeIds).toHaveLength(2);expect(r.cleanedGraph.nodes).toHaveLength(19);expect(r.cleanedGraph.edges).toHaveLength(28);
+  expect(r.prunedNodeIds).toEqual(['1','2','3','4']);expect(r.prunedEdgeIds).toHaveLength(2);expect(r.cleanedGraph.nodes).toHaveLength(18);expect(r.cleanedGraph.edges).toHaveLength(27);
   expect(r.cleanedGraph.nodes.filter(n=>n.data.result)).toEqual(g.nodes.filter(n=>n.data.result));expect(g).toEqual(before);
  });
  it('preserves unowned and locked branches and ancestors of any media node',()=>{
@@ -51,7 +51,7 @@ describe('WorkflowReconciler',()=>{
  it('requires an explicit sink and does not delete unknown ownership by default',()=>{
   const g=graph();delete g.nodes.find(n=>n.id==='4')!.data.createdBy;
   expect(new WorkflowReconciler().pruneOrphanNodes(g).prunedNodeIds).toEqual(['1','2']);
-  const h={...g,nodes:g.nodes.filter(n=>!['21','22','23'].includes(n.id)),edges:g.edges.filter(e=>!['21','22','23'].includes(e.target)&&!['21','22','23'].includes(e.source))};
+  const h={...g,nodes:g.nodes.filter(n=>!['21','23'].includes(n.id)),edges:g.edges.filter(e=>!['21','23'].includes(e.target)&&!['21','23'].includes(e.source))};
   expect(new WorkflowReconciler().pruneOrphanNodes(h).prunedNodeIds).toEqual([]);
  });
  it('reuses an equivalent verified anchor with resolved incoming IDs and preserves its receipt',()=>{
@@ -68,7 +68,7 @@ describe('WorkflowReconciler',()=>{
   expect(semanticFingerprints(g).get('6')).not.toBe(semanticFingerprints(desired).get('6'));
   expect(()=>new WorkflowReconciler().reconcileIntent(g,plan(desired))).toThrow('MEDIA_INVALIDATION_REQUIRES_APPROVAL');
   const r=new WorkflowReconciler();const d=r.reconcileIntent(g,plan(desired,{allowInvalidateMedia:true}));
-  expect(d.invalidatedNodeIds).toEqual(expect.arrayContaining(['6','10','12','14','16','18','20','21','22','23']));
+  expect(d.invalidatedNodeIds).toEqual(expect.arrayContaining(['6','10','12','14','16','18','20','21','23']));
   expect(d.invalidatedNodeIds).not.toContain('8');
   const out=r.applyDeltaWithRollback(g,d);expect(out.nodes.find(n=>n.id==='6')!.data.result).toBeUndefined();
   expect(out.nodes.find(n=>n.id==='8')!.data.result).toEqual(g.nodes.find(n=>n.id==='8')!.data.result);
@@ -76,7 +76,7 @@ describe('WorkflowReconciler',()=>{
  it('applies a cleanup delta atomically and rejects stale revision or invalid edges',()=>{
   const g=graph(),r=new WorkflowReconciler(),before=structuredClone(g);
   const d=r.reconcileIntent(g,plan(g,{prune:true,managedNodeIds:['1','2','3','4']}));
-  const out=r.applyDeltaWithRollback(g,d);expect(out.nodes).toHaveLength(19);expect(out.edges).toHaveLength(28);expect(out.revision).toBe(5);
+  const out=r.applyDeltaWithRollback(g,d);expect(out.nodes).toHaveLength(18);expect(out.edges).toHaveLength(27);expect(out.revision).toBe(5);
   expect(()=>r.applyDeltaWithRollback(out,d)).toThrow('STALE_GRAPH');
   const invalid=structuredClone(d);invalid.edgesToAdd.push(edge('missing','image','10','references'));invalid.edgeOrder.push(invalid.edgesToAdd.at(-1)!.id);
   expect(()=>r.applyDeltaWithRollback(g,invalid)).toThrow();expect(g).toEqual(before);

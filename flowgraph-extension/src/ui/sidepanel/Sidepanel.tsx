@@ -14,8 +14,9 @@ import { createSidepanelController } from './controller';
 import { bindSidepanel } from './lifecycle';
 import { openFlow, openStudio, studioIsOpen } from './navigation';
 import { formatCreditsResetLabel } from '../../background/flowCreditsRpc';
+import { FlowGraphLogo } from '../FlowGraphLogo';
 
-import { creditsView, HISTORY_KEY, LEGACY_HISTORY_KEY, readLastRun, runStatusText, type LastRun } from './state';
+import { creditsView, HISTORY_KEY, LEGACY_HISTORY_KEY, readLastRun, type LastRun } from './state';
 
 function syncMetaColorScheme(theme: FlowGraphTheme): void {
   if (typeof document === 'undefined') return;
@@ -45,10 +46,46 @@ export function formatTruncatedUuid(id: string): string {
   return `${id.slice(0, 4)}...${id.slice(-4)}`;
 }
 
+type CopyTimerEntry = { id?: ReturnType<typeof setTimeout>; unmounted: boolean };
+const copyTimerRegistry = new WeakMap<object, CopyTimerEntry>();
+
+function getCopyTimerEntry(token: object): CopyTimerEntry {
+  let entry = copyTimerRegistry.get(token);
+  if (!entry) {
+    entry = { unmounted: false };
+    copyTimerRegistry.set(token, entry);
+  }
+  return entry;
+}
+
+function clearCopyTimerEntry(token: object): void {
+  const entry = copyTimerRegistry.get(token);
+  if (entry?.id !== undefined) {
+    clearTimeout(entry.id);
+    entry.id = undefined;
+  }
+}
+
+function CopyTimerCleanup({ token }: { token: object }) {
+  useEffect(() => {
+    const entry = getCopyTimerEntry(token);
+    entry.unmounted = false;
+    return () => {
+      entry.unmounted = true;
+      clearCopyTimerEntry(token);
+    };
+  }, [token]);
+  return null;
+}
+
 export function CopyButton({ text, label = 'Sao chép' }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  // Key timer state by an immutable useState token so direct non-render unit calls mocking only useState stay safe,
+  // while CopyTimerCleanup clears any pending timeout on real React unmount.
+  const [copyToken] = useState<object>({});
   async function handleCopy() {
+    clearCopyTimerEntry(copyToken);
     setCopied(false); setCopyError(false);
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -65,10 +102,16 @@ export function CopyButton({ text, label = 'Sao chép' }: { text: string; label?
           if (!document.execCommand('copy')) throw new Error('Copy rejected');
         } finally { document.body.removeChild(ta); }
       }
+      const entry = getCopyTimerEntry(copyToken);
+      if (entry.unmounted) return;
+      clearCopyTimerEntry(copyToken);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      entry.id = setTimeout(() => {
+        entry.id = undefined;
+        if (!entry.unmounted) setCopied(false);
+      }, 2000);
     } catch {
-      setCopyError(true);
+      if (!getCopyTimerEntry(copyToken).unmounted) setCopyError(true);
     }
   }
   return (
@@ -81,7 +124,7 @@ export function CopyButton({ text, label = 'Sao chép' }: { text: string; label?
     >
       {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
       <span className="sp-copy-text">{copied ? 'Đã sao chép' : 'Sao chép'}</span>
-    </button>{copyError && <span role="alert" className="sp-error">Không thể sao chép. Vui lòng thử lại.</span>}</>
+    </button>{copyError && <span role="alert" className="sp-error">Không thể sao chép. Vui lòng thử lại.</span>}<CopyTimerCleanup token={copyToken} /></>
   );
 }
 
@@ -249,7 +292,7 @@ function ProjectThumbnail({ url, title, hue, variant = 'default' }: {
   );
 }
 
-export function SidepanelView({ state, controller, lastRun, historyError }: {
+export function SidepanelView({ state, controller, lastRun: _lastRun, historyError: _historyError }: {
   state: Snapshot; controller: Controller; lastRun: LastRun | null; historyError?: string;
 }) {
   const [actionError, setActionError] = useState<string>();
@@ -257,7 +300,6 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
   const [creating, setCreating] = useState(false);
   const [projectQuery, setProjectQuery] = useState('');
   const [projectSort, setProjectSort] = useState<'newest' | 'oldest' | 'name'>('newest');
-  const [selectedProjectId, setSelectedProjectId] = useState<string>(state.flow.projectId ?? '');
   const [theme, setTheme] = useState<FlowGraphTheme>(() => readStoredTheme());
 
   useEffect(() => {
@@ -305,7 +347,7 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
         return (projectSort === 'oldest' ? -diff : diff) || a.projectId.localeCompare(b.projectId);
       });
   }, [state.projects, projectQuery, projectSort]);
-  const latestError = state.logs.find((log) => log.error);
+  const latestError = state.runtimeError;
   const projectLocked = state.running || state.selecting || opening || creating;
   const checking = !state.selecting && (state.account.state === 'CHECKING' || state.flow.state === 'CHECKING');
   // PROJECT_REQUIRED is a connected Flow landing page: allow the first project to be created.
@@ -335,7 +377,6 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
       if (snap.flow.state !== 'READY' || snap.flow.projectId !== projectId) {
         throw new Error(snap.projectsError || 'Google Flow chưa xác nhận dự án đã chọn.');
       }
-      setSelectedProjectId(projectId);
       await openStudio(projectId, title);
       createdForOpen.current = undefined;
     });
@@ -357,7 +398,6 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
         createdForOpen.current = { projectId: nextId, title: resolvedTitle };
       }
       const created = createdForOpen.current;
-      setSelectedProjectId(created.projectId);
       await openStudio(created.projectId, created.title);
       createdForOpen.current = undefined;
     } catch (error) {
@@ -375,7 +415,7 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
         <div className="sp-header-ambient-scrim" aria-hidden="true" />
       </>}
       <div className="sp-header-top">
-        <h1><span className="sp-logo" aria-label="FlowGraph logo"><span className="fg-symbol" aria-hidden="true"><i className="stem" /><i className="branch top" /><i className="branch mid" /><i className="point a" /><i className="point b" /><i className="point c" /><i className="point d" /></span></span><span>Flow<span className="sp-brand-accent">Graph</span></span></h1>
+        <h1><span className="sp-logo" aria-label="FlowGraph logo"><FlowGraphLogo /></span><span>Flow<span className="sp-brand-accent">Graph</span></span></h1>
         <div className="sp-header-actions">
           <button type="button" className="sp-icon-button sp-theme-toggle"
             aria-label={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
@@ -385,7 +425,11 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
           </button>
           <button type="button" className="sp-icon-button" aria-label="Làm mới kết nối" title="Làm mới kết nối và dự án"
             disabled={state.refreshing || state.projectsLoading}
-            onClick={() => void Promise.all([controller.refresh(), controller.loadProjects()])}>
+            onClick={() => {
+              setActionError(undefined);
+              controller.clearRuntimeError();
+              void Promise.all([controller.refresh(), controller.loadProjects()]);
+            }}>
             <RefreshCcw size={15} className={state.refreshing ? 'sp-spin' : ''} aria-hidden="true" /></button>
           {connected && <button type="button" className="sp-primary sp-new" aria-label="Tạo mới" disabled={projectLocked} onClick={() => void handleInstantCreateAndOpen()}>
             {creating ? <LoaderCircle size={14} className="sp-spin" aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}Tạo mới</button>}
@@ -397,7 +441,7 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
           <span className="sp-credits-pill" title={creditTooltip}><Coins size={11} aria-hidden="true" />{credits.text} cr</span>
         )}
         <span className="sp-account-label">Đã kết nối</span></div>}
-      {connected && studioProjectId && <div className="sp-header-project" title={currentProjectName}
+      {connected && studioProjectId && <div className="sp-header-project" role="status" title={currentProjectName}
         aria-label={`Dự án đang mở: ${currentProjectName}`}>
         <ProjectThumbnail url={currentProject?.thumbnailUrl} title={currentProjectName} hue={currentProjectHue} />
         <span className="sp-header-project-tag">Đang mở</span>
@@ -407,17 +451,15 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
     <div className="sp-content">
       {(checking || connected) && <>
         {(state.account.error || state.flow.error) && <p className="sp-error" role="alert">{state.account.error || state.flow.error}</p>}
-        {actionError && <p className="sp-error" role="alert">{actionError}</p>}
-        {latestError && <p role="alert" className="sp-error">{latestError.text}</p>}
+        {actionError && <p className="sp-error sp-error-dismissible" role="alert">{actionError}<button type="button" className="sp-error-dismiss" aria-label="Đóng thông báo lỗi" title="Đóng thông báo lỗi" onClick={() => setActionError(undefined)}><X size={13} aria-hidden="true" /></button></p>}
+        {latestError && <p role="alert" className="sp-error sp-error-dismissible">{latestError.text}<button type="button" className="sp-error-dismiss" aria-label="Đóng thông báo lỗi lượt chạy" title="Đóng thông báo lỗi" onClick={() => controller.clearRuntimeError()}><X size={13} aria-hidden="true" /></button></p>}
       </>}
       {checking ? <section className="sp-hero" role="status" aria-live="polite">
         <div className="sp-radar" aria-hidden="true"><span /><Workflow size={30} /></div>
-        <span className="sp-eyebrow">KẾT NỐI KHÔNG GIAN SÁNG TẠO</span>
         <h2>Đang kết nối Google Flow...</h2><p>Đang phát hiện tab Google Flow và phiên làm việc...</p>
-        <div className="sp-connection-line"><LoaderCircle size={14} className="sp-spin" aria-hidden="true" />Đang đồng bộ phiên làm việc</div>
       </section> : !connected ? <section className="sp-hero sp-welcome sp-welcome-poster">
         <div className="sp-poster-stage">
-          <img src="./sidepanel-hero.jpg" alt="" className="sp-poster-img" decoding="async" />
+          <img src={lightTheme ? './sidepanel-hero-light.jpg' : './sidepanel-hero.jpg'} alt="" className="sp-poster-img" decoding="async" />
           <div className="sp-poster-fade" aria-hidden="true" />
           {(state.account.error || state.flow.error || actionError || latestError) && (
             <div className="sp-poster-alerts">
@@ -425,10 +467,10 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
                 <p className="sp-error" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" />{state.account.error || state.flow.error}</p>
               )}
               {actionError && (
-                <p className="sp-error" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" />{actionError}</p>
+                <p className="sp-error sp-error-dismissible" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" /><span className="sp-error-text">{actionError}</span><button type="button" className="sp-error-dismiss" aria-label="Đóng thông báo lỗi" title="Đóng thông báo lỗi" onClick={() => setActionError(undefined)}><X size={13} aria-hidden="true" /></button></p>
               )}
               {latestError && (
-                <p className="sp-error" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" />{latestError.text}</p>
+                <p className="sp-error sp-error-dismissible" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" /><span className="sp-error-text">{latestError.text}</span><button type="button" className="sp-error-dismiss" aria-label="Đóng thông báo lỗi lượt chạy" title="Đóng thông báo lỗi" onClick={() => controller.clearRuntimeError()}><X size={13} aria-hidden="true" /></button></p>
               )}
             </div>
           )}
@@ -453,14 +495,14 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
             <h2>Dự án của bạn</h2>
             <span className="sp-count" aria-label={`${state.projects.length} dự án`}>{state.projects.length}</span>
           </div>
-          {projectQuery.trim() && <span className="sp-filter-meta">Hiển thị {visibleProjects.length}/{state.projects.length}</span>}
+          {projectQuery.trim() && <span className="sp-filter-meta" role="status" aria-live="polite">Hiển thị {visibleProjects.length}/{state.projects.length}</span>}
         </div>
         <div className="sp-project-controls">
-          <label className="sp-search">
+          <div className="sp-search">
             <Search size={14} aria-hidden="true" />
             <input type="search" aria-label="Tìm dự án theo tên hoặc ID" placeholder="Tìm tên hoặc ID dự án..." value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
             {projectQuery && <button type="button" className="sp-search-clear" aria-label="Xóa từ khóa tìm kiếm" title="Xóa từ khóa tìm kiếm" onClick={() => setProjectQuery('')}><X size={13} aria-hidden="true" /></button>}
-          </label>
+          </div>
           <label className="sp-sort">
             <ArrowDownWideNarrow size={14} aria-hidden="true" />
             <select aria-label="Sắp xếp dự án" value={projectSort} onChange={event => setProjectSort(event.target.value as 'newest' | 'oldest' | 'name')}>
@@ -476,7 +518,7 @@ export function SidepanelView({ state, controller, lastRun, historyError }: {
         {state.projectsError && !state.projects.length && <div className="sp-error" role="alert"><p>{state.projectsError}</p>
           <button type="button" disabled={state.projectsLoading} onClick={() => void controller.loadProjects()}>Thử tải lại dự án</button></div>}
         {state.projectsLoading && !state.projectsLoaded && !state.projects.length ? <div className="sp-skeleton-list" role="status" aria-label="Đang tải dự án">{[0, 1, 2, 3].map(i => <div className="sp-skeleton-card" key={i}><span className="sp-skeleton-thumb" /><span className="sp-skeleton-lines"><i /><i /></span></div>)}</div> : !state.projects.length && state.projectsLoaded && !state.projectsLoading && !state.projectsError ? <section className="sp-hero sp-empty">
-          <div className="sp-empty-icon"><FolderOpen size={36} strokeWidth={1.3} aria-hidden="true" /><span><Plus size={12} /></span></div>
+          <div className="sp-empty-icon"><FolderOpen size={36} strokeWidth={1.3} aria-hidden="true" /><span><Plus size={12} aria-hidden="true" /></span></div>
           <h2>Chưa có dự án nào</h2><p>Tạo dự án đầu tiên để bắt đầu tạo ảnh và video bằng FlowGraph Studio.</p>
           <button type="button" className="sp-primary" disabled={projectLocked} onClick={() => void handleInstantCreateAndOpen()}>
             {creating ? <LoaderCircle size={15} className="sp-spin" aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}Tạo dự án</button>
@@ -568,5 +610,5 @@ export function Sidepanel() {
     };
   }, []);
   return controller && state ? <SidepanelView state={state} controller={controller} lastRun={lastRun} historyError={historyError} />
-    : <main className="sp-app" role="status">Đang mở bảng điều khiển…</main>;
+    : <main className="sp-app sp-app-loading" role="status">Đang mở bảng điều khiển…</main>;
 }

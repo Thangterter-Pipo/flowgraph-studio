@@ -34,7 +34,10 @@ export function registryModelResolver(node: NodeSpecForValidation): { valid: boo
     return { valid: false, reason: `Node is missing its model/resolution config.` };
   }
   const candidates = variantsForNode(node.kind, node.config);
-  const familyHits = candidates.filter((variant) => familyMatches(node.config.model, variant.familyName));
+  const rawHits = candidates.filter((variant) => variant.rawFamilyName && familyMatches(node.config.model, variant.rawFamilyName));
+  const familyHits = rawHits.length
+    ? rawHits
+    : candidates.filter((variant) => familyMatches(node.config.model, variant.familyName));
   if (!familyHits.length) {
     return {
       valid: false,

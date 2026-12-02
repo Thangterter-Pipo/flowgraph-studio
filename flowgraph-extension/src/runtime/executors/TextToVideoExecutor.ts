@@ -8,7 +8,7 @@ import { asText, mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { generateCancellable } from './generateCancellable';
+import { createMediaJobLease, generateCancellable } from './generateCancellable';
 import { parseOptionalInt, parseOptionalSeed, resolveExecutorModelKey, resolveVideoDurationSeconds } from './modelKeyPolicy';
 
 export interface TextToVideoExecutorOptions {
@@ -28,7 +28,7 @@ export class TextToVideoExecutor implements NodeExecutor {
 
   validate(context: NodeExecutionContext): ValidationResult {
     const prompt = asText(context.inputs.prompt) ?? String(context.config.promptSource === 'Custom' ? context.config.customPrompt ?? '' : '');
-    if (!prompt) return { valid: false, errors: ['Text-to-Video requires a prompt input.'] };
+    if (!prompt.trim()) return { valid: false, errors: ['Text-to-Video requires a prompt input.'] };
     if (!context.config.model && !context.config.usageKey) return { valid: false, errors: ['Text-to-Video requires a model selection.'] };
     if (!context.context.activeProject.projectId) return { valid: false, errors: ['Text-to-Video requires an active project.'] };
     if (context.context.aborted) return { valid: false, errors: ['Run was cancelled.'] };
@@ -37,7 +37,8 @@ export class TextToVideoExecutor implements NodeExecutor {
 
   async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
     context.context.throwIfAborted();
-    const prompt = asText(context.inputs.prompt) ?? String(context.config.promptSource === 'Custom' ? context.config.customPrompt ?? '' : '');
+    const rawPrompt = asText(context.inputs.prompt) ?? String(context.config.promptSource === 'Custom' ? context.config.customPrompt ?? '' : '');
+    const prompt = rawPrompt.trim();
     if (!prompt) throw new RuntimeError('INVALID_INPUT', 'Text-to-Video received no prompt input.', { nodeId: context.nodeId });
     const projectId = context.context.activeProject.projectId;
     const isDraft = context.context.qualityMode === 'DRAFT';
@@ -49,51 +50,52 @@ export class TextToVideoExecutor implements NodeExecutor {
         : undefined);
     const modelKey = resolveExecutorModelKey({ isDraft, draftKey: 'veo_3_1_t2v_fast', config: context.config });
 
-    let ref;
+    const lease = createMediaJobLease(context.context);
     try {
-      ref = await generateCancellable(this.adapter, {
-        kind: 't2v',
-        projectId,
-        prompt: prompt || undefined,
-        modelKey,
-        modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
-        aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-        durationSeconds: duration,
-        targetResolution,
-        batchCount: parseOptionalInt(context.config.batchCount),
-        seed: parseOptionalSeed(context.config.seed),
-      }, context.context, abortSignal);
-    } catch (error) {
-      throw toRuntime(error, context.nodeId);
-    }
-    context.context.throwIfAborted();
-
-    // The CDP generate path confirms completion directly on the signed-in Flow
-    // UI (a new video tile appeared and its mediaId was recovered from the
-    // /edit/<mediaId> URL), so the render is already proven done. The legacy
-    // aisandbox-pa bearer status API is dead for migrated flow.google accounts
-    // (AUTH_EXPIRED), so we skip polling whenever generate reports completion or
-    // hands back a resolved URL. The download step re-resolves the URL from the
-    // page when previewUrl is empty. Only when neither signal is present do we
-    // fall back to the poller below.
-    if (ref.completedViaUi || ref.previewUrl) {
-      const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
-      // A provider VIDEO mediaId or thumbnail is not an actual last frame IMAGE.
-      // Do not expose fabricated continuity references to downstream I2V nodes.
-      return {
-        outputs: { video: media },
-        result: {
-          type: 'video',
-          mediaId: ref.mediaId,
+      let ref;
+      try {
+        ref = await generateCancellable(this.adapter, {
+          kind: 't2v',
           projectId,
-          previewUrl: ref.previewUrl ?? '',
-          mimeType: 'video/mp4',
-        },
-      };
-    }
+          prompt: prompt || undefined,
+          modelKey,
+          modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
+          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
+          durationSeconds: duration,
+          targetResolution,
+          batchCount: parseOptionalInt(context.config.batchCount),
+          seed: parseOptionalSeed(context.config.seed),
+        }, context.context, abortSignal, lease.track);
+      } catch (error) {
+        throw toRuntimeError(error, context.nodeId);
+      }
+      context.context.throwIfAborted();
 
-    context.context.trackMediaJob?.(ref.mediaId);
-    try {
+      // The CDP generate path confirms completion directly on the signed-in Flow
+      // UI (a new video tile appeared and its mediaId was recovered from the
+      // /edit/<mediaId> URL), so the render is already proven done. The legacy
+      // aisandbox-pa bearer status API is dead for migrated flow.google accounts
+      // (AUTH_EXPIRED), so we skip polling whenever generate reports completion or
+      // hands back a resolved URL. The download step re-resolves the URL from the
+      // page when previewUrl is empty. Only when neither signal is present do we
+      // fall back to the poller below.
+      if (ref.completedViaUi || ref.previewUrl) {
+        const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
+        // A provider VIDEO mediaId or thumbnail is not an actual last frame IMAGE.
+        // Do not expose fabricated continuity references to downstream I2V nodes.
+        return {
+          outputs: { video: media },
+          result: {
+            type: 'video',
+            mediaId: ref.mediaId,
+            projectId,
+            previewUrl: ref.previewUrl ?? '',
+            mimeType: 'video/mp4',
+          },
+        };
+      }
+
+      lease.track(ref.mediaId);
       const status = await this.poller.untilTerminal(async () => {
         context.context.throwIfAborted();
         const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
@@ -119,7 +121,7 @@ export class TextToVideoExecutor implements NodeExecutor {
         },
       };
     } finally {
-      context.context.completeMediaJob?.(ref.mediaId);
+      lease.close();
     }
   }
 
@@ -128,8 +130,4 @@ export class TextToVideoExecutor implements NodeExecutor {
     // but Studio failed to attribute the clip. Never submit a duplicate on retry.
     return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
   }
-}
-
-function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  return toRuntimeError(error, nodeId);
 }

@@ -105,10 +105,16 @@ export function semanticFingerprints(g:WorkflowSnapshot):Map<string,string>{
   })));
   if(plan.cycles.length)fail('CYCLIC_DEPENDENCY_DETECTED');
   const byId=new Map(g.nodes.map(n=>[n.id,n]));
+  const incomingByTarget=new Map<string,FlowEdge[]>();
+  for(const e of g.edges){
+    const list=incomingByTarget.get(e.target);
+    if(list)list.push(e);
+    else incomingByTarget.set(e.target,[e]);
+  }
   const out=new Map<string,string>();
   for(const id of plan.order){
     const n=byId.get(id)!;
-    out.set(id,hashKey(stable([g.projectId,n.data.kind,config(n),g.edges.filter(e=>e.target===id)
+    out.set(id,hashKey(stable([g.projectId,n.data.kind,config(n),(incomingByTarget.get(id)??[])
       .map(e=>[e.sourceHandle,e.targetHandle,out.get(e.source)])])));
   }
   return out;
@@ -127,7 +133,7 @@ export class WorkflowReconciler {
     assertShape(graph);
     semanticFingerprints(graph);
     const scope=new Set(this.options.managedNodeIds??graph.nodes.filter(owned).map(n=>n.id));
-    const explicit=graph.nodes.filter(n=>['preview','download','final-preview','export'].includes(n.data.kind)||n.data.isOutput===true).map(n=>n.id);
+    const explicit=graph.nodes.filter(n=>['download','export'].includes(n.data.kind)||n.data.isOutput===true).map(n=>n.id);
     const sinks=this.options.sinkNodeIds??(explicit.length?explicit:graph.nodes.filter(n=>['videoConcat','stitch'].includes(n.data.kind)&&!graph.edges.some(e=>e.source===n.id)).map(n=>n.id));
     if(!sinks.length) return {cleanedGraph:clone(graph),prunedNodeIds:[],prunedEdgeIds:[]};
     const known=new Set(graph.nodes.map(n=>n.id));
@@ -263,11 +269,12 @@ export class WorkflowReconciler {
       edges:delta.edgeOrder.map(id=>edges.get(id)!)};
     validate(next);
     // Ensure no forged delta can keep stale successful outputs after config/input changes.
+    const originalById=new Map(original.nodes.map(o=>[o.id,o]));
     const after=new Map(next.nodes.map(n=>[n.id,n]));
     const affected=closure(original.nodes.filter(n=>after.has(n.id)&&(localKey(n)!==localKey(after.get(n.id)!)||incomingKey(n.id,original.edges)!==incomingKey(n.id,next.edges))).map(n=>n.id),
       [...original.edges,...next.edges],false);
     for(const n of next.nodes)if(affected.has(n.id)){
-      const prior=original.nodes.find(o=>o.id===n.id);
+      const prior=originalById.get(n.id);
       if(prior&&locked(prior))fail('PROTECTED_NODE_UPDATE:'+n.id);
       if(prior&&hasAsset(prior)&&!delta.allowInvalidateMedia)fail('MEDIA_INVALIDATION_REQUIRES_APPROVAL:'+n.id);
       if(n.data.result||n.data.runReceipt||n.data.status==='success')fail('STALE_EXECUTION_EVIDENCE:'+n.id);

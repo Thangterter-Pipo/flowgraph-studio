@@ -5,7 +5,8 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import { asMediaList, asText, mediaRefFromPayload, mergeCharacterDna } from '../RuntimeValue';
 import { RuntimeError, toRuntimeError } from '../RuntimeError';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { generateCancellable } from './generateCancellable';
+import { variantsForNode } from '../../ui/studio/flowModelRegistry';
+import { createMediaJobLease, generateCancellable } from './generateCancellable';
 import { raceWithSignal } from '../ExecutionContext';
 import { parseOptionalSeed } from './modelKeyPolicy';
 import { isImageArtifact } from '../image/ImageArtifactStore';
@@ -38,7 +39,7 @@ export class TextToImageExecutor implements NodeExecutor {
       return { valid: false, errors: [BATCH_OUTPUT_MESSAGE] };
     }
     const prompt = asText(context.inputs.prompt) ?? String(context.config.promptSource === 'Custom' ? context.config.customPrompt ?? '' : '');
-    if (!prompt) return { valid: false, errors: ['Text-to-Image requires a prompt input or custom prompt.'] };
+    if (!prompt.trim()) return { valid: false, errors: ['Text-to-Image requires a prompt input or custom prompt.'] };
     if (!context.config.model && !context.config.usageKey) return { valid: false, errors: ['Text-to-Image requires a model selection.'] };
     if (!context.context.activeProject.projectId) return { valid: false, errors: ['Text-to-Image requires an active project.'] };
     if (context.context.aborted) return { valid: false, errors: ['Run was cancelled.'] };
@@ -77,24 +78,41 @@ export class TextToImageExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', 'Text-to-Image received no prompt input. Connect a Prompt node to the Prompt input.', { nodeId: context.nodeId });
     }
 
+    const seenRawIds = new Set<string>();
+    const seenResolvedIds = new Set<string>();
     const resolvedReferenceIds: string[] = [];
     for (const reference of references) {
-      if (isImageArtifact(reference.mediaId)) {
-        if (!this.adapter.uploadImage) {
-          throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local upscale image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
-        }
-        resolvedReferenceIds.push(await resolveFlowUpscaleInput(this.adapter, reference.mediaId, projectId, context, abortSignal));
-      } else {
-        resolvedReferenceIds.push(reference.mediaId);
-      }
+      const rawId = reference.mediaId.trim();
+      if (seenRawIds.has(rawId)) continue;
+      seenRawIds.add(rawId);
+      const resolvedId = isImageArtifact(rawId)
+        ? (() => {
+            if (!this.adapter.uploadImage) {
+              throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local upscale image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
+            }
+            return resolveFlowUpscaleInput(this.adapter, rawId, projectId, context, abortSignal);
+          })()
+        : Promise.resolve(rawId);
+      const mediaId = await resolvedId;
+      const dedupeKey = mediaId.toLowerCase();
+      if (seenResolvedIds.has(dedupeKey)) continue;
+      seenResolvedIds.add(dedupeKey);
+      resolvedReferenceIds.push(mediaId);
     }
+
+    const stringConfig = Object.fromEntries(Object.entries(context.config).map(([k, v]) => [k, String(v ?? '')]));
+    const fallbackModelLabel = !context.config.model
+      ? (variantsForNode('t2i', stringConfig).find((v) => v.usageKey === modelKey)?.familyName
+        ?? (/narwhal_pro/i.test(modelKey) ? 'Nano Banana Pro' : /imagen/i.test(modelKey) ? 'Imagen 4' : /narwhal|gem_pix/i.test(modelKey) ? 'Nano Banana 2' : undefined))
+      : undefined;
+    const rawModelLabel = context.config.model ? String(context.config.model) : fallbackModelLabel;
 
     const payload = {
       kind: 't2i' as const,
       projectId,
       prompt: finalPrompt || undefined,
       modelKey,
-      modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
+      modelLabel: rawModelLabel ? normalizeFlowUiModelLabel(rawModelLabel) : undefined,
       aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
       imageRefs: resolvedReferenceIds.map((mediaId) => ({ mediaId, imageUsageType: 'IMAGE_USAGE_TYPE_ASSET' })),
       targetResolution: undefined,
@@ -127,13 +145,20 @@ export class TextToImageExecutor implements NodeExecutor {
       return { outputs: { images: refs.map(mediaRefFromPayload) } };
     }
 
+    const lease = createMediaJobLease(context.context);
     let ref;
+    let cancelled = false;
     try {
-      ref = await generateCancellable(this.adapter, payload, context.context, abortSignal);
+      ref = await generateCancellable(this.adapter, payload, context.context, abortSignal, lease.track);
+      context.context.throwIfAborted();
     } catch (error) {
-      throw toRuntime(error, context.nodeId);
+      const runtimeError = error instanceof RuntimeError ? error : toRuntimeError(error, context.nodeId);
+      cancelled = runtimeError.code === 'CANCELLED';
+      throw runtimeError;
+    } finally {
+      if (cancelled) lease.freeze();
+      else lease.close();
     }
-    context.context.throwIfAborted();
 
     // Text-to-Image is synchronous in the verified Flow API (image arrives in the
     // same 200 response), so no polling is required for V1. The previewUrl was
@@ -156,8 +181,4 @@ export class TextToImageExecutor implements NodeExecutor {
     // Never resubmit without exact provider reconciliation.
     return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
   }
-}
-
-function toRuntime(error: unknown, nodeId: string): RuntimeError {
-  return toRuntimeError(error, nodeId);
 }

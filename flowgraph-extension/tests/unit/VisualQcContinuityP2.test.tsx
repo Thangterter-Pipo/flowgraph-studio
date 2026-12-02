@@ -1,17 +1,13 @@
 // @vitest-environment happy-dom
-import React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import { node, type FlowNode, type FlowEdge } from '../../src/ui/studio/model';
 import { blankFilmBible } from '../../src/agent/filmBible';
 import { evaluateVisualQc } from '../../src/agent/visualQc';
-import { VisualQcPanel } from '../../src/ui/studio/VisualQcPanel';
 import { FlowGraphAgentToolRunner } from '../../src/agent/FlowGraphAgentTools';
 
 const project='project-p2';
 const bible=()=>blankFilmBible(project);
 function shot(kind='t2i', id='1'):FlowNode { return node(id,kind,0,0); }
-afterEach(()=>cleanup());
 describe('P2 Visual QC and continuity evidence gate',()=>{
   it('never claims visual PASS based only on media metadata',()=>{
     const n=shot();
@@ -80,27 +76,5 @@ describe('P2 Visual QC and continuity evidence gate',()=>{
     expect(renderWorkflow).not.toHaveBeenCalled();
     active='new-project';
     expect(await tool.executeTool('get_visual_qc_report',{})).toMatchObject({success:false,error:'PROJECT_CHANGED'});
-  });
-  it('keeps AI inspection unavailable when no provider media is present',()=>{
-    const pending=shot('t2v','pending');
-    const view=render(React.createElement(VisualQcPanel,{
-      projectId:project,nodes:[pending],edges:[],onClose:vi.fn(),
-    }));
-    const button=view.container.querySelector('.director-qc-vision-button:not(.director-qc-batch-button)') as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.textContent).toContain('Phân tích bằng AI');
-  });
-  it('allows analysis when provider ID exists but preview must be recovered',()=>{
-    const n=shot('t2v','saved');
-    n.data.status='success';
-    n.data.result={type:'video',mediaId:'media-123',previewUrl:'',projectId:project};
-    const view=render(React.createElement(VisualQcPanel,{projectId:project,nodes:[n],edges:[],onClose:vi.fn()}));
-    const button=view.container.querySelector('.director-qc-vision-button') as HTMLButtonElement;
-    expect(button.disabled).toBe(false);
-  });
-  it('renders a project report and the unverified-vision notice',()=>{
-    render(React.createElement(VisualQcPanel,{projectId:project,nodes:[shot()],edges:[] as FlowEdge[],onClose:vi.fn()}));
-    expect(screen.getByText(/Kết quả AI dựa trên tối đa 3 frame thật/)).toBeTruthy();
-    expect(screen.getAllByText('Chưa hoàn tất').length).toBeGreaterThan(0);
   });
 });

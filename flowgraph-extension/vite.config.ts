@@ -22,15 +22,30 @@ export default defineConfig({
       },
       output: {
         manualChunks: (id) => {
-          if (id.includes('node_modules')) {
-            if (id.includes('@xyflow')) {
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/node_modules/')) {
+            if (normalized.includes('/node_modules/lucide-react/')) {
+              return 'vendor-lucide';
+            }
+            if (
+              normalized.includes('/node_modules/@xyflow/') ||
+              normalized.includes('/node_modules/zustand/') ||
+              normalized.includes('/node_modules/d3-')
+            ) {
               return 'vendor-xyflow';
             }
-            if (id.includes('react') || id.includes('react-dom')) {
-              return 'vendor-react';
+            if (normalized.includes('/node_modules/mediabunny/')) {
+              return 'vendor-mediabunny';
             }
-            if (id.includes('lucide-react')) {
-              return 'vendor-lucide';
+            if (normalized.includes('/node_modules/@pilio/gemini-watermark-remover/')) {
+              return 'vendor-watermark';
+            }
+            if (
+              normalized.includes('/node_modules/react/') ||
+              normalized.includes('/node_modules/react-dom/') ||
+              normalized.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react';
             }
           }
         },

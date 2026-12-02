@@ -15,15 +15,14 @@ function fixture(){
  const nodes:FlowNode[]=[
  node('1','prompt',0,0,{config:{prompt:'Scene one'}}),node('2','t2v',300,0),
  node('3','prompt',0,330,{config:{prompt:'Scene two'}}),node('4','t2v',300,330),
- node('5','videoConcat',660,0),node('6','preview',960,0),node('7','download',1260,0)];
+ node('5','videoConcat',660,0),node('7','download',1260,0)];
  const edges:FlowEdge[]=[
  {id:'a',source:'1',sourceHandle:'prompt',target:'2',targetHandle:'prompt'},
  {id:'b',source:'3',sourceHandle:'prompt',target:'4',targetHandle:'prompt'},
  {id:'c',source:'2',sourceHandle:'video',target:'5',targetHandle:'videos'},
  {id:'d',source:'4',sourceHandle:'video',target:'5',targetHandle:'videos'},
- {id:'e',source:'5',sourceHandle:'video',target:'6',targetHandle:'media'},
- {id:'f',source:'6',sourceHandle:'media',target:'7',targetHandle:'media'}];
- const aliases={p0:'1',shot0:'2',p1:'3',shot1:'4',timeline:'5',preview:'6',download:'7'};
+ {id:'e',source:'5',sourceHandle:'video',target:'7',targetHandle:'media'}];
+ const aliases={p0:'1',shot0:'2',p1:'3',shot1:'4',timeline:'5',download:'7'};
  const signatures=runNodeSignatures(nodes,edges,'project-a');
  const complete=()=>{
  for(const n of nodes.slice(0,4)){
@@ -52,7 +51,7 @@ describe('Director production memory and repair evidence',()=>{
  f.nodes[4].data.status='failed';f.nodes[4].data.errorCode='NO_CAPTURE_BLOB';
  const a=inspectProductionState('project-a',f.nodes,f.edges,s);
  expect(a.plans[0].phase).toBe('FAILED');expect(a.plans[0].counts.reusable).toBe(4);
- expect(a.repair.failedNodeIds).toEqual(['5']);expect(a.repair.affectedNodeIds).toEqual(['5','6','7']);
+ expect(a.repair.failedNodeIds).toEqual(['5']);expect(a.repair.affectedNodeIds).toEqual(['5','7']);
  expect(a.repair.protectedPaidNodeIds).toEqual(['2','4']);expect(a.repair.successfulPaidAtRisk).toEqual([]);
  expect(a.repair.mayRequestContinue).toBe(true);expect(a.plans[0].qc).toBe('UNVERIFIED');
  expect(s.setItem).toHaveBeenCalledTimes(1);

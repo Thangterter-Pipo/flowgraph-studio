@@ -34,6 +34,7 @@ export interface PortSpec {
   type: PortDataType;
   required?: boolean;
   multiple?: boolean;
+  connectable?: boolean;
   configKey?: string;
 }
 
@@ -75,7 +76,19 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
   const errors: ValidationIssue[] = [];
   const warnings: ValidationIssue[] = [];
   const supported = options.supportedKinds;
-  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const byId = new Map<string, NodeSpecForValidation>();
+  for (const node of nodes) {
+    if (!node.id || byId.has(node.id)) {
+      errors.push({
+        severity: 'ERROR',
+        code: 'DUPLICATE_NODE_ID',
+        message: node.id ? `Duplicate node ID "${node.id}".` : 'Node is missing an id.',
+        nodeIds: node.id ? [node.id] : [],
+      });
+      continue;
+    }
+    byId.set(node.id, node);
+  }
 
   // Edge integrity: imported/persisted graphs must not smuggle dangling nodes or
   // invalid handles past the UI connection guard. Runtime input assembly is handle-
@@ -92,11 +105,22 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
       });
       continue;
     }
-    if ((sourceNode.kind === 't2v' || sourceNode.kind === 'i2v') && edge.sourceHandle === 'lastFrame') {
+    const sourcePort = edge.sourceHandle ? sourceNode.outputs.find((port) => port.id === edge.sourceHandle) : undefined;
+    const targetPort = edge.targetHandle ? targetNode.inputs.find((port) => port.id === edge.targetHandle) : undefined;
+    if (!sourcePort || !targetPort) {
       errors.push({
         severity: 'ERROR',
-        code: 'UNVERIFIED_LAST_FRAME',
-        message: 'Direct Frame Bridge is disabled until a real ending frame is extracted and uploaded as project IMAGE media.',
+        code: 'INVALID_EDGE_HANDLE',
+        message: `Edge "${edge.id}" references an unknown or missing port handle.`,
+        nodeIds: [edge.source, edge.target],
+      });
+    } else if (sourcePort.connectable === false || targetPort.connectable === false) {
+      errors.push({
+        severity: 'ERROR',
+        code: edge.sourceHandle === 'lastFrame' ? 'UNVERIFIED_LAST_FRAME' : 'UNCONNECTABLE_PORT',
+        message: edge.sourceHandle === 'lastFrame'
+          ? 'Direct Frame Bridge is disabled until a real ending frame is extracted and uploaded as project IMAGE media.'
+          : `Port "${edge.sourceHandle === sourcePort.id && sourcePort.connectable === false ? sourcePort.id : targetPort.id}" cannot be connected in workflows.`,
         nodeIds: [edge.source, edge.target],
       });
     }
@@ -112,13 +136,12 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
         });
       }
     }
-    const sourcePort = edge.sourceHandle ? sourceNode.outputs.find((port) => port.id === edge.sourceHandle) : undefined;
-    const targetPort = edge.targetHandle ? targetNode.inputs.find((port) => port.id === edge.targetHandle) : undefined;
-    if (!sourcePort || !targetPort) {
+    if (sourceNode.kind === 'storyboardSplit' && sourceNode.config.gridFormat === '2x2'
+      && /^shot([5-9])$/.test(edge.sourceHandle ?? '')) {
       errors.push({
         severity: 'ERROR',
         code: 'INVALID_EDGE_HANDLE',
-        message: `Edge "${edge.id}" references an unknown or missing port handle.`,
+        message: `Storyboard 2x2 grid only emits shot1..shot4, not "${edge.sourceHandle}".`,
         nodeIds: [edge.source, edge.target],
       });
     }
@@ -163,10 +186,18 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
 
     // Port-level: required inputs must be connected or provided via config
     const incoming = planEdges.filter((edge) => edge.target === nodeId);
+    if (node.kind === 'reference' && incoming.filter((edge) => edge.targetHandle === 'references').length > 3) {
+      errors.push({
+        severity: 'ERROR',
+        code: 'REFERENCE_LIMIT_EXCEEDED',
+        message: 'At most three reference connections are supported.',
+        nodeIds: [nodeId],
+      });
+    }
     for (const input of node.inputs) {
       const connections = incoming.filter((edge) => edge.targetHandle === input.id);
       const configProvided = input.configKey !== undefined
-        && Boolean(node.config[input.configKey])
+        && Boolean(String(node.config[input.configKey] ?? '').trim())
         && (input.configKey !== 'customPrompt' || node.config.promptSource === 'Custom');
       if (input.required && connections.length === 0 && !configProvided) {
         if (!isDisconnectedLeaf) {

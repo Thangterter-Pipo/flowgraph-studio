@@ -13,17 +13,18 @@ export function workflowRetrySnapshot(
     .map((node) => ({ id: node.id, kind: node.kind, config: stableRecord(node.config) }))
     .sort((a, b) => a.id.localeCompare(b.id));
   const edgePart = [...edges]
-    .map((edge) => ({
+    .map((edge, order) => ({
       source: edge.source,
       sourceHandle: edge.sourceHandle ?? '',
       target: edge.target,
       targetHandle: edge.targetHandle ?? '',
+      order,
     }))
     .sort((a, b) => {
-      const left = `${a.source}|${a.sourceHandle}|${a.target}|${a.targetHandle}`;
-      const right = `${b.source}|${b.sourceHandle}|${b.target}|${b.targetHandle}`;
-      return left.localeCompare(right);
-    });
+      const targetOrder = `${a.target}|${a.targetHandle}`.localeCompare(`${b.target}|${b.targetHandle}`);
+      return targetOrder !== 0 ? targetOrder : a.order - b.order;
+    })
+    .map(({ order: _order, ...rest }) => rest);
   return JSON.stringify({ nodes: nodePart, edges: edgePart });
 }
 

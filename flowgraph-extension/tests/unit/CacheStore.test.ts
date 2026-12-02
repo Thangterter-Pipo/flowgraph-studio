@@ -57,12 +57,11 @@ describe('CacheStore (FG-0901/0902)', () => {
     expect(other.get('k')).toBeUndefined();
   });
 
-  it('keeps generation cacheable and excludes preview/download sinks', () => {
+  it('keeps generation cacheable and excludes download sinks', () => {
     expect(isCacheableNodeKind('t2i')).toBe(true);
     expect(isCacheableNodeKind('t2v')).toBe(true);
     expect(isCacheableNodeKind('uploadImage')).toBe(true);
     expect(isCacheableNodeKind('gemini')).toBe(true);
-    expect(isCacheableNodeKind('preview')).toBe(false);
     expect(isCacheableNodeKind('download')).toBe(false);
   });
 

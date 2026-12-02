@@ -5,7 +5,7 @@ import { buildSavedWorkflow, restoreWorkflow, workflowStorageKey } from '../../s
 
 const projectId = 'provider-project';
 const workflowId = 'reload-workflow';
-const videoKinds = ['t2v', 'i2v', 'preview', 'download', 'videoInput', 'mediaInput'];
+const videoKinds = ['t2v', 'i2v', 'download', 'videoInput', 'mediaInput'];
 const mediaIds = [
   'bee13e02-a7e3-429c-8e7a-f57ff045cafe',
   '5998fc8f-4cbf-49e6-a383-fd3cefce25fd',
@@ -82,7 +82,7 @@ describe('provider video persistence reload', () => {
   });
 
   it.each(['stitch-idb:durable-clip', 'stitched-legacy', 'concat-legacy'])('keeps %s identity without inventing a provider URL', (mediaId) => {
-    const n = videoNode('preview', mediaId);
+    const n = videoNode('download', mediaId);
     n.data.result!.previewUrl = 'blob:old-session';
     const { restored } = roundTrip([n]);
     expect(restored.nodes[0].data.result).toEqual({ ...n.data.result, previewUrl: '' });
@@ -90,7 +90,7 @@ describe('provider video persistence reload', () => {
     expect(shouldRecoverVideoSource(restored.nodes[0].data.result?.previewUrl)).toBe(true);
   });
 
-  it.each(['preview', 'download', 'mediaInput'])('preserves IMAGE identity for %s with stripped signed source', (kind) => {
+  it.each(['download', 'mediaInput'])('preserves IMAGE identity for %s with stripped signed source', (kind) => {
     const n = videoNode(kind, mediaIds[0]);
     n.data.result = { type: 'image', mediaId: mediaIds[0], projectId, previewUrl: 'https://flow-content.google/image/provider-image?sig=test', mimeType: 'image/png' };
     const { saved, restored } = roundTrip([n]);

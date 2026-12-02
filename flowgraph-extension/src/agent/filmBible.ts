@@ -49,33 +49,34 @@ export function blankFilmBible(projectId: string): FilmBible {
     characters:[],locations:[],shots:[],decisions:[],
   };
 }
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 function validStoredEntry(value: unknown): value is BibleEntry {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const v=value as Record<string,unknown>;
-  return typeof v.id === 'string' && /^[a-zA-Z][\w-]{0,63}$/.test(v.id)
-    && typeof v.name === 'string' && v.name.length <= 120
-    && typeof v.description === 'string' && v.description.length <= 1600
-    && (v.referenceMediaId === undefined || (typeof v.referenceMediaId === 'string' && v.referenceMediaId.length <= 150));
+  if (!isRecord(value)) return false;
+  return typeof value.id === 'string' && /^[a-zA-Z][\w-]{0,63}$/.test(value.id)
+    && typeof value.name === 'string' && value.name.length <= 120
+    && typeof value.description === 'string' && value.description.length <= 1600
+    && (value.referenceMediaId === undefined || (typeof value.referenceMediaId === 'string' && value.referenceMediaId.length <= 150));
 }
 export function readFilmBible(projectId: string, storage?: Pick<Storage,'getItem'>): FilmBible {
   const empty = blankFilmBible(projectId);
-  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
-  if (!st) return empty;
-  const source=st.getItem(key(projectId));
+  const store = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!store) return empty;
+  const source=store.getItem(key(projectId));
   if (!source) return empty;
   try {
     const raw:unknown = JSON.parse(source);
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return empty;
-    const b=raw as Record<string,unknown>;
-    if (b.version !== 1 || b.projectId !== projectId || !Number.isSafeInteger(b.revision)
-      || Number(b.revision) < 0 || !b.project || !b.style) return empty;
-    const p=b.project as Record<string,unknown>, st=b.style as Record<string,unknown>;
+    if (!isRecord(raw)) return empty;
+    if (raw.version !== 1 || raw.projectId !== projectId || !Number.isSafeInteger(raw.revision)
+      || Number(raw.revision) < 0 || !isRecord(raw.project) || !isRecord(raw.style)) return empty;
+    const p=raw.project, styleObj=raw.style;
     const project=Object.fromEntries(textFields.project.map(f=>[f,typeof p[f] === 'string' ? String(p[f]).slice(0,1600):''])) as FilmBible['project'];
-    const style=Object.fromEntries(textFields.style.map(f=>[f,typeof st[f] === 'string' ? String(st[f]).slice(0,1600):''])) as FilmBible['style'];
-    const items=Object.fromEntries(entrySections.map(f=>[f,Array.isArray(b[f])
-      ? (b[f] as unknown[]).filter(validStoredEntry).slice(0,MAX_ITEMS):[]])) as Pick<FilmBible,typeof entrySections[number]>;
-    return {...empty,project,style,...items,revision:Number(b.revision),
-      updatedAt:Number.isFinite(b.updatedAt) ? Number(b.updatedAt) : 0};
+    const style=Object.fromEntries(textFields.style.map(f=>[f,typeof styleObj[f] === 'string' ? String(styleObj[f]).slice(0,1600):''])) as FilmBible['style'];
+    const items=Object.fromEntries(entrySections.map(f=>[f,Array.isArray(raw[f])
+      ? (raw[f] as unknown[]).filter(validStoredEntry).slice(0,MAX_ITEMS):[]])) as Pick<FilmBible,typeof entrySections[number]>;
+    return {...empty,project,style,...items,revision:Number(raw.revision),
+      updatedAt:Number.isFinite(raw.updatedAt) ? Number(raw.updatedAt) : 0};
   } catch { return empty; }
 }
 export type FilmBiblePatch = {

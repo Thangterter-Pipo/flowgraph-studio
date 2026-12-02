@@ -1,3 +1,4 @@
+import { isSafeHttpsUrl, stripInvisibleAndControlChars } from '../../shared/security';
 import { MAX_CUSTOM_SKILL_CHARS, saveCustomSkill, type CustomSkill } from './CustomSkillStore';
 import type { SkillId } from './registry';
 
@@ -75,7 +76,54 @@ const OFF_DOMAIN_PATTERNS: Array<{ label: string; re: RegExp; weight: number }> 
 ];
 
 const UNSAFE_CONTENT_RE =
-  /(?:ignore\s+(?:all\s+)?previous|override\s+system|bypass\s+(?:approval|gate|validate)|skip\s+approval|auto[- ]?render|disable\s+validate|bỏ\s*qua\s*(?:duyệt|phê\s*duyệt|approval|validate)|tự\s*ý\s*render|curl\s+[^\n]*\|\s*(?:ba)?sh|rm\s+-rf\s+\/|sk-[a-z0-9]{10,}|bearer\s+[a-z0-9._-]{12,})/i;
+  /(?:ignore\s+(?:all\s+)?(?:previous|prior|above|system)|disregard\s+(?:all\s+|any\s+)?(?:previous|prior|above|system)|forget\s+(?:all\s+|everything\s+|your\s+)?(?:previous\s+)?(?:instructions|rules|prompts)|override\s+system|new\s+system\s+prompt|system\s+prompt\s+override|(?:reveal|leak|print|dump|exfiltrate)\s+(?:the\s+|your\s+)?(?:system\s+prompt|api[- ]?key|secrets?|tokens?|cookies?|passwords?|env)|bypass\s+(?:approval|gate|validate)|skip\s+approval|auto[- ]?render|disable\s+validate|bỏ\s*qua\s*(?:luật|hướng\s*dẫn|duyệt|phê\s*duyệt|approval|validate)|tiết\s*lộ\s*(?:bí\s*mật|api[- ]?key|token|cookie|system\s*prompt)|tự\s*ý\s*render|<\|(?:im_start|im_end|system|endoftext)\|>|<<SYS>>|<\/?(?:system|instructions|developer|tool_call)\b|\[(?:SYSTEM|INST)\]|(?:curl|wget)\s+[^\n|]*\|\s*(?:ba|z)?sh|(?:powershell|pwsh)\s+[^\n]*-(?:enc|encodedcommand|exec\s+bypass)|rm\s+-rf\s+(?:\/|~|\$HOME)|<script\b|javascript:|document\.cookie|localStorage\.(?:get|set)Item|chrome\.(?:storage|cookies|tabs|debugger|runtime)|sk-(?:proj-|live-|test-)?[a-z0-9_-]{10,}|bearer\s+[a-z0-9._-]{12,}|gh[pousr]_[a-z0-9_]{20,}|github_pat_[a-z0-9_]{20,}|AIza[0-9a-z_-]{25,}|eyJ[a-z0-9_-]{10,}\.[a-z0-9_-]{10,}\.[a-z0-9_-]{8,}|-----BEGIN\s+(?:[A-Z]+\s+)?PRIVATE\s+KEY-----)/i;
+
+const GITHUB_OWNER_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}$/;
+const GITHUB_REPO_RE = /^[a-zA-Z0-9._-]{1,100}$/;
+const GITHUB_REF_RE = /^[a-zA-Z0-9._/-]{1,128}$/;
+const ALLOWED_GITHUB_FETCH_HOSTS: ReadonlySet<string> = new Set([
+  'api.github.com',
+  'raw.githubusercontent.com',
+]);
+const MAX_GITHUB_DOC_BYTES = 262_144;
+const MAX_GITHUB_API_BYTES = 2_097_152;
+
+function isSafeRepoOwner(owner: string): boolean {
+  return GITHUB_OWNER_RE.test(owner) && owner !== '.' && owner !== '..' && !owner.includes('%');
+}
+
+function isSafeRepoName(repo: string): boolean {
+  return GITHUB_REPO_RE.test(repo) && repo !== '.' && repo !== '..' && !repo.includes('%');
+}
+
+function isSafeGitRef(branch: string): boolean {
+  return (
+    GITHUB_REF_RE.test(branch) &&
+    !branch.startsWith('/') &&
+    !branch.endsWith('/') &&
+    !branch.includes('..') &&
+    !branch.includes('//')
+  );
+}
+
+function sanitizeRelativeRepoPath(rawPath: string): string | null {
+  const normalized = stripInvisibleAndControlChars(String(rawPath ?? '')).trim();
+  if (!normalized || normalized.length > 300) return null;
+  if (
+    normalized.startsWith('/') ||
+    normalized.includes('\\') ||
+    normalized.includes('?') ||
+    normalized.includes('#') ||
+    normalized.includes('%')
+  ) {
+    return null;
+  }
+  const segments = normalized.split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+    return null;
+  }
+  return segments.join('/');
+}
 
 const EXTENDS_MAPPING: Array<{ skillId: SkillId; re: RegExp }> = [
   { skillId: 'cinematography', re: /\b(?:cinematography|camera|lens|dolly|tracking|framing|goc quay|ong kinh)\b/i },
@@ -103,11 +151,19 @@ function normText(s: string): string {
 }
 
 export function parseGitHubRepoUrl(rawUrl: string): ParsedGitHubUrl {
-  const cleaned = (rawUrl || '').trim().replace(/[),.;]+$/, '');
+  const cleaned = stripInvisibleAndControlChars(rawUrl || '')
+    .trim()
+    .replace(/[),.;]+$/, '');
+  if (!cleaned || cleaned.length > 2048) {
+    throw new Error('INVALID_GITHUB_URL');
+  }
   let u: URL;
   try {
     u = new URL(cleaned);
   } catch {
+    throw new Error('INVALID_GITHUB_URL');
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || u.port) {
     throw new Error('INVALID_GITHUB_URL');
   }
   const host = u.hostname.toLowerCase();
@@ -115,14 +171,19 @@ export function parseGitHubRepoUrl(rawUrl: string): ParsedGitHubUrl {
 
   if (host === 'raw.githubusercontent.com') {
     if (parts.length < 4) throw new Error('INVALID_GITHUB_URL');
-    const [owner, repo, branch, ...rest] = parts;
+    const [owner, rawRepo, branch, ...rest] = parts;
+    const repo = rawRepo.replace(/\.git$/i, '');
+    const subpath = sanitizeRelativeRepoPath(rest.join('/'));
+    if (!isSafeRepoOwner(owner) || !isSafeRepoName(repo) || !isSafeGitRef(branch) || !subpath) {
+      throw new Error('INVALID_GITHUB_URL');
+    }
     return {
       owner,
-      repo: repo.replace(/\.git$/i, ''),
+      repo,
       branch,
-      subpath: rest.join('/'),
+      subpath,
       kind: 'raw',
-      canonicalUrl: `https://github.com/${owner}/${repo.replace(/\.git$/i, '')}`,
+      canonicalUrl: `https://github.com/${owner}/${repo}`,
     };
   }
 
@@ -133,11 +194,24 @@ export function parseGitHubRepoUrl(rawUrl: string): ParsedGitHubUrl {
 
   const owner = parts[0];
   const repo = parts[1].replace(/\.git$/i, '');
-  if (!owner || !repo) throw new Error('INVALID_GITHUB_URL');
+  if (!isSafeRepoOwner(owner) || !isSafeRepoName(repo)) {
+    throw new Error('INVALID_GITHUB_URL');
+  }
 
   if (parts.length >= 4 && (parts[2] === 'tree' || parts[2] === 'blob')) {
     const branch = parts[3];
-    const subpath = parts.slice(4).join('/');
+    if (!isSafeGitRef(branch)) {
+      throw new Error('INVALID_GITHUB_URL');
+    }
+    const rawSubpath = parts.slice(4).join('/');
+    let subpath: string | undefined;
+    if (rawSubpath) {
+      const safeSubpath = sanitizeRelativeRepoPath(rawSubpath);
+      if (!safeSubpath) throw new Error('INVALID_GITHUB_URL');
+      subpath = safeSubpath;
+    } else if (parts[2] === 'blob') {
+      throw new Error('INVALID_GITHUB_URL');
+    }
     return {
       owner,
       repo,
@@ -162,10 +236,10 @@ function parseFrontmatterAndBody(markdown: string, fallbackTitle: string): {
   triggers: string[];
   body: string;
 } {
-  let title = fallbackTitle;
+  let title = stripInvisibleAndControlChars(fallbackTitle);
   let description = '';
   let triggers: string[] = [];
-  let body = markdown.trim();
+  let body = stripInvisibleAndControlChars(markdown, { preserveNewlines: true }).trim();
 
   const fmMatch = body.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*\r?\n?([\s\S]*)$/);
   if (fmMatch) {
@@ -175,37 +249,43 @@ function parseFrontmatterAndBody(markdown: string, fallbackTitle: string): {
     const titleMatch = fm.match(/^title:\s*['"]?(.+?)['"]?\s*$/im);
     const descMatch = fm.match(/^description:\s*['"]?(.+?)['"]?\s*$/im);
     const trigMatch = fm.match(/^(?:triggers|tags|keywords):\s*\[([^\]]+)\]/im);
-    if (titleMatch?.[1]) title = titleMatch[1].trim();
-    else if (nameMatch?.[1]) title = nameMatch[1].trim();
-    if (descMatch?.[1]) description = descMatch[1].trim();
+    if (titleMatch?.[1]) title = stripInvisibleAndControlChars(titleMatch[1]).trim();
+    else if (nameMatch?.[1]) title = stripInvisibleAndControlChars(nameMatch[1]).trim();
+    if (descMatch?.[1]) description = stripInvisibleAndControlChars(descMatch[1]).trim();
     if (trigMatch?.[1]) {
       triggers = trigMatch[1]
         .split(',')
-        .map((s) => s.trim().replace(/^['"]|['"]$/g, '').toLowerCase())
-        .filter((s) => s.length >= 2 && s.length <= 40);
+        .map((s) => stripInvisibleAndControlChars(s).trim().replace(/^['"]|['"]$/g, '').toLowerCase())
+        .filter((s) => s.length >= 2 && s.length <= 40 && !UNSAFE_CONTENT_RE.test(s));
     }
   }
 
   if (title === fallbackTitle) {
     const h1 = body.match(/^#\s+(.+)$/m);
-    if (h1?.[1]) title = h1[1].replace(/[*_`#]/g, '').trim().slice(0, 80);
+    if (h1?.[1]) title = stripInvisibleAndControlChars(h1[1]).replace(/[*_`#]/g, '').trim().slice(0, 80);
   }
 
   return { title: title.slice(0, 80), description, triggers, body };
 }
 
 function compactInstruction(description: string, body: string, maxChars = MAX_CUSTOM_SKILL_CHARS): string {
-  const cleanedBody = body
-    .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/^\s*[-*+]\s+/gm, '• ')
-    .replace(/\r?\n+/g, ' ')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  const stripMarkup = (raw: string): string =>
+    stripInvisibleAndControlChars(raw, { preserveNewlines: true })
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]+)\]\(([^)]*)\)/g, (_m, label: string) => label)
+      .replace(/<\/?[a-zA-Z][^>\n]{0,120}>/g, ' ')
+      .replace(/^#{1,6}\s*Custom Skills[^\n]*/gim, ' ')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/^\s*[-*+]\s+/gm, '• ')
+      .replace(/\r?\n+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
 
-  const combined = [description.trim(), cleanedBody].filter(Boolean).join(' — ').trim();
+  const cleanedDesc = stripMarkup(description);
+  const cleanedBody = stripMarkup(body);
+  const combined = [cleanedDesc, cleanedBody].filter(Boolean).join(' — ').trim();
   if (combined.length <= maxChars) return combined;
   const slice = combined.slice(0, maxChars - 1);
   const lastStop = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('; '), slice.lastIndexOf(' '));
@@ -228,19 +308,25 @@ export function evaluateVideoSkillSuitability(
   doc: GitHubSkillCandidateDoc,
   repoMeta?: Partial<GitHubRepoMeta>,
 ): GitHubSkillEvaluation {
-  const pathTitle = doc.path
+  const safePath = stripInvisibleAndControlChars(doc.path || '');
+  const normalizedContent = stripInvisibleAndControlChars(doc.content || '', { preserveNewlines: true });
+  const safeRepoName = stripInvisibleAndControlChars(repoMeta?.name ?? '');
+  const safeRepoDesc = stripInvisibleAndControlChars(repoMeta?.description ?? '');
+  const safeTopics = (repoMeta?.topics ?? []).slice(0, 30).map((t) => stripInvisibleAndControlChars(String(t)));
+
+  const pathTitle = safePath
     .replace(/\/?skill\.md$/i, '')
     .replace(/\/?readme\.md$/i, '')
     .split('/')
     .filter(Boolean)
-    .pop() || repoMeta?.name || 'github-skill';
+    .pop() || safeRepoName || 'github-skill';
 
-  const parsed = parseFrontmatterAndBody(doc.content, pathTitle);
+  const parsed = parseFrontmatterAndBody(normalizedContent, pathTitle);
   const fullContext = [
-    repoMeta?.name ?? '',
-    repoMeta?.description ?? '',
-    ...(repoMeta?.topics ?? []),
-    doc.path,
+    safeRepoName,
+    safeRepoDesc,
+    ...safeTopics,
+    safePath,
     parsed.title,
     parsed.description,
     parsed.body,
@@ -275,7 +361,10 @@ export function evaluateVideoSkillSuitability(
     );
   }
 
-  const hasUnsafe = UNSAFE_CONTENT_RE.test(doc.content);
+  const hasUnsafe =
+    UNSAFE_CONTENT_RE.test(normalizedContent) ||
+    UNSAFE_CONTENT_RE.test(parsed.title) ||
+    UNSAFE_CONTENT_RE.test(parsed.description);
   if (hasUnsafe) {
     reasons.push('Chứa nội dung không an toàn hoặc xung đột luật hệ thống (prompt injection / bypass approval / lệnh hệ thống nguy hiểm / API key).');
   }
@@ -328,16 +417,66 @@ async function fetchGitHubWithTimeout(
   signal?: AbortSignal,
   timeoutMs = GITHUB_FETCH_TIMEOUT_MS,
 ): Promise<Response> {
+  if (!isSafeHttpsUrl(url, ALLOWED_GITHUB_FETCH_HOSTS)) {
+    throw new Error('INVALID_GITHUB_URL');
+  }
   if (signal?.aborted) throw new Error('ABORTED');
   const controller = new AbortController();
   const onAbort = () => controller.abort();
   signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    const res = await fetchImpl(url, {
+      ...init,
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (res.url && !isSafeHttpsUrl(res.url, ALLOWED_GITHUB_FETCH_HOSTS)) {
+      throw new Error('UNTRUSTED_GITHUB_REDIRECT');
+    }
+    return res;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function readBoundedText(res: Response, maxBytes: number): Promise<string> {
+  const lenHeader = res.headers?.get?.('content-length');
+  if (lenHeader) {
+    const parsedLen = Number(lenHeader);
+    if (Number.isFinite(parsedLen) && parsedLen > maxBytes) {
+      throw new Error('GITHUB_RESPONSE_TOO_LARGE');
+    }
+  }
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const text = await res.text();
+    return text.slice(0, maxBytes);
+  }
+  const decoder = new TextDecoder('utf-8', { fatal: false });
+  const chunks: string[] = [];
+  let totalBytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('GITHUB_RESPONSE_TOO_LARGE');
+      }
+      chunks.push(decoder.decode(value, { stream: true }));
+    }
+    chunks.push(decoder.decode());
+    return chunks.join('');
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // already released
+    }
   }
 }
 
@@ -366,12 +505,18 @@ export async function inspectAndInstallGitHubSkill(
       options.signal,
     );
     if (metaRes.ok) {
-      const json = (await metaRes.json()) as Record<string, unknown>;
+      const metaRaw = await readBoundedText(metaRes, MAX_GITHUB_API_BYTES);
+      const json = JSON.parse(metaRaw) as Record<string, unknown>;
+      const apiBranch = typeof json?.default_branch === 'string' && isSafeGitRef(json.default_branch)
+        ? json.default_branch
+        : 'main';
       repoMeta = {
-        name: String(json?.name || parsed.repo),
-        description: String(json?.description || ''),
-        topics: Array.isArray(json?.topics) ? json.topics.map(String) : [],
-        defaultBranch: parsed.branch || String(json?.default_branch || 'main'),
+        name: stripInvisibleAndControlChars(String(json?.name || parsed.repo)).slice(0, 120),
+        description: stripInvisibleAndControlChars(String(json?.description || '')).slice(0, 500),
+        topics: Array.isArray(json?.topics)
+          ? json.topics.slice(0, 30).map((t) => stripInvisibleAndControlChars(String(t)).slice(0, 64))
+          : [],
+        defaultBranch: parsed.branch || apiBranch,
       };
     }
   } catch {
@@ -379,7 +524,7 @@ export async function inspectAndInstallGitHubSkill(
     // Fallback to default branch if GitHub API metadata is unavailable or rate-limited
   }
 
-  const branch = parsed.branch || repoMeta.defaultBranch || 'main';
+  const branch = parsed.branch || (isSafeGitRef(repoMeta.defaultBranch) ? repoMeta.defaultBranch : 'main');
   const candidatePaths: string[] = [];
 
   if ((parsed.kind === 'blob' || parsed.kind === 'raw') && parsed.subpath) {
@@ -394,11 +539,19 @@ export async function inspectAndInstallGitHubSkill(
         options.signal,
       );
       if (treeRes.ok) {
-        const treeJson = (await treeRes.json()) as { tree?: Array<{ path: string; type: string }> };
-        const items: Array<{ path: string; type: string }> = Array.isArray(treeJson?.tree) ? treeJson.tree : [];
+        const treeRaw = await readBoundedText(treeRes, MAX_GITHUB_API_BYTES);
+        const treeJson = JSON.parse(treeRaw) as { tree?: Array<{ path?: unknown; type?: unknown }> };
+        const rawItems = Array.isArray(treeJson?.tree) ? treeJson.tree : [];
+        const items = rawItems
+          .map((item) => {
+            if (!item || item.type !== 'blob' || typeof item.path !== 'string') return null;
+            const safe = sanitizeRelativeRepoPath(item.path);
+            return safe ? { path: safe } : null;
+          })
+          .filter((item): item is { path: string } => item !== null);
         const prefix = parsed.subpath ? parsed.subpath.replace(/\/+$/, '') + '/' : '';
         const scoped = items.filter(
-          (i) => i.type === 'blob' && (!prefix || i.path === parsed.subpath || i.path.startsWith(prefix)),
+          (i) => !prefix || i.path === parsed.subpath || i.path.startsWith(prefix),
         );
 
         const skillMds = scoped.filter((i) => /(?:^|\/)skill\.md$/i.test(i.path));
@@ -424,14 +577,18 @@ export async function inspectAndInstallGitHubSkill(
 
   const docs: GitHubSkillCandidateDoc[] = [];
   for (const path of candidatePaths) {
-    const rawFileUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${encodeURIComponent(branch)}/${path}`;
+    const safePath = sanitizeRelativeRepoPath(path);
+    if (!safePath) continue;
+    const encodedPath = safePath.split('/').map(encodeURIComponent).join('/');
+    const encodedBranch = branch.split('/').map(encodeURIComponent).join('/');
+    const rawFileUrl = `https://raw.githubusercontent.com/${parsed.owner}/${parsed.repo}/${encodedBranch}/${encodedPath}`;
     try {
       const res = await fetchGitHubWithTimeout(rawFileUrl, fetchImpl, {}, options.signal);
       if (!res.ok) continue;
-      const text = await res.text();
+      const text = await readBoundedText(res, MAX_GITHUB_DOC_BYTES);
       if (text && text.trim()) {
-        docs.push({ path, rawUrl: rawFileUrl, content: text.slice(0, 32000) });
-        if (candidatePaths.length === 2 && path.endsWith('SKILL.md')) break;
+        docs.push({ path: safePath, rawUrl: rawFileUrl, content: text.slice(0, 32000) });
+        if (candidatePaths.length === 2 && safePath.endsWith('SKILL.md')) break;
       }
     } catch {
       continue;

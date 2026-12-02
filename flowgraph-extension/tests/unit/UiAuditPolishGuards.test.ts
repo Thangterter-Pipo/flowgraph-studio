@@ -42,7 +42,7 @@ describe('UI audit P0 guard and P1/P2 polish contracts', () => {
     expect(css).toContain('.studio-app .copilot-textarea-wrapper:focus-within');
   });
   it('offers a nonpersistent API key visibility toggle and auto-save explanation', () => {
-    const modal = read('studio/SettingsModal.tsx');
+    const modal = read('studio/SettingsModalDialog.tsx');
     expect(modal).toContain("const [showApiKey, setShowApiKey] = useState(false)");
     expect(modal).toContain("type={showApiKey ? 'text' : 'password'}");
     expect(modal).toContain('aria-pressed={showApiKey}');

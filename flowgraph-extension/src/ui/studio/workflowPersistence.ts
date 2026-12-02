@@ -1,12 +1,20 @@
-import {
-  cloneInitialNodes,
-  initialEdges,
-  type FlowEdge,
-  type FlowNode,
-  type NodeStatus,
+import type {
+  FlowEdge,
+  FlowNode,
 } from './model';
+import { isSafeMediaDisplayUrl } from '../../shared/security';
 
-export const WORKFLOW_SCHEMA_VERSION = 4;
+const TRANSIENT_NODE_URL_KEYS = [
+  'signedPreviewUrl',
+  'transientUrl',
+  'previewDataUrl',
+  'resultUrl',
+  'outputUrl',
+  'thumbnailUrl',
+  'posterUrl',
+] as const;
+
+export const WORKFLOW_SCHEMA_VERSION = 5;
 const isStitchArtifactId = (id?: string) => Boolean(id?.startsWith('stitch-idb:'));
 export const LEGACY_WORKFLOW_KEY = 'flowgraph.demo.workflow';
 const WORKFLOW_KEY_PREFIX = 'flowgraph.workflow.v1';
@@ -35,11 +43,11 @@ export const CORRUPTED_WORKFLOW_BACKUP_KEY = 'flowgraph.workflow.corrupted.v1';
  * Historically {@link readSavedWorkflow} compared `schemaVersion === WORKFLOW_SCHEMA_VERSION`
  * and silently discarded anything older, wiping the canvas. We instead accept any
  * payload whose shape is structurally valid (nodes + edges arrays) and forward-migrate
- * it, so legacy v1–v3 graphs survive an extension upgrade.
+ * it, so legacy v1–v4 graphs survive an extension upgrade.
  *
- * Migration is intentionally conservative: node/edge shapes have been additive across
- * schema bumps, so normalising the version and backfilling missing optional fields is
- * sufficient. Returns `undefined` when the payload is too malformed to trust.
+ * v5 migration also splices out removed `preview` nodes, transfers their saved
+ * `runtimeResults` upstream when needed (for instance onto `videoLastFrame`), and
+ * resets stale `skipped` statuses left by the legacy sink-scoping rule back to `idle`.
  */
 export function migrateSavedWorkflow(raw: unknown): SavedWorkflow | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -53,21 +61,82 @@ export function migrateSavedWorkflow(raw: unknown): SavedWorkflow | undefined {
   // so the caller can park a backup rather than corrupt it.
   if (version > WORKFLOW_SCHEMA_VERSION) return undefined;
 
+  const rawNodes = candidate.nodes as FlowNode[];
+  let nextEdges = [...(candidate.edges as FlowEdge[])];
+  const nextRuntimeResults = candidate.runtimeResults ? { ...candidate.runtimeResults } : undefined;
+  const previewIds = new Set(rawNodes.filter((n) => n?.data?.kind === 'preview').map((n) => n.id));
+
+  if (previewIds.size > 0) {
+    for (const previewId of previewIds) {
+      const inEdges = nextEdges.filter((e) => e.target === previewId && e.source !== previewId);
+      const outEdges = nextEdges.filter((e) => e.source === previewId && e.target !== previewId);
+      if (inEdges.length === 1) {
+        const upstream = inEdges[0];
+        if (nextRuntimeResults && nextRuntimeResults[previewId] && !nextRuntimeResults[upstream.source]) {
+          nextRuntimeResults[upstream.source] = nextRuntimeResults[previewId];
+        }
+        const splicedEdges: FlowEdge[] = [];
+        for (const edge of nextEdges) {
+          if (edge.source === previewId || edge.target === previewId) continue;
+          splicedEdges.push(edge);
+        }
+        for (const out of outEdges) {
+          const duplicate = splicedEdges.some((e) =>
+            e.source === upstream.source
+            && (e.sourceHandle ?? '') === (upstream.sourceHandle ?? '')
+            && e.target === out.target
+            && (e.targetHandle ?? '') === (out.targetHandle ?? ''),
+          );
+          if (!duplicate) {
+            splicedEdges.push({
+              ...out,
+              source: upstream.source,
+              sourceHandle: upstream.sourceHandle,
+            });
+          }
+        }
+        nextEdges = splicedEdges;
+      } else {
+        nextEdges = nextEdges.filter((e) => e.source !== previewId && e.target !== previewId);
+      }
+      if (nextRuntimeResults) {
+        delete nextRuntimeResults[previewId];
+      }
+    }
+  }
+
+  const normalizedRuntimeResults = nextRuntimeResults && Object.keys(nextRuntimeResults).length
+    ? nextRuntimeResults
+    : undefined;
+
   return {
     schemaVersion: WORKFLOW_SCHEMA_VERSION,
     workflowId: candidate.workflowId,
     name: typeof candidate.name === 'string' ? candidate.name : 'Untitled workflow',
     savedAt: typeof candidate.savedAt === 'string' ? candidate.savedAt : new Date().toISOString(),
-    nodes: (candidate.nodes as FlowNode[]).map((node) => {
-      if (node.data?.status !== 'success' || !node.data.errorMessage) return node;
-      // Old node-level retries kept HTTP errors after a successful run.
-      // Successful media receipts are authoritative; stale errors are not.
-      return { ...node, data: { ...node.data, errorMessage: undefined,
-        errorCode: undefined, errorRetryable: undefined, diagnosticId: undefined } };
-    }),
-    edges: candidate.edges as FlowEdge[],
+    nodes: rawNodes
+      .filter((node) => !previewIds.has(node.id))
+      .map((node) => {
+        if (node.data?.status === 'skipped') {
+          return { ...node, data: { ...node.data, status: 'idle' } };
+        }
+        if (node.data?.status !== 'success' || !node.data.errorMessage) return node;
+        // Old node-level retries kept HTTP errors after a successful run.
+        // Successful media receipts are authoritative; stale errors are not.
+        return {
+          ...node,
+          data: {
+            ...node.data,
+            errorMessage: undefined,
+            errorCode: undefined,
+            errorRetryable: undefined,
+            diagnosticId: undefined,
+          },
+        };
+      }),
+    edges: nextEdges,
     projectBinding: candidate.projectBinding,
-    runtimeResults: candidate.runtimeResults,
+    runtimeResults: normalizedRuntimeResults,
   };
 }
 
@@ -93,21 +162,30 @@ export function workflowStorageKey(projectId: string, workflowId: string) {
 
 function nodesForPersistence(nodes: FlowNode[]): FlowNode[] {
   return nodes.map((node) => {
-    // Nếu là ảnh/video kéo từ ngoài vào (có dataUrl hoặc previewUrl dạng blob: hay data:),
-    // hoặc có mediaId, thì bảo tồn previewUrl nếu là data: URL để khi reload không bao giờ mất ảnh!
+    // Nếu là ảnh/video cục bộ dạng data: URL an toàn thì bảo tồn để khi reload không mất ảnh;
+    // mọi URL tạm thời (blob:, signed HTTPS, transient) đều bị loại bỏ.
+    const rawPreview = node.data.result?.previewUrl;
+    const rawLocal = node.data.config?.localDataUrl;
     let previewUrl = '';
-    if (node.data.result?.previewUrl?.startsWith('data:')) {
-      previewUrl = node.data.result.previewUrl;
-    } else if (node.data.config?.localDataUrl?.startsWith('data:') || node.data.config?.localDataUrl?.startsWith('blob:')) {
-      previewUrl = node.data.config.localDataUrl;
+    if (typeof rawPreview === 'string' && rawPreview.startsWith('data:') && isSafeMediaDisplayUrl(rawPreview)) {
+      previewUrl = rawPreview;
+    } else if (typeof rawLocal === 'string' && rawLocal.startsWith('data:') && isSafeMediaDisplayUrl(rawLocal)) {
+      previewUrl = rawLocal;
     }
 
     const result = node.data.result ? { ...node.data.result, previewUrl } : undefined;
 
-    // Strip signed URLs or transient URLs
+    // Strip signed/transient URLs and non-durable localDataUrl values.
     const config = { ...node.data.config };
-    delete config.signedPreviewUrl;
-    delete config.transientUrl;
+    for (const key of TRANSIENT_NODE_URL_KEYS) {
+      delete config[key];
+    }
+    if (
+      typeof config.localDataUrl === 'string' &&
+      !(config.localDataUrl.startsWith('data:') && isSafeMediaDisplayUrl(config.localDataUrl))
+    ) {
+      delete config.localDataUrl;
+    }
 
     return {
       ...node,
@@ -305,11 +383,15 @@ export function restoreWorkflow(
             projectId: media.projectId || node.data.result?.projectId,
           };
           restored.data.status = 'success';
-        } else if (node.data.config?.localDataUrl) {
-          // Restore the local preview, but never mark a local pseudo-id as provider success.
+        } else if (
+          typeof node.data.config?.localDataUrl === 'string' &&
+          node.data.config.localDataUrl.startsWith('data:') &&
+          isSafeMediaDisplayUrl(node.data.config.localDataUrl)
+        ) {
+          // Restore the safe local preview, but never mark a local pseudo-id as provider success.
           restored.data.result = {
             type: 'image',
-            previewUrl: String(node.data.config.localDataUrl),
+            previewUrl: node.data.config.localDataUrl,
             mediaId: node.data.result?.mediaId || `local-${node.id}`,
           };
           restored.data.status = 'idle';

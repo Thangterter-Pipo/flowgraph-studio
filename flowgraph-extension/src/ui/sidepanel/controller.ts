@@ -2,13 +2,21 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import type { AccountStatus, CreditsData, FlowStatus, ProjectInfo } from '../../shared/bridge';
 import { formatFlowgraphRuntimeEvent, type FlowgraphRuntimeEventMessage } from './runtimeEventLog';
 
+interface SidepanelLogEntry {
+  id: number;
+  time: string;
+  text: string;
+  error: boolean;
+}
+
 interface Snapshot {
   account: AccountStatus; flow: FlowStatus; credits?: CreditsData;
   refreshing: boolean; projects: ProjectInfo[]; projectsLoading: boolean; projectsLoaded: boolean;
   projectsError?: string; selecting: boolean; running: boolean;
   pendingCreated?: ProjectInfo;
   studioOpen: boolean | undefined;
-  logs: Array<{ id: number; time: string; text: string; error: boolean }>;
+  logs: SidepanelLogEntry[];
+  runtimeError?: SidepanelLogEntry;
   liveRun?: FlowgraphRuntimeEventMessage;
 }
 const ACTIVE_PROJECT_KEY = 'flowgraph.activeProject';
@@ -100,7 +108,7 @@ export function createSidepanelController(
             revision++;
             accountRevision++;
             publish({ projects: [], projectsLoaded: false, projectsError: undefined,
-              pendingCreated: undefined });
+              pendingCreated: undefined, runtimeError: undefined });
             if (projectsWork) projectsQueued = true;
           }
           accountIdentity = identity;
@@ -136,7 +144,7 @@ export function createSidepanelController(
     if (state.flow.state === flow.state
       && (state.flow.projectId || '') === (flow.projectId || '')) return false;
     revision++;
-    publish({ flow, credits: undefined, projects: [], projectsLoaded: false, projectsError: undefined, pendingCreated: undefined });
+    publish({ flow, credits: undefined, projects: [], projectsLoaded: false, projectsError: undefined, pendingCreated: undefined, runtimeError: undefined });
     if (healthWork) queued = true;
     else void refresh();
     return true;
@@ -196,7 +204,7 @@ export function createSidepanelController(
       publish({ projectsError: 'Không thể đổi dự án khi đang chạy, đang chọn hoặc dự án không hợp lệ.' });
       return Promise.resolve();
     }
-    publish({ selecting: true, projectsError: undefined });
+    publish({ selecting: true, projectsError: undefined, runtimeError: undefined });
     selectingProjectId = projectId;
     selectionWork = (async () => {
       try {
@@ -308,6 +316,10 @@ export function createSidepanelController(
     }
     await selectProject(cleanId);
   }
+  function clearRuntimeError() {
+    if (disposed || !state.runtimeError) return;
+    publish({ runtimeError: undefined });
+  }
   function runtimeEvent(message: FlowgraphRuntimeEventMessage) {
     if (!message.kind || disposed) return;
     runtimeRevision++;
@@ -316,12 +328,21 @@ export function createSidepanelController(
       if (message.kind.startsWith('run:') && terminal) runs.delete(message.runId);
       else if (['running', 'validating', 'queued'].includes(message.status ?? '')) runs.add(message.runId);
     }
+    const entry: SidepanelLogEntry = {
+      id: ++logId,
+      time: new Date().toLocaleTimeString('vi-VN'),
+      text: formatFlowgraphRuntimeEvent(message),
+      error: Boolean(message.error) || message.kind === 'run:error' || message.status === 'failed',
+    };
+    const clearsRuntimeError = !entry.error
+      && message.kind === 'run:state'
+      && ['running', 'validating', 'queued', 'success', 'cancelled', 'canceled'].includes(message.status ?? '');
     publish({ running: runs.size > 0,
       ...(message.kind.startsWith('run:') ? { liveRun: message } : {}),
-      logs: [{ id: ++logId, time: new Date().toLocaleTimeString('vi-VN'), text: formatFlowgraphRuntimeEvent(message),
-        error: Boolean(message.error) || message.kind === 'run:error' || message.status === 'failed' }, ...state.logs].slice(0, 20) });
+      ...(entry.error ? { runtimeError: entry } : clearsRuntimeError ? { runtimeError: undefined } : {}),
+      logs: [entry, ...state.logs].slice(0, 20) });
   }
-  return { getSnapshot: () => state, refresh, flowChanged, loadProjects, selectProject, createProject, addCustomProject, runtimeEvent,
+  return { getSnapshot: () => state, refresh, flowChanged, loadProjects, selectProject, createProject, addCustomProject, runtimeEvent, clearRuntimeError,
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     dispose() { disposed = true; revision++; accountRevision++; queued = false; listeners.clear(); },
   };

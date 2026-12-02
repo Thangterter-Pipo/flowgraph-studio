@@ -57,7 +57,7 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('shows a minimal lock screen when no project is active', () => {
+  it('shows a minimal lock screen when no project is active without local offline bypass', () => {
     const connection = makeConnection({ isCanvasUnlocked: false, activeProject: undefined });
     render(
       <ProjectGateOverlay connection={connection}>
@@ -67,6 +67,7 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
     expect(screen.getByText('Chưa có dự án')).toBeInTheDocument();
     // The real canvas must not render behind the minimal lock screen.
     expect(screen.queryByTestId('canvas')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Làm việc Cục bộ/i })).not.toBeInTheDocument();
   });
 
   it('shows the gate dialog with a project selector when locked but a project exists', () => {
@@ -83,6 +84,8 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
     );
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText('CẦN CHỌN DỰ ÁN')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Làm việc Cục bộ/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Đóng' })).not.toBeInTheDocument();
   });
 
   it('never allows bypassing DỰ ÁN KHÔNG KHỚP mismatch gate via close or offline button', () => {
@@ -107,7 +110,7 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
     expect(screen.queryByRole('button', { name: 'Đóng' })).not.toBeInTheDocument();
   });
 
-  it('re-locks immediately when PROJECT_MISMATCH occurs even after entering offline bypass', () => {
+  it('keeps gate fail-closed on Escape and never renders offline bypass when disconnected', () => {
     const disconnected = makeConnection({
       isCanvasUnlocked: false,
       account: { state: 'DISCONNECTED' } as StudioConnection['account'],
@@ -120,8 +123,12 @@ describe('ProjectGateOverlay — fail-closed canvas lock', () => {
         <div data-testid="canvas">CANVAS</div>
       </ProjectGateOverlay>,
     );
-    fireEvent.click(screen.getByRole('button', { name: /Làm việc Cục bộ/i }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(screen.queryByRole('button', { name: /Làm việc Cục bộ/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Đóng' })).not.toBeInTheDocument();
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     const mismatched = makeConnection({
       isCanvasUnlocked: false,
@@ -183,6 +190,44 @@ describe('ProjectDropdown — create flow', () => {
     fireEvent.click(trigger);
     // Trigger is disabled and the menu never opens.
     expect(trigger).toBeDisabled();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('shows only project items without red partial/error banner, truncated IDs, or redundant close button when projects exist', () => {
+    const connection = makeConnection({
+      projects: [
+        { projectId: 'be520186-1234-5678-90ab-cdef12345678', projectTitle: 'Tháng 12 02 - 15:55' },
+      ],
+      projectsError: 'Danh sách chỉ bao gồm các dự án đang hiển thị ở trang Google Flow.',
+    });
+    render(<ProjectDropdown connection={connection} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /My Project/i }));
+
+    expect(screen.getByText('Tháng 12 02 - 15:55')).toBeInTheDocument();
+    expect(screen.queryByText(/Danh sách chỉ bao gồm/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/be520186/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Chưa có dự án/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Đóng danh sách dự án/i })).not.toBeInTheDocument();
+  });
+
+  it('shows "Chưa có dự án" only when no projects exist and closes when clicking outside', () => {
+    const connection = makeConnection({
+      projects: [],
+      projectsLoading: false,
+      projectsError: undefined,
+    });
+    render(
+      <div>
+        <button type="button">Outside</button>
+        <ProjectDropdown connection={connection} />
+      </div>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /My Project/i }));
+    expect(screen.getByText('Chưa có dự án')).toBeInTheDocument();
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside' }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 });

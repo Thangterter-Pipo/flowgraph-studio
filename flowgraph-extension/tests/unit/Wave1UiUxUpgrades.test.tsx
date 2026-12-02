@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { isImeComposing } from '../../src/ui/studio/canvasKeyboard';
 import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';
-import { FilmBiblePanel } from '../../src/ui/studio/FilmBiblePanel';
 import { ProjectDropdown } from '../../src/ui/studio/ProjectGate';
 import { AiSkillsPanel } from '../../src/ui/studio/AiSkillsPanel';
 import { deleteFilmBibleEntry, readFilmBible, updateFilmBible } from '../../src/agent/filmBible';
@@ -130,8 +129,9 @@ describe('Wave 1 — IME composition guard (isComposing & keyCode 229)', () => {
   });
 });
 
-describe('Wave 1 — Docked Sidebar, Approval Card, Chat Unlock & Attachment Safety', () => {
-  it('defaults to right 380px sidebar, switches right/left/bottom/collapsed without remounting draft or attachments, and clamps resize 320-520px', () => {
+describe('Wave 1 — Bottom-Only Max-Height Dock, Approval Card, Chat Unlock & Attachment Safety', () => {
+  it('locks dock to bottom at max height (ignoring legacy side/collapsed storage), removes position/collapse buttons, and preserves draft & attachments', () => {
+    localStorage.setItem('flowgraph.copilotDockPosition.v1', 'left');
     const { container } = render(
       <div className="copilot-workspace" data-testid="workspace">
         <FloatingCopilotDock
@@ -142,8 +142,15 @@ describe('Wave 1 — Docked Sidebar, Approval Card, Chat Unlock & Attachment Saf
       </div>,
     );
     const workspace = screen.getByTestId('workspace');
-    expect(workspace.dataset.copilotDock).toBe('right');
-    expect(workspace.style.getPropertyValue('--copilot-width')).toBe('380px');
+    expect(workspace.dataset.copilotDock).toBe('bottom');
+    expect(workspace.style.getPropertyValue('--copilot-width')).toBe('');
+    const separator = screen.getByRole('separator', { name: 'Thay đổi kích thước khung AI Director' });
+    const maxHeight = Number(separator.getAttribute('aria-valuemax'));
+    expect(maxHeight).toBeGreaterThanOrEqual(900);
+    expect(workspace.style.getPropertyValue('--copilot-height')).toBe(`${maxHeight}px`);
+    expect(screen.queryByRole('button', { name: 'Vị trí khung AI Director' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Thu gọn khung AI Director' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Mở khung AI Director' })).toBeNull();
 
     // Type draft text & attach a supported file
     const textarea = screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement;
@@ -154,32 +161,19 @@ describe('Wave 1 — Docked Sidebar, Approval Card, Chat Unlock & Attachment Saf
     });
     expect(screen.getByText('hero.png')).toBeTruthy();
 
-    // Keyboard resize clamping (320px–520px)
-    const separator = screen.getByRole('separator', { name: 'Thay đổi kích thước khung AI Director' });
-    for (let i = 0; i < 12; i++) fireEvent.keyDown(separator, { key: 'ArrowLeft' });
-    expect(workspace.style.getPropertyValue('--copilot-width')).toBe('520px');
-    for (let i = 0; i < 20; i++) fireEvent.keyDown(separator, { key: 'ArrowRight' });
-    expect(workspace.style.getPropertyValue('--copilot-width')).toBe('320px');
+    // Keyboard resize vertically from max height
+    fireEvent.keyDown(separator, { key: 'ArrowDown' });
+    expect(workspace.style.getPropertyValue('--copilot-height')).toBe(`${maxHeight - 20}px`);
 
-    // Switch through Left -> Bottom -> Collapsed -> Reopen without remounting
-    const posBtn = screen.getByRole('button', { name: 'Vị trí khung AI Director' });
-    fireEvent.click(posBtn);
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Bên trái' }));
-    expect(workspace.dataset.copilotDock).toBe('left');
+    // Hide chat to bottom pill and reopen -> height resets to max, draft & attachment survive
+    fireEvent.click(screen.getByRole('button', { name: 'Thu gọn lịch sử hội thoại' }));
+    expect(workspace.dataset.copilotChatVisible).toBe('false');
     expect((screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement).value).toBe('Giữ nguyên bản nháp này');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Vị trí khung AI Director' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dưới đáy' }));
-    expect(workspace.dataset.copilotDock).toBe('bottom');
     expect(screen.getByText('hero.png')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Vị trí khung AI Director' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Thu gọn' }));
-    expect(workspace.dataset.copilotDock).toBe('collapsed');
-
-    // Reopen from collapsed rail and verify draft & attachment survived intact
-    fireEvent.click(screen.getByRole('button', { name: 'Mở khung AI Director' }));
-    expect(workspace.dataset.copilotDock).toBe('bottom');
+    fireEvent.click(screen.getByRole('button', { name: 'Hiện hội thoại AI Director' }));
+    expect(workspace.dataset.copilotChatVisible).toBe('true');
+    expect(workspace.style.getPropertyValue('--copilot-height')).toBe(`${maxHeight}px`);
     expect((screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement).value).toBe('Giữ nguyên bản nháp này');
     expect(screen.getByText('hero.png')).toBeTruthy();
   });
@@ -308,9 +302,7 @@ describe('Wave 1 — Docked Sidebar, Approval Card, Chat Unlock & Attachment Saf
     const workspace = screen.getByTestId('workspace');
     const pane = screen.getByTestId('rf-pane');
 
-    // Switch to bottom dock
-    fireEvent.click(screen.getByRole('button', { name: 'Vị trí khung AI Director' }));
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dưới đáy' }));
+    // Starts permanently docked at bottom with chat visible
     expect(workspace.dataset.copilotDock).toBe('bottom');
     expect(workspace.dataset.copilotChatVisible).toBe('true');
 
@@ -371,10 +363,10 @@ describe('Wave 1 — Docked Sidebar, Approval Card, Chat Unlock & Attachment Saf
     await waitFor(() => expect(agentMock.approvalDecision).toBe(false));
   });
 
-  it('supports 1-click collapse button, Ctrl+J shortcut (ignoring IME keyCode 229), and topbar toggle events', () => {
-    const dockEvents: string[] = [];
+  it('supports header hide button, Ctrl+J shortcut (ignoring IME keyCode 229), and topbar toggle events while remaining bottom-docked', () => {
+    const dockEvents: Array<{ dockPosition: string; chatVisible?: boolean }> = [];
     const onDockChanged = (e: Event) => {
-      dockEvents.push((e as CustomEvent<{ dockPosition: string }>).detail.dockPosition);
+      dockEvents.push((e as CustomEvent<{ dockPosition: string; chatVisible?: boolean }>).detail);
     };
     window.addEventListener('flowgraph:director-dock-changed', onDockChanged);
 
@@ -389,45 +381,48 @@ describe('Wave 1 — Docked Sidebar, Approval Card, Chat Unlock & Attachment Saf
         </div>,
       );
       const workspace = screen.getByTestId('workspace');
-      expect(workspace.dataset.copilotDock).toBe('right');
-      expect(dockEvents.at(-1)).toBe('right');
+      expect(workspace.dataset.copilotDock).toBe('bottom');
+      expect(workspace.dataset.copilotChatVisible).toBe('true');
+      expect(dockEvents.at(-1)).toEqual({ dockPosition: 'bottom', chatVisible: true });
 
-      // 1-click collapse button in header
-      fireEvent.click(screen.getByRole('button', { name: 'Thu gọn khung AI Director' }));
-      expect(workspace.dataset.copilotDock).toBe('collapsed');
-      expect(dockEvents.at(-1)).toBe('collapsed');
+      // 1-click hide history button in header
+      fireEvent.click(screen.getByRole('button', { name: 'Thu gọn lịch sử hội thoại' }));
+      expect(workspace.dataset.copilotDock).toBe('bottom');
+      expect(workspace.dataset.copilotChatVisible).toBe('false');
+      expect(dockEvents.at(-1)).toEqual({ dockPosition: 'bottom', chatVisible: false });
 
       // IME keyCode 229 must NOT trigger Ctrl+J toggle
       fireEvent.keyDown(window, { key: 'j', ctrlKey: true, keyCode: 229 });
-      expect(workspace.dataset.copilotDock).toBe('collapsed');
+      expect(workspace.dataset.copilotChatVisible).toBe('false');
 
-      // Ctrl+J toggles back to lastExpandedDock ('right') and collapses again
+      // Ctrl+J toggles chat visibility back to true (at max height) and false again
       fireEvent.keyDown(window, { key: 'j', ctrlKey: true });
-      expect(workspace.dataset.copilotDock).toBe('right');
-      expect(dockEvents.at(-1)).toBe('right');
+      expect(workspace.dataset.copilotDock).toBe('bottom');
+      expect(workspace.dataset.copilotChatVisible).toBe('true');
+      expect(dockEvents.at(-1)).toEqual({ dockPosition: 'bottom', chatVisible: true });
 
       fireEvent.keyDown(window, { key: 'J', metaKey: true });
-      expect(workspace.dataset.copilotDock).toBe('collapsed');
+      expect(workspace.dataset.copilotChatVisible).toBe('false');
 
-      // Topbar toggle CustomEvent toggles between collapsed and lastExpandedDock
+      // Topbar toggle CustomEvent toggles chat visibility while keeping bottom dock
       act(() => {
         window.dispatchEvent(new CustomEvent('flowgraph:toggle-director-dock'));
       });
-      expect(workspace.dataset.copilotDock).toBe('right');
-      expect(dockEvents.at(-1)).toBe('right');
+      expect(workspace.dataset.copilotDock).toBe('bottom');
+      expect(workspace.dataset.copilotChatVisible).toBe('true');
+      expect(dockEvents.at(-1)).toEqual({ dockPosition: 'bottom', chatVisible: true });
 
-      // Verify Studio topbar wires the AI toggle button & dock-changed sync
+      // Studio topbar omits the removed AI toggle button while Ctrl+J & toggle event still work above
       const mainSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/main.tsx'), 'utf8');
-      expect(mainSrc).toContain('flowgraph:toggle-director-dock');
-      expect(mainSrc).toContain('flowgraph:director-dock-changed');
-      expect(mainSrc).toContain('aria-label="Bật/Tắt khung AI Director"');
+      expect(mainSrc).not.toContain('topbar-ai-toggle');
+      expect(mainSrc).not.toContain('aria-label="Bật/Tắt khung AI Director"');
     } finally {
       window.removeEventListener('flowgraph:director-dock-changed', onDockChanged);
     }
   });
 });
 
-describe('Wave 1 — Film Bible CRUD (deleteFilmBibleEntry + UI cards & reference thumbnails)', () => {
+describe('Wave 1 — Film Bible CRUD (deleteFilmBibleEntry)', () => {
   it('deletes an entry with optimistic revision checks and rejects stale revisions', () => {
     const pid = 'bible-delete-proj';
     updateFilmBible(pid, {
@@ -443,32 +438,6 @@ describe('Wave 1 — Film Bible CRUD (deleteFilmBibleEntry + UI cards & referenc
     const after = deleteFilmBibleEntry(pid, { section: 'characters', expectedRevision: 1, id: 'hero' });
     expect(after.revision).toBe(2);
     expect(after.characters).toEqual([]);
-  });
-
-  it('renders character reference thumbnails from verified project nodes and supports inline-confirmed delete in FilmBiblePanel', () => {
-    const pid = 'bible-ui-proj';
-    const mediaId = '11111111-1111-4111-8111-111111111111';
-    updateFilmBible(pid, {
-      section: 'characters',
-      expectedRevision: 0,
-      id: 'lead',
-      fields: { name: 'Minh', description: 'Áo khoác xanh rêu', referenceMediaId: mediaId },
-    });
-    const imgNode = node('img1', 't2i', 0, 0);
-    imgNode.data.status = 'success';
-    imgNode.data.result = {
-      type: 'image',
-      mediaId,
-      projectId: pid,
-      previewUrl: 'https://lh3.googleusercontent.com/asb/demo-char.png',
-    };
-
-    render(<FilmBiblePanel projectId={pid} nodes={[imgNode]} onClose={vi.fn()} docked />);
-    fireEvent.change(screen.getByLabelText('Chọn phần Film Bible'), { target: { value: 'characters' } });
-    expect(screen.getByRole('listitem').textContent).toContain('Minh');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Xóa Minh' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa' }));
     expect(readFilmBible(pid).characters).toEqual([]);
   });
 });
@@ -495,16 +464,15 @@ describe('Wave 1 — Safe clear_canvas stale graph rejection & Studio Offline/Do
     expect(nodes).toHaveLength(2);
   });
 
-  it('wires Film Bible & Visual QC onto Studio left dock, removes dead elapsed state, and updates SYSTEM.ts', () => {
+  it('omits Hồ sơ & QC from Studio left dock, removes dead elapsed state, and updates SYSTEM.ts', () => {
     const mainSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/main.tsx'), 'utf8');
     const execSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/runWorkflowExecution.ts'), 'utf8');
     expect(mainSrc).not.toContain('const [elapsed, setElapsed]');
     expect(execSrc).not.toContain('setElapsed');
-    expect(mainSrc).toContain("activeDockTab === 'bible'");
-    expect(mainSrc).toContain("activeDockTab === 'qc'");
-    expect(mainSrc).toContain('<FilmBiblePanel');
-    expect(mainSrc).toContain('<VisualQcPanel');
-    expect(CORE_RULES).not.toContain('not user-facing panels');
-    expect(CORE_RULES).not.toContain('never instruct the user to open these panels');
+    expect(mainSrc).not.toContain("activeDockTab === 'bible'");
+    expect(mainSrc).not.toContain("activeDockTab === 'qc'");
+    expect(mainSrc).not.toContain('<FilmBiblePanel');
+    expect(mainSrc).not.toContain('<VisualQcPanel');
+    expect(CORE_RULES).toContain('no Hồ sơ or QC tabs');
   });
 });
