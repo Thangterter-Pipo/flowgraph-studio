@@ -2,7 +2,7 @@
 
 **Ngày:** 2026-10-26
 **Dự án test:** `dfbb6531-5dee-4592-982a-f721e2aed98d`
-**Tài khoản:** thang1411238030@gmail.com (tier PRO)
+**Tài khoản:** `<redacted-test-account>` (tier PRO)
 **Môi trường:** Chrome 155 + CDP `127.0.0.1:9222`, extension `doibgbebcgbecadimjcclbbhpaodijdp` (từ `dist/`)
 **Phạm vi:** Chỉ điều tra + chụp runtime. **Không sửa mã nguồn production.**
 
