@@ -63,9 +63,9 @@ describe('VideoNodeInspector readable zoom-independent controls', () => {
 
     const imgUp = createFlowNode('up-i', 'imageUpscale', 0, 0);
     const imgUpHtml = renderToStaticMarkup(<VideoNodeInspector node={imgUp} locked={false} onChange={() => {}} onClose={() => {}} />);
-    expect(imgUpHtml).toContain('Image Upscale hiện tạm khóa');
-    expect(capabilityFor('imageUpscale').experimental).toBe(true);
-    expect(capabilityFor('imageUpscale').maturity).toBe('RUNTIME_PARTIAL');
+    expect(imgUpHtml).not.toContain('tạm khóa');
+    expect(capabilityFor('imageUpscale').experimental).toBe(false);
+    expect(capabilityFor('imageUpscale').maturity).toBe('RUNTIME_VERIFIED');
 
     const batchErr = friendlyError('BATCH_OUTPUT_NOT_SUPPORTED: Text-to-Image x2–x4 is blocked', 'INVALID_INPUT');
     expect(batchErr.message).toContain('x1');

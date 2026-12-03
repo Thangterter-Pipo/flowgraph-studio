@@ -154,11 +154,6 @@ export function NodeInspector({ node, locked, onChange, onClose }: NodeInspector
         Lưu ý: thực thi T2I hàng loạt (x2–x4) hiện tạm khóa ở runtime cho đến khi hợp đồng nhiều đầu ra được xác minh; hãy đặt về x1 để chạy ổn định.
       </p>
     )}
-    {node.data.kind === 'imageUpscale' && (
-      <p className="fg-node-inspector-hint" role="status">
-        Lưu ý: Image Upscale hiện tạm khóa ở runtime cho đến khi xác minh được đối chiếu chính xác tệp tải về.
-      </p>
-    )}
     {locked && <p className="fg-node-inspector-hint" role="status">
       Cấu hình đang khóa khi dự án chưa sẵn sàng hoặc workflow đang chạy.
     </p>}

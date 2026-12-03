@@ -166,7 +166,7 @@ describe('Exhaustive Workflow Wiring, Preflight & Execution Matrix', () => {
       expect(capabilityFor(row.kind).maturity).not.toBe('COMING_SOON');
     }
 
-    expect(paletteSpecForKind('imageUpscale')?.experimental).toBe(true);
+    expect(Boolean(paletteSpecForKind('imageUpscale')?.experimental)).toBe(false);
     expect(getPresentationSpec('imageSelect').archetype).toBe('utility');
     expect(portsForKind('storyboardSplit').outputs.find((p) => p.id === 'shot5')?.required).toBe(false);
     expect(portsForKind('storyboardSplit').outputs.find((p) => p.id === 'shot9')?.required).toBe(false);

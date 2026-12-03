@@ -19,8 +19,8 @@ export interface NodeLibraryProps {
 const CATEGORIES = [
   { id: 'input',     name: 'ĐẦU VÀO',          kinds: ['prompt', 'imageInput', 'videoInput'] },
   { id: 'ai',        name: 'AI & TĂNG CƯỜNG',  kinds: ['gemini', 'creationAgent'] },
-  { id: 'image',     name: 'ẢNH',              kinds: ['t2i', 'imageSelect', 'imageUpscale', 'imageWatermarkRemove', 'imageTransform', 'storyboardSplit'] },
-  { id: 'video',     name: 'VIDEO',            kinds: ['t2v', 'i2v', 'interpolation', 'extend', 'reference', 'videoUpscale', 'videoWatermarkRemove', 'videoLastFrame', 'videoConcat'] },
+  { id: 'image',     name: 'ẢNH',              kinds: ['t2i', 'imageSelect', 'imageUpscale', 'imageTransform'] },
+  { id: 'video',     name: 'VIDEO',            kinds: ['t2v', 'i2v', 'interpolation', 'extend', 'reference', 'videoUpscale', 'videoLastFrame', 'videoConcat'] },
   { id: 'character', name: 'NHÂN VẬT',         kinds: ['characterAssign', 'likenessCheck', 'likenessList'] },
   { id: 'output',    name: 'ĐẦU RA',           kinds: ['download'] },
   { id: 'logic',     name: 'LOGIC & ĐIỀU KHIỂN', kinds: ['condition', 'delay', 'note', 'cancelGeneration'] },
@@ -112,17 +112,22 @@ function NodeLibraryImpl({
 
       {/* Filter pills */}
       <div className="sidebar-filter-pills" role="group" aria-label="Lọc loại node">
-        {(['All', 'Image', 'Video', 'Utility'] as const).map((filter) => (
-          <button
-            key={filter}
-            type="button"
-            aria-pressed={activeFilter === filter}
-            className={`filter-pill-btn ${activeFilter === filter ? 'active' : ''}`}
-            onClick={() => setActiveFilter(filter)}
-          >
-            {FILTER_LABELS[filter]}
-          </button>
-        ))}
+        {(['All', 'Image', 'Video', 'Utility'] as const).map((filter) => {
+          const isDisabled = filter === 'Utility';
+          return (
+            <button
+              key={filter}
+              type="button"
+              disabled={isDisabled}
+              title={isDisabled ? 'Tạm vô hiệu hóa' : undefined}
+              aria-pressed={activeFilter === filter}
+              className={`filter-pill-btn ${activeFilter === filter ? 'active' : ''}`}
+              onClick={() => { if (!isDisabled) setActiveFilter(filter); }}
+            >
+              {FILTER_LABELS[filter]}
+            </button>
+          );
+        })}
       </div>
 
       {/* Node list grouped by category */}

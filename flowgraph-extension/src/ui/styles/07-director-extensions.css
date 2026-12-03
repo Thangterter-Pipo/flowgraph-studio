@@ -3075,24 +3075,30 @@ html[data-theme="modern-minimal-dark"] .studio-app .react-flow__background {
   opacity: .75;
 }
 
-/* Dock the log against the canvas while preserving the fixed sidebar and nav. */
-@media(min-width:900px) {
-  .studio-app:has(.node-library) .debug-log-drawer {
-    left: 400px;
-  }
-}
-
-@media(max-width:899px) {
-  .studio-app .debug-log-drawer {
-    left: 80px;
-    max-width: calc(100vw - 80px);
-  }
-}
-
-/* Visible keyboard/pointer resizing for the bottom Debug panel. */
+/* Dock the log flush against the nav rail or open sidebar with zero gap. */
 .studio-app .debug-log-drawer {
+  left: 68px;
+  right: 0;
+  border-left: 1px solid var(--line);
+  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.28);
   max-height: calc(100dvh - 90px);
   min-height: 190px;
+}
+
+@media(min-width:769px) {
+  .studio-app:has(.studio-main.has-sidebar .node-library:not(.media-library-sidebar)) .debug-log-drawer {
+    left: calc(68px + 173px);
+  }
+  .studio-app:has(.studio-main.has-sidebar .media-library-sidebar) .debug-log-drawer {
+    left: calc(68px + min(320px, 34vw));
+  }
+}
+
+@media(max-width:768px) {
+  .studio-app .debug-log-drawer {
+    left: 68px;
+    max-width: calc(100vw - 68px);
+  }
 }
 
 .studio-app .debug-resize-grip {
@@ -3173,6 +3179,11 @@ html[data-theme="modern-minimal-dark"] .studio-app .react-flow__background {
   border-radius: 7px;
   border: 1px solid transparent;
   font-size: 11px;
+}
+
+.studio-app .node-library:not(.media-library-sidebar) .sidebar-filter-pills .filter-pill-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 /* Provider media picker: inline validation instead of console-only warnings. */

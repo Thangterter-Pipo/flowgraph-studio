@@ -361,8 +361,12 @@ describe('Sidebar filter pills unified FlowGraph Blue & WCAG AA contrast (Light 
     expect(allBtn).toHaveAttribute('aria-pressed', 'false');
     expect(allBtn.classList.contains('active')).toBe(false);
 
+    expect(utilBtn).toBeDisabled();
     fireEvent.click(utilBtn);
-    expect(utilBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(utilBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByText('Storyboard 9-Grid')).toBeNull();
+    expect(screen.queryByText('Xóa watermark video')).toBeNull();
+    expect(screen.queryByText('Xóa watermark ảnh')).toBeNull();
   });
 });
 

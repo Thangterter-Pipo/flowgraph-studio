@@ -237,11 +237,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const isGemini = archetype === 'gemini';
   const isCharacter = archetype === 'character-card';
   const isDownload = archetype === 'download';
-  const isImageUpscale = data.kind === 'imageUpscale';
   const isLogicOrUtility = archetype === 'logic' || archetype === 'utility';
-  const runtimeNotice = isImageUpscale
-    ? 'Lưu ý: Image Upscale hiện tạm khóa fail-closed ở runtime, chờ xác minh đối chiếu tệp tải về.'
-    : null;
 
   // Trạng thái Thu Gọn / Mở Rộng Node Siêu Tối Giản
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -1579,19 +1575,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               <button type="button" className="btn-stitch-secondary" onClick={handleOpenClick}>
                 <ExternalLink size={12} aria-hidden="true" /> Mở
               </button>
-              <button
-                className="btn-stitch-secondary"
-                type="button"
-                title="Hậu xử lý watermark cục bộ cho ảnh hoặc video đã tải. Không ghi đè file gốc."
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const type = result?.type === 'video' ? 'video' : 'image';
-                  const page = chrome.runtime.getURL(`watermark.html?type=${type}`);
-                  void chrome.tabs.create({ url: page });
-                }}
-              >
-                Xóa watermark
-              </button>
             </div>
           ) : isGemini ? (
             /* Footer chuyên biệt cho Gemini */
@@ -1667,7 +1650,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 onChange={(val) => dispatchUpdate('cleanBorders', val)}
               />
             </div>
-          ) : isImageUpscale || data.kind === 'videoUpscale' ? (
+          ) : data.kind === 'imageUpscale' || data.kind === 'videoUpscale' ? (
             /* Footer chuyên biệt cho Upscale */
             <div className="inline-combobox-toolbar nodrag nopan">
               <CustomCombobox
@@ -1759,27 +1742,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 />
               )}
             </div>
-          )}
-          {runtimeNotice && (
-            <p
-              className="node-runtime-notice"
-              role="status"
-              style={{
-                margin: '10px 0 0',
-                padding: '6px 8px',
-                borderRadius: '7px',
-                border: '1px solid var(--line, rgba(148, 163, 184, 0.28))',
-                background: 'color-mix(in srgb, var(--muted, #94a3b8) 8%, transparent)',
-                color: 'var(--muted, #94a3b8)',
-                fontSize: '11.5px',
-                lineHeight: '1.38',
-                overflowWrap: 'anywhere',
-                boxShadow: 'none',
-                textShadow: 'none',
-              }}
-            >
-              {runtimeNotice}
-            </p>
           )}
         </div>
       )}

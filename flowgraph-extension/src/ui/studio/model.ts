@@ -134,7 +134,6 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'blue',
     group: 'Image',
     preview: 'image',
-    experimental: true,
     config: { model: '2K', serviceTier: 'SERVICE_TIER_INTERMEDIATE', targetResolution: '2K', mediaSource: 'Input MediaRef' },
   },
   {

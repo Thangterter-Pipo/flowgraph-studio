@@ -283,7 +283,6 @@ export function CompatibleNodesMenu({
     if (emitsTypes.has('IMAGE')) {
       quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'interpolation', label: 'Start - End Frame', icon: Film });
-      quickSpawnKinds.push({ kind: 'storyboardSplit', label: 'Storyboard Grid Splitter', icon: ImageIcon });
     }
     if (emitsTypes.has('VIDEO')) {
       quickSpawnKinds.push({ kind: 'extend', label: 'Mở rộng video (Extend)', icon: Film });
