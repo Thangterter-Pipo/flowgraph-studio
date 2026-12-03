@@ -88,6 +88,28 @@ export function readFlowProjectCards(expectedUrl: string): ProjectListData {
   return projects.length ? { projects, source: 'flow-dom', partial: true } : unavailable();
 }
 
+// Serialized by executeScript: keep all logic self-contained inside this read-only function.
+export function readFlowAccountIdentity(): { email?: string; name?: string } | null {
+  const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
+  const nodes = Array.from(document.querySelectorAll<HTMLElement>(
+    'a[aria-label], button[aria-label], [role="button"][aria-label], img[alt], [data-email], [title]',
+  ));
+  const texts = nodes.flatMap((n) => [
+    n.getAttribute('aria-label') || '',
+    n.getAttribute('data-email') || '',
+    n.getAttribute('alt') || '',
+    n.getAttribute('title') || '',
+  ]);
+  const ranked = [...texts.filter((t) => /google|tài khoản/i.test(t)), ...texts];
+  for (const label of ranked) {
+    const m = label.match(EMAIL);
+    if (!m) continue;
+    const nameMatch = label.match(/Tài khoản Google:\s*([^\n(]+)/i) || label.match(/Google Account:\s*([^\n(]+)/i);
+    return { email: m[0].trim(), name: nameMatch ? nameMatch[1].trim() : undefined };
+  }
+  return null;
+}
+
 export async function handleAccountStatus(): Promise<AccountStatus> {
   const { findFlowTab, ensureSession } = deps;
   let statusTabId: number | undefined;
@@ -104,19 +126,7 @@ export async function handleAccountStatus(): Promise<AccountStatus> {
     try {
       const injected = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: () => {
-          const el = document.querySelector('a.gb_C, [aria-label*="@gmail.com"], [aria-label*="Tài khoản Google" i], [aria-label*="Google Account" i]');
-          if (el) {
-            const aria = el.getAttribute('aria-label') || '';
-            const emailMatch = aria.match(/\(([^)]+@[^)]+)\)/i);
-            const nameMatch = aria.match(/Tài khoản Google:\s*([^\n(]+)/i) || aria.match(/Google Account:\s*([^\n(]+)/i);
-            return {
-              email: emailMatch ? emailMatch[1].trim() : undefined,
-              name: nameMatch ? nameMatch[1].trim() : undefined,
-            };
-          }
-          return null;
-        },
+        func: readFlowAccountIdentity,
       });
       const userFromDom = injected?.[0]?.result;
       if (userFromDom?.email) {
@@ -126,7 +136,34 @@ export async function handleAccountStatus(): Promise<AccountStatus> {
           name: userFromDom.name,
         };
       }
-    } catch {}
+    } catch {
+      // Ignore DOM probe errors and fall through to MAIN world WIZ probe.
+    }
+
+    try {
+      const wizInjected = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: 'MAIN',
+        func: () => {
+          const wiz = (window as { WIZ_global_data?: Record<string, unknown> }).WIZ_global_data;
+          const rawEmail = wiz?.oPEP7c;
+          const email = typeof rawEmail === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) ? rawEmail : undefined;
+          return { email, signedIn: Boolean(wiz?.SNlM0e) };
+        },
+      });
+      const wizIdentity = wizInjected?.[0]?.result;
+      if (wizIdentity?.email) {
+        return {
+          state: 'CONNECTED',
+          email: wizIdentity.email,
+        };
+      }
+      if (wizIdentity?.signedIn) {
+        return { state: 'CONNECTED' };
+      }
+    } catch {
+      // Ignore MAIN world probe errors and fall through to existing status flow.
+    }
 
     if (isFlowGoogleOrigin(tab.url)) {
       return { state: 'CHECKING', error: 'Chưa xác minh được tài khoản Google trên tab Flow đang chọn.' };
