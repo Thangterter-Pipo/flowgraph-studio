@@ -1,90 +1,90 @@
-# Contributing to FlowGraph Extension 🚀
+# Contributing to FlowGraph Studio 🚀
 
-Cảm ơn bạn đã quan tâm và muốn đóng góp cho **FlowGraph Extension**! 
+Cảm ơn bạn đã quan tâm và muốn đóng góp cho **FlowGraph Studio**!
 
-Dự án này là một Chrome Extension (Manifest V3) Node-based Visual Workflow Builder dành cho **Google Flow & Veo AI Studio**. Dưới đây là hướng dẫn chi tiết để bạn có thể bắt đầu đóng góp mã nguồn một cách nhanh chóng và hiệu quả.
+Dự án là Chrome Extension (Manifest V3) mang lại Visual Node-based Workflow Builder & AI Director dành cho **Google Flow & Veo AI** ([`flow.google.com`](https://flow.google.com/)). Dưới đây là quy trình phát triển và tiêu chuẩn kỹ thuật hiện hành của repo.
 
 ---
 
 ## 🛠️ Quy Trình Đóng Góp (Contribution Workflow)
 
 ### Step 1: Fork & Clone Repository
-1. Nhấn nút **Fork** ở góc trên bên phải của repo này để tạo bản sao về tài khoản GitHub của bạn.
-2. Clone repo cá nhân về máy local:
+1. Nhấn **Fork** ở góc trên bên phải của [`Thangterter-Pipo/flowgraph-studio`](https://github.com/Thangterter-Pipo/flowgraph-studio).
+2. Clone repo cá nhân về máy:
    ```bash
-   git clone https://github.com/YOUR_USERNAME/flowgraph-extension.git
-   cd flowgraph-extension
+   git clone https://github.com/YOUR_USERNAME/flowgraph-studio.git
+   cd flowgraph-studio/flowgraph-extension
    ```
 
-### Step 2: Cài Đặt Môi Trường Phát Triển
-Đảm bảo máy của bạn đã cài **Node.js** (v18+ hoặc LTS):
+### Step 2: Cài Đặt & Build Môi Trường Phát Triển
+Yêu cầu **Node.js 20+** (hoặc 18+) và **npm**:
+
 ```bash
-# Cài đặt toàn bộ dependencies
-npm install
+# Cài đặt dependencies đúng lockfile
+npm ci
 
-# Khởi chạy chế độ Watch Mode (tự động re-build khi sửa code)
-npm run watch
+# Khởi chạy Vite dev server (UI hot reload)
+npm run dev
 
-# Hoặc build bản production Manifest V3 (output ra thư mục dist/)
+# Build bản sản xuất Manifest V3 (xuất ra dist/ + bundle service-worker.js)
 npm run build
 ```
 
-### Step 3: Tải Extension Vào Trình Duyệt Để Dev/Test
-1. Mở Chrome / Cốc Cốc và truy cập: `chrome://extensions`
-2. Bật cờ **Developer mode (Chế độ dành cho nhà phát triển)** ở góc trên bên phải.
-3. Bấm **Load unpacked (Tải tiện ích đã giải nén)** và chọn thư mục `dist/` vừa build.
-4. Mỗi khi sửa code, bạn chỉ cần nạp lại extension trên trang `chrome://extensions` và F5 lại trang Google Flow ([`labs.google/fx/tools/flow`](https://labs.google/fx/tools/flow)).
+> Lưu ý: `npm run build` sẽ chạy `scripts/build-bridge.mjs`, cập nhật `public/background/service-worker.js` và đồng bộ `dist/`. Trong các đợt kiểm tra chỉ đọc (`audit`), tránh chạy `npm run build` bừa bãi nếu đang có thay đổi chưa lưu.
 
-### Step 4: Tạo Branch Mới
-Luôn tạo branch mới cho từng tính năng hoặc lỗi bạn muốn xử lý:
+### Step 3: Nạp Extension Vào Chrome Để Thử Nghiệm
+1. Mở Chrome (hoặc trình duyệt Chromium) và vào `chrome://extensions/`.
+2. Bật **Developer mode (Chế độ dành cho nhà phát triển)**.
+3. Bấm **Load unpacked (Tải tiện ích đã giải nén)** và chọn thư mục `flowgraph-extension/dist/`.
+4. Mở [`https://flow.google.com/`](https://flow.google.com/) và đăng nhập thủ công. Mỗi lần sửa `src/` hoặc `public/`, chạy `npm run build`, bấm nút **Tải lại (Reload)** extension trên `chrome://extensions/` rồi F5 lại tab Flow/Studio.
+
+### Step 4: Tạo Branch Riêng Cho Từng Thay Đổi
 ```bash
-git checkout -b feat/tentinhnangmoi
-# Hoặc sửa lỗi:
-git checkout -b fix/mota-loi
+git checkout -b feat/short-description
+# hoặc
+git checkout -b fix/short-description
 ```
 
-### Step 5: Đảm Bảo Kiểm Thử (Unit Tests)
-Dự án sử dụng **Vitest** để kiểm thử tự động. Hãy đảm bảo tất cả các test suite chạy qua sạch sẽ trước khi tạo commit:
-```bash
-# Chạy bộ test unit
-npm test
-```
-
-### Step 6: Commit & Push Code
-Viết commit message rõ ràng theo quy chuẩn Commitizen / Conventional Commits:
-- `feat: ...` (Cho tính năng mới)
-- `fix: ...` (Cho sửa lỗi)
-- `docs: ...` (Cho cập nhật tài liệu)
-- `refactor: ...` (Cho cải tiến mã nguồn không thay đổi tính năng)
+### Step 5: Chạy Đầy Đủ Kiểm Định Trước Khi Commit
+GitHub Actions CI (`.github/workflows/ci.yml`) kiểm tra toàn bộ các bước dưới đây từ thư mục `flowgraph-extension/`:
 
 ```bash
-git add .
-git commit -m "feat: add new custom node type for audio generation"
-git push origin feat/tentinhnangmoi
+npm run lint
+npm run typecheck
+npm test -- --run
+npm run build
 ```
 
-### Step 7: Mở Pull Request (PR)
-1. Truy cập repo gốc `Thangterter-Pipo/flowgraph-extension`.
-2. Bấm nút **New Pull Request** và chọn branch của bạn.
-3. Mô tả ngắn gọn:
-   - Thay đổi chính bạn đã làm là gì?
-   - Lý do thay đổi hoặc link Issue liên quan (nếu có).
-   - Ảnh chụp màn hình / GIF minh họa tính năng (nếu có thay đổi UI).
-4. Đội ngũ phát triển (Thangterter-Pipo & Papi AI Family) sẽ kiểm tra, trao đổi và merge PR của bạn!
+### Step 6: Commit & Mở Pull Request (PR)
+Viết commit theo chuẩn Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`):
+
+```bash
+git add <files>
+git commit -m "fix(runtime): preserve node execution scope for active branches"
+git push origin fix/short-description
+```
+
+Khi mở PR vào `Thangterter-Pipo/flowgraph-studio` (`main`), hãy mô tả rõ:
+- Vấn đề hoặc tính năng được giải quyết.
+- Các lệnh kiểm thử (`lint`, `typecheck`, `npm test`, `npm run build`) và phạm vi thực tế đã chạy.
+- Ảnh chụp màn hình hoặc ghi chú giới hạn nếu thay đổi liên quan tới Studio/Sidepanel UI hoặc Google Flow bridge.
 
 ---
 
-## 🎯 Quy Định Mã Nguồn (Coding Standards)
+## 🎯 Tiêu Chuẩn Mã Nguồn & An Toàn (Coding & Security Rules)
 
-1. **TypeScript First**: Sử dụng TypeScript chuẩn, định nghĩa Interface/Type rõ ràng, tuyệt đối không dùng `any` bừa bãi.
-2. **Quyền riêng tư & Bảo mật (Security & PII)**:
-   - **KHÔNG BẢO LƯU SECRET**: Tuyệt đối không commit API Key, OAuth Access Tokens, Session Cookies hay Email cá nhân lên repo.
-   - Luôn sử dụng `<REDACTED_EMAIL>` hoặc `<REDACTED_TOKEN>` trong các file test fixtures/mock data.
-3. **CDP & Slate React Reactivity**: Khi tương tác DOM với Google Flow, lưu ý Slate Editor cần **Trusted User Gestures** (`Input.insertText` + trigger event input) chứ không thể chỉ gán `innerText` thuần.
+1. **TypeScript & Code Quality**: Giữ `npm run typecheck` và `npm run lint` đạt `0` lỗi; không dùng `any` tùy tiện; không đẩy code hỏng lên `main`.
+2. **Bảo Mật & Quyền Riêng Tư (Bắt Buộc)**:
+   - Tuyệt đối **không commit** API key, OAuth access token, session cookie, reCAPTCHA token, signed media URL hay email/dữ liệu cá nhân vào code, tài liệu hoặc test fixture.
+   - Dùng `<REDACTED_EMAIL>`, `<REDACTED_TOKEN>` hoặc giá trị giả lập rõ ràng (như `*.invalid`, `example.org`) trong tài liệu và unit test.
+3. **Fail-Closed Provenance & Credit Safety**:
+   - Không giả lập thành công cho capability chưa có executor thực; không thay thế media upstream thiếu định danh bằng media gần nhất.
+   - Các kiểm thử live trên Google Flow tiêu tốn credit hoặc thao tác CDP thật chỉ chạy khi được giao phạm vi rõ ràng.
+4. **Cầu Nối CDP & Google Flow DOM**:
+   - Không đưa token/cookie ra React UI hay `localStorage` workflow JSON.
+   - Mọi hàm truyền vào `chrome.scripting.executeScript({ func })` phải **100% self-contained** (không phụ thuộc biến hay import bên ngoài thân hàm).
 
 ---
 
-## 💬 Hỗ Trợ & Thắc Mắc
-Nếu có bất kỳ thắc mắc nào, bạn có thể tạo một **Issue** trên GitHub hoặc liên hệ qua kênh đóng góp dự án!
-
-Cảm ơn bạn vì đã cùng chung tay xây dựng cộng đồng Open-Source ngày càng phát triển! 🌟
+## 💬 Hỗ Trợ & Thảo Luận
+Nếu có câu hỏi hoặc phát hiện lỗi, vui lòng mở issue tại **[GitHub Issues](https://github.com/Thangterter-Pipo/flowgraph-studio/issues/new/choose)**.

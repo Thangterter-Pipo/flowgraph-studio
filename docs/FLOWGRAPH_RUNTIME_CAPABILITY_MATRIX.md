@@ -1,64 +1,56 @@
-# FlowGraph Real Runtime — Capability Matrix (FG-1603)
+# FlowGraph Real Runtime — Capability Matrix
 
-> Status as of 2026-09-05. Classifications follow evidence in
-> `GOOGLE_FLOW_API_REFERENCE.md` + `evidence/`, and the runtime build in
-> `flowgraph-extension/src/runtime/`.
+> **Last reconciled:** `2026-12-02` against [`flowgraph-extension/src/ui/studio/capabilities.ts`](../flowgraph-extension/src/ui/studio/capabilities.ts), [`flowgraph-extension/src/runtime/executors/index.ts`](../flowgraph-extension/src/runtime/executors/index.ts), [`flowgraph-extension/src/ui/studio/model.ts`](../flowgraph-extension/src/ui/studio/model.ts), and [`flowgraph-extension/src/ui/studio/NodeLibrary.tsx`](../flowgraph-extension/src/ui/studio/NodeLibrary.tsx).
+>
+> **Historical baseline (2026-09-05 / FG-1603):** Initial live sync and core V1 pipeline verification used project `00000000-0000-4000-8000-000000000000` (sanitized) with evidence under `flowgraph-extension/evidence/`. Later November–December 2026 updates expanded runtime nodes to **21 registered executors** (**19 visible in Palette**), added local WebCodecs/watermark tools, removed `preview` and `sceneGroup`, and kept `imageUpscale` fail-closed.
 
-| Kind | Runtime class | Executor | Adapter | Realtime sync | Notes |
+## 1. Current Capability Matrix (v0.1.4)
+
+| Kind | Category / Visibility | Maturity (`capabilities.ts`) | Executor | Adapter / Route | Notes |
 |---|---|---|---|---|---|
-| `prompt` | RUNTIME_VERIFIED | ✅ | – | TWO_WAY_VERIFIED | Prompt equality verified in both directions; Google Flow reverse path requires a trusted user `beforeinput`/`input` event |
-| `t2i` | RUNTIME_VERIFIED | ✅ | ✅ | TWO_WAY_VERIFIED | IMAGE mode, prompt, model, aspect and result lifecycle verified against the real project; 7 live runs, latest image mediaId `fb3650ad...` (Run 7, 2026-09-05) |
-| `i2v` | RUNTIME_VERIFIED | ✅ | ✅ | TWO_WAY_VERIFIED | Exact upstream IMAGE mediaId binding, VIDEO settings, lifecycle and result relay verified live; Run 5/6/7 upstream→video pairs `c8253b91→7f06b147`, `54207841→b47ecddd`, `fb3650ad→b8db27b9` |
-| `download` | RUNTIME_VERIFIED | ✅ | ✅ | NO_REALTIME_COUNTERPART | Chrome download bridge is live verified (trusted tile click + Fetch-intercepted signed URL + `chrome.downloads` polling); Run 5/6/7 artifacts 8,380,117 / 8,089,921 / 7,933,254 bytes with real `ftypisom` headers. Google Flow exposes no reverse "download state" counterpart to mirror into a Download node |
-| `t2v` | RUNTIME_VERIFIED | ✅ | ✅ | TWO_WAY_VERIFIED | Prompt/settings/preflight/lifecycle verified live; 11-scene Omni 1.1 Flash batch verified 2026-09-05 (mediaIds c3c6004d, dc34664f, c6066280, d541ae47, 5990e74c, 3bf934ee, 72d1d5e4, 6921bd91, 7fd5568e, 8a31af18, af8297d1) |
-| `extend` | RUNTIME_VERIFIED | ✅ | ✅ | TWO_WAY_VERIFIED | Video extension and edit requests verified live; Extend Forward and Edit Video verified (Run 1 `b5c33c78→f1e6ab01`, Run 2 `e350d08d→321a8ee2`, 2026-09-05) |
-| `interpolation` | RUNTIME_VERIFIED | ✅ | ✅ | TWO_WAY_VERIFIED | Start Frame and End Frame semantic slots are two-way live verified; interpolation executor and live generation verified (Run 1 `fb3650ad+12bd87d1→e2fe5146`, Run 2 `c7c1750a+54207841→720fea1e`) |
-| `reference` | RUNTIME_VERIFIED | ✅ | ✅ | TWO_WAY_VERIFIED | Ordered Reference Media configuration is live verified in both directions; reference video executor and live generation verified (Run 1 `[fb3650ad, 12bd87d1]→b5c33c78`, Run 2 `[12bd87d1, fb3650ad]→e350d08d`, 2026-09-05) |
-| `upscale` | RUNTIME_PARTIAL | – | ✅ | NO_UI_COUNTERPART | No explicit Upscale tile action was present in the inspected Google Flow media menu; no success is inferred from generic resolution controls |
-| `uploadImage` | UI_ONLY | – | ✅ | NONE | Upload adapter exists; no standalone realtime node mapping was live verified |
-| `imageTransform` | RUNTIME_PARTIAL | – | – | NONE | Shape partially verified |
-| `imageUpscale` | RUNTIME_PARTIAL | – | – | NO_UI_COUNTERPART | Payload/enums documented; no current exact UI action counterpart was observed |
-| `cancelGeneration` | RUNTIME_PARTIAL | – | ✅ | TWO_WAY_PARTIAL | Local abort/provider best-effort path exists; no live reverse provider-cancellation event was claimed |
-| `gemini` | UI_ONLY | – | – | NONE | Gemini enhance UI; adapter interface only |
-| `likenessCheck` | UI_ONLY | – | – | NONE | Eligibility API verified; no executor in V1 |
-| `likenessList` | UI_ONLY | – | – | NONE | List API verified; no executor in V1 |
-| `characterAssign` | UI_ONLY | – | – | NONE | `copyProjectMedia` verified; no executor in V1 |
-| `characterCreate` | RUNTIME_PARTIAL | – | – | NONE | Character surface partial |
-| `creationAgent` | UI_ONLY | – | – | NONE | SSE documented; not in V1 path |
-| `condition` | UI_ONLY | – | – | NONE | Local branch (Phase 13) |
-| `delay` | UI_ONLY | – | – | NONE | Local utility (Phase 13) |
-| `note` | UI_ONLY | – | – | NONE | Local annotation |
+| `prompt` | Palette · Đầu vào | `LOCAL_UTILITY` | ✅ | – | Local text prompt output |
+| `imageInput` | Palette · Đầu vào | `RUNTIME_VERIFIED` | ✅ | – | Injects project image / uploaded local image ID into graph |
+| `videoInput` | Palette · Đầu vào | `RUNTIME_VERIFIED` | ✅ | – | Injects project video / local `stitch-idb:` artifact into graph |
+| `gemini` | Palette · AI & Tăng cường | `LOCAL_UTILITY` / `RUNTIME_VERIFIED` | ✅ | ✅ | Rewrites/enhances prompt via configured Gemini / AI Gateway (`GatewayGeminiAdapter`) |
+| `t2i` | Palette · Ảnh | `RUNTIME_VERIFIED` | ✅ | ✅ | Real Google Flow image generation (batch RPC & Flow UI fallback); supports x1 and x2–x4 `IMAGE_LIST` with strict `as29s` membership validation |
+| `imageSelect` | Palette · Ảnh | `RUNTIME_LOCAL` | ✅ | – | Zero-based image selector from T2I `IMAGE_LIST` batch output |
+| `imageWatermarkRemove` | Palette · Ảnh | `RUNTIME_LOCAL` | ✅ | ✅ | Reverse-alpha Gemini watermark restoration → `image-idb:` PNG (0 credits) |
+| `imageUpscale` | Palette · Ảnh (`Thử nghiệm`) | `RUNTIME_PARTIAL` (`BLOCKED`) | ✅ | ✅ | Intentionally fail-closed in `selectUpscaleDownload` pending exact action-to-download attribution |
+| `storyboardSplit` | Palette · Ảnh | `RUNTIME_LOCAL` | ✅ | – | Splits 3x3 / 2x2 storyboard grid images into individual shot outputs |
+| `t2v` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Google Flow Batch RPC & Flow UI VIDEO generation (`Veo 3.1` / `Omni 1.2 Flash`) |
+| `i2v` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Exact upstream `IMAGE` `mediaId` binding (`startImage`) |
+| `interpolation` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Exact Start + End image frame interpolation |
+| `reference` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Ordered `referenceImages[].mediaId` conditioning |
+| `extend` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Extend Forward / Edit Video via `videoInput.mediaId` |
+| `videoWatermarkRemove` | Palette · Video | `RUNTIME_LOCAL` | ✅ | ✅ | Local FDnCNN/ONNX visible watermark removal → `stitch-idb:` MP4 (0 credits) |
+| `videoUpscale` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Live 1080p upscale verified (`stitch-idb:` + playback); 4K gated by Flow account entitlement |
+| `videoLastFrame` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Decodes last video frame, uploads JPEG to Flow project, and renders inline preview (`isMediaHolder: true`) |
+| `videoConcat` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | – | Client-side offline WebCodecs + `mediabunny` 1.65.0 stitcher (`cut` / `crossfade`) |
+| `download` | Palette · Đầu ra | `RUNTIME_VERIFIED` | ✅ | ✅ | Exact media resolution & `chrome.downloads` delivery |
+| `uploadImage` | Hidden (`HIDDEN_NEW_WORKFLOW_KINDS`) | `RUNTIME_VERIFIED` | ✅ | ✅ | Internal/legacy upload executor (hidden from new-node palette) |
+| `mediaInput` | Hidden (`HIDDEN_NEW_WORKFLOW_KINDS`) | `RUNTIME_VERIFIED` | ✅ | – | Internal/legacy project media injector (hidden from new-node palette) |
+| `imageTransform` | Schema-only (filtered from Palette) | `RUNTIME_PARTIAL` | – | – | Shape partially explored; no registered executor |
+| `cancelGeneration` | Schema-only (filtered from Palette) | `RUNTIME_PARTIAL` | – | ✅ | Provider returns `FAILED_PRECONDITION` on terminal jobs |
+| `creationAgent` | Schema-only (filtered from Palette) | `RUNTIME_PARTIAL` | – | – | Documented SSE surface; not part of Studio DAG runtime |
+| `likenessCheck`, `likenessList`, `characterAssign` | Schema-only (filtered from Palette) | `RUNTIME_VERIFIED` / `UI_ONLY` | – | – | Adapter/doc definitions exist; no standalone Studio DAG executor |
+| `condition`, `delay`, `note` | Schema-only (filtered from Palette) | `LOCAL_UTILITY` / `UI_ONLY` | – | – | Unregistered local logic/annotation types (blocked cleanly if submitted without executor) |
+| `audioInput` | Ports-only placeholder | `COMING_SOON` | – | – | Disabled placeholder port; no Flow audio ingest executor |
 
-**Definition:**
-- `RUNTIME_VERIFIED` — capability has real runtime evidence, not just mocked/contract tests.
-- `CONTRACT_VERIFIED` — executor + real adapter/request path implemented and automated tests pass, but live provider E2E evidence is still pending.
-- `RUNTIME_PARTIAL` — API/payload is only partially verified, executor is incomplete, or provider constraints block success.
-- `UI_ONLY` — palette node exists; no runtime path. Never simulated on Run.
-- `COMING_SOON` — not implemented.
+### Removed Legacy Node Kinds
+- **`preview` (`Xem trước`)**: Removed (`2026-12-01`). Extracted previews render directly inside `videoLastFrame` and generating nodes; `workflowPersistence.ts` (`WORKFLOW_SCHEMA_VERSION = 5`) automatically splices legacy `preview` nodes on load.
+- **`sceneGroup`**: Removed (`2026-11-27`, commit `1d07446b`) to simplify storyboard templates and node wiring.
 
-Realtime sync labels are independent from runtime/executor maturity:
+---
 
-- `TWO_WAY_VERIFIED` — the real Google Flow UI counterpart was changed and read back in both directions.
-- `TWO_WAY_PARTIAL` — only a subset of that capability's controls/lifecycle has a verified two-way mapping.
-- `ONE_WAY` — only one direction has been verified.
-- `NO_REALTIME_COUNTERPART` — the capability is real, but there is no meaningful reverse state to mirror.
-- `NO_UI_COUNTERPART` — the inspected Google Flow build exposes no exact control/action; FlowGraph does not fabricate one.
-- `NONE` — no realtime mapping is implemented or claimed.
+## 2. Classification Definitions & Invariants
 
-The realtime column is backed by sanitized live evidence in
-`flowgraph-extension/evidence/flowgraph_sync/`. Verification used exact project
-`00000000-0000-4000-8000-000000000000`. A verified Reference Media configuration mirror does
-not upgrade the still-pending Reference generation executor, whereas Start/End slot mirroring
-and the Interpolation executor have now been verified live together (2026-09-05).
+- **`RUNTIME_VERIFIED`**: Executor + adapter/local engine implemented and backed by real observed execution artifacts (while remembering live Flow calls still depend on active account session, quota, and provider UI stability).
+- **`RUNTIME_LOCAL`**: Implemented and verified locally inside Chrome/IndexedDB (`0` Flow credits used).
+- **`LOCAL_UTILITY`**: Utility/prompt transform with no direct Google Flow media generation call.
+- **`RUNTIME_PARTIAL`**: Endpoint or executor is partially wired, blocked fail-closed (like `imageUpscale`), or constrained by provider rules.
+- **`UI_ONLY` / `COMING_SOON`**: Schema/port definition only without an enabled `NodeExecutor`. Run validation fails closed with `UNSUPPORTED_NODE` before any provider request is issued.
 
-**Honesty rule:** No kind in the matrix shows fake success. Run validation reports
-`UNSUPPORTED_NODE` for anything without an executor, before any provider call.
-
-**Live project gate (fail-closed):** The Studio canvas gate is driven by the live Flow tab URL and
-relayed `FLOWGRAPH_EVENT`. Navigating to home locks the canvas (`gate=True`, `runDisabled=True`,
-pill `warn`) within ~1s; navigating back to the project unlocks it (`gate=False`,
-`runDisabled=False`, pill `online`) within ~1s — no reload, no 120s poll, no forced unlock.
-Evidence: `flowgraph-extension/evidence/flowgraph_v1/projects/project_gate_live_reactivity_2026-09-02T21-35-38-062Z.json`
-and `...21-36-13-566Z.json` (plus a fresh re-probe `...21-52-54-889Z.json`). The service worker derives real project state from `projectIdFromUrl`
-when the content-script relay is still warming up; the Studio `FLOWGRAPH_EVENT` listener re-reads
-account state so a stale `ERROR` pill clears.
+**Core runtime invariants:**
+1. **Honest failure over fake success**: Every missing executor, cross-project mismatch, missing upstream `mediaId`, or unattributed download fails closed.
+2. **All active leaf branches execute (`GraphPlanner.executionScope`)**: Only unconnected `PASSIVE_LEAF_KINDS` (`note`, `prompt`, `imageInput`, `videoInput`, `mediaInput`, `imageSelect`) are excluded as `disconnected`. Any active branch leaf (e.g., `videoUpscale`, `videoLastFrame`, `download`) runs automatically.
+3. **Fail-closed Project Gate**: Canvas actions lock within ~1s whenever the Google Flow tab leaves the bound project, logs out, or switches project.

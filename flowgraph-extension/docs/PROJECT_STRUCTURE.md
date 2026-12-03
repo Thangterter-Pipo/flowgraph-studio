@@ -1,92 +1,46 @@
-# FlowGraph Extension — Project Structure
+# FlowGraph Extension — Package Project Structure
+
+**Last verified:** 2026-12-02 (matches [`src/`](../src/) and repository root [`../../docs/PROJECT_STRUCTURE.md`](../../docs/PROJECT_STRUCTURE.md))
 
 ```text
 flowgraph-extension/
-├─ README.md
-├─ manifest.json
-├─ docs/
-│  ├─ FLOWGRAPH_EXTENSION_PROPOSAL.md
-│  ├─ FLOWGRAPH_EXTENSION_ARCHITECTURE_DRIVER.md
-│  ├─ PROJECT_STRUCTURE.md
-│  └─ reference-source/
+├─ README.md                             # English technical overview, capability matrix & commands
+├─ package.json                          # Dependencies & npm scripts (lint, typecheck, test, build, package)
+├─ tsconfig.json / tsconfig.app.json / tsconfig.node.json
+├─ vite.config.ts                        # Multi-entry production build (studio, sidepanel, watermark)
+├─ vitest.config.ts                      # Vitest test discovery config
+├─ studio.html / sidepanel.html / watermark.html
 ├─ public/
-│  └─ icons/
+│  ├─ manifest.json                      # MV3 manifest (permissions, host_permissions incl. www.gstatic.com, CSP)
+│  ├─ background/service-worker.js       # Generated esbuild IIFE bundle (do not hand-edit)
+│  ├─ content/flow-content-script.js     # Injected Flow bridge, sync observers & onboarding watcher
+│  └─ watermark-engine/                  # Local watermark processing runtime assets
+├─ scripts/                              # build-bridge.mjs, copy-watermark-assets.mjs, package-extension.mjs, audits
 ├─ src/
-│  ├─ ui/
-│  │  ├─ sidepanel/             # Control Center: auth/Flow status/project/credits/history
-│  │  ├─ studio/                # Full-page node editor
-│  │  └─ components/            # Shared React UI components
-│  ├─ background/               # Manifest V3 service worker
-│  ├─ content/
-│  │  └─ flow/                  # Google Flow content-script bridge, DOM adapter, observers
-│  ├─ engine/
-│  │  ├─ graph/                 # Graph model, port typing, validation, DAG compiler
-│  │  └─ execution/             # Workflow runner, scheduler, retry/resume, node-run state
-│  ├─ nodes/
-│  │  ├─ core/                  # MVP / runtime-verified nodes
-│  │  └─ experimental/          # Runtime-partial Google Flow capabilities
-│  ├─ adapters/
-│  │  ├─ google-flow/           # Provider boundary for Flow capabilities
-│  │  └─ gemini/                # Prompt enhancer adapter
-│  ├─ auth/                     # Extension identity + Flow session connection state
-│  ├─ storage/                  # Workflow/run/settings repositories
-│  ├─ services/                 # Messaging, download, notification, telemetry abstractions
-│  ├─ shared/                   # Shared constants/helpers/message contracts
-│  └─ types/                    # Workflow, Node, Edge, MediaRef, RunState types
+│  ├─ adapters/                          # GoogleFlowAdapter, FlowCapabilityRouter, batch RPC, Gemini adapters
+│  ├─ agent/                             # AI Director OS (37 tools, 18 core skills, planner, story DNA, QC, master)
+│  ├─ background/                        # MV3 service worker, CDP automation, batch RPC, flowOnboardingDismiss, downloads
+│  ├─ engine/                            # NodeExecutor interface, WorkflowPreflightEngine, WorkflowReconciler
+│  ├─ qa/                                # AIQualityHarness
+│  ├─ runtime/                           # GraphPlanner, GraphValidator, CacheStore, PollManager, 21 executors, IDB stores
+│  ├─ shared/                            # Shared contracts, bridge protocol, graph rules, security & sync state machine
+│  ├─ types/                             # Common TypeScript types
+│  └─ ui/
+│     ├─ components/                     # Shared React controls
+│     ├─ sidepanel/                      # Chrome Side Panel UI + controller
+│     ├─ studio/                         # React Flow Canvas, NodeLibrary, MediaLibrary, TemplatesModal, SettingsModalDialog, FloatingCopilotDock
+│     ├─ styles/                         # Modular CSS layers (01-tokens .. 07-director-extensions)
+│     └─ watermark/                      # Local image/video watermark post-processing page
 ├─ tests/
-│  ├─ unit/
-│  ├─ integration/
-│  └─ e2e/
-├─ scripts/
-└─ config/
+│  ├─ unit/                              # Automated unit & happy-dom UI tests
+│  ├─ browser/                           # Opt-in Chrome/live test runners
+│  └─ ...                                # Integration tests, mocks, fixtures, Python audit harnesses
+└─ docs/                                 # Technical API docs, QA reports, and deliverables
 ```
 
-## Dependency direction
+## Core Architecture Summary
 
-```text
-UI
- ↓
-Workflow Engine
- ↓
-Node Executor Registry
- ↓
-Provider Adapters
- ↓
-Content Script / External Services
-
-Storage/Auth/Services are cross-cutting infrastructure behind interfaces.
-```
-
-## Core architectural rules
-
-1. UI nodes never call Google Flow DOM/API directly.
-2. Every Google Flow operation passes through `GoogleFlowAdapter`.
-3. Workflow canvas JSON and execution DAG are separate models.
-4. Node ports are typed (`PROMPT`, `IMAGE`, `VIDEO`, `MEDIA`, etc.).
-5. Google Flow outputs are normalized into `MediaRef`.
-6. Workflow execution state must be persisted so MV3 service-worker suspension can recover.
-7. Do not persist Google cookies, Flow OAuth access tokens, reCAPTCHA tokens, or signed media URLs.
-8. `[RUNTIME_PARTIAL]` API capabilities belong in `nodes/experimental/` until success paths are proven.
-
-## MVP core nodes
-
-- Prompt
-- Gemini Enhance
-- Upload Image
-- Text-to-Image
-- Text-to-Video
-- Image-to-Video
-- Extend Video
-- Download
-
-## Experimental / Phase 2 nodes
-
-- Start + End Frame
-- Reference Images Video
-- Image Transform
-- Image Upsample 2K/4K
-- Video Upsample
-- Character/Likeness
-- Condition
-- Delay
-- Batch / Merge
+- **Layer flow**: `UI (src/ui/)` → `AI Director (src/agent/)` / `Workflow Runtime (src/runtime/, src/engine/)` → `Adapters (src/adapters/)` → `Bridge (src/shared/)` → `Service Worker (src/background/)` ↔ `Content Script (public/content/)` ↔ `Google Flow tab`.
+- **Execution scope**: `GraphPlanner.executionScope()` excludes only unconnected passive leaves (`PASSIVE_LEAF_KINDS`), ensuring all active end branches (`videoUpscale`, `videoLastFrame`, `download`, etc.) execute together.
+- **Studio surface**: Left dock displays **Node**, **Media**, **Mẫu**, **Nhật ký**, and **Cài đặt**; **FloatingCopilotDock** anchors at the bottom with resizable full-height history and explicit credit approval cards. Legacy `preview`, `sceneGroup`, `FilmBiblePanel`, and `VisualQcPanel` UI components have been removed.
+- **Persistence schema**: `WORKFLOW_SCHEMA_VERSION = 5` auto-migrates legacy graphs by splicing out removed `preview` nodes, transferring cached media results upstream, and resetting stale `'skipped'` statuses to `'idle'`.

@@ -118,3 +118,10 @@ docs/context_snapshots/
 !/.ai/events/
 /.ai/events/*
 !/.ai/events/README.md
+
+# Local Capstone deliverables (Word/Excel/ZIP may contain student contact info — never push)
+**/*.xlsx
+flowgraph-extension/docs/deliverables/en/
+flowgraph-extension/docs/deliverables/vi/
+flowgraph-extension/docs/deliverables/*.zip
+flowgraph-extension/docs/deliverables/_build/template_c1se81/

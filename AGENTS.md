@@ -31,7 +31,7 @@ npm run build
 npm run package
 ```
 
-The package's Vitest configuration currently selects `tests/unit/**/*.test.ts` and `tests/unit/**/*.test.tsx`. Browser/live tests are separate and must be named explicitly. `npm run build` invokes `scripts/build-bridge.mjs`, which rewrites the tracked `public/background/service-worker.js` bundle and copies bridge files; do not run it casually in a dirty tree during read-only investigation.
+The package's Vitest configuration currently selects `tests/unit/**/*.test.ts`, `tests/unit/**/*.test.tsx`, `tests/unit/**/*.spec.ts`, `src/qa/**/*.spec.ts`, `src/engine/__tests__/**/*.spec.ts`, and `src/engine/__tests__/**/*.test.ts`. Browser/live tests are separate and must be named explicitly. `npm run build` invokes `scripts/build-bridge.mjs`, which updates the built `public/background/service-worker.js` bundle (`service-worker.js` is gitignored, while `manifest.json` and `flow-content-script.js` are tracked under `public/`) and copies bridge files into `dist/`; do not run it casually in a dirty tree during read-only investigation.
 
 ## Safety boundaries
 

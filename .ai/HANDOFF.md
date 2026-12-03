@@ -1,12 +1,32 @@
 # Flow_veo Handoff
 
-**Latest handoff:** T2I x2–x4 remains blocked at executor and direct service-worker admission; batch RPC fail-closed hardening remains. `recordBatchDiagnostic` now persists only allowlisted capability/code/reason and timestamp, never raw provider message/detail. Final local gates:2072/2072 tests across174files,typecheck0,lint0errors/524warnings,no drift. Offline build/package PASS at2026-11-04T08:15:27+07; ZIP SHA256`92783b43b1e2cadc9482ab87ee5fd9fc11564dd2b796caa23bf1c4b37ee1741c`, worker SHA256`43b524f90193d81d2331f9f0235502976141db5eace1ed070795a9d5c9d5daf5`. CDP port9222 unavailable; latest bundle NOT reloaded/native-accepted. Both bounded2K attempts remain latched (first UNKNOWN, second exact SPrCad HTTP200/RPC_ERROR without output/download). Image Upscale attribution, real multi-image output and whole-product acceptance incomplete.
+**Latest handoff:** Project documentation synchronized on `2026-12-02` for public GitHub release `v0.1.4` (`https://github.com/Thangterter-Pipo/flowgraph-studio`, branch `studio-main` tracking `studio/main` at commit `404966c6`). Core runtime ships `19` palette node kinds (`21` runtime executors in `RUNTIME_SUPPORTED_KINDS`, including hidden internal `uploadImage` and `mediaInput`; `preview` and `sceneGroup` removed; `WORKFLOW_SCHEMA_VERSION = 5`), `5` left-dock Studio tabs (`Node`, `Media`, `Mẫu` [16 built-in + custom templates], `Nhật ký`, `Cài đặt`; `Hồ sơ` and `QC` UI tabs removed), bottom-only resizable `AI Director` dock (`37` tools, `18` core skills, `/skill` autocomplete), and automatic Google Flow onboarding dismissal (`flowOnboardingDismiss.ts`). Local verification baseline: `npm test -- --run` **2,945/2,945 tests across 282 files passed**, `npm run typecheck` **0 errors**, `npm run lint` **0 errors (450 warnings)**.
 
-**Last updated:** 2026-11-04T08:15:27+07:00  
-**Mode:** SOLO / serial HANDOFF only; no live collaborative writer guarantee  
-**Coordinator:** Hermes Kanban/Pipo when a task is routed there  
-**Current task:** UAI-POS Lite documentation bootstrap  
-**Checkpoint:** documentation written; structural verifier PASS 21/21; Gigi review CHANGES_REQUIRED only at AGENTS.md:3. Bố đã cấp phép làm rõ dòng đó, nhưng protected-file approval vẫn timeout; edit chưa áp dụng. This checkpoint is not a Kanban status.
+**Last updated:** 2026-12-02T20:27:00+07:00
+**Mode:** SOLO / serial HANDOFF only; no live collaborative writer guarantee
+**Coordinator:** Hermes Kanban/Pipo when a task is routed there
+**Current task:** Full project documentation synchronization (`v0.1.4` / `flowgraph-studio`)
+**Checkpoint:** All project `.md`, `docs/`, `flowgraph-extension/docs/`, `.ai/`, and `AGENTS.md` files reconciled with `v0.1.4` source and verified against `282/282` Vitest + `typecheck` + `lint` + PII/diff hygiene gates. This checkpoint is not a Kanban status.
+
+## Latest Project Snapshot — 2026-12-02 (Public Release v0.1.4)
+
+- **Public repository**: `https://github.com/Thangterter-Pipo/flowgraph-studio` (`PUBLIC`, remote `studio/main` ← local `studio-main`, baseline commit `404966c6` + `85378a32`). Note: `E:\Flow_veo\LICENSE` and `flowgraph-extension\LICENSE` are not present yet; `flowgraph-extension\packages\` is empty/gitignored.
+- **Node & Runtime inventory**:
+  - `19` palette node kinds in `NodeLibrary.tsx` (`prompt`, `gemini`, `t2i`, `imageSelect`, `imageWatermarkRemove`, `imageUpscale`, `storyboardSplit`, `t2v`, `i2v`, `extend`, `interpolation`, `reference`, `videoWatermarkRemove`, `videoUpscale`, `videoLastFrame`, `videoConcat`, `download`, `imageInput`, `videoInput`).
+  - `21` executors in `RUNTIME_SUPPORTED_KINDS` (`src/runtime/executors/index.ts`), adding hidden internal `uploadImage` and `mediaInput`. Schema-only kinds without DAG executors remain fail-closed (`UNSUPPORTED_NODE`). `preview` and `sceneGroup` are removed.
+- **UI & AI Director**:
+  - Studio dock (`5` tabs): `Node`, `Media`, `Mẫu` (`16` built-in templates in `BUILTIN_TEMPLATES` + custom), `Nhật ký`, `Cài đặt` (`Hồ sơ` & `QC` UI removed).
+  - Bottom-only resizable `AI Director` dock (`FloatingCopilotDock.tsx`): `37` tools (`MASTER` 4, `QC_REPAIR` 6, `BIBLE` 10, `GRAPH` 13, `RENDER` 4), `18` core skills across 5 departments, `/skill` autocomplete, `UniversalStoryEngine`, internal Bible/QC/Repair/WebM Master Delivery.
+- **Local Verification (`2026-12-02`)**:
+  - `npm test -- --run`: exited `0` — `Test Files 282 passed (282)`, `Tests 2945 passed (2945)` (`vitest.config.ts`: `tests/unit/**/*.test.ts`, `tests/unit/**/*.test.tsx`, `tests/unit/**/*.spec.ts`, `src/qa/**/*.spec.ts`, `src/engine/__tests__/**/*.spec.ts`, `src/engine/__tests__/**/*.test.ts`).
+  - `npm run typecheck`: exited `0` (`tsc -b --pretty false`).
+  - `npm run lint`: exited `0` (`0 errors, 450 warnings`).
+- **Documentation & Privacy**: Historical logs (`CHANGELOG.md`, `DECISIONS.md`, `HANDOFF.md`, `PROJECT_CONTEXT_MASTER.md`) preserved with dated addenda; zero personal emails, cookies, bearer tokens, reCAPTCHA payloads, or signed CDN URLs in tracked docs.
+
+### Historical Bootstrap & 2026-11-04 Note
+
+**Historical handoff (2026-11-04T08:15:27+07:00):** T2I x2–x4 remains blocked at executor and direct service-worker admission; batch RPC fail-closed hardening remains. `recordBatchDiagnostic` now persists only allowlisted capability/code/reason and timestamp, never raw provider message/detail. Final local gates:2072/2072 tests across174files,typecheck0,lint0errors/524warnings,no drift. Offline build/package PASS at2026-11-04T08:15:27+07; ZIP SHA256`92783b43b1e2cadc9482ab87ee5fd9fc11564dd2b796caa23bf1c4b37ee1741c`, worker SHA256`43b524f90193d81d2331f9f0235502976141db5eace1ed070795a9d5c9d5daf5`. CDP port9222 unavailable; latest bundle NOT reloaded/native-accepted. Both bounded2K attempts remain latched (first UNKNOWN, second exact SPrCad HTTP200/RPC_ERROR without output/download). Image Upscale attribution, real multi-image output and whole-product acceptance incomplete.
+**Previous checkpoint:** `UAI-POS Lite documentation bootstrap` — documentation written; structural verifier PASS 21/21; Gigi review CHANGES_REQUIRED only at AGENTS.md:3. Bố đã cấp phép làm rõ dòng đó, nhưng protected-file approval vẫn timeout; edit chưa áp dụng.
 
 ## Verified project state before this bootstrap
 

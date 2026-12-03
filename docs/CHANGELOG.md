@@ -1,5 +1,46 @@
 # CHANGELOG
 
+## 2026-12-02 — Public Release (`Thangterter-Pipo/flowgraph-studio`), Onboarding Auto-Dismiss & Studio Dock Simplification
+
+### Added / Changed
+- **Public Repository Release**: Committed verified Studio/runtime improvements and switched `Thangterter-Pipo/flowgraph-studio` (`main`) visibility to **PUBLIC** (redacted legacy test account email in `AS29S_VIDEO_RPC_INVESTIGATION_2026-10-26.md`).
+- **Auto-Dismiss First-Login Google Flow Changelog Modal (`src/background/flowOnboardingDismiss.ts`)**:
+  - Added `"https://www.gstatic.com/*"` to `public/manifest.json` `host_permissions`.
+  - Automatically advances Google Flow's multi-slide `gstatic.com` changelog iframe (`"Tính năng mới"` / `"What's new"`), unlocks the disabled `"Bắt đầu"` / `"Get started"` button, and dismisses it across tab updates, project creation/selection, realtime sync binders, and `flow-content-script.js` DOM observation while strictly preserving consent/delete/composer settings dialogs.
+- **Studio UI Simplification (`src/ui/studio/main.tsx`, `src/agent/core/SYSTEM.ts`)**:
+  - Removed user-facing **Hồ sơ** (`FilmBiblePanel.tsx`) and **QC** (`VisualQcPanel.tsx`, `MasterDeliveryPanel.tsx`) tabs/drawers from the left navigation dock, keeping 5 streamlined items (**Node**, **Media**, **Mẫu**, **Nhật ký**, **Cài đặt**). Film Bible, Autonomous Visual QC, and Master Delivery remain internal AI Director tools.
+- **Documentation Sync & Verified Local Baseline**: Reconciled `README.md`, `CONTRIBUTING.md`, `flowgraph-extension/README.md`, `docs/`, and `.ai/` records with the actual `v0.1.4` architecture (`16` built-in templates, `19` palette nodes / `21` executors, `37` Director tools, `18` core skills; `npm test -- --run` passed **2,945/2,945 tests across 282 files**, `typecheck` 0 errors, `lint` 0 errors / 450 warnings).
+
+---
+
+## 2026-12-01 — Removal of `preview` Node, Inline `videoLastFrame` Preview & Active Leaf Execution Scope
+
+### Changed / Fixed
+- **Active Leaf Branch Scheduling (`src/runtime/GraphPlanner.ts`)**: Replaced whitelist `OUTPUT_SINK_KINDS` with `PASSIVE_LEAF_KINDS` (`note`, `prompt`, `imageInput`, `videoInput`, `mediaInput`, `imageSelect`) so parallel active leaf branches (`videoUpscale`, `videoLastFrame`, `extend`, `t2v`, `i2v`, `download`, etc.) execute instead of being marked `'skipped'` (`Bỏ qua`).
+- **Removed Redundant `preview` (`Xem trước`) Node**: Deleted `PreviewExecutor.ts` and removed `preview` from ports, palette, templates, and AI Director planners.
+- **Inline Image Preview on `videoLastFrame`**: Enabled `isMediaHolder: true` in `nodePresentationSpec.ts` and generation media reconciliation so extracted last frames render directly on the node.
+- **Workflow Persistence Migration (`WORKFLOW_SCHEMA_VERSION = 5`)**: Auto-splices legacy `preview` nodes, moves cached results upstream when absent, deduplicates edges, and resets stale `'skipped'` statuses to `'idle'`.
+
+---
+
+## 2026-11-27 .. 2026-11-30 — Bottom-Only Max-Height AI Director & Sidepanel/Studio Redesign
+
+### Changed
+- **Bottom-Only Full-Height Copilot Dock (`FloatingCopilotDock.tsx`)**: Replaced left/right/compact multi-anchor dock clutter with a full-width bottom composer & expandable full-height conversation workspace that auto-collapses safely on canvas interaction while staying open during runs or approvals (`ba288998` + follow-up dock polish).
+- **Removed `sceneGroup` Node (`1d07446b`)**: Simplified storyboard workflows and node wiring by removing redundant `sceneGroup`.
+- **Sidepanel & Brand Redesign (`a11d1bee`)**: Updated Sidepanel Poster Fade, Ambient Cover Card, soft theme borders, and custom `FlowGraphLogo` with dark/light hero assets.
+
+---
+
+## 2026-11-03 .. 2026-11-14 — Director OS, Local Watermark Removal, Offline Stitch & Fail-Closed Hardening
+
+### Added
+- **AI Director OS (`src/agent/`)**: Added modular prompt/routing/context composer (`SYSTEM.ts`, 18 core skill modules, Custom Skill store, GitHub Skill importer, YouTube analyzer), deterministic video planner (`plan_video_workflow` / `build_planned_video`), `UniversalStoryEngine` (20-component `universal_story_v1`), `ProductionStateStore`, `AutonomousVisualQc`, `SelectiveRepairPlanner`, and `MasterDelivery` WebM pipeline (`RELEASE_PHASE6_MANIFEST.json`).
+- **Client-Side Local Post-Processing**: Added offline WebCodecs + `mediabunny` `1.65.0` video stitching (`videoConcat`), local reverse-alpha image watermark remover (`imageWatermarkRemove`), local FDnCNN video watermark remover (`videoWatermarkRemove`), and 3x3 storyboard grid splitting (`storyboardSplit`).
+- **Fail-Closed Provenance & Batch Safety**: Hardened T2I x2–x4 collection outputs (`IMAGE_LIST` + `imageSelect`) with `as29s` provider membership verification, kept `imageUpscale` fail-closed pending exact download attribution, verified live 1080p `videoUpscale` and `videoLastFrame`, and sanitized persisted debug/run receipts.
+
+---
+
 ## 2026-08-27 — Runtime Capture Phase 1 (4 MP4 Artifacts Verified)
 
 ### 🏆 Major: Full Video Pipeline Runtime Capture via UI/CDP

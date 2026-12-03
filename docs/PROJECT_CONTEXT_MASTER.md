@@ -1,9 +1,20 @@
 # PIPO FLOW / FLOWGRAPH — PROJECT CONTEXT MASTER
 
-> Canonical handoff context for future ChatGPT/AI sessions.
-> Snapshot generated: 2026-09-06 (Asia/Ho_Chi_Minh)
+> Canonical handoff context for future AI sessions.
+> Initial consolidated snapshot: 2026-09-06 (Asia/Ho_Chi_Minh)
+> **Latest reconciled snapshot:** **2026-12-02** (v0.1.4 public release on `Thangterter-Pipo/flowgraph-studio`)
 > Project root: `E:\Flow_veo`
-> Purpose: preserve the consolidated context, decisions, runtime status, evidence rules, UI/UX requirements, architecture, and next-step direction accumulated across project sessions.
+> Primary package: `E:\Flow_veo\flowgraph-extension`
+
+## 0.1 SNAPSHOT SYNC — 2026-12-02 (Supersedes 2026-09-06 Snapshot Metrics & UI Notes)
+
+While Sections 1–28 below preserve historical engineering context and fail-closed principles, the following current facts apply as of **2026-12-02**:
+- **Public Repository**: `https://github.com/Thangterter-Pipo/flowgraph-studio` (`PUBLIC`, `main` ← local `studio-main`).
+- **Active Extension Version**: `0.1.4` (`flowgraph-extension/`), supporting `https://flow.google.com/*` and `https://labs.google/*`, with `https://www.gstatic.com/*` permitted for auto-dismissing Google Flow's multi-slide changelog onboarding modal (`src/background/flowOnboardingDismiss.ts`).
+- **Node & Runtime Scope**: **19 visible nodes in Studio Palette** and **21 registered runtime executors** (`src/runtime/executors/index.ts`), adding `t2v`, `interpolation`, `reference`, `extend`, `videoConcat` (client-side WebCodecs + `mediabunny` `1.65.0`), `videoLastFrame` (inline node preview enabled), `videoUpscale` (1080p verified), `storyboardSplit`, `imageSelect` (T2I x2–x4 collection support), `imageWatermarkRemove`, and `videoWatermarkRemove`. `imageUpscale` remains fail-closed pending download attribution. `preview` (`Xem trước`) and `sceneGroup` nodes have been removed.
+- **Execution & Persistence**: `GraphPlanner.executionScope()` excludes only unconnected `PASSIVE_LEAF_KINDS` so all active leaf branches execute rather than being skipped (`skipped`); `workflowPersistence.ts` (`WORKFLOW_SCHEMA_VERSION = 5`) auto-migrates legacy saved graphs.
+- **Studio UI & AI Director**: Left navigation dock has 5 tabs (**Node**, **Media**, **Mẫu**, **Nhật ký**, **Cài đặt**); legacy `Hồ sơ` (`FilmBiblePanel`) and `QC` (`VisualQcPanel`) UI panels have been removed. AI Director operates from a bottom-only resizable dock (`FloatingCopilotDock.tsx`) with **37 tools**, **18 core skills** across 5 departments, Custom Skills, GitHub/YouTube tools, `UniversalStoryEngine`, and internal Film Bible / Autonomous Visual QC / Selective Repair / WebM Master Delivery.
+- **Authoritative live docs**: See [docs/README.md](README.md), [docs/PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md), [docs/FLOWGRAPH_RUNTIME_CAPABILITY_MATRIX.md](FLOWGRAPH_RUNTIME_CAPABILITY_MATRIX.md), and [.ai/PROJECT_CONTEXT.md](../.ai/PROJECT_CONTEXT.md).
 
 ---
 
