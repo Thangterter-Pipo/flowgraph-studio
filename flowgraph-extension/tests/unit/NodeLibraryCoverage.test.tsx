@@ -11,7 +11,8 @@ describe('NodeLibrary palette coverage', () => {
     const { container } = render(<NodeLibrary search="" setSearch={vi.fn()} locked={false} />);
     const titles = Array.from(container.querySelectorAll('.palette-node-title'))
       .map((element) => element.textContent);
-    expect(titles.sort()).toEqual(palette.map((spec) => spec.title).sort());
+    const HIDDEN_IN_LIBRARY = new Set(['storyboardSplit', 'imageWatermarkRemove', 'videoWatermarkRemove']);
+    expect(titles.sort()).toEqual(palette.filter((spec) => !HIDDEN_IN_LIBRARY.has(spec.kind)).map((spec) => spec.title).sort());
   });
 
   it('keeps Video Last Frame discoverable by search and locked with the project gate', () => {

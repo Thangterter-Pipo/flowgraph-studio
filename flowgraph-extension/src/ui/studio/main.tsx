@@ -2621,7 +2621,12 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const openTemplatesModal = useCallback(() => setTemplatesModalOpen(true), []);
   const handlePickImageFile = useCallback((file: File) => { void handleProjectImageFile(file); }, [handleProjectImageFile]);
-  const handleFitView350 = useCallback(() => fitWorkflowView(350), [fitWorkflowView]);
+  const handleFitView350 = useCallback(() => {
+    if (!reactFlow) return;
+    const ids = reactFlow.getNodes().map((node) => node.id);
+    if (ids.length) updateNodeInternals(ids);
+    window.requestAnimationFrame(() => fitWorkflowView(350));
+  }, [fitWorkflowView, reactFlow, updateNodeInternals]);
   const handleRunFromCopilot = useCallback((mode?: WorkflowRunMode) => {
     void runWorkflow(false, true, true, mode || 'continue');
   }, [runWorkflow]);
@@ -2678,10 +2683,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     if (!isGraphEditable || nodes.length === 0) return;
     if (isSemanticMutationLocked(runStatus)) return;
     pushHistory(nodes, edges);
-    const layoutedNodes = calculateAutoLayout(nodes, edges);
+    const layoutedNodes = calculateAutoLayout(nodes, edges, { strategy: 'pipeline', gridSize: settings.gridSize });
     setNodes(layoutedNodes);
-    setTimeout(() => fitWorkflowView(400), 50);
-  }, [isGraphEditable, nodes, edges, pushHistory, setNodes, fitWorkflowView, runStatus]);
+    window.requestAnimationFrame(() => {
+      updateNodeInternals(layoutedNodes.map((n) => n.id));
+      window.requestAnimationFrame(() => fitWorkflowView(350));
+    });
+  }, [isGraphEditable, nodes, edges, pushHistory, setNodes, fitWorkflowView, runStatus, settings.gridSize, updateNodeInternals]);
 
   return (
     <div className="fg-shell studio-app">

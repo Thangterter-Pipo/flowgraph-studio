@@ -76,5 +76,8 @@ describe('UI audit P0 guard and P1/P2 polish contracts', () => {
     expect(css).toMatch(/\.studio-app \.copilot-canvas-actions details\s*\{\s*overflow:\s*visible;\s*\}/);
     expect(css).toMatch(/min-width:\s*160px/);
     expect(css).toMatch(/\.studio-app \.composer-round-submit\s*\{[^}]*width:\s*36px;[^}]*height:\s*36px;/);
+    const directorCss = read('studio/directorChatSurface.css');
+    expect(directorCss).toMatch(/\.copilot-docked-sidebar \.copilot-approval-card\s*\{[^}]*flex:\s*0 0 auto;/);
+    expect(directorCss).toMatch(/\.director-chat-shell\s*\{[^}]*flex:\s*1 1 0%;/);
   });
 });

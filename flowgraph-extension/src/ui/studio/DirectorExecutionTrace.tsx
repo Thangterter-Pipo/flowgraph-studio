@@ -5,13 +5,14 @@ import type {AgentStatus,AgentStep} from '../../agent/types';
 
 const labels:Record<string,string>={
  get_available_nodes:'Đọc danh mục node',get_canvas:'Đọc canvas',get_graph_state:'Đọc đồ thị',get_current_graph:'Đọc canvas hiện tại',
- validate_graph:'Kiểm tra workflow',build_workflow:'Dựng workflow',build_planned_video:'Dựng workflow theo kế hoạch',plan_video_workflow:'Lập kế hoạch video',load_director_skills:'Nạp kỹ năng đạo diễn',add_node:'Thêm node',
- update_node_config:'Cập nhật node',connect_nodes:'Nối node',clear_canvas:'Làm trống canvas',
- get_production_state:'Kiểm tra trạng thái sản xuất',get_film_bible:'Đọc Film Bible',
+ validate_graph:'Kiểm tra workflow',build_workflow:'Dựng workflow',build_planned_video:'Dựng workflow theo kế hoạch',plan_video_workflow:'Lập kế hoạch video',load_director_skills:'Nạp kỹ năng đạo diễn',
+ add_node:'Thêm node',remove_node:'Xóa node',update_node_config:'Cập nhật node',connect_nodes:'Nối node',disconnect_edge:'Ngắt dây nối',auto_layout:'Tự sắp xếp bố cục',clear_canvas:'Làm trống canvas',
+ get_production_state:'Kiểm tra trạng thái sản xuất',get_film_bible:'Đọc Film Bible',save_story_dna:'Lưu Story DNA',update_film_bible:'Cập nhật Film Bible',clone_story_variation:'Tạo biến thể kịch bản',
  run_autonomous_qc:'Visual QC',get_visual_qc_report:'Đọc kết quả QC',
- get_quality_action_plan:'Đánh giá chất lượng',plan_selective_repair:'Lập phương án sửa',
- apply_selective_repair:'Sửa cảnh chọn lọc',trigger_render:'Khởi chạy render',
+ get_quality_action_plan:'Đánh giá chất lượng',get_qc_repair_plan:'Đọc phương án sửa QC',plan_selective_repair:'Lập phương án sửa',
+ apply_selective_repair:'Sửa cảnh chọn lọc',trigger_render:'Khởi chạy render',cancel_render:'Hủy render',
  request_render_approval:'Yêu cầu duyệt render',get_run_status:'Kiểm tra tiến độ',analyze_youtube_video:'Phân tích video YouTube',
+ save_custom_skill:'Lưu kỹ năng tùy chỉnh',list_custom_skills:'Đọc kỹ năng tùy chỉnh',import_github_skill:'Nhập kỹ năng GitHub',
  get_master_sources:'Đọc nguồn master',authorize_master_signoff:'Xác nhận nghiệm thu',
  prepare_master:'Chuẩn bị master',verify_master:'Xác minh master',download_master:'Tải master'
 };
@@ -92,7 +93,8 @@ function rowState(row:Row,busy:boolean,status:AgentStatus){
  if(v.sampleGate==='NOT_CLEARED'||v.downloadReady===false||v.qualityDisposition==='SIGN_OFF_OVERRIDE')return ['review','Cần xem xét'];
  return v.success===true||v.valid===true?['done','Hoàn thành']:['neutral','Đã trả kết quả'];
 }
-export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFocusNode,onRetryNode,fallbackNodeId}:{steps:AgentStep[];status:AgentStatus;active:boolean;pendingTools?:AgentStreamTool[];onFocusNode?:(nodeId:string)=>void;onRetryNode?:(nodeId:string)=>void;fallbackNodeId?:string}){
+const NODE_MEDIA_RETRY_TOOLS = new Set(['run_autonomous_qc', 'trigger_render', 'plan_selective_repair', 'apply_selective_repair']);
+export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFocusNode,onRetryNode,onRetryPrompt,canRetryPrompt=true,fallbackNodeId}:{steps:AgentStep[];status:AgentStatus;active:boolean;pendingTools?:AgentStreamTool[];onFocusNode?:(nodeId:string)=>void;onRetryNode?:(nodeId:string)=>void;onRetryPrompt?:()=>void;canRetryPrompt?:boolean;fallbackNodeId?:string}){
  const busy=active&&['running','rendering','awaiting_approval'].includes(status);
  const [now,setNow]=useState(Date.now);
  const [expanded,setExpanded]=useState(true);
@@ -102,19 +104,16 @@ export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace
   input:publicToolFields(row.call?.toolArgs),
   output:publicToolFields(row.result?.toolResult),
  })),[steps]);
- if(!prepared.length&&!pendingTools.length)return null;
  const tools=prepared.filter(item=>item.row.call||item.row.result),returned=tools.filter(item=>item.row.result).length;
+ const hasMeaningfulActivity=tools.length>0||pendingTools.length>0||prepared.some(item=>item.row.event&&item.row.event.type!=='success');
+ if(!hasMeaningfulActivity)return null;
  const handleFocusNode=(nodeId:string)=>{
   if(onFocusNode){onFocusNode(nodeId);return;}
   window.dispatchEvent(new CustomEvent('flowgraph:focus-node',{detail:{nodeId}}));
  };
- const handleRetryNode=(nodeId?:string)=>{
-  if(nodeId){
-   if(onRetryNode){onRetryNode(nodeId);return;}
-   window.dispatchEvent(new CustomEvent('flowgraph:retry-node',{detail:{nodeId}}));
-   return;
-  }
-  window.dispatchEvent(new CustomEvent('flowgraph:run-workflow',{detail:{mode:'continue',confirmed:true}}));
+ const handleRetryNode=(nodeId:string)=>{
+  if(onRetryNode){onRetryNode(nodeId);return;}
+  window.dispatchEvent(new CustomEvent('flowgraph:retry-node',{detail:{nodeId}}));
  };
  return <section className="director-execution" aria-label="Hoạt động AI Director">
   <button type="button" className="director-execution-heading" onClick={()=>setExpanded(v=>!v)} aria-expanded={expanded}>
@@ -127,7 +126,10 @@ export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace
     const duration=row.call&&(row.result||busy)?elapsed((row.result?.timestamp??now)-row.call.timestamp):null;
     const Icon=tone==='running'?Loader2:tone==='done'?CheckCircle2:tone==='error'?AlertCircle:tone==='review'?ShieldCheck:row.event?Square:Wrench;
     const isActionableIssue=tone==='error'||tone==='review';
-    const targetNodeId=isActionableIssue?extractTraceNodeId(input,output,tone==='error'?fallbackNodeId:undefined):undefined;
+    const isMediaNodeTool=!row.event&&NODE_MEDIA_RETRY_TOOLS.has(row.name);
+    const targetNodeId=isActionableIssue?extractTraceNodeId(input,output,tone==='error'&&isMediaNodeTool?fallbackNodeId:undefined):undefined;
+    const canRetrySingleNode=Boolean(targetNodeId&&isMediaNodeTool);
+    const canRetryAiPrompt=Boolean(!canRetrySingleNode&&tone==='error'&&onRetryPrompt);
     return <div key={row.id} className={'director-tool-item tone-'+tone}>
       <details className={'director-tool-row tone-'+tone}>
         <summary><Icon size={14} aria-hidden="true" className={tone==='running'?'director-spin':''}/><span className="director-tool-name"><strong>{title}</strong>{!row.event&&<code>{row.name}</code>}</span><span className="director-tool-state">{label}</span>{duration&&<span className="director-tool-time"><Clock3 size={10} aria-hidden="true"/>{duration}</span>}<ChevronDown size={12} aria-hidden="true"/></summary>
@@ -138,13 +140,16 @@ export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace
          <time>{new Date((row.call||row.result||row.event)!.timestamp).toLocaleTimeString('vi-VN')}</time>
         </div>
       </details>
-      {isActionableIssue&&(targetNodeId||tone==='error')&&<div className="director-tool-actions">
+      {isActionableIssue&&(targetNodeId||canRetryAiPrompt)&&<div className="director-tool-actions">
         {targetNodeId&&<button type="button" className="director-tool-action-btn" onClick={()=>handleFocusNode(targetNodeId)} title={`Chọn và di chuyển tới node ${targetNodeId}`}>
           <Crosshair size={11} aria-hidden="true"/> Nhảy tới node
         </button>}
-        <button type="button" className="director-tool-action-btn is-retry" onClick={()=>handleRetryNode(targetNodeId)} title={targetNodeId?`Thử lại riêng node ${targetNodeId}`:'Thử chạy lại bước bị lỗi'}>
+        {canRetrySingleNode&&targetNodeId&&<button type="button" className="director-tool-action-btn is-retry" onClick={()=>handleRetryNode(targetNodeId)} title={`Thử lại riêng node ${targetNodeId}`}>
           <RotateCcw size={11} aria-hidden="true"/> Thử lại
-        </button>
+        </button>}
+        {canRetryAiPrompt&&<button type="button" className="director-tool-action-btn is-retry" disabled={!canRetryPrompt} onClick={()=>onRetryPrompt?.()} title="Gửi lại prompt cho AI Director (không chạy workflow)">
+          <RotateCcw size={11} aria-hidden="true"/> Thử lại prompt
+        </button>}
       </div>}
     </div>;
    })}

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import React from 'react';
-import {describe,it,expect,afterEach} from 'vitest';
+import {describe,it,expect,afterEach,vi} from 'vitest';
 import {render,cleanup,screen,fireEvent} from '@testing-library/react';
 import {DirectorExecutionTrace,pairDirectorSteps,publicToolFields} from '../../src/ui/studio/DirectorExecutionTrace';
 import {DirectorChatContent} from '../../src/ui/studio/DirectorChatContent';
@@ -44,5 +44,29 @@ describe('Director execution conversation surface',()=>{
   expect(container.querySelector('blockquote')?.textContent).toBe('Chỉ kiểm tra');
   expect(container.querySelectorAll('ol li')).toHaveLength(2);
   expect(container.querySelector('hr')).toBeTruthy();expect(container.querySelector('em')?.textContent).toBe('Ghi chú');
+ });
+ it('re-runs the AI prompt instead of dispatching flowgraph:run-workflow on agent/planner error Retry clicks',()=>{
+  const runWorkflowSpy=vi.fn();
+  const retryPromptSpy=vi.fn();
+  window.addEventListener('flowgraph:run-workflow',runWorkflowSpy);
+  try{
+   const steps:AgentStep[]=[
+    {id:'e1',type:'error',title:'Tác vụ gặp lỗi',timestamp:1700000001000,details:'HTTP 503'},
+   ];
+   render(<DirectorExecutionTrace steps={steps} status="error" active fallbackNodeId="old-failed-node" onRetryPrompt={retryPromptSpy}/>);
+   const btn=screen.getByRole('button',{name:/Thử lại prompt/i});
+   fireEvent.click(btn);
+   expect(retryPromptSpy).toHaveBeenCalledTimes(1);
+   expect(runWorkflowSpy).not.toHaveBeenCalled();
+  }finally{
+   window.removeEventListener('flowgraph:run-workflow',runWorkflowSpy);
+  }
+ });
+ it('hides empty 0-tool success trace and localizes remove_node/save_story_dna labels',()=>{
+  const {container,rerender}=render(<DirectorExecutionTrace steps={[{id:'s1',type:'success',title:'Done',timestamp:1700000001000}]} status="success" active={false}/>);
+  expect(container.firstChild).toBeNull();
+  rerender(<DirectorExecutionTrace steps={[step('1','tool_call','remove_node'),step('2','tool_result','remove_node',{success:true}),step('3','tool_call','save_story_dna'),step('4','tool_result','save_story_dna',{success:true})]} status="success" active={false}/>);
+  expect(screen.getByText('Xóa node')).toBeTruthy();
+  expect(screen.getByText('Lưu Story DNA')).toBeTruthy();
  });
 });

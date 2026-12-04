@@ -12,6 +12,8 @@ import {
   Sparkles,
   Eye,
   EyeOff,
+  FileText,
+  RotateCcw,
 } from 'lucide-react';
 import {
   THEME_DEFINITIONS,
@@ -23,6 +25,17 @@ import {
   saveSettings,
   type FlowGraphSettings,
 } from './SettingsModal';
+import {
+  DIRECTOR_PROFILE_FILES,
+  MAX_DIRECTOR_PROFILE_DOC_CHARS,
+  isDirectorProfileDocCustomized,
+  loadDirectorProfile,
+  resetDirectorProfileAll,
+  resetDirectorProfileDoc,
+  saveDirectorProfile,
+  type DirectorProfileDocs,
+  type DirectorProfileKey,
+} from '../../agent/context/DirectorProfileStore';
 
 interface SettingsModalProps {
   open: boolean;
@@ -31,7 +44,7 @@ interface SettingsModalProps {
   onSave: (newSettings: FlowGraphSettings) => void;
 }
 
-type TabType = 'ai' | 'canvas' | 'runtime';
+type TabType = 'ai' | 'profile' | 'canvas' | 'runtime';
 
 interface GatewayModelListPayload {
   data?: Array<{ id?: string; name?: string }>;
@@ -39,6 +52,9 @@ interface GatewayModelListPayload {
 
 export function SettingsModalDialog({ open, onClose, settings, onSave }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<TabType>('ai');
+  const [activeProfileKey, setActiveProfileKey] = useState<DirectorProfileKey>('soul');
+  const [directorProfile, setDirectorProfile] = useState<DirectorProfileDocs>(() => loadDirectorProfile());
+  const [profileNotice, setProfileNotice] = useState<string>('');
   const [form, setForm] = useState<FlowGraphSettings>(settings);
   const [showApiKey, setShowApiKey] = useState(false);
   const [testStatus, setTestStatus] = useState<{ testing: boolean; message: string; ok?: boolean } | null>(null);
@@ -120,6 +136,8 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   useEffect(() => {
     if (open) {
       setForm(settings);
+      setDirectorProfile(loadDirectorProfile());
+      setProfileNotice('');
       setShowApiKey(false);
       setTestStatus(null);
       setClearCacheConfirm(false);
@@ -204,6 +222,28 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
     onSave(updated);
   };
 
+  const updateDirectorProfileDoc = (key: DirectorProfileKey, value: string) => {
+    const next = saveDirectorProfile({ ...directorProfile, [key]: value });
+    setDirectorProfile(next);
+    setProfileNotice('Đã lưu và áp dụng ngay cho lượt chat tiếp theo trong phiên hiện tại.');
+  };
+
+  const handleResetProfileDoc = (key: DirectorProfileKey) => {
+    const next = resetDirectorProfileDoc(key);
+    setDirectorProfile(next);
+    const filename = DIRECTOR_PROFILE_FILES.find((f) => f.key === key)?.filename || key;
+    setProfileNotice(`Đã khôi phục ${filename} về mặc định và áp dụng ngay.`);
+  };
+
+  const handleResetAllProfileDocs = () => {
+    const next = resetDirectorProfileAll();
+    setDirectorProfile(next);
+    setProfileNotice('Đã khôi phục cả 3 file SOUL.md, IDENTITY.md, USER.md về mặc định.');
+  };
+
+  const activeProfileMeta = DIRECTOR_PROFILE_FILES.find((f) => f.key === activeProfileKey) || DIRECTOR_PROFILE_FILES[0];
+  const anyProfileCustomized = DIRECTOR_PROFILE_FILES.some((f) => isDirectorProfileDocCustomized(directorProfile, f.key));
+
   // Realtime instant save via update()
 
   const handleTestConnection = async () => {
@@ -249,7 +289,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             <div className="settings-icon-badge" aria-hidden="true" style={{ flexShrink: 0 }}><SettingsIcon size={18} aria-hidden="true" /></div>
             <div style={{ minWidth: 0 }}>
               <h2 id="flowgraph-settings-title" className="settings-title">Cài đặt FlowGraph Studio</h2>
-              <p className="settings-subtitle">Tùy chỉnh AI Gateway, Canvas và hệ thống</p>
+              <p className="settings-subtitle">Tùy chỉnh AI Gateway, Hồ sơ AI, Canvas và hệ thống</p>
             </div>
           </div>
           <button type="button" className="settings-close-btn" style={{ flexShrink: 0 }} onClick={closeWithoutSaving} aria-label="Đóng cài đặt"><X size={18} aria-hidden="true" /></button>
@@ -265,7 +305,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             aria-label="Nhóm cài đặt"
             aria-orientation="vertical"
             onKeyDown={(e) => {
-              const order: TabType[] = ['ai', 'canvas', 'runtime'];
+              const order: TabType[] = ['ai', 'profile', 'canvas', 'runtime'];
               const idx = order.indexOf(activeTab);
               let nextIdx = idx;
               if (e.key === 'ArrowDown' || e.key === 'ArrowRight') nextIdx = (idx + 1) % order.length;
@@ -293,6 +333,23 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
               <div className="tab-text" style={{ minWidth: 0 }}>
                 <span className="tab-name">AI & Gateway</span>
                 <span className="tab-desc">Gemini, OpenAI, 9router</span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              id="settings-tab-profile"
+              role="tab"
+              aria-selected={activeTab === 'profile'}
+              aria-controls="settings-panel-profile"
+              tabIndex={activeTab === 'profile' ? 0 : -1}
+              className={`settings-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
+              onClick={() => setActiveTab('profile')}
+            >
+              <FileText size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <div className="tab-text" style={{ minWidth: 0 }}>
+                <span className="tab-name">Hồ sơ AI</span>
+                <span className="tab-desc">SOUL · IDENTITY · USER</span>
               </div>
             </button>
 
@@ -459,7 +516,109 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
               </div>
             )}
 
-            {/* 2. TAB CANVAS & THEME */}
+            {/* 2. TAB HỒ SƠ AI (SOUL.md / IDENTITY.md / USER.md) */}
+            {activeTab === 'profile' && (
+              <div className="settings-section" style={{ minWidth: 0 }}>
+                <div className="director-profile-header-row">
+                  <div style={{ minWidth: 0 }}>
+                    <h3 className="section-heading">Hồ sơ AI Director (SOUL · IDENTITY · USER)</h3>
+                    <p className="section-tip" style={{ marginTop: 4 }}>
+                      Tùy chỉnh tính cách, cách xưng hô, độ chi tiết phản hồi và gu sáng tạo video cho riêng dự án. Mọi thay đổi được áp dụng ngay trong phiên hiện tại mà không cần tải lại trang.
+                    </p>
+                  </div>
+                  {anyProfileCustomized && (
+                    <button
+                      type="button"
+                      className="fg-btn director-profile-reset-all-btn"
+                      onClick={handleResetAllProfileDocs}
+                      title="Khôi phục cả 3 file về mặc định của FlowGraph Studio"
+                    >
+                      <RotateCcw size={13} aria-hidden="true" />
+                      <span>Khôi phục cả 3</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="director-profile-tabs" role="tablist" aria-label="Tệp cấu hình AI Director">
+                  {DIRECTOR_PROFILE_FILES.map((file) => {
+                    const selected = activeProfileKey === file.key;
+                    const customized = isDirectorProfileDocCustomized(directorProfile, file.key);
+                    return (
+                      <button
+                        key={file.key}
+                        type="button"
+                        role="tab"
+                        id={`director-profile-tab-${file.key}`}
+                        aria-selected={selected}
+                        aria-controls={`director-profile-editor-${file.key}`}
+                        className={`director-profile-tab ${selected ? 'active' : ''}`}
+                        onClick={() => setActiveProfileKey(file.key)}
+                      >
+                        <span className="director-profile-tab-name">{file.filename}</span>
+                        <span className={`director-profile-badge ${customized ? 'is-custom' : ''}`}>
+                          {customized ? 'Tùy chỉnh' : 'Mặc định'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div
+                  id={`director-profile-editor-${activeProfileMeta.key}`}
+                  role="tabpanel"
+                  aria-labelledby={`director-profile-tab-${activeProfileMeta.key}`}
+                  className="director-profile-card"
+                >
+                  <div className="director-profile-toolbar">
+                    <div style={{ minWidth: 0 }}>
+                      <strong className="director-profile-file-title">{activeProfileMeta.filename}</strong>
+                      <span className="director-profile-file-desc"> — {activeProfileMeta.shortDesc}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="fg-btn director-profile-reset-btn"
+                      disabled={!isDirectorProfileDocCustomized(directorProfile, activeProfileMeta.key)}
+                      onClick={() => handleResetProfileDoc(activeProfileMeta.key)}
+                    >
+                      <RotateCcw size={12} aria-hidden="true" />
+                      <span>Khôi phục mặc định</span>
+                    </button>
+                  </div>
+
+                  <p className="input-hint" style={{ margin: 0, lineHeight: 1.45 }}>
+                    {activeProfileMeta.guidance}
+                  </p>
+
+                  <textarea
+                    id={`settings-director-${activeProfileMeta.key}`}
+                    className="form-input director-profile-editor"
+                    aria-label={`Nội dung ${activeProfileMeta.filename}`}
+                    value={directorProfile[activeProfileMeta.key]}
+                    maxLength={MAX_DIRECTOR_PROFILE_DOC_CHARS}
+                    rows={12}
+                    spellCheck={false}
+                    onChange={(e) => updateDirectorProfileDoc(activeProfileMeta.key, e.target.value)}
+                  />
+
+                  <div className="director-profile-meta-row">
+                    <span className="input-hint">
+                      Áp dụng trực tiếp ở lượt nhắn kế tiếp · Các quy tắc an toàn & cổng duyệt render luôn được bảo vệ.
+                    </span>
+                    <span className="director-profile-char-count">
+                      {directorProfile[activeProfileMeta.key].length} / {MAX_DIRECTOR_PROFILE_DOC_CHARS}
+                    </span>
+                  </div>
+                </div>
+
+                {profileNotice && (
+                  <div className="settings-inline-status" role="status">
+                    {profileNotice}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 3. TAB CANVAS & THEME */}
             {activeTab === 'canvas' && (
               <div className="settings-section" style={{ minWidth: 0 }}>
                 <h3 className="section-heading">Tùy chỉnh Giao diện Canvas & Chủ đề (Theme)</h3>

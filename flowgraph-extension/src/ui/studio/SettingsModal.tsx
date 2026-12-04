@@ -53,7 +53,7 @@ export const DEFAULT_SETTINGS: FlowGraphSettings = {
   enableDebugLogs: true,
   skipExperimentalPrompt: false,
   flowUiPipeline: true,
-  pauseAfterImageStage: false,
+  pauseAfterImageStage: true,
   directorFullAutopilot: false,
 };
 

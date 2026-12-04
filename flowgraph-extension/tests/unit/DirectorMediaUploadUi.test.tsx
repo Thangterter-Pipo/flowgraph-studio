@@ -32,6 +32,13 @@ vi.mock('../../src/agent/directorMedia', async importOriginal => {
     })
   };
 });
+vi.mock('../../src/agent/docxText', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../src/agent/docxText')>();
+  return {
+    ...actual,
+    extractDocxText: vi.fn(async () => 'Nội dung kịch bản'),
+  };
+});
 import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';
 import { prepareDirectorMedia } from '../../src/agent/directorMedia';
 
@@ -209,5 +216,104 @@ describe('Director media picker and actual send path', () => {
     });
     expect(screen.getByRole('alert').textContent).toContain('Định dạng không hỗ trợ');
     expect((screen.getByTitle('Gửi') as HTMLButtonElement).disabled).toBe(true);
+  });
+  it('accepts a Word .docx document and sends extracted text without unsupported error', async () => {
+    const { container } = render(React.createElement(FloatingCopilotDock, props));
+    const file = new File(
+      [new Uint8Array(32)],
+      'Promt.docx',
+      { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    );
+    fireEvent.change(container.querySelector('input[type=file]')!, {
+      target: { files: [file] },
+    });
+    expect(screen.getByText('Promt.docx')).toBeTruthy();
+    expect(screen.queryByText(/Không hỗ trợ:/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    await waitFor(() => expect((screen.getByTitle('Gửi') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTitle('Gửi'));
+    await waitFor(() => expect(calls.requests).toHaveLength(1));
+    expect(calls.requests[0].text).toContain('--- Tài liệu đính kèm: Promt.docx ---');
+    expect(calls.requests[0].text).toContain('Nội dung kịch bản');
+    expect(screen.queryByText(/Định dạng không hỗ trợ/)).toBeNull();
+  });
+  it('retains attached document full text across follow-up turns in the same conversation', async () => {
+    const { container } = render(React.createElement(FloatingCopilotDock, props));
+    const file = new File(
+      [new Uint8Array(32)],
+      'Promt.docx',
+      { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    );
+    fireEvent.change(container.querySelector('input[type=file]')!, {
+      target: { files: [file] },
+    });
+    await waitFor(() => expect(screen.getByText('Promt.docx')).toBeTruthy());
+    await waitFor(() => expect((screen.getByTitle('Gửi') as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'), {
+      target: { value: 'Tóm tắt kịch bản' },
+    });
+    fireEvent.click(screen.getByTitle('Gửi'));
+    await waitFor(() => expect(calls.requests).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTitle('Xóa tệp')).toBeNull());
+    await waitFor(() => expect(screen.getByText(/AI đang nhớ/)).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'), {
+      target: { value: 'trình bày chi tiết kịch bản' },
+    });
+    await waitFor(() => expect((screen.getByTitle('Gửi') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTitle('Gửi'));
+    await waitFor(() => expect(calls.requests).toHaveLength(2));
+
+    expect(calls.requests[1].text).toContain('Nội dung kịch bản');
+    expect(calls.requests[1].text).toContain('Tài liệu người dùng đã đính kèm trước đó');
+    expect(calls.requests[1].text).toContain('[Yêu cầu hiện tại]');
+    expect(calls.requests[1].text).toContain('trình bày chi tiết kịch bản');
+  });
+  it('passes full prior assistant reply without 700-char truncation', async () => {
+    localStorage.setItem(
+      'flowgraph.director.chat.v1.multimodal-ui-smoke-project',
+      JSON.stringify([
+        { id: 'u1', role: 'user', text: 'kịch bản' },
+        { id: 'a1', role: 'assistant', text: 'X'.repeat(1500) + 'END_MARKER' },
+      ]),
+    );
+    render(React.createElement(FloatingCopilotDock, props));
+    fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'), {
+      target: { value: 'tiếp tục' },
+    });
+    fireEvent.click(screen.getByTitle('Gửi'));
+    await waitFor(() => expect(calls.requests).toHaveLength(1));
+    expect(calls.requests[0].text).toContain('END_MARKER');
+  });
+  it('stops injecting remembered document after clicking Forget', async () => {
+    const { container } = render(React.createElement(FloatingCopilotDock, props));
+    const file = new File(
+      [new Uint8Array(32)],
+      'Promt.docx',
+      { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    );
+    fireEvent.change(container.querySelector('input[type=file]')!, {
+      target: { files: [file] },
+    });
+    await waitFor(() => expect(screen.getByText('Promt.docx')).toBeTruthy());
+    await waitFor(() => expect((screen.getByTitle('Gửi') as HTMLButtonElement).disabled).toBe(false));
+
+    fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'), {
+      target: { value: 'Đọc kịch bản' },
+    });
+    fireEvent.click(screen.getByTitle('Gửi'));
+    await waitFor(() => expect(calls.requests).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTitle('Quên tài liệu đã nhớ')).toBeTruthy());
+
+    fireEvent.click(screen.getByTitle('Quên tài liệu đã nhớ'));
+    expect(screen.queryByTitle('Quên tài liệu đã nhớ')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'), {
+      target: { value: 'Hỏi tiếp' },
+    });
+    fireEvent.click(screen.getByTitle('Gửi'));
+    await waitFor(() => expect(calls.requests).toHaveLength(2));
+    expect(calls.requests[1].text).not.toContain('Nội dung kịch bản');
   });
 });

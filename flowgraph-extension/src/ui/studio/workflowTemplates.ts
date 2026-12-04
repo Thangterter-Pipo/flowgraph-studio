@@ -1,6 +1,6 @@
 import { cloneInitialNodes, initialEdges, node, type FlowEdge, type FlowNode } from './model';
 import { buildProfessionalFilm60 } from './ProfessionalFilmWorkflow';
-import { buildCookingShortsWorkflow } from './CookingShortsWorkflow';
+import { buildCookingShortsWorkflow, LEMONGRASS_CHILI_CHICKEN_SHORTS } from './CookingShortsWorkflow';
 import {
   CHARACTER_SHEET_BLUEPRINT_SECTIONS,
   STANDARD_FLOW_MAX_DURATION_SECONDS,
@@ -788,6 +788,8 @@ export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
   buildProfessionalFilm60(),
   // Dynamic vertical food tutorial: step-specific cuts and 10s Omni source clips.
   buildCookingShortsWorkflow(),
+  // 10-shot pro Vietnamese cooking workflow with Kitchen Anchor & VideoLastFrame->I2V clusters.
+  buildCookingShortsWorkflow(LEMONGRASS_CHILI_CHICKEN_SHORTS),
 
   // 5. LIVE TEST 06: Two-Shot Continuity & Concat (Stitch Timeline)
   {

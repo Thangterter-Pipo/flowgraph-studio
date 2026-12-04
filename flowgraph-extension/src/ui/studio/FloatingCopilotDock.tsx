@@ -18,6 +18,20 @@ import {
   type SlashSkillOption,
 } from '../../agent/skills/slashSkills';
 import { classifyDirectorMedia, prepareDirectorMedia, DIRECTOR_MEDIA_LIMITS } from '../../agent/directorMedia';
+import { extractDocxText, MAX_DOCX_FILE_BYTES } from '../../agent/docxText';
+import {
+  MAX_DIRECTOR_TEXT_BYTES,
+  MAX_DIRECTOR_TEXT_FILE_BYTES,
+  MAX_DIRECTOR_DOCS,
+  directorTextBytes,
+  formatMiB,
+} from '../../agent/directorContextBudget';
+import {
+  loadDirectorDocs,
+  saveDirectorDocs,
+  clearDirectorDocs,
+  type DirectorDoc,
+} from './directorDocStore';
 import { DirectorChatContent } from './DirectorChatContent';
 import { normalizeDirectorOutput } from './directorOutput';
 import { loadSettings, saveSettings } from './SettingsModal';
@@ -61,9 +75,7 @@ const MIN_DOCK_HEIGHT = 200;
 const MAX_DOCK_HEIGHT = 1600;
 const DEFAULT_DOCK_HEIGHT = MAX_DOCK_HEIGHT;
 
-type DirectorMessage = { id: string; role: 'user' | 'assistant'; text: string; error?: boolean };
-const MAX_DIRECTOR_TEXT_BYTES = 512 * 1024;
-const directorTextBytes = (text: string) => new TextEncoder().encode(text).byteLength;
+type DirectorMessage = { id: string; role: 'user' | 'assistant'; text: string; rawPrompt?: string; error?: boolean };
 
 function boundedDirectorHistory(messages: DirectorMessage[]): DirectorMessage[] {
   const kept: DirectorMessage[] = [];
@@ -411,6 +423,7 @@ function FloatingCopilotDockImpl({
   const approvalResolverRef = useRef<((approved: boolean) => void) | null>(null);
   const approvalRunModeOverrideRef = useRef<WorkflowRunMode | null>(null);
   const agentMutationSnapshotTakenRef = useRef(false);
+  const [rememberedDocs, setRememberedDocs] = useState<DirectorDoc[]>([]);
 
   const showConfirmClear = confirmClearChat && !isAiBusy && chatHistory.length > 0;
   useEffect(() => {
@@ -472,6 +485,7 @@ function FloatingCopilotDockImpl({
     mediaPreparationAbortRef.current?.abort();
     for (const url of attachmentObjectUrlsRef.current) URL.revokeObjectURL(url);
     attachmentObjectUrlsRef.current.clear();
+    setRememberedDocs([]);
     setAttachedFiles([]);
     setPrompt('');
     setIsMultiline(false);
@@ -480,6 +494,17 @@ function FloatingCopilotDockImpl({
     setSteps([]);
     openChatAtMaxHeight();
   }, [activeProject?.projectId, streamClear, openChatAtMaxHeight]);
+
+  useEffect(() => {
+    let alive = true;
+    const key = activeProject?.projectId ?? '';
+    loadDirectorDocs(key).then((docs) => {
+      if (alive && historyProjectRef.current === key) {
+        setRememberedDocs(docs.slice(-MAX_DIRECTOR_DOCS));
+      }
+    });
+    return () => { alive = false; };
+  }, [activeProject?.projectId]);
 
   useEffect(() => {
     if (skipHistoryWriteRef.current) { skipHistoryWriteRef.current = false; return; }
@@ -682,11 +707,20 @@ function FloatingCopilotDockImpl({
       const classified = classifyDirectorMedia(file);
       const ext = file.name.split('.').pop()?.toLowerCase();
       const isText = ['txt', 'md', 'json', 'csv'].includes(ext || '');
+      const isDocx = ext === 'docx';
+      const isDocument = isText || isDocx;
       const type: AttachedFile['type'] = classified?.kind || 'document';
-      const tooLarge = isText && file.size > 512 * 1024;
+      const tooLarge = isText
+        ? file.size > MAX_DIRECTOR_TEXT_FILE_BYTES
+        : isDocx
+          ? file.size > MAX_DOCX_FILE_BYTES
+          : false;
+      const tooLargeReason = isDocx
+        ? 'File DOCX quá 50 MB.'
+        : 'Tài liệu quá ' + formatMiB(MAX_DIRECTOR_TEXT_FILE_BYTES) + '.';
       const unsupportedReason = classified?.error
-        || (tooLarge ? 'Tài liệu quá 512 KB.' : !classified && !isText
-          ? 'Định dạng không hỗ trợ. Chọn ảnh, video, audio hoặc TXT/MD/JSON/CSV.'
+        || (tooLarge ? tooLargeReason : !classified && !isDocument
+          ? 'Định dạng không hỗ trợ. Chọn ảnh, video, audio hoặc TXT/MD/JSON/CSV/DOCX.'
           : undefined);
       const item: AttachedFile = {
         id, name: file.name, size: file.size, type,
@@ -708,6 +742,23 @@ function FloatingCopilotDockImpl({
             ? { ...f, supported: false, unsupportedReason: 'Không thể đọc tài liệu.' } : f));
         };
         reader.readAsText(file);
+      }
+      if (isDocx && item.supported) {
+        file.arrayBuffer()
+          .then(extractDocxText)
+          .then((text) => {
+            const tooBig = directorTextBytes(text) > MAX_DIRECTOR_TEXT_BYTES;
+            setAttachedFiles(prev => prev.map(f => f.id === id
+              ? (tooBig
+                ? { ...f, supported: false, unsupportedReason: 'Văn bản trong DOCX vượt ' + formatMiB(MAX_DIRECTOR_TEXT_BYTES) + '.' }
+                : { ...f, textContent: text })
+              : f));
+          })
+          .catch((error: unknown) => {
+            setAttachedFiles(prev => prev.map(f => f.id === id
+              ? { ...f, supported: false, unsupportedReason: error instanceof Error ? error.message : 'Không thể đọc file DOCX.' }
+              : f));
+          });
       }
     }
     setAttachedFiles(prev => {
@@ -769,6 +820,8 @@ function FloatingCopilotDockImpl({
     setApprovalRequest(null);
     setSubmittedApprovalId(null);
     releaseFilePreviews(attachedFiles);
+    setRememberedDocs([]);
+    void clearDirectorDocs(historyProjectRef.current);
     setAttachedFiles([]);
     setPrompt('');
     setIsMultiline(false);
@@ -841,7 +894,7 @@ function FloatingCopilotDockImpl({
         .reduce((sum, f) => sum + directorTextBytes(f.textContent ?? ''), 0)
       > MAX_DIRECTOR_TEXT_BYTES
     ) {
-      setFeedback('Tổng văn bản vượt giới hạn cục bộ 512 KiB. Hãy rút gọn hoặc chia thành các phần theo nhiệm vụ. Nội dung chưa được gửi và vẫn nằm trong ô nhập.');
+      setFeedback('Tổng văn bản vượt giới hạn cục bộ ' + formatMiB(MAX_DIRECTOR_TEXT_BYTES) + '. Hãy rút gọn hoặc chia thành các phần theo nhiệm vụ. Nội dung chưa được gửi và vẫn nằm trong ô nhập.');
       return;
     }
 
@@ -870,11 +923,15 @@ function FloatingCopilotDockImpl({
       .map((f) => `--- Tài liệu đính kèm: ${f.name} ---\n${f.textContent}`)
       .join('\n\n');
     if (docTexts) {
-      currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${docTexts}` : docTexts;
+      const prefixedDocTexts =
+        '[Nội dung gốc đầy đủ của tài liệu đính kèm — khi được yêu cầu trình bày hoặc dùng prompt, trích NGUYÊN VĂN, không tóm tắt/viết lại trừ khi người dùng yêu cầu]\n'
+        + docTexts;
+      currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${prefixedDocTexts}` : prefixedDocTexts;
     }
     if (!currentTurnRequest && mediaParts.length) {
       currentTurnRequest = 'Hãy phân tích media người dùng vừa đính kèm; mô tả rõ những gì có thể quan sát/nghe được, giới hạn bằng chứng và hỏi mục tiêu nếu chưa rõ. Không tự ý chỉnh workflow.';
     }
+    const routingUserRequest = rawPrompt.trim() || (mediaParts.length ? currentTurnRequest : '');
     if (!owns()) return;
     const hasContent = Boolean(currentTurnRequest || mediaParts.length);
     if (!hasContent || isCanvasLocked) {
@@ -883,11 +940,36 @@ function FloatingCopilotDockImpl({
     }
 
     let fullPrompt = currentTurnRequest;
-    const precedingDialogue = chatHistory.filter(message => !message.error).slice(-8)
-      .map(message => `${message.role === 'user' ? 'Người dùng' : 'AI Director'}: ${message.text.slice(0, 700)}`)
-      .join('\n');
-    if (precedingDialogue && fullPrompt) {
-      fullPrompt = `[Ngữ cảnh hội thoại trước, chỉ để tham khảo]\n${precedingDialogue}\n[Hết ngữ cảnh]\n\n[Yêu cầu hiện tại]\n${fullPrompt}`;
+    const newDocs: DirectorDoc[] = attachedFiles
+      .filter(f => f.supported && f.type === 'document' && f.textContent)
+      .map(f => ({ name: f.name, text: f.textContent as string, addedAt: Date.now() }));
+    const priorDocs = rememberedDocs.filter(doc => !newDocs.some(n => n.name === doc.name));
+    let budget = MAX_DIRECTOR_TEXT_BYTES - directorTextBytes(currentTurnRequest);
+    const carriedDocs: string[] = [];
+    for (const doc of [...priorDocs].reverse()) {
+      const section = `--- Tài liệu đính kèm: ${doc.name} ---\n${doc.text}`;
+      const cost = directorTextBytes(section);
+      if (cost > budget) continue;
+      carriedDocs.unshift(section);
+      budget -= cost;
+    }
+    const dialogueLines: string[] = [];
+    for (const message of [...chatHistory].filter(m => !m.error).reverse()) {
+      const line = `${message.role === 'user' ? 'Người dùng' : 'AI Director'}: ${message.text}`;
+      const cost = directorTextBytes(line) + 1;
+      if (cost > budget) break;
+      dialogueLines.unshift(line);
+      budget -= cost;
+    }
+    const contextSections: string[] = [];
+    if (dialogueLines.length) {
+      contextSections.push(`[Ngữ cảnh hội thoại trước, chỉ để tham khảo]\n${dialogueLines.join('\n')}\n[Hết ngữ cảnh]`);
+    }
+    if (carriedDocs.length) {
+      contextSections.push(`[Tài liệu người dùng đã đính kèm trước đó trong hội thoại — nội dung gốc đầy đủ. Khi được yêu cầu trình bày hoặc dùng prompt, trích NGUYÊN VĂN từ đây]\n${carriedDocs.join('\n\n')}\n[Hết tài liệu]`);
+    }
+    if (contextSections.length && fullPrompt) {
+      fullPrompt = `${contextSections.join('\n\n')}\n\n[Yêu cầu hiện tại]\n${fullPrompt}`;
     }
 
     const messageId = crypto.randomUUID();
@@ -898,7 +980,7 @@ function FloatingCopilotDockImpl({
       .map(f => '📎 ' + f.name.replace(/[\r\n]/g, ' ').slice(0, 90)).join(', ');
     const displayedPrompt = [rawPrompt.trim(), fileLabels].filter(Boolean).join(' ') || 'Yêu cầu mới';
     setChatHistory(previous => [...previous,
-      { id: messageId, role: 'user' as const, text: displayedPrompt }].slice(-40));
+      { id: messageId, role: 'user' as const, text: displayedPrompt, ...(rawPrompt.trim() ? { rawPrompt: rawPrompt.trim() } : {}) }].slice(-40));
     openChatAtMaxHeight();
     setApprovalRequest(null);
     setSubmittedApprovalId(null);
@@ -910,8 +992,9 @@ function FloatingCopilotDockImpl({
     setAgentStatus('running');
     setFeedback('Đang xử lý yêu cầu…');
     agentMutationSnapshotTakenRef.current = false;
+    approvalRunModeOverrideRef.current = null;
     const autopilotAtSend = fullAutopilot;
-    const noRenderAtSend = isExplicitNoRenderPrompt(currentTurnRequest);
+    const noRenderAtSend = isExplicitNoRenderPrompt(routingUserRequest);
 
     const agent = new FlowGraphAgent(
       {
@@ -942,7 +1025,10 @@ function FloatingCopilotDockImpl({
           edgesRef.current = nextEdges;
           setNodes(() => nextNodes);
           setEdges(() => nextEdges);
-          setTimeout(() => onFitView?.(), 100);
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => onFitView?.());
+          });
+          setTimeout(() => onFitView?.(), 260);
           return true;
         },
         getActiveProject: () => activeProjectRef.current || null,
@@ -956,8 +1042,8 @@ function FloatingCopilotDockImpl({
           if (!owns()) return Promise.resolve(false);
           if (
             autopilotAtSend &&
-            request.kind !== 'destructive' &&
-            !(request.kind === 'render' && noRenderAtSend)
+            request.kind === 'render' &&
+            !noRenderAtSend
           ) {
             setSteps((prev) => [...prev, {
               id: `step_auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1002,7 +1088,7 @@ function FloatingCopilotDockImpl({
           ) {
             const diagnostic = publicToolFields(step.toolResult);
             const failed = diagnostic.success === false || diagnostic.valid === false || !!diagnostic.error;
-            (failed ? console.warn : console.info)('[FlowGraph][Director][Workflow]', { tool: step.toolName, ...diagnostic });
+            console.info('[FlowGraph][Director][Workflow]', JSON.stringify({ tool: step.toolName, failed, ...diagnostic }));
           }
           setSteps((prev) => [...prev, step]);
           if (step.type !== 'thought') {
@@ -1038,7 +1124,7 @@ function FloatingCopilotDockImpl({
 
     agentRef.current = agent;
     try {
-      const res = await agent.runPrompt(fullPrompt, mediaParts, currentTurnRequest);
+      const res = await agent.runPrompt(fullPrompt, mediaParts, routingUserRequest || currentTurnRequest);
       if (!owns()) return;
       streamClear();
       setAgentStatus(res.success ? 'success' : 'error');
@@ -1049,6 +1135,11 @@ function FloatingCopilotDockImpl({
         { id: messageId + '-reply', role: 'assistant' as const, text: normalizeDirectorOutput(responseText, !res.success), error: !res.success }].slice(-40));
       setFeedback(null);
       if (res.success) {
+        const nextDocs = [...priorDocs, ...newDocs].slice(-MAX_DIRECTOR_DOCS);
+        setRememberedDocs(nextDocs);
+        if (newDocs.length) {
+          void saveDirectorDocs(historyProjectRef.current, nextDocs);
+        }
         releaseFilePreviews(attachedFiles);
         setAttachedFiles([]);
       }
@@ -1075,6 +1166,7 @@ function FloatingCopilotDockImpl({
     try {
       await performSend(ticket, overridePrompt);
     } finally {
+      approvalRunModeOverrideRef.current = null;
       if (sendTicketRef.current === ticket) {
         sendTicketRef.current = null;
         agentRef.current = null;
@@ -1365,7 +1457,7 @@ function FloatingCopilotDockImpl({
           ref={fileInputRef}
           type="file"
           multiple
-          accept=".txt,.md,.json,.csv,image/*,video/*,audio/*,.mov,.m4a,.webm"
+          accept=".txt,.md,.json,.csv,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/*,video/*,audio/*,.mov,.m4a,.webm"
           style={{ display: 'none' }}
           onChange={(e) => {
             if (e.target.files) processFiles(e.target.files);
@@ -1489,7 +1581,7 @@ function FloatingCopilotDockImpl({
                                 className="director-msg-action-btn is-retry"
                                 aria-label="Thử lại yêu cầu gần nhất"
                                 disabled={Boolean(isCanvasLocked || isAiBusy)}
-                                onClick={() => void handleSend(lastUserBeforeLastAssistant.text)}
+                                onClick={() => void handleSend(lastUserBeforeLastAssistant.rawPrompt || lastUserBeforeLastAssistant.text)}
                               >
                                 <RotateCcw size={12} aria-hidden="true" />
                                 <span>Thử lại</span>
@@ -1506,6 +1598,8 @@ function FloatingCopilotDockImpl({
                         active={activeMessageId === message.id}
                         pendingTools={streamDraft?.messageId === message.id && streamDraft.phase === 'receiving' ? streamDraft.tools : []}
                         fallbackNodeId={failedNodeId}
+                        onRetryPrompt={() => void handleSend(message.rawPrompt || message.text)}
+                        canRetryPrompt={!isCanvasLocked && !isAiBusy}
                       />
                     )}
                     {message.role === 'user' && streamDraft?.messageId === message.id && streamDraft.text && (
@@ -1574,7 +1668,13 @@ function FloatingCopilotDockImpl({
 
               {approvalRequest.kind === 'destructive' ? (
                 <p className="approval-card-summary approval-destructive-summary">
-                  Thao tác này sẽ xóa <strong>{approvalRequest.nodeCount} node</strong> và <strong>{approvalRequest.edgeCount} dây nối</strong>.
+                  {approvalRequest.summary?.trim() ? (
+                    approvalRequest.summary
+                  ) : (
+                    <>
+                      Thao tác này sẽ xóa <strong>{approvalRequest.nodeCount} node</strong> và <strong>{approvalRequest.edgeCount} dây nối</strong>.
+                    </>
+                  )}
                   <span className="approval-undo-hint"> Có thể hoàn tác bằng Ctrl+Z.</span>
                 </p>
               ) : (
@@ -1678,8 +1778,20 @@ function FloatingCopilotDockImpl({
                   disabled={approvalSubmitting}
                   onClick={() => void handleApproveApproval()}
                 >
-                  {approvalRequest.kind === 'destructive' ? <Trash2 size={12} aria-hidden="true" /> : <Play size={12} aria-hidden="true" />}
-                  <span>{approvalRequest.kind === 'destructive' ? 'Xóa canvas' : approvalRequest.kind === 'repair' ? 'Duyệt sửa prompt' : 'Duyệt & Chạy'}</span>
+                  {approvalRequest.kind === 'destructive'
+                    ? (/thay thế/i.test(approvalRequest.title || '') || /^thay\b/i.test((approvalRequest.summary || '').trim())
+                        ? <Layers size={12} aria-hidden="true" />
+                        : <Trash2 size={12} aria-hidden="true" />)
+                    : <Play size={12} aria-hidden="true" />}
+                  <span>
+                    {approvalRequest.kind === 'destructive'
+                      ? (/thay thế/i.test(approvalRequest.title || '') || /^thay\b/i.test((approvalRequest.summary || '').trim())
+                          ? 'Thay thế workflow'
+                          : 'Xóa canvas')
+                      : approvalRequest.kind === 'repair'
+                        ? 'Duyệt sửa prompt'
+                        : 'Duyệt & Chạy'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1760,6 +1872,24 @@ function FloatingCopilotDockImpl({
             <div role="alert" className="copilot-attachment-error">
               {attachedFiles.filter(file => !file.supported).map(file =>
                 file.name + ': ' + (file.unsupportedReason || 'Không hỗ trợ')).join(' · ')}
+            </div>
+          )}
+
+          {rememberedDocs.length > 0 && (
+            <div className="director-chat-input-size director-remembered-docs" role="status">
+              <span>📚 AI đang nhớ: {rememberedDocs.map(d => d.name).join(', ')}</span>
+              <button
+                type="button"
+                className="composer-ghost-btn"
+                title="Quên tài liệu đã nhớ"
+                disabled={isAiBusy}
+                onClick={() => {
+                  setRememberedDocs([]);
+                  void clearDirectorDocs(historyProjectRef.current);
+                }}
+              >
+                Quên
+              </button>
             </div>
           )}
 
@@ -1870,7 +2000,7 @@ function FloatingCopilotDockImpl({
 
           {prompt.length >= 10000 && (
             <div className="director-chat-input-size" role="status">
-              {prompt.length.toLocaleString('vi-VN')} ký tự · {Math.ceil(directorTextBytes(prompt) / 1024)} KiB · giới hạn văn bản cục bộ 512 KiB; giới hạn model có thể thấp hơn.
+              {prompt.length.toLocaleString('vi-VN')} ký tự · {Math.ceil(directorTextBytes(prompt) / 1024)} KiB · giới hạn văn bản cục bộ {formatMiB(MAX_DIRECTOR_TEXT_BYTES)}; context thực tế do model quyết định.
             </div>
           )}
 
@@ -1993,7 +2123,7 @@ function FloatingCopilotDockImpl({
               >
                 {chatVisible ? <EyeOff size={15} aria-hidden="true" /> : <MessageSquare size={15} aria-hidden="true" />}
               </button>
-              {agentStatus === 'running' ? (
+              {isAiBusy ? (
                 <button
                   type="button"
                   className="composer-round-submit running"

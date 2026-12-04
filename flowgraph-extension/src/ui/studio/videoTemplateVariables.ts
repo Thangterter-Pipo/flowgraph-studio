@@ -610,9 +610,14 @@ export function resolveTemplateWithVariables(
     Object.prototype.hasOwnProperty.call(resolvedUserValues, 'thời_lượng') &&
       parseDurationSecondsOverride(resolvedUserValues['thời_lượng']),
   );
+  const hasSmartClipDurations = cloned.nodes.some(
+    (n) => n.data.kind === 'videoConcat' && Boolean(n.data.config?.clipDurationsSeconds),
+  );
   const templateBindsAspect = Boolean(targetAspect && (templateVars.includes('tỷ_lệ') || template.defaultValues?.['tỷ_lệ']));
   const templateBindsDuration = Boolean(
-    perClipSec && (templateVars.includes('thời_lượng') || template.defaultValues?.['thời_lượng']),
+    perClipSec &&
+      !hasSmartClipDurations &&
+      (templateVars.includes('thời_lượng') || template.defaultValues?.['thời_lượng']),
   );
 
   const shouldApplyAspect = Boolean(targetAspect && (userProvidedAspect || templateBindsAspect));
@@ -663,7 +668,8 @@ export function resolveTemplateWithVariables(
           const arr = JSON.parse(finalConfig.clipDurationsSeconds);
           if (Array.isArray(arr)) {
             const sum = arr.reduce((acc, item) => acc + Number(item || 0), 0);
-            if (Math.abs(sum - expectedTotal) > 0.01) {
+            const exceedsSource = arr.some((item) => Number(item || 0) > perClipSec);
+            if (Math.abs(sum - expectedTotal) > 0.01 || exceedsSource) {
               delete finalConfig.clipDurationsSeconds;
             }
           }
