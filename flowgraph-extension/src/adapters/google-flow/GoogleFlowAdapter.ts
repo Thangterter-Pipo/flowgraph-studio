@@ -21,6 +21,10 @@ import type { FlowSyncEvent } from '../../shared/sync/FlowSyncTypes';
 import { DOWNLOAD_BRIDGE_CEILING_MS, GENERATE_BRIDGE_CEILING_MS } from '../../shared/timeouts';
 import { cancelledError, raceWithSignal } from '../../runtime/ExecutionContext';
 import { ABORT_GENERATE_TYPE, applyGenerateProgress } from '../../shared/generationAbort';
+import {
+  readCachedProviderVideoDataUrl,
+  saveCachedProviderVideoDataUrl,
+} from '../../runtime/assets/ProviderMediaCache';
 
 export type { AccountStatus, CreditsData, FlowStatus, GeneratePayload, NormalizedMediaRef, ProjectCreateData, ProjectListData };
 
@@ -290,12 +294,22 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
     return this.call<MediaStatusData>('FLOWGRAPH_MEDIA_STATUS', payload);
   }
 
-  captureStitchVideo(mediaId: string, projectId: string) {
-    return this.call<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>(
+  async captureStitchVideo(mediaId: string, projectId: string) {
+    const cachedDataUrl = await readCachedProviderVideoDataUrl(projectId, mediaId);
+    if (cachedDataUrl) {
+      return { mediaId, projectId, mimeType: 'video/mp4', dataUrl: cachedDataUrl };
+    }
+    const captured = await this.call<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>(
       'FLOWGRAPH_STITCH_CAPTURE',
       { mediaId, projectId },
       this.downloadTimeoutMs,
     );
+    if (captured.mediaId === mediaId
+      && captured.projectId === projectId
+      && captured.dataUrl?.startsWith('data:video/mp4;base64,')) {
+      void saveCachedProviderVideoDataUrl(projectId, mediaId, captured.dataUrl);
+    }
+    return captured;
   }
 
   captureImageBytes(mediaId: string, projectId: string, url?: string) {

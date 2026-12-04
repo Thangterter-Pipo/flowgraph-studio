@@ -36,7 +36,7 @@ export const SYNC_NODE_CAPABILITIES: Readonly<Record<string, SyncNodeCapability>
   i2v: {
     kind: 'i2v',
     mode: 'VIDEO',
-    fields: ['prompt', 'model', 'aspectRatio', 'batchCount', 'durationSeconds', 'seed', 'targetResolution', 'startImage'],
+    fields: ['prompt', 'model', 'aspectRatio', 'batchCount', 'durationSeconds', 'seed', 'targetResolution', 'startImage', 'referenceMedia'],
   },
   reference: {
     kind: 'reference',

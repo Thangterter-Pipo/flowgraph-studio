@@ -161,8 +161,11 @@ export function friendlyError(rawMessage: string | undefined, code?: string): Fr
     const retries = Number(/retries=(\d+)/.exec(raw)?.[1] ?? 0);
     const rawCode = raw || code || 'FLOW_GENERATION_FAILED';
     if (kind === 'POLICY') {
+      const isThirdParty = /bên thứ ba|nhà cung cấp nội dung|third[- ]?party|copyright|bản quyền|trademark/i.test(rawCode);
       return {
-        message: 'Google Flow từ chối nội dung này theo chính sách. Hãy sửa prompt (bỏ tên người thật, thương hiệu hoặc chi tiết nhạy cảm) rồi bấm Thử lại.',
+        message: isThirdParty
+          ? 'Google Flow từ chối tạo video theo chính sách bản quyền / nhà cung cấp nội dung bên thứ ba. Hãy sửa prompt (tránh tên phim, nhân vật, thương hiệu hoặc tài sản có bản quyền) rồi bấm Thử lại.'
+          : 'Google Flow từ chối nội dung này theo chính sách. Hãy sửa prompt (bỏ tên người thật, thương hiệu hoặc chi tiết nhạy cảm) rồi bấm Thử lại.',
         action: { kind: 'RETRY' },
         actionLabel: 'Thử lại',
         raw: rawCode,

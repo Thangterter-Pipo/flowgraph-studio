@@ -1436,11 +1436,19 @@ const canConnectEdgePorts = (
   }
 
   const activeEdges = ignoreEdgeId ? allEdges.filter((edge) => edge.id !== ignoreEdgeId) : allEdges;
+  if (targetNode.data.kind === 'i2v') {
+    if (target.id === 'image' && activeEdges.some((edge) => edge.target === targetNode.id && edge.targetHandle === 'references')) {
+      return false;
+    }
+    if (target.id === 'references' && activeEdges.some((edge) => edge.target === targetNode.id && edge.targetHandle === 'image')) {
+      return false;
+    }
+  }
   if (!target.multiple) {
     if (activeEdges.some((edge) => edge.target === targetNode.id && edge.targetHandle === target.id)) {
       return false;
     }
-  } else if (targetNode.data.kind === 'reference' && target.id === 'references') {
+  } else if ((targetNode.data.kind === 'reference' || targetNode.data.kind === 'i2v') && target.id === 'references') {
     const refCount = activeEdges.filter((edge) => edge.target === targetNode.id && edge.targetHandle === 'references').length;
     if (refCount >= 3) return false;
   }

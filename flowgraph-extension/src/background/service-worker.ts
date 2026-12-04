@@ -657,6 +657,7 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
           original: typeof URL.createObjectURL;
           originalRevoke: typeof URL.revokeObjectURL;
           originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
+          onAnchorClick: (ev: MouseEvent) => void;
           blobs: Blob[];
           pending: Promise<void>[];
           urls: Set<string>;
@@ -667,6 +668,7 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
           URL.createObjectURL = prior.original;
           URL.revokeObjectURL = prior.originalRevoke;
           HTMLAnchorElement.prototype.click = prior.originalAnchorClick;
+          document.removeEventListener('click', prior.onAnchorClick, true);
           delete host.__fgGalleryStitchCapture;
         }
         const state: CaptureState = {
@@ -674,6 +676,7 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
           original: URL.createObjectURL,
           originalRevoke: URL.revokeObjectURL,
           originalAnchorClick: HTMLAnchorElement.prototype.click,
+          onAnchorClick: () => undefined,
           blobs: [],
           pending: [],
           urls: new Set(),
@@ -692,6 +695,15 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
             .catch(() => undefined);
           state.pending.push(pending);
         };
+        const onAnchorClick = (ev: MouseEvent) => {
+          const anchor = (ev.target as Element | null)?.closest?.('a[download]');
+          if (anchor instanceof HTMLAnchorElement && anchor.href.startsWith('blob:https://flow.google.com/')) {
+            captureUrl(anchor.href);
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+          }
+        };
+        state.onAnchorClick = onAnchorClick;
         URL.createObjectURL = function(object: Blob | MediaSource): string {
           const url = state.original.call(URL, object);
           if (object instanceof Blob) {
@@ -705,9 +717,14 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
           return state.originalRevoke.call(URL, url);
         };
         HTMLAnchorElement.prototype.click = function(): void {
-          if (this.download && this.href.startsWith('blob:')) captureUrl(this.href);
+          if (this.download && this.href.startsWith('blob:')) {
+            captureUrl(this.href);
+            // Internal byte capture only (captureForStitch=true): never write duplicate MP4s to Downloads.
+            return;
+          }
           return state.originalAnchorClick.call(this);
         };
+        document.addEventListener('click', onAnchorClick, true);
         host.__fgGalleryStitchCapture = state;
         return true;
       },
@@ -753,6 +770,17 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
       .catch(() => undefined);
   };
   chrome.debugger.onEvent.addListener(onGalleryPausedCopy);
+
+  const onGallerySuppressedDownload = (item: chrome.downloads.DownloadItem): void => {
+    if (!captureForStitch || downloadToDisk) return;
+    if ((item.url || '').startsWith('blob:https://flow.google.com/') && !downloadsBefore.has(item.id)) {
+      void chrome.downloads.cancel(item.id).catch(() => undefined);
+      void chrome.downloads.erase({ id: item.id }).catch(() => undefined);
+    }
+  };
+  if (captureForStitch && !downloadToDisk && chrome.downloads?.onCreated) {
+    chrome.downloads.onCreated.addListener(onGallerySuppressedDownload);
+  }
 
   let galleryCaptureFailed = false;
   const checkGalleryUiDownload = async (): Promise<string | undefined> => {
@@ -1044,6 +1072,9 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
   } finally {
     chrome.debugger.onEvent.removeListener(onGalleryDebuggerEvent);
     chrome.debugger.onEvent.removeListener(onGalleryPausedCopy);
+    if (captureForStitch && !downloadToDisk && chrome.downloads?.onCreated) {
+      chrome.downloads.onCreated.removeListener(onGallerySuppressedDownload);
+    }
     if (!downloadToDisk && !captureForStitch) {
       await debuggerSendCommand(target, 'Fetch.disable').catch(() => {});
       await debuggerSendCommand(target, 'Network.disable').catch(() => {});
@@ -1056,12 +1087,16 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
             original: typeof URL.createObjectURL;
             originalRevoke: typeof URL.revokeObjectURL;
             originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
+            onAnchorClick?: (ev: MouseEvent) => void;
           };
           const host = window as typeof window & { __fgGalleryStitchCapture?: CaptureState };
           if (host.__fgGalleryStitchCapture) {
             URL.createObjectURL = host.__fgGalleryStitchCapture.original;
             URL.revokeObjectURL = host.__fgGalleryStitchCapture.originalRevoke;
             HTMLAnchorElement.prototype.click = host.__fgGalleryStitchCapture.originalAnchorClick;
+            if (host.__fgGalleryStitchCapture.onAnchorClick) {
+              document.removeEventListener('click', host.__fgGalleryStitchCapture.onAnchorClick, true);
+            }
             delete host.__fgGalleryStitchCapture;
           }
           return true;
@@ -1217,6 +1252,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
             original: typeof URL.createObjectURL;
             originalRevoke: typeof URL.revokeObjectURL;
             originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
+            onAnchorClick: (ev: MouseEvent) => void;
             blobs: Blob[];
             pending: Promise<void>[];
             urls: Set<string>;
@@ -1227,6 +1263,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
             URL.createObjectURL = prior.original;
             URL.revokeObjectURL = prior.originalRevoke;
             HTMLAnchorElement.prototype.click = prior.originalAnchorClick;
+            document.removeEventListener('click', prior.onAnchorClick, true);
             delete host.__fgStitchCapture;
           }
           const state: CaptureState = {
@@ -1234,6 +1271,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
             original: URL.createObjectURL,
             originalRevoke: URL.revokeObjectURL,
             originalAnchorClick: HTMLAnchorElement.prototype.click,
+            onAnchorClick: () => undefined,
             blobs: [],
             pending: [],
             urls: new Set(),
@@ -1255,6 +1293,15 @@ async function resolveVideoUrlViaDebuggerExclusive(
               .catch(() => undefined);
             state.pending.push(pending);
           };
+          const onAnchorClick = (ev: MouseEvent) => {
+            const anchor = (ev.target as Element | null)?.closest?.('a[download]');
+            if (anchor instanceof HTMLAnchorElement && anchor.href.startsWith('blob:https://flow.google.com/')) {
+              captureUrl(anchor.href);
+              ev.preventDefault();
+              ev.stopImmediatePropagation();
+            }
+          };
+          state.onAnchorClick = onAnchorClick;
           URL.createObjectURL = function(object: Blob | MediaSource): string {
             const url = state.original.call(URL, object);
             if (object instanceof Blob) {
@@ -1269,9 +1316,14 @@ async function resolveVideoUrlViaDebuggerExclusive(
             return state.originalRevoke.call(URL, url);
           };
           HTMLAnchorElement.prototype.click = function(): void {
-            if (this.download && this.href.startsWith('blob:')) captureUrl(this.href);
+            if (this.download && this.href.startsWith('blob:')) {
+              captureUrl(this.href);
+              // Internal byte capture only (captureForStitch=true): never write duplicate MP4s to Downloads.
+              return;
+            }
             return state.originalAnchorClick.call(this);
           };
+          document.addEventListener('click', onAnchorClick, true);
           host.__fgStitchCapture = state;
           return true;
         },
@@ -1390,6 +1442,16 @@ async function resolveVideoUrlViaDebuggerExclusive(
         .catch(() => undefined);
     };
     chrome.debugger.onEvent.addListener(pausedCopy);
+    const onEditorSuppressedDownload = (item: chrome.downloads.DownloadItem): void => {
+      if (!captureForStitch || downloadToDisk) return;
+      if ((item.url || '').startsWith('blob:https://flow.google.com/') && !downloadsBefore.has(item.id)) {
+        void chrome.downloads.cancel(item.id).catch(() => undefined);
+        void chrome.downloads.erase({ id: item.id }).catch(() => undefined);
+      }
+    };
+    if (captureForStitch && !downloadToDisk && chrome.downloads?.onCreated) {
+      chrome.downloads.onCreated.addListener(onEditorSuppressedDownload);
+    }
     const captureTrace: string[] = [];
     try {
       if (!downloadToDisk && !captureForStitch) {
@@ -1499,6 +1561,9 @@ async function resolveVideoUrlViaDebuggerExclusive(
     } finally {
       chrome.debugger.onEvent.removeListener(onDebuggerEvent);
       chrome.debugger.onEvent.removeListener(pausedCopy);
+      if (captureForStitch && !downloadToDisk && chrome.downloads?.onCreated) {
+        chrome.downloads.onCreated.removeListener(onEditorSuppressedDownload);
+      }
       await debuggerSendCommand(target, 'Fetch.disable').catch(() => {});
       await debuggerSendCommand(target, 'Network.disable').catch(() => {});
     }
@@ -1523,12 +1588,16 @@ async function resolveVideoUrlViaDebuggerExclusive(
         func: () => {
           type CaptureState = { original: typeof URL.createObjectURL;
             originalRevoke: typeof URL.revokeObjectURL;
-            originalAnchorClick: typeof HTMLAnchorElement.prototype.click };
+            originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
+            onAnchorClick?: (ev: MouseEvent) => void };
           const host = window as typeof window & { __fgStitchCapture?: CaptureState };
           if (host.__fgStitchCapture) {
             URL.createObjectURL = host.__fgStitchCapture.original;
             URL.revokeObjectURL = host.__fgStitchCapture.originalRevoke;
             HTMLAnchorElement.prototype.click = host.__fgStitchCapture.originalAnchorClick;
+            if (host.__fgStitchCapture.onAnchorClick) {
+              document.removeEventListener('click', host.__fgStitchCapture.onAnchorClick, true);
+            }
             delete host.__fgStitchCapture;
           }
           return true;
@@ -3502,19 +3571,85 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       // 2026-10-30 23:33 showed Flow can render that card within seconds of the
       // click, so the baseline is counted BEFORE Generate is pressed; only a card
       // that appears after it ends (or retries) this generation.
-      const readFlowFailureCard = async () => (await evalOnPage<{ count: number; raw: string; rx: number; ry: number }>(`(()=>{
-        const leaves=[...document.querySelectorAll('body *')].filter((e)=>e.children.length===0&&/^(Không thành công|Failed|Generation failed)$/i.test((e.textContent||'').trim())&&e.getBoundingClientRect().width>0);
-        const last=leaves[leaves.length-1];
-        if(!last)return {count:0,raw:'',rx:-1,ry:-1};
-        let card=last;
-        for(let i=0;i<6&&card.parentElement;i+=1){card=card.parentElement;if(card.querySelectorAll('button').length>=2)break;}
-        const raw=[...card.querySelectorAll('*')].filter((e)=>e.children.length===0&&!e.closest('button,mat-icon,i,.material-icons,.material-symbols-outlined,.google-symbols')).map((e)=>(e.textContent||'').trim()).filter(Boolean).join(' · ').slice(0,300);
-        const label=(b)=>((b.innerText||'')+' '+(b.getAttribute('aria-label')||'')+' '+(b.title||'')).trim();
-        const btn=[...card.querySelectorAll('button')].find((b)=>/refresh|thử lại|retry/i.test(label(b))&&!/delete|undo|xóa|hoàn tác/i.test(label(b)));
-        const r=btn?btn.getBoundingClientRect():null;
-        return {count:leaves.length,raw,rx:r&&r.width>0?r.x+r.width/2:-1,ry:r&&r.width>0?r.y+r.height/2:-1};
-      })()`)) ?? { count: 0, raw: '', rx: -1, ry: -1 };
-      let failCardsAtSubmit = (await readFlowFailureCard()).count;
+      type FlowFailureCardEntry = { raw: string; tileText: string; promptSnippet: string; rx: number; ry: number };
+      const buildFailureBaseline = (cards: FlowFailureCardEntry[]): Map<string, number> => {
+        const counts = new Map<string, number>();
+        for (const entry of cards) {
+          const sig = `${entry.raw.slice(0, 320)}|${entry.promptSnippet.slice(0, 120)}`;
+          counts.set(sig, (counts.get(sig) ?? 0) + 1);
+        }
+        return counts;
+      };
+      const readFlowFailureCard = async (viaScripting = false) => {
+        const scanFlowFailureCardsInDom = (): FlowFailureCardEntry[] => {
+          const headingRe = /^(?:⚠️\s*)?(Không thành công|Failed|Generation failed|Something went wrong|Unable to generate|Could(?:n't| not) generate)$/i;
+          const providerRefusalRe = /lợi ích của các nhà cung cấp|nhà cung cấp nội dung bên thứ ba|third[- ]?party content|Vui lòng chỉnh sửa câu lệnh/i;
+          const leaves = [...document.querySelectorAll('body *')].filter((e) => {
+            if (e.children.length > 0) return false;
+            const r = e.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return false;
+            const t = (e.textContent || '').trim();
+            return headingRe.test(t) || (t.length <= 260 && providerRefusalRe.test(t) && !e.closest('[contenteditable="true"], textarea, input'));
+          });
+          const seenCards = new Set<Element>();
+          const cards: FlowFailureCardEntry[] = [];
+          const label = (b: Element) => (
+            ((b as HTMLElement).innerText || '')
+            + ' ' + (b.getAttribute('aria-label') || '')
+            + ' ' + ((b as HTMLElement).title || '')
+          ).trim();
+          for (const leaf of leaves) {
+            let card: Element = leaf;
+            for (let i = 0; i < 6 && card.parentElement; i += 1) {
+              const next = card.parentElement;
+              if (next === document.body || next.tagName === 'MAIN' || next.querySelectorAll('[data-media-id]').length > 1) break;
+              if ((next.textContent || '').length > 2000) break;
+              card = next;
+              if (card.querySelectorAll('button').length >= 2) break;
+            }
+            if (seenCards.has(card)) continue;
+            seenCards.add(card);
+            const raw = [...card.querySelectorAll('*')]
+              .filter((e) => e.children.length === 0 && !e.closest('button,mat-icon,i,.material-icons,.material-symbols-outlined,.google-symbols'))
+              .map((e) => (e.textContent || '').trim())
+              .filter(Boolean)
+              .join(' · ')
+              .slice(0, 1000);
+            const tileEl = card.closest('flow-tile-container, flow-image-tile, flow-video-tile, [data-tile-id], [role="listitem"]') || card;
+            const tileText = ((tileEl as HTMLElement).innerText || tileEl.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+            const promptEl = tileEl.querySelector('.prompt-text, flow-expandable-prompt');
+            const promptSnippet = (promptEl?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+            const btn = [...card.querySelectorAll('button')].find(
+              (b) => /refresh|thử lại|retry/i.test(label(b)) && !/delete|undo|xóa|hoàn tác/i.test(label(b)),
+            );
+            const r = btn ? btn.getBoundingClientRect() : null;
+            cards.push({
+              raw,
+              tileText,
+              promptSnippet,
+              rx: r && r.width > 0 ? r.x + r.width / 2 : -1,
+              ry: r && r.width > 0 ? r.y + r.height / 2 : -1,
+            });
+          }
+          return cards;
+        };
+        const cards = viaScripting
+          ? await chrome.scripting.executeScript({ target: { tabId }, func: scanFlowFailureCardsInDom })
+              .then((res) => (res?.[0]?.result as FlowFailureCardEntry[] | undefined) ?? [])
+              .catch(() => [] as FlowFailureCardEntry[])
+          : ((await evalOnPage<FlowFailureCardEntry[]>(`(${scanFlowFailureCardsInDom.toString()})()`)) ?? []);
+        const last = cards[cards.length - 1];
+        return {
+          count: cards.length,
+          cards,
+          raw: last?.raw ?? '',
+          rx: last?.rx ?? -1,
+          ry: last?.ry ?? -1,
+        };
+      };
+      const baselineFailureSnapshot = await readFlowFailureCard();
+      let failCardsAtSubmit = baselineFailureSnapshot.count;
+      let baselineFailureSigs = buildFailureBaseline(baselineFailureSnapshot.cards);
       // Snapshot the composer after a click so a rejected submit is diagnosable from
       // the run record alone: which node had focus, whether the button is still live,
       // and whether the gallery actually grew (a growing gallery means the submit did
@@ -3724,37 +3859,91 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       // a retry never lowers the bar for attribution (claims still reject any
       // clip we already used). Delete/undo are never clicked.
       let flowRetriesUsed = 0;
+      const pickTargetFailureCard = (snapshot: Awaited<ReturnType<typeof readFlowFailureCard>>) => {
+        const seenCounts = new Map<string, number>();
+        const newCards: FlowFailureCardEntry[] = [];
+        for (const entry of snapshot.cards) {
+          const sig = `${entry.raw.slice(0, 320)}|${entry.promptSnippet.slice(0, 120)}`;
+          const seen = (seenCounts.get(sig) ?? 0) + 1;
+          seenCounts.set(sig, seen);
+          if (seen > (baselineFailureSigs.get(sig) ?? 0)) {
+            newCards.push(entry);
+          }
+        }
+        const candidates = newCards.length > 0 ? newCards : snapshot.cards;
+        const cleanFlowWords = (rawText: string) =>
+          rawText
+            .split(' · ')
+            .filter((part) => part.length < 12 || !normalizedPrompt.includes(part))
+            .join(' · ')
+            .slice(0, 320);
+        const analyzed = candidates.map((entry) => {
+          const hasOwnPrompt = normalizedPrompt.length >= 16
+            && (editorPromptMatches(entry.promptSnippet, prompt) || editorPromptMatches(entry.tileText, prompt));
+          const looksForeign = pipelined
+            && entry.promptSnippet.length >= 20
+            && normalizedPrompt.length >= 16
+            && !editorPromptMatches(entry.promptSnippet, prompt);
+          return {
+            entry,
+            cleanedRaw: cleanFlowWords(entry.raw),
+            hasOwnPrompt,
+            looksForeign,
+          };
+        });
+        return analyzed.find((c) => c.hasOwnPrompt) ?? analyzed.find((c) => !c.looksForeign);
+      };
       const handleFlowFailure = async () => {
-        if (pipelined) return;
-        const card = await readFlowFailureCard();
-        if (card.count <= failCardsAtSubmit) return;
-        // The failed step also shows our own prompt; keep only Flow's words so a
-        // prompt like "session musician" cannot steer the classification.
-        card.raw = card.raw.split(' · ').filter((part) => part.length < 12 || !normalizedPrompt.includes(part)).join(' · ');
-        const kind = classifyFlowFailure(card.raw, flowNetworkErrorCode);
+        const snapshot = await readFlowFailureCard(pipelined);
+        if (snapshot.count <= failCardsAtSubmit) return;
+        const matchedCard = pickTargetFailureCard(snapshot);
+        if (!matchedCard) return;
+        const cardRaw = matchedCard.cleanedRaw || snapshot.raw.slice(0, 320);
+        const kind = classifyFlowFailure(cardRaw, flowNetworkErrorCode);
         submitTrace.push(`w${Math.round((Date.now() - submitStartedAt) / 1000)}s:flow-fail:${kind}${flowNetworkErrorCode ? `:${flowNetworkErrorCode}` : ''}`);
-        console.warn('[FlowGraph] Flow failure card', JSON.stringify({ kind, raw: card.raw, code: flowNetworkErrorCode, retriesUsed: flowRetriesUsed }));
+        console.warn('[FlowGraph] Flow failure card', JSON.stringify({ kind, raw: cardRaw, code: flowNetworkErrorCode, retriesUsed: flowRetriesUsed, pipelined }));
         const plan = planFlowFailureResponse(kind, flowRetriesUsed);
         // Never auto-retry inside a collection: Flow's retry re-creates a single
         // variant, which would break the one-submit/N-images attribution.
-        if (plan.action === 'RETRY' && card.rx >= 0 && !collection) {
+        if (plan.action === 'RETRY' && matchedCard.entry.rx >= 0 && !collection) {
           await waitWhileNotAborted(plan.delayMs, requestId);
           throwIfGenerationAborted(requestId);
-          const again = await readFlowFailureCard();
-          if (again.count > failCardsAtSubmit && again.rx >= 0) {
+          const againSnapshot = await readFlowFailureCard(pipelined);
+          const againCard = againSnapshot.count > failCardsAtSubmit ? pickTargetFailureCard(againSnapshot) : undefined;
+          if (againCard && againCard.entry.rx >= 0) {
             flowRetriesUsed += 1;
-            await clickAtCenter(again.rx, again.ry);
+            if (pipelined) {
+              await lease.acquire();
+              let attachedRetry = false;
+              try {
+                await chrome.debugger.attach(target, '1.3');
+                attachedRetry = true;
+                attached = true;
+                await ensureInputReachable(target);
+                await clickAtCenter(againCard.entry.rx, againCard.entry.ry);
+              } finally {
+                if (attachedRetry || attached) {
+                  await chrome.debugger.detach(target).catch(() => {});
+                  attached = false;
+                }
+                lease.yield();
+              }
+            } else {
+              await clickAtCenter(againCard.entry.rx, againCard.entry.ry);
+            }
             submitTrace.push(`retry${flowRetriesUsed}`);
             console.info('[FlowGraph] Flow retry clicked', JSON.stringify({ retry: flowRetriesUsed, afterMs: plan.delayMs }));
             await waitWhileNotAborted(3000, requestId);
-            failCardsAtSubmit = Math.min(again.count, (await readFlowFailureCard()).count);
+            const postRetrySnapshot = await readFlowFailureCard(pipelined);
+            failCardsAtSubmit = Math.min(againSnapshot.count, postRetrySnapshot.count);
+            baselineFailureSigs = buildFailureBaseline(postRetrySnapshot.cards);
             flowNetworkErrorCode = undefined;
             return;
           }
         }
         throw bridgeError(
           'MEDIA_FAILED',
-          formatFlowFailureMessage({ kind, raw: card.raw, code: flowNetworkErrorCode, retries: flowRetriesUsed, trace: submitTrace.join(' | ') }),
+          formatFlowFailureMessage({ kind, raw: cardRaw, code: flowNetworkErrorCode, retries: flowRetriesUsed, trace: submitTrace.join(' | ') }),
           false,
         );
       };
@@ -4535,12 +4724,13 @@ async function handleMediaStatus(payload: MediaStatusPayload): Promise<MediaStat
     }
 
     // Only an explicit user retry may drive Flow's own exact-video download UI
-    // to refresh the signed source. resolveVideoUrlViaDebugger scopes capture to
-    // the VIDEO host and aborts the provider's duplicate download request.
+    // to refresh the signed source. Passing captureForStitch=true suppresses any
+    // Downloads write and captures both flow-content.google URLs and Flow blob:
+    // MP4 downloads into a clean base64 data URI for preview caching.
     if (payload.playbackRefresh === true) {
       try {
         const refreshedUrl = await timeoutable(
-          resolveVideoUrlViaDebugger(tab.id, tab.url, payload.mediaId),
+          resolveVideoUrlViaDebugger(tab.id, tab.url, payload.mediaId, false, true),
           DOWNLOAD_RESOLVE_BUDGET_MS,
         );
         if (refreshedUrl) {

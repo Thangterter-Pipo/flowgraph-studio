@@ -36,6 +36,9 @@ describe('Flow provider failure card ends the media wait', () => {
     const reader = sw.slice(sw.indexOf('const readFlowFailureCard = '), start);
     expect(reader).toMatch(/refresh/);
     expect(reader).toMatch(/delete\|undo/);
+    expect(reader).toContain('chrome.scripting.executeScript');
+    expect(body).not.toMatch(/^\s*if\s*\(\s*pipelined\s*\)\s*return\s*;/m);
+    expect(body).toContain('readFlowFailureCard(pipelined)');
   });
   it('records Flow network error codes for the trace', () => {
     expect(sw).toContain('extractFlowErrorCode(');
@@ -59,6 +62,12 @@ describe('Vietnamese copy per Flow failure kind', () => {
     const copy = friendlyError('FLOW_GENERATION_FAILED[POLICY]: x retries=0', 'MEDIA_FAILED');
     expect(copy.message).toMatch(/chính sách/);
     expect(copy.message).toMatch(/sửa prompt/);
+    const thirdParty = friendlyError(
+      'FLOW_GENERATION_FAILED[POLICY]: Google Flow did not create this media. raw="Không thành công · Tôi không thể tạo video mà bạn yêu cầu ngay bây giờ do lợi ích của các nhà cung cấp nội dung bên thứ ba." retries=0',
+      'MEDIA_FAILED',
+    );
+    expect(thirdParty.message).toMatch(/nhà cung cấp nội dung bên thứ ba/);
+    expect(thirdParty.message).toMatch(/sửa prompt/);
   });
   it('quota: tells the user to wait instead of hammering', () => {
     const copy = friendlyError('FLOW_GENERATION_FAILED[QUOTA]: x retries=0', 'MEDIA_FAILED');

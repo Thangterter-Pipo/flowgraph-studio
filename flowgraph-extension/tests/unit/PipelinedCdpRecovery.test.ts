@@ -164,4 +164,23 @@ describe('Pipelined CDP contention and reference modal recovery contracts', () =
     expect(onMessageBody).toContain('isUntrustedTabSender(sender, chrome.runtime?.id)');
     expect(onMessageBody).toContain("'FORBIDDEN'");
   });
+
+  it('suppresses Chrome file downloads during internal captureForStitch in both gallery and editor hooks', () => {
+    const galleryStart = sw.indexOf('async function tryResolveVideoOnGalleryViaDebugger(');
+    const galleryEnd = sw.indexOf('async function resolveVideoUrlViaDebugger(', galleryStart);
+    const galleryBody = sw.slice(galleryStart, galleryEnd);
+
+    const editorStart = sw.indexOf('async function resolveVideoUrlViaDebuggerExclusive(');
+    const editorEnd = sw.indexOf('async function resolveMediaUrl(', editorStart);
+    const editorBody = sw.slice(editorStart, editorEnd);
+
+    for (const [label, body] of [['gallery', galleryBody], ['editor', editorBody]] as const) {
+      expect(body, label).toMatch(/if\s*\(this\.download\s*&&\s*this\.href\.startsWith\('blob:'\)\)\s*\{\s*captureUrl\(this\.href\);[\s\S]*?return;\s*\}/);
+      expect(body, label).toContain("document.addEventListener('click', onAnchorClick, true)");
+      expect(body, label).toContain("document.removeEventListener('click',");
+      expect(body, label).toContain('chrome.downloads.onCreated.addListener(');
+      expect(body, label).toContain('chrome.downloads.onCreated.removeListener(');
+      expect(body, label).toContain('chrome.downloads.cancel(item.id)');
+    }
+  });
 });

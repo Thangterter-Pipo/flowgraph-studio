@@ -1,4 +1,4 @@
-import { readCachedProviderMediaUrl, cacheProviderMediaFromUrl } from '../../runtime/assets/ProviderMediaCache';
+import { readCachedProviderMediaUrl, cacheProviderMediaFromUrl, saveCachedProviderVideoDataUrl } from '../../runtime/assets/ProviderMediaCache';
 import React, { useState } from 'react';
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import {
@@ -517,20 +517,25 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       }
       if (recoveryGeneration.current !== gen || currentPlaybackIdentity.current !== identity) return;
       if (!refresh && url === currentSource) throw new Error('Unchanged source');
-      cacheProviderMediaFromUrl(result.projectId, result.mediaId, url);
+      if (url.startsWith('data:video/mp4;base64,')) {
+        void saveCachedProviderVideoDataUrl(result.projectId, result.mediaId, url);
+      } else {
+        cacheProviderMediaFromUrl(result.projectId, result.mediaId, url);
+      }
       setRecoveredVideoSource({ identity, url, generation: gen });
       recoveryStatusRef.current = 'recovered';
       setRecoveryStatus('recovered');
       setPlaybackMessage(PLAYBACK_READY);
     } catch (error) {
       if (recoveryGeneration.current === gen && currentPlaybackIdentity.current === identity) {
-        // Keep a useful diagnostic without exposing signed URLs or secrets.
-        console.warn('[FlowGraph] Video preview recovery', {
+        // Log deferred preview recovery as info with serialized telemetry so Chrome's
+        // extension error console does not emit a false "[object Object]" warning badge.
+        console.info('[FlowGraph] Video preview recovery', JSON.stringify({
           nodeId: id,
           mediaId: result?.mediaId,
           code: typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : 'UNKNOWN',
           reason: error instanceof Error ? error.message.slice(0, 180).replace(/https?:\/\/\S+/g, '[url]') : 'unknown',
-        });
+        }));
         recoveryStatusRef.current = 'failed';
         setRecoveryStatus('failed');
         setPlaybackMessage(PLAYBACK_FAILED);

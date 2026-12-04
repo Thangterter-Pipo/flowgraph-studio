@@ -167,7 +167,7 @@ const allPaletteSpecs: PaletteSpec[] = [
   {
     kind: 'i2v',
     title: 'Image to Video',
-    subtitle: 'Animate image with Google Flow',
+    subtitle: 'Khung đầu (Start) hoặc Ảnh tham chiếu (Ref)',
     tone: 'green',
     group: 'Video',
     preview: 'video',

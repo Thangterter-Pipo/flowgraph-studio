@@ -89,7 +89,7 @@ afterEach(() => {
 describe('Wave 2 — Multi-Port <Handle> Separation, Drag-vs-Click & CompatibleNodesMenu', () => {
   it.each([
     ['interpolation', ['startImage', 'endImage', 'prompt']],
-    ['i2v', ['image', 'characters', 'prompt']],
+    ['i2v', ['image', 'references', 'characters', 'prompt']],
     ['t2i', ['references', 'characters', 'prompt']],
     ['videoConcat', ['videos', 'prompt']],
     ['reference', ['references', 'characters', 'prompt']],

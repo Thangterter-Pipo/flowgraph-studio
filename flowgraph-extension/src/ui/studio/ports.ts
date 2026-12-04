@@ -89,7 +89,8 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
   },
   i2v: {
     inputs: [
-      p('image', 'Start', 'IMAGE', 'Khung đầu', { required: true }),
+      p('image', 'Start', 'IMAGE', 'Khung đầu (1 ảnh)', { role: 'S' }),
+      p('references', 'Ref', 'IMAGE', 'Ảnh tham chiếu / Thành phần (1–3 ảnh)', { multiple: true, role: 'REF' }),
       p('prompt', 'Prompt', 'PROMPT', 'Chuyển động', { required: true, configKey: 'prompt' }),
       p('characters', 'Char', 'CHARACTER', 'DNA nhân vật', { multiple: true, role: 'CHAR' }),
     ],

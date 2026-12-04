@@ -168,8 +168,12 @@ export function CompatibleNodesMenu({
   };
   const canConnectAdditional = (srcNode: FlowNode, outPortId: string, dstNode: FlowNode, inPort: { id: string; multiple?: boolean }): boolean => {
     if (createsCycle(srcNode.id, dstNode.id)) return false;
+    if (dstNode.data.kind === 'i2v') {
+      if (inPort.id === 'image' && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === 'references')) return false;
+      if (inPort.id === 'references' && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === 'image')) return false;
+    }
     if (!inPort.multiple && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === inPort.id)) return false;
-    if (dstNode.data.kind === 'reference' && inPort.id === 'references') {
+    if ((dstNode.data.kind === 'reference' || dstNode.data.kind === 'i2v') && inPort.id === 'references') {
       const refCount = allEdges.filter((e) => e.target === dstNode.id && e.targetHandle === 'references').length;
       if (refCount >= 3) return false;
     }

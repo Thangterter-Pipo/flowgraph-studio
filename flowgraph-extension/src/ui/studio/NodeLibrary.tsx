@@ -20,7 +20,7 @@ const CATEGORIES = [
   { id: 'input',     name: 'ĐẦU VÀO',          kinds: ['prompt', 'imageInput', 'videoInput'] },
   { id: 'ai',        name: 'AI & TĂNG CƯỜNG',  kinds: ['gemini', 'creationAgent'] },
   { id: 'image',     name: 'ẢNH',              kinds: ['t2i', 'imageSelect', 'imageUpscale', 'imageTransform'] },
-  { id: 'video',     name: 'VIDEO',            kinds: ['t2v', 'i2v', 'interpolation', 'extend', 'reference', 'videoUpscale', 'videoLastFrame', 'videoConcat'] },
+  { id: 'video',     name: 'VIDEO',            kinds: ['t2v', 'i2v', 'interpolation', 'extend', 'videoUpscale', 'videoLastFrame', 'videoConcat'] },
   { id: 'character', name: 'NHÂN VẬT',         kinds: ['characterAssign', 'likenessCheck', 'likenessList'] },
   { id: 'output',    name: 'ĐẦU RA',           kinds: ['download'] },
   { id: 'logic',     name: 'LOGIC & ĐIỀU KHIỂN', kinds: ['condition', 'delay', 'note', 'cancelGeneration'] },

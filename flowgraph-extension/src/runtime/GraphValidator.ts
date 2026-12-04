@@ -186,13 +186,32 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
 
     // Port-level: required inputs must be connected or provided via config
     const incoming = planEdges.filter((edge) => edge.target === nodeId);
-    if (node.kind === 'reference' && incoming.filter((edge) => edge.targetHandle === 'references').length > 3) {
+    if ((node.kind === 'reference' || node.kind === 'i2v') && incoming.filter((edge) => edge.targetHandle === 'references').length > 3) {
       errors.push({
         severity: 'ERROR',
         code: 'REFERENCE_LIMIT_EXCEEDED',
         message: 'At most three reference connections are supported.',
         nodeIds: [nodeId],
       });
+    }
+    if (node.kind === 'i2v' && !isDisconnectedLeaf) {
+      const startCount = incoming.filter((edge) => edge.targetHandle === 'image').length;
+      const refCount = incoming.filter((edge) => edge.targetHandle === 'references').length;
+      if (startCount === 0 && refCount === 0) {
+        errors.push({
+          severity: 'ERROR',
+          code: 'MISSING_REQUIRED_INPUT',
+          message: 'Node requires "Start" or "Ref" input but nothing is connected.',
+          nodeIds: [nodeId],
+        });
+      } else if (startCount > 0 && refCount > 0) {
+        errors.push({
+          severity: 'ERROR',
+          code: 'CONFLICTING_IMAGE_INPUTS',
+          message: 'Image to Video accepts either "Start" frame or "Ref" images, not both at once.',
+          nodeIds: [nodeId],
+        });
+      }
     }
     for (const input of node.inputs) {
       const connections = incoming.filter((edge) => edge.targetHandle === input.id);

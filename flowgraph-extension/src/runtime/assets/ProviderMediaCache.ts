@@ -159,6 +159,67 @@ export async function saveCachedProviderMedia(projectId?: string, mediaId?: stri
   }
 }
 
+const MAX_VIDEO_CACHE_BYTES = 128 * 1024 * 1024;
+const MIN_MP4_CACHE_BYTES = 1_000;
+
+function isValidMp4Bytes(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= MIN_MP4_CACHE_BYTES
+    && bytes.byteLength <= MAX_VIDEO_CACHE_BYTES
+    && bytes[4] === 0x66
+    && bytes[5] === 0x74
+    && bytes[6] === 0x79
+    && bytes[7] === 0x70;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const chunks: string[] = [];
+  for (let start = 0; start < bytes.length; start += 32_768) {
+    chunks.push(String.fromCharCode(...bytes.subarray(start, start + 32_768)));
+  }
+  return btoa(chunks.join(''));
+}
+
+function base64ToUint8(rawBase64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(rawBase64);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function readCachedProviderVideoDataUrl(projectId?: string, mediaId?: string): Promise<string | null> {
+  if (!projectId || !mediaId || mediaId.startsWith('stitch-idb:') || mediaId.startsWith('image-idb:')) return null;
+  const key = cacheKey(projectId, mediaId);
+  try {
+    const db = await openDb();
+    const record = await new Promise<CachedRecord | undefined>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const req = tx.objectStore(STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result as CachedRecord | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    if (!record || record.projectId !== projectId || record.mediaId !== mediaId || !record.blob) return null;
+    const bytes = new Uint8Array(await record.blob.arrayBuffer());
+    if (!isValidMp4Bytes(bytes)) return null;
+    return 'data:video/mp4;base64,' + uint8ToBase64(bytes);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedProviderVideoDataUrl(projectId?: string, mediaId?: string, dataUrl?: string): Promise<void> {
+  if (!projectId || !mediaId || !dataUrl || !dataUrl.startsWith('data:video/mp4;base64,')) return;
+  if (mediaId.startsWith('stitch-idb:') || mediaId.startsWith('image-idb:')) return;
+  try {
+    const bytes = base64ToUint8(dataUrl.slice('data:video/mp4;base64,'.length));
+    if (!isValidMp4Bytes(bytes)) return;
+    await saveCachedProviderMedia(projectId, mediaId, new Blob([bytes], { type: 'video/mp4' }));
+  } catch {
+    // ignore decode/quota errors
+  }
+}
+
 export function cacheProviderMediaFromUrl(projectId?: string, mediaId?: string, url?: string): void {
   if (!projectId || !mediaId || !url || mediaId.startsWith('stitch-idb:')) return;
   void fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => {

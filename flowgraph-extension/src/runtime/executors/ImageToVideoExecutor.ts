@@ -27,23 +27,57 @@ export class ImageToVideoExecutor implements NodeExecutor {
 
   validate(context: NodeExecutionContext): ValidationResult {
     const image = asMedia(context.inputs.image);
-    if (!image) return { valid: false, errors: ['Image-to-Video requires an image from a connected node.'] };
-    if (image.type !== 'IMAGE') return { valid: false, errors: [`Image-to-Video requires an IMAGE input, received ${image.type}.`] };
+    const rawRefs = context.inputs.references;
+    const refItems = Array.isArray(rawRefs) ? rawRefs : rawRefs ? [rawRefs] : [];
+    const errors: string[] = [];
+
+    if (image && refItems.length > 0) {
+      errors.push('Image-to-Video supports either Start frame OR Reference images, not both at once.');
+    } else if (!image && refItems.length === 0) {
+      errors.push('Image-to-Video requires a Start image or at least one Reference image from a connected node.');
+    } else if (image && image.type !== 'IMAGE') {
+      errors.push(`Image-to-Video requires an IMAGE input, received ${image.type}.`);
+    } else if (refItems.length > 0) {
+      if (refItems.length > 3) {
+        errors.push('Image-to-Video supports at most 3 Reference images.');
+      }
+      for (const item of refItems) {
+        const mediaId = item.type === 'image' && item.value && typeof item.value === 'object' && 'mediaId' in item.value
+          ? (item.value as { mediaId?: unknown }).mediaId
+          : undefined;
+        if (typeof mediaId !== 'string' || !mediaId) {
+          errors.push('Image-to-Video Reference inputs must strictly be valid IMAGE MediaRefs.');
+          break;
+        }
+      }
+    }
+
     const rawPrompt = asText(context.inputs.prompt) ?? String(context.config.prompt ?? '');
-    if (!rawPrompt.trim()) return { valid: false, errors: ['Image-to-Video requires a prompt from a connected node or node configuration.'] };
-    if (!context.context.activeProject.projectId) return { valid: false, errors: ['Image-to-Video requires an active project.'] };
-    return { valid: true, errors: [] };
+    if (!rawPrompt.trim()) errors.push('Image-to-Video requires a prompt from a connected node or node configuration.');
+    if (!context.context.activeProject.projectId) errors.push('Image-to-Video requires an active project.');
+    return { valid: errors.length === 0, errors };
   }
 
   async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
     context.context.throwIfAborted();
     const image = asMedia(context.inputs.image);
-    if (!image) throw new RuntimeError('INVALID_INPUT', 'Image-to-Video received no image input.', { nodeId: context.nodeId });
-    if (image.type !== 'IMAGE') throw new RuntimeError('INVALID_INPUT', `Image-to-Video requires an IMAGE input, received ${image.type}.`, { nodeId: context.nodeId });
+    const rawRefs = context.inputs.references;
+    const refItems = Array.isArray(rawRefs) ? rawRefs : rawRefs ? [rawRefs] : [];
+
+    if (image && refItems.length > 0) {
+      throw new RuntimeError('INVALID_INPUT', 'Image-to-Video supports either Start frame OR Reference images, not both at once.', { nodeId: context.nodeId });
+    }
+    if (!image && refItems.length === 0) {
+      throw new RuntimeError('INVALID_INPUT', 'Image-to-Video received no image input.', { nodeId: context.nodeId });
+    }
+    const isRefMode = !image && refItems.length > 0;
+    if (!isRefMode && image!.type !== 'IMAGE') {
+      throw new RuntimeError('INVALID_INPUT', `Image-to-Video requires an IMAGE input, received ${image!.type}.`, { nodeId: context.nodeId });
+    }
     const projectId = context.context.activeProject.projectId;
     const rawPrompt = asText(context.inputs.prompt) ?? String(context.config.prompt ?? '');
     const characterInput = context.inputs.characters || context.inputs.character;
-    const prompt = mergeCharacterDna(rawPrompt.trim(), characterInput, 'MOTION EXECUTION');
+    const prompt = mergeCharacterDna(rawPrompt.trim(), characterInput, isRefMode ? 'SCENE EXECUTION' : 'MOTION EXECUTION');
     const isDraft = context.context.qualityMode === 'DRAFT';
     const duration = resolveVideoDurationSeconds({ isDraft, config: context.config });
     const targetResolution = isDraft
@@ -53,7 +87,9 @@ export class ImageToVideoExecutor implements NodeExecutor {
         : undefined);
     // Draft may only swap in the cheap Omni key when the node itself is Omni (or
     // unset); a Veo node must never be submitted as Omni (live 2026-10-31 01:48).
-    const modelKey = resolveExecutorModelKey({ isDraft, draftKey: 'abra_i2v_8s', config: context.config });
+    const modelKey = isRefMode
+      ? String(context.config.usageKey ?? context.config.model ?? 'veo_3_1_reference')
+      : resolveExecutorModelKey({ isDraft, draftKey: 'abra_i2v_8s', config: context.config });
 
     // Fail before touching the Flow UI. An empty prompt used to be replaced by a
     // hard-coded placeholder inside the service worker, so the run "succeeded"
@@ -63,23 +99,70 @@ export class ImageToVideoExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', 'Image-to-Video received no prompt input. Connect a Prompt node to the Prompt input.', { nodeId: context.nodeId });
     }
 
-    if (image.projectId !== projectId) {
-      throw new RuntimeError('PROJECT_ISOLATION', `Input image belongs to project ${image.projectId}, not the active project ${projectId}.`, { nodeId: context.nodeId });
-    }
+    let flowStartImageId = '';
+    const imageRefs: Array<{ mediaId: string; imageUsageType: string }> = [];
 
-    // Flow image upscales are stored in Studio IndexedDB, not in the provider
-    // gallery. Convert only when this I2V node actually executes, after prompt
-    // validation, to avoid unnecessary uploads/credits. The upload uses the
-    // existing Google Flow DOM bridge and must return a real project-scoped ID.
-    const flowStartImageId = isImageArtifact(image.mediaId)
-      ? await resolveFlowUpscaleInput(this.adapter, image.mediaId, projectId, context, abortSignal)
-      : image.mediaId;
+    if (isRefMode) {
+      if (refItems.length > 3) {
+        throw new RuntimeError('INVALID_INPUT', 'Image-to-Video supports at most 3 Reference images.', { nodeId: context.nodeId });
+      }
+      const seenRawIds = new Set<string>();
+      const seenResolvedIds = new Set<string>();
+      for (const item of refItems) {
+        if (item.type !== 'image' || !item.value || typeof item.value !== 'object' || !('mediaId' in item.value)) {
+          throw new RuntimeError('INVALID_INPUT', 'Image-to-Video Reference inputs must strictly be IMAGE MediaRefs.', { nodeId: context.nodeId });
+        }
+        const refItem = item.value as { mediaId?: string; projectId?: string; type?: string };
+        const rawId = String(refItem.mediaId ?? '').trim();
+        if (!rawId) {
+          throw new RuntimeError('INVALID_INPUT', 'Reference Image has empty mediaId.', { nodeId: context.nodeId });
+        }
+        if (refItem.type !== 'IMAGE') {
+          throw new RuntimeError('INVALID_INPUT', `Reference Image ${rawId} is of type ${refItem.type}, expected IMAGE.`, { nodeId: context.nodeId });
+        }
+        if (refItem.projectId !== projectId) {
+          throw new RuntimeError('PROJECT_ISOLATION', `Reference Image ${rawId} belongs to project ${refItem.projectId}, not the active project ${projectId}.`, { nodeId: context.nodeId });
+        }
+        if (seenRawIds.has(rawId)) continue;
+        seenRawIds.add(rawId);
+        const resolvedId = isImageArtifact(rawId)
+          ? await resolveFlowUpscaleInput(this.adapter, rawId, projectId, context, abortSignal)
+          : rawId;
+        const dedupeKey = resolvedId.toLowerCase();
+        if (seenResolvedIds.has(dedupeKey)) continue;
+        seenResolvedIds.add(dedupeKey);
+        imageRefs.push({ mediaId: resolvedId, imageUsageType: 'IMAGE_USAGE_TYPE_ASSET' });
+      }
+    } else {
+      if (image!.projectId !== projectId) {
+        throw new RuntimeError('PROJECT_ISOLATION', `Input image belongs to project ${image!.projectId}, not the active project ${projectId}.`, { nodeId: context.nodeId });
+      }
+      // Flow image upscales are stored in Studio IndexedDB, not in the provider
+      // gallery. Convert only when this I2V node actually executes, after prompt
+      // validation, to avoid unnecessary uploads/credits. The upload uses the
+      // existing Google Flow DOM bridge and must return a real project-scoped ID.
+      flowStartImageId = isImageArtifact(image!.mediaId)
+        ? await resolveFlowUpscaleInput(this.adapter, image!.mediaId, projectId, context, abortSignal)
+        : image!.mediaId;
+    }
 
     const lease = createMediaJobLease(context.context);
     try {
       let ref;
       try {
-        ref = await generateCancellable(this.adapter, {
+        ref = await generateCancellable(this.adapter, isRefMode ? {
+          kind: 'reference',
+          projectId,
+          prompt: prompt.trim(),
+          modelKey,
+          modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
+          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
+          durationSeconds: duration,
+          targetResolution,
+          batchCount: parseOptionalInt(context.config.batchCount),
+          seed: parseOptionalSeed(context.config.seed),
+          imageRefs,
+        } : {
           kind: 'i2v',
           projectId,
           prompt: prompt || undefined,

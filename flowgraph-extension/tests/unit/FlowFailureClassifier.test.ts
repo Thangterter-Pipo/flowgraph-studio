@@ -20,6 +20,12 @@ describe('classifyFlowFailure', () => {
     expect(classifyFlowFailure('Không thành công · Yêu cầu này vi phạm chính sách của chúng tôi')).toBe('POLICY');
     expect(classifyFlowFailure('failed', 'PUBLIC_ERROR_UNSAFE_GENERATION')).toBe('POLICY');
     expect(classifyFlowFailure('This prompt may violate our policies about prominent people')).toBe('POLICY');
+    expect(
+      classifyFlowFailure(
+        'Không thành công · Tôi không thể tạo video mà bạn yêu cầu ngay bây giờ do lợi ích của các nhà cung cấp nội dung bên thứ ba. Vui lòng chỉnh sửa câu lệnh rồi thử lại. · Bạn sẽ được hoàn tiền cho lượt tạo này.',
+      ),
+    ).toBe('POLICY');
+    expect(classifyFlowFailure('Could not generate video due to third-party content providers. Please edit your prompt and try again.')).toBe('POLICY');
   });
   it('recognises quota and rate limits', () => {
     expect(classifyFlowFailure('Bạn đã đạt đến hạn mức tạo video')).toBe('QUOTA');
