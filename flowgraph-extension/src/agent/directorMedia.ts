@@ -9,8 +9,8 @@ export interface DirectorMediaInput {
 }
 
 export const DIRECTOR_MEDIA_LIMITS = {
-  maxFiles: 4,
-  maxImages: 4,
+  maxFiles: 8,
+  maxImages: 8,
   maxVideos: 1,
   maxAudios: 1,
   maxFrames: 6,

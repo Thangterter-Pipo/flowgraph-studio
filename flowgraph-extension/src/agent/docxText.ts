@@ -70,6 +70,7 @@ export function docxXmlToText(xml: string): string {
 }
 
 interface ZipEntry {
+  name: string;
   flags: number;
   method: number;
   compSize: number;
@@ -77,7 +78,15 @@ interface ZipEntry {
   localOffset: number;
 }
 
-function findDocumentEntry(bytes: Uint8Array, view: DataView): ZipEntry {
+const DOCX_IMAGE_MIME: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+};
+
+function readCentralDirectoryEntries(bytes: Uint8Array, view: DataView): ZipEntry[] {
   if (bytes.length < 22) {
     throw new Error('Không phải file DOCX hợp lệ.');
   }
@@ -102,7 +111,7 @@ function findDocumentEntry(bytes: Uint8Array, view: DataView): ZipEntry {
 
   const nameDecoder = new TextDecoder('utf-8');
   let cursor = centralDirOffset;
-  let documentEntry: ZipEntry | null = null;
+  const entries: ZipEntry[] = [];
 
   for (let i = 0; i < entryCount; i += 1) {
     if (cursor + 46 > bytes.length || view.getUint32(cursor, true) !== CENTRAL_DIR_SIGNATURE) {
@@ -124,19 +133,48 @@ function findDocumentEntry(bytes: Uint8Array, view: DataView): ZipEntry {
     }
 
     const name = nameDecoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLen));
-    if (name.toLowerCase() === 'word/document.xml') {
-      documentEntry = { flags, method, compSize, uncompSize, localOffset };
-      break;
-    }
-
+    entries.push({ name, flags, method, compSize, uncompSize, localOffset });
     cursor = nextCursor;
   }
 
-  if (!documentEntry) {
-    throw new Error('File không có nội dung Word (word/document.xml).');
+  return entries;
+}
+
+async function readZipEntryBytes(bytes: Uint8Array, view: DataView, entry: ZipEntry, maxBytes = MAX_DOCX_XML_BYTES): Promise<Uint8Array> {
+  if ((entry.flags & 1) !== 0) {
+    throw new Error('File DOCX đã bị mã hóa/đặt mật khẩu.');
+  }
+  if (entry.uncompSize > maxBytes) {
+    throw new Error('Nội dung DOCX quá lớn.');
+  }
+  if (
+    entry.localOffset + 30 > bytes.length ||
+    view.getUint32(entry.localOffset, true) !== LOCAL_FILE_SIGNATURE
+  ) {
+    throw new Error('Không phải file DOCX hợp lệ.');
   }
 
-  return documentEntry;
+  const localNameLen = view.getUint16(entry.localOffset + 26, true);
+  const localExtraLen = view.getUint16(entry.localOffset + 28, true);
+  const dataStart = entry.localOffset + 30 + localNameLen + localExtraLen;
+  if (dataStart > bytes.length || entry.compSize > bytes.length - dataStart) {
+    throw new Error('Không phải file DOCX hợp lệ.');
+  }
+
+  const compressed = bytes.subarray(dataStart, dataStart + entry.compSize);
+  let out: Uint8Array;
+  if (entry.method === 0) {
+    out = compressed;
+  } else if (entry.method === 8) {
+    out = await inflateRawBytes(compressed);
+  } else {
+    throw new Error('DOCX dùng kiểu nén không hỗ trợ.');
+  }
+
+  if (out.byteLength > maxBytes) {
+    throw new Error('Nội dung DOCX quá lớn.');
+  }
+  return out;
 }
 
 async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
@@ -173,51 +211,72 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
   }
 }
 
+export interface ExtractedDocxImage {
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+}
+
+export interface ExtractedDocxContent {
+  text: string;
+  images: ExtractedDocxImage[];
+}
+
+/**
+ * Reads a `.docx` archive in memory and extracts both text (`word/document.xml`)
+ * and embedded raster images (`word/media/*.{png,jpg,jpeg,webp,gif}`).
+ */
+export async function extractDocxContent(
+  input: ArrayBuffer | Uint8Array,
+  maxImages = 8,
+  maxImageBytes = 15 * 1024 * 1024,
+): Promise<ExtractedDocxContent> {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const entries = readCentralDirectoryEntries(bytes, view);
+  const docEntry = entries.find((e) => e.name.toLowerCase() === 'word/document.xml');
+  if (!docEntry) {
+    throw new Error('File không có nội dung Word (word/document.xml).');
+  }
+
+  const xmlBytes = await readZipEntryBytes(bytes, view, docEntry, MAX_DOCX_XML_BYTES);
+  const xml = new TextDecoder('utf-8').decode(xmlBytes);
+  const text = docxXmlToText(xml);
+
+  const images: ExtractedDocxImage[] = [];
+  if (maxImages > 0) {
+    const mediaEntries = entries
+      .filter((e) => e.name.toLowerCase().startsWith('word/media/'))
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    for (const entry of mediaEntries) {
+      if (images.length >= maxImages) break;
+      const baseName = entry.name.split('/').pop() || '';
+      const ext = baseName.split('.').pop()?.toLowerCase() || '';
+      const mimeType = DOCX_IMAGE_MIME[ext];
+      if (!mimeType) continue;
+      if (entry.uncompSize <= 0 || entry.uncompSize > maxImageBytes) continue;
+      try {
+        const imgBytes = await readZipEntryBytes(bytes, view, entry, maxImageBytes);
+        if (imgBytes.byteLength > 0) {
+          images.push({ name: baseName, mimeType, bytes: imgBytes });
+        }
+      } catch {
+        // Best-effort per embedded image; keep text and remaining images.
+      }
+    }
+  }
+
+  if (!text && images.length === 0) {
+    throw new Error('DOCX không có nội dung văn bản.');
+  }
+  return { text, images };
+}
+
 /**
  * Reads a `.docx` archive in memory and extracts text from `word/document.xml`.
  */
 export async function extractDocxText(input: ArrayBuffer | Uint8Array): Promise<string> {
-  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const entry = findDocumentEntry(bytes, view);
-
-  if ((entry.flags & 1) !== 0) {
-    throw new Error('File DOCX đã bị mã hóa/đặt mật khẩu.');
-  }
-  if (entry.uncompSize > MAX_DOCX_XML_BYTES) {
-    throw new Error('Nội dung DOCX quá lớn.');
-  }
-
-  if (
-    entry.localOffset + 30 > bytes.length ||
-    view.getUint32(entry.localOffset, true) !== LOCAL_FILE_SIGNATURE
-  ) {
-    throw new Error('Không phải file DOCX hợp lệ.');
-  }
-
-  const localNameLen = view.getUint16(entry.localOffset + 26, true);
-  const localExtraLen = view.getUint16(entry.localOffset + 28, true);
-  const dataStart = entry.localOffset + 30 + localNameLen + localExtraLen;
-  if (dataStart > bytes.length || entry.compSize > bytes.length - dataStart) {
-    throw new Error('Không phải file DOCX hợp lệ.');
-  }
-
-  const compressed = bytes.subarray(dataStart, dataStart + entry.compSize);
-  let xmlBytes: Uint8Array;
-  if (entry.method === 0) {
-    xmlBytes = compressed;
-  } else if (entry.method === 8) {
-    xmlBytes = await inflateRawBytes(compressed);
-  } else {
-    throw new Error('DOCX dùng kiểu nén không hỗ trợ.');
-  }
-
-  if (xmlBytes.byteLength > MAX_DOCX_XML_BYTES) {
-    throw new Error('Nội dung DOCX quá lớn.');
-  }
-
-  const xml = new TextDecoder('utf-8').decode(xmlBytes);
-  const text = docxXmlToText(xml);
+  const { text } = await extractDocxContent(input, 0);
   if (!text) {
     throw new Error('DOCX không có nội dung văn bản.');
   }

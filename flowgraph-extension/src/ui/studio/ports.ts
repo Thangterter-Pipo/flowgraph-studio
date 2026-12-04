@@ -51,7 +51,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
     inputs: [
       p('prompt', 'Prompt', 'PROMPT', 'Mô tả ảnh', { required: true, configKey: 'customPrompt' }),
       p('references', 'Ref', 'IMAGE', 'Ảnh tham chiếu', { multiple: true, role: 'REF' }),
-      p('characters', 'Char', 'CHARACTER', 'DNA nhân vật', { multiple: true, role: 'CHAR' }),
     ],
     outputs: [
       p('image', 'Image', 'IMAGE', 'Ảnh ra'),
@@ -92,7 +91,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('image', 'Start', 'IMAGE', 'Khung đầu (1 ảnh)', { role: 'S' }),
       p('references', 'Ref', 'IMAGE', 'Ảnh tham chiếu / Thành phần (1–3 ảnh)', { multiple: true, role: 'REF' }),
       p('prompt', 'Prompt', 'PROMPT', 'Chuyển động', { required: true, configKey: 'prompt' }),
-      p('characters', 'Char', 'CHARACTER', 'DNA nhân vật', { multiple: true, role: 'CHAR' }),
     ],
     outputs: [
       p('video', 'Video', 'VIDEO', 'Video ra'),

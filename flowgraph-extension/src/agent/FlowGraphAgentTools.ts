@@ -28,6 +28,7 @@ import { inspectProductionQuality } from './evaluation/ProductionQualityGate';
 import { readVisionReviews } from './visionQcEvidence';
 
 import { DirectorMasterTools, type DirectorAudioAttachment } from './DirectorMasterTools';
+import { setMediaBlob } from '../ui/studio/mediaStorage';
 import { explicitMasterSignoff, hasCompleteReviewEvidence } from './MasterSignoff';
 import { MASTER_TOOL_DEFS, executeMasterTool } from './tools/masterTools';
 import { BIBLE_TOOL_DEFS, executeBibleTool } from './tools/bibleTools';
@@ -45,8 +46,16 @@ export const AGENT_TOOLS: AgentTool[] = [
   ...RENDER_TOOL_DEFS,
 ];
 
+export interface DirectorImageAttachment {
+  id: string;
+  name: string;
+  file: File;
+  mimeType?: string;
+}
+
 export interface ToolExecutionContext {
   getAudioAttachments?: () => readonly DirectorAudioAttachment[];
+  getImageAttachments?: () => readonly DirectorImageAttachment[];
   getNodes: () => FlowNode[];
   setNodes: (updater: (prev: FlowNode[]) => FlowNode[]) => void;
   getEdges: () => FlowEdge[];
@@ -584,11 +593,11 @@ export class FlowGraphAgentToolRunner {
    */
   public async executeTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
     if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
-    if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
-    if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
+    if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
+    if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
     if (this.planAttempted && ['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
     if (this.planAttempted && !this.directorPlan && !this.appliedPlan && name === 'build_workflow') return { success: false, error: 'COMPILED_PLAN_REQUIRED', message: 'Repair the failed video plan before applying any workflow. ' + (this.planFailure ?? '') };
-    if (['build_workflow', 'build_planned_video', 'add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge',
+    if (['build_workflow', 'build_planned_video', 'add_node', 'import_chat_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
       'remove_node', 'clear_canvas', 'auto_layout'].includes(name)) this.approvedRender = null;
     switch (name) {
       case 'get_master_sources':
@@ -688,6 +697,8 @@ export class FlowGraphAgentToolRunner {
         return this.toolGetCurrentGraph();
       case 'add_node':
         return this.toolAddNode(args);
+      case 'import_chat_image':
+        return await this.toolImportChatImage(args);
       case 'update_node_config':
         return this.toolUpdateNodeConfig(args);
       case 'connect_nodes':
@@ -1040,6 +1051,166 @@ export class FlowGraphAgentToolRunner {
         position: newNode.position,
         config: newNode.data.config,
       },
+    };
+  }
+
+  private async fileToDataUrl(file: File, fallbackMime = 'image/png'): Promise<string> {
+    const mime = file.type || fallbackMime;
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return `data:${mime};base64,${btoa(binary)}`;
+  }
+
+  private async toolImportChatImage(args: Record<string, unknown>) {
+    const attachments = this.ctx.getImageAttachments?.() ?? [];
+    if (attachments.length === 0) {
+      return {
+        success: false,
+        error: 'NO_CHAT_IMAGE_ATTACHMENTS',
+        message: 'Không có ảnh nào do người dùng đính kèm hoặc dán trong khung chat.',
+      };
+    }
+
+    const attachmentId = typeof args.attachmentId === 'string' ? args.attachmentId.trim() : '';
+    const rawIndex = typeof args.index === 'number' && Number.isInteger(args.index) ? args.index : undefined;
+    let selected: DirectorImageAttachment | undefined;
+
+    if (attachmentId) {
+      selected = attachments.find((a) => a.id === attachmentId || a.name === attachmentId);
+    } else if (rawIndex !== undefined) {
+      selected = attachments[rawIndex - 1];
+    } else if (attachments.length === 1) {
+      selected = attachments[0];
+    }
+
+    if (!selected) {
+      return {
+        success: false,
+        error: 'CHAT_IMAGE_NOT_FOUND',
+        message: 'Không xác định được ảnh cần nhập. Hãy truyền đúng attachmentId hoặc index (tính từ 1).',
+        availableImages: attachments.map((a, idx) => ({ index: idx + 1, id: a.id, name: a.name })),
+      };
+    }
+
+    const dataUrl = await this.fileToDataUrl(selected.file, selected.mimeType || 'image/png');
+    const localMediaId = `local-chat-${crypto.randomUUID().slice(0, 12)}`;
+    await setMediaBlob(localMediaId, dataUrl);
+
+    const currentNodes = this.ctx.getNodes();
+    const targetNodeId = typeof args.targetNodeId === 'string' ? args.targetNodeId.trim() : '';
+    const existingTarget = targetNodeId ? currentNodes.find((n) => n.id === targetNodeId) : undefined;
+    const mimeType = selected.mimeType || selected.file.type || 'image/png';
+    const displayTitle = (typeof args.title === 'string' && args.title.trim())
+      ? args.title.trim().slice(0, 120)
+      : (selected.name.length > 28 ? `${selected.name.slice(0, 26)}…` : selected.name);
+
+    if (existingTarget && (existingTarget.data.kind === 'uploadImage' || existingTarget.data.kind === 'imageInput')) {
+      this.ctx.onBeforeGraphMutation?.('import_chat_image');
+      this.ctx.setNodes((prev) => prev.map((n) => (
+        n.id !== existingTarget.id
+          ? n
+          : {
+              ...n,
+              data: {
+                ...n.data,
+                title: displayTitle,
+                status: 'idle',
+                config: {
+                  ...n.data.config,
+                  source: selected.name,
+                  fileName: selected.name,
+                  mediaId: localMediaId,
+                  mediaType: 'IMAGE',
+                },
+                result: {
+                  type: 'image',
+                  mediaId: localMediaId,
+                  previewUrl: dataUrl,
+                  fileName: selected.name,
+                  mimeType,
+                },
+              },
+            }
+      )));
+      return {
+        success: true,
+        updatedExisting: true,
+        nodeId: existingTarget.id,
+        kind: existingTarget.data.kind,
+        title: displayTitle,
+        mediaId: localMediaId,
+        fileName: selected.name,
+      };
+    }
+
+    const id = String(this.nextNodeIdCounter++);
+    const hasValidCoords = typeof args.x === 'number' && Number.isFinite(args.x)
+      && typeof args.y === 'number' && Number.isFinite(args.y);
+    const count = currentNodes.length;
+    const x = hasValidCoords ? (args.x as number) : (existingTarget ? existingTarget.position.x - 320 : 80 + (count % 4) * 320);
+    const y = hasValidCoords ? (args.y as number) : (existingTarget ? existingTarget.position.y : 120 + Math.floor(count / 4) * 260);
+
+    const newNode = this.applyEffectiveServiceTier(node(id, 'uploadImage', x, y, {
+      title: displayTitle,
+      status: 'idle',
+      config: {
+        source: selected.name,
+        fileName: selected.name,
+        mediaId: localMediaId,
+        mediaType: 'IMAGE',
+      },
+      result: {
+        type: 'image',
+        mediaId: localMediaId,
+        previewUrl: dataUrl,
+        fileName: selected.name,
+        mimeType,
+      },
+    }));
+
+    this.ctx.onBeforeGraphMutation?.('import_chat_image');
+    this.ctx.setNodes((prev) => [...prev, newNode]);
+
+    let connectedTo: { nodeId: string; handle: string } | undefined;
+    if (existingTarget) {
+      const requestedHandle = typeof args.targetHandle === 'string' && args.targetHandle.trim()
+        ? args.targetHandle.trim()
+        : undefined;
+      const spec = nodePortCatalog[existingTarget.data.kind];
+      const defaultHandle = existingTarget.data.kind === 't2i' || existingTarget.data.kind === 'reference'
+        ? 'references'
+        : existingTarget.data.kind === 'interpolation'
+          ? 'startImage'
+          : spec?.inputs.find((p) => p.type === 'IMAGE' || p.type === 'MEDIA')?.id;
+      const chosenHandle = requestedHandle ?? defaultHandle;
+      if (chosenHandle) {
+        try {
+          this.toolConnectNodes({
+            sourceNodeId: newNode.id,
+            targetNodeId: existingTarget.id,
+            sourceHandle: 'image',
+            targetHandle: chosenHandle,
+          });
+          connectedTo = { nodeId: existingTarget.id, handle: chosenHandle };
+        } catch {
+          // Leave the imported uploadImage node on canvas even if target handle rejected.
+        }
+      }
+    }
+
+    return {
+      success: true,
+      nodeId: newNode.id,
+      kind: newNode.data.kind,
+      title: newNode.data.title,
+      mediaId: localMediaId,
+      fileName: selected.name,
+      ...(connectedTo ? { connectedTo } : {}),
     };
   }
 

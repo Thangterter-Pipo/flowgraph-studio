@@ -72,6 +72,7 @@ export function productionIntent(text: string) {
 export class CompletionGate {
   readonly intent: ReturnType<typeof productionIntent>;
   quality?: QualityPlanSnapshot;
+  qcBudgetExhausted = false;
   masterId?: string;
   verified = false;
   downloaded = false;
@@ -81,12 +82,19 @@ export class CompletionGate {
   }
 
   observe(name: string, result: unknown): void {
+    if (name === 'run_autonomous_qc' && isRecord(result) && result.error === 'QC_TURN_BUDGET_EXCEEDED') {
+      this.qcBudgetExhausted = true;
+      return;
+    }
     if (!isRecord(result) || result.success === false || result.error) return;
     if (name === 'get_quality_action_plan') {
       this.quality = parseQualityPlanSnapshot(result);
     }
     if (GATE_RESET_TOOLS.has(name)) {
-      this.quality = undefined;
+      const noNewReviews = name === 'run_autonomous_qc' && result.reviewedCount === 0;
+      if (!noNewReviews) {
+        this.quality = undefined;
+      }
       this.masterId = undefined;
       this.verified = false;
       this.downloaded = false;
@@ -114,6 +122,7 @@ export class CompletionGate {
 
   next(): string | undefined {
     if (!this.intent.qc) return;
+    if (this.qcBudgetExhausted) return;
     if (!this.quality) return 'get_quality_action_plan';
     if (
       !this.quality.totalShots ||

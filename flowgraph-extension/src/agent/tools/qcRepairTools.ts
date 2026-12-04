@@ -47,12 +47,17 @@ export async function executeQcRepairTool(name: 'get_quality_action_plan'|'run_a
       case 'run_autonomous_qc': {
         if(rt.state.qcInFlight)return {success:false,error:'QC_ALREADY_RUNNING'};
         const limit=args.limit??4;
-        if(!Number.isInteger(limit)||limit<1||limit>4||rt.state.qcRequested+limit>8)return {success:false,error:'QC_TURN_BUDGET_EXCEEDED'};
-        rt.state.qcRequested+=limit;
+        const maxTurnBudget=24;
+        const remaining=maxTurnBudget-rt.state.qcRequested;
+        if(!Number.isInteger(limit)||limit<1||limit>4)return {success:false,error:'QC_TURN_BUDGET_EXCEEDED'};
+        if(remaining<=0)return {success:false,error:'QC_TURN_BUDGET_EXCEEDED',remainingBudget:0};
+        const effectiveLimit=Math.min(limit,remaining);
         rt.state.qcInFlight=true;
         try{
-          const result=await runAutonomousQc({snapshot:()=>rt.qcSnapshot(),nodeIds:args.nodeIds,limit,signal,fresh:args.fresh===true});
-          return {success:!signal?.aborted,...result};
+          const result=await runAutonomousQc({snapshot:()=>rt.qcSnapshot(),nodeIds:args.nodeIds,limit:effectiveLimit,signal,fresh:args.fresh===true});
+          const charged=typeof result.reviewedCount==='number'&&Number.isFinite(result.reviewedCount)?Math.max(0,result.reviewedCount):0;
+          rt.state.qcRequested+=charged;
+          return {success:!signal?.aborted,...result,remainingBudget:Math.max(0,maxTurnBudget-rt.state.qcRequested)};
         }catch(e){return {success:false,error:e instanceof Error?e.message:'QC_FAILED'};}
         finally{rt.state.qcInFlight=false;}
       }

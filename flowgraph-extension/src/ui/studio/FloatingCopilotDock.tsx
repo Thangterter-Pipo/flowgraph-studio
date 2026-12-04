@@ -18,7 +18,9 @@ import {
   type SlashSkillOption,
 } from '../../agent/skills/slashSkills';
 import { classifyDirectorMedia, prepareDirectorMedia, DIRECTOR_MEDIA_LIMITS } from '../../agent/directorMedia';
-import { extractDocxText, MAX_DOCX_FILE_BYTES } from '../../agent/docxText';
+import { extractDocxContent, MAX_DOCX_FILE_BYTES } from '../../agent/docxText';
+import { extractClipboardImages } from '../../agent/clipboardImages';
+import type { DirectorImageAttachment } from '../../agent/FlowGraphAgentTools';
 import {
   MAX_DIRECTOR_TEXT_BYTES,
   MAX_DIRECTOR_TEXT_FILE_BYTES,
@@ -166,6 +168,7 @@ const TOOL_LABELS: Record<string, string> = {
   get_visual_qc_report: 'xem báo cáo QC',
   get_current_graph: 'đọc trạng thái canvas',
   add_node: 'thêm node',
+  import_chat_image: 'nhập ảnh từ chat',
   update_node_config: 'cập nhật cấu hình node',
   connect_nodes: 'nối node',
   disconnect_edge: 'gỡ đường nối',
@@ -445,6 +448,7 @@ function FloatingCopilotDockImpl({
   }, [showConfirmClear]);
 
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const recentImageAttachmentsRef = useRef<DirectorImageAttachment[]>([]);
   const attachmentObjectUrlsRef = useRef<Set<string>>(new Set());
   const mediaPreparationAbortRef = useRef<AbortController | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -745,14 +749,22 @@ function FloatingCopilotDockImpl({
       }
       if (isDocx && item.supported) {
         file.arrayBuffer()
-          .then(extractDocxText)
-          .then((text) => {
+          .then((buf) => extractDocxContent(buf, DIRECTOR_MEDIA_LIMITS.maxImages, DIRECTOR_MEDIA_LIMITS.maxImageBytes))
+          .then(({ text, images }) => {
             const tooBig = directorTextBytes(text) > MAX_DIRECTOR_TEXT_BYTES;
             setAttachedFiles(prev => prev.map(f => f.id === id
               ? (tooBig
                 ? { ...f, supported: false, unsupportedReason: 'Văn bản trong DOCX vượt ' + formatMiB(MAX_DIRECTOR_TEXT_BYTES) + '.' }
                 : { ...f, textContent: text })
               : f));
+            if (images.length > 0) {
+              const extractedFiles = images.map((img) => {
+                const copy = new Uint8Array(img.bytes.byteLength);
+                copy.set(img.bytes);
+                return new File([copy], img.name, { type: img.mimeType });
+              });
+              processFiles(extractedFiles);
+            }
           })
           .catch((error: unknown) => {
             setAttachedFiles(prev => prev.map(f => f.id === id
@@ -773,7 +785,7 @@ function FloatingCopilotDockImpl({
         }
         return {
           ...file, file: undefined, previewUrl: undefined, supported: false,
-          unsupportedReason: 'Tối đa 4 tệp media mỗi lần gửi.',
+          unsupportedReason: `Tối đa ${DIRECTOR_MEDIA_LIMITS.maxFiles} tệp media mỗi lần gửi.`,
         };
       });
       return [...prev, ...merged];
@@ -918,6 +930,15 @@ function FloatingCopilotDockImpl({
     }
 
     let currentTurnRequest = rawPrompt.trim();
+    const turnImageAttachments: DirectorImageAttachment[] = attachedFiles
+      .filter((f) => f.supported && f.type === 'image' && f.file)
+      .map((f) => ({ id: f.id, name: f.name, file: f.file!, mimeType: f.file!.type || 'image/png' }));
+    if (turnImageAttachments.length > 0) {
+      recentImageAttachmentsRef.current = turnImageAttachments;
+    }
+    const availableImageAttachments = turnImageAttachments.length > 0
+      ? turnImageAttachments
+      : recentImageAttachmentsRef.current;
     const docTexts = attachedFiles
       .filter((f) => f.supported && f.textContent)
       .map((f) => `--- Tài liệu đính kèm: ${f.name} ---\n${f.textContent}`)
@@ -927,6 +948,13 @@ function FloatingCopilotDockImpl({
         '[Nội dung gốc đầy đủ của tài liệu đính kèm — khi được yêu cầu trình bày hoặc dùng prompt, trích NGUYÊN VĂN, không tóm tắt/viết lại trừ khi người dùng yêu cầu]\n'
         + docTexts;
       currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${prefixedDocTexts}` : prefixedDocTexts;
+    }
+    if (turnImageAttachments.length > 0) {
+      const imageManifest = turnImageAttachments
+        .map((img, idx) => `${idx + 1}. id="${img.id}" name="${img.name.replace(/"/g, "'")}"`)
+        .join(', ');
+      const imageNote = `[Ảnh người dùng đính kèm trong chat: ${imageManifest}. Khi người dùng muốn đưa ảnh này vào workflow, hãy gọi công cụ import_chat_image với attachmentId hoặc index tương ứng để tạo node uploadImage cục bộ hợp lệ.]`;
+      currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${imageNote}` : imageNote;
     }
     if (!currentTurnRequest && mediaParts.length) {
       currentTurnRequest = 'Hãy phân tích media người dùng vừa đính kèm; mô tả rõ những gì có thể quan sát/nghe được, giới hạn bằng chứng và hỏi mục tiêu nếu chưa rõ. Không tự ý chỉnh workflow.';
@@ -1002,6 +1030,7 @@ function FloatingCopilotDockImpl({
           attachedFiles
             .filter(f => f.supported && f.type === 'audio' && f.file)
             .map(f => ({ id: f.id, file: f.file! })),
+        getImageAttachments: () => availableImageAttachments,
         getNodes: () => nodesRef.current,
         setNodes: (updater) => {
           if (owns() && setNodes) {
@@ -1979,8 +2008,8 @@ function FloatingCopilotDockImpl({
               onKeyDown={handleKeyDown}
               onPaste={(event) => {
                 if (isCanvasLocked || isAiBusy) return;
-                const files = Array.from(event.clipboardData.files);
-                if (files.some(f => classifyDirectorMedia(f))) {
+                const extracted = extractClipboardImages(event.clipboardData, DIRECTOR_MEDIA_LIMITS.maxImages);
+                if (extracted.files.length > 0) {
                   event.preventDefault();
                   const text = event.clipboardData.getData('text/plain');
                   if (text) {
@@ -1990,7 +2019,9 @@ function FloatingCopilotDockImpl({
                     setPrompt(previous => previous.slice(0, start) + text + previous.slice(end));
                     setCaretPos(start + text.length);
                   }
-                  processFiles(files);
+                  processFiles(extracted.files);
+                } else if (extracted.blockedLocalFileUrls > 0) {
+                  setFeedback('Word chỉ dán đường dẫn ảnh cục bộ (trình duyệt chặn đọc file://). Hãy bấm nút + để chọn thẳng file .docx — hệ thống sẽ tự tách cả chữ lẫn toàn bộ ảnh trong file Word.');
                 }
               }}
               placeholder={runStatus === 'running' ? 'Hỏi AI Director (workflow đang chạy — vẫn chat và kiểm tra tiến độ được)...' : 'Hỏi AI Director... (gõ / để chọn skill)'}

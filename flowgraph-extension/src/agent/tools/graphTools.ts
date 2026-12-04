@@ -90,6 +90,41 @@ export const GRAPH_TOOL_DEFS: AgentTool[] = [
   {
     type: 'function',
     function: {
+      name: 'import_chat_image',
+      description: 'Nhập hình ảnh do người dùng đính kèm hoặc dán trong khung chat vào workflow thành một node uploadImage cục bộ hợp lệ (lưu vào IndexedDB, chưa tốn credit), và tùy chọn nối ngay vào node đích (t2i, i2v, interpolation, reference...). Luôn dùng công cụ này khi người dùng gửi ảnh trong chat và muốn đưa ảnh đó vào workflow.',
+      parameters: {
+        type: 'object',
+        properties: {
+          attachmentId: {
+            type: 'string',
+            description: 'ID chính xác của ảnh đính kèm trong khung chat (nếu chỉ có 1 ảnh có thể bỏ trống).',
+          },
+          index: {
+            type: 'integer',
+            minimum: 1,
+            description: 'Số thứ tự ảnh trong khung chat tính từ 1 (ví dụ: 1 = ảnh đầu tiên).',
+          },
+          title: {
+            type: 'string',
+            description: 'Tiêu đề hiển thị của node ảnh trên canvas (mặc định dùng tên file).',
+          },
+          targetNodeId: {
+            type: 'string',
+            description: 'Tùy chọn: ID của node đích trên canvas (ví dụ i2v, t2i, interpolation, uploadImage) để nối dây ngay hoặc nạp trực tiếp vào node uploadImage có sẵn.',
+          },
+          targetHandle: {
+            type: 'string',
+            description: 'Tùy chọn: cổng đích khi nối dây (ví dụ: "image" cho Start của i2v, "references" cho Ref của i2v/t2i, "startImage"/"endImage" cho interpolation).',
+          },
+          x: { type: 'number', description: 'Tọa độ X trên canvas (tùy chọn).' },
+          y: { type: 'number', description: 'Tọa độ Y trên canvas (tùy chọn).' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'update_node_config',
       description: 'Cập nhật tiêu đề hoặc các thông số cấu hình của một node đã có trên canvas.',
       parameters: {
