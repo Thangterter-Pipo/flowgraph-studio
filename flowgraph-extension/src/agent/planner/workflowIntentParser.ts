@@ -1,44 +1,78 @@
-export type Entity={id:string;description:string;consistency:string;referenceNodeId?:string};
-export type Shot={id:string;action:string;camera?:string;lighting?:string;environment?:string;audio?:string;durationSeconds:number;entityIds:string[];boundary:string;startFrame?:string;endFrame?:string;strategy?:'auto'|'t2v'|'reference'|'keyframe_i2v'};
+export type EntityDna={ageGender?:string;face?:string;hair?:string;wardrobe?:string;proportions?:string;accessories?:string;personality?:string;forbiddenDrift?:string};
+export type AnchorMode='auto'|'single_hero'|'dna_sheet'|'dna_sheet_to_hero';
+export type Entity={id:string;description:string;consistency:string;voice?:string;dna?:EntityDna;anchorMode?:AnchorMode;referenceNodeId?:string};
+export type Shot={id:string;action:string;camera?:string;lighting?:string;environment?:string;spatial?:string;dialogue?:string;speakerIds?:string[];audio?:string;durationSeconds:number;entityIds:string[];boundary:string;startFrame?:string;endFrame?:string;strategy?:'auto'|'t2v'|'reference'|'keyframe_i2v'};
 export type Intent={genre:string;durationSeconds:number;aspectRatio:string;fps?:number;style?:string;serviceTier?:string;qualityTarget?:'draft'|'standard'|'master';entities:Entity[];shots:Shot[];crossfadeSeconds?:number};
 const idPattern=/^[A-Za-z][\w-]{0,39}$/;
-const allowedBoundary=new Set(['initial','hard_cut','match_cut','cut_on_action','beat_cut','whip_pan','continuous','morph','crossfade']);
+const allowedBoundary=new Set(['initial','hard_cut','match_cut','cut_on_action','beat_cut','whip_pan','continuous','extend','morph','crossfade']);
 export const requireOk=(ok:unknown,reason:string)=>{if(!ok)throw new Error(reason);};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const string=(v:unknown,max=800):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const absent=(v:unknown):boolean=>v===undefined||v===null||(typeof v==='string'&&!v.trim());
 const optionalText=(v:unknown,max:number):boolean=>v===undefined||v===null||(typeof v==='string'&&v.length<=max);
+const ALLOWED_INTENT_KEYS=['genre','durationSeconds','aspectRatio','fps','style','serviceTier','qualityTarget','entities','shots','crossfadeSeconds'];
+const ALLOWED_ENTITY_KEYS=['id','description','consistency','voice','dna','anchorMode','referenceNodeId'];
+const ALLOWED_DNA_KEYS=['ageGender','face','hair','wardrobe','proportions','accessories','personality','forbiddenDrift'] as const;
+const ALLOWED_ANCHOR_MODES=['auto','single_hero','dna_sheet','dna_sheet_to_hero'];
+const ALLOWED_SHOT_KEYS=['id','action','camera','lighting','environment','spatial','dialogue','speakerIds','audio','durationSeconds','entityIds','boundary','startFrame','endFrame','strategy'];
 export function parseVideoIntent(input:unknown):Intent{
- requireOk(record(input),'INVALID_INTENT');
+ requireOk(record(input),'INVALID_INTENT — intent must be a JSON object.');
  const v=input as Intent;
- requireOk(Object.keys(v).every(k=>['genre','durationSeconds','aspectRatio','fps','style','serviceTier','qualityTarget','entities','shots','crossfadeSeconds'].includes(k)),'UNKNOWN_INTENT_FIELD');
- requireOk(string(v.genre,100)&&finite(v.durationSeconds)&&v.durationSeconds>=1&&v.durationSeconds<=180,'INVALID_DELIVERY');
- requireOk(['9:16','16:9','1:1'].includes(v.aspectRatio)&&[24,25,30,60].includes(v.fps??24),'INVALID_FORMAT');
- requireOk(optionalText(v.style,500),'INVALID_STYLE');
- requireOk(v.serviceTier===undefined||['SERVICE_TIER_ENTRY','SERVICE_TIER_INTERMEDIATE','SERVICE_TIER_ADVANCED'].includes(v.serviceTier),'INVALID_SERVICE_TIER');
- requireOk(v.qualityTarget===undefined||['draft','standard','master'].includes(v.qualityTarget),'INVALID_QUALITY_TARGET');
- requireOk(Array.isArray(v.entities)&&v.entities.length<=12&&Array.isArray(v.shots)&&v.shots.length>0&&v.shots.length<=24,'INVALID_ENTITIES_OR_SHOTS');
+ const badIntentKeys=Object.keys(v).filter(k=>!ALLOWED_INTENT_KEYS.includes(k));
+ requireOk(!badIntentKeys.length,`UNKNOWN_INTENT_FIELD — Unexpected intent key(s): [${badIntentKeys.join(', ')}]. Allowed: ${ALLOWED_INTENT_KEYS.join(', ')}.`);
+ requireOk(string(v.genre,100)&&finite(v.durationSeconds)&&v.durationSeconds>=1&&v.durationSeconds<=180,`INVALID_DELIVERY — genre (1..100 chars) and durationSeconds (1..180) required; got genre=${JSON.stringify(v.genre)}, durationSeconds=${JSON.stringify(v.durationSeconds)}.`);
+ requireOk(['9:16','16:9','1:1'].includes(v.aspectRatio)&&[24,25,30,60].includes(v.fps??24),`INVALID_FORMAT — aspectRatio must be 9:16, 16:9, or 1:1 (got ${JSON.stringify(v.aspectRatio)}); fps must be 24, 25, 30, or 60.`);
+ requireOk(optionalText(v.style,500),`INVALID_STYLE — style must be a string <= 500 chars (got length ${typeof v.style==='string'?v.style.length:typeof v.style}).`);
+ const normTier=absent(v.serviceTier)?undefined:v.serviceTier;
+ requireOk(normTier===undefined||['SERVICE_TIER_ENTRY','SERVICE_TIER_INTERMEDIATE','SERVICE_TIER_ADVANCED'].includes(normTier),`INVALID_SERVICE_TIER — got ${JSON.stringify(v.serviceTier)}.`);
+ const normQuality=absent(v.qualityTarget)?undefined:v.qualityTarget;
+ requireOk(normQuality===undefined||['draft','standard','master'].includes(normQuality),`INVALID_QUALITY_TARGET — qualityTarget must be draft, standard, or master (got ${JSON.stringify(v.qualityTarget)}).`);
+ requireOk(Array.isArray(v.entities)&&v.entities.length<=12&&Array.isArray(v.shots)&&v.shots.length>0&&v.shots.length<=24,`INVALID_ENTITIES_OR_SHOTS — entities must be array(0..12) and shots must be array(1..24).`);
  const ids=new Set<string>(), shotIds=new Set<string>();
- for(const e of v.entities){requireOk(record(e)&&Object.keys(e).every(k=>['id','description','consistency','referenceNodeId'].includes(k)),'UNKNOWN_ENTITY_FIELD');requireOk(record(e)&&string(e.id,40)&&idPattern.test(e.id)&&!ids.has(e.id)&&string(e.description,650)&&['strict','flexible','off'].includes(e.consistency),'INVALID_OR_DUPLICATE_ENTITY');requireOk(e.referenceNodeId===undefined||e.referenceNodeId===null||(typeof e.referenceNodeId==='string'&&e.referenceNodeId.length<=128&&(!e.referenceNodeId.trim()||string(e.referenceNodeId,128))),'INVALID_REFERENCE_NODE');ids.add(e.id);}
+ for(const [idx,e] of v.entities.entries()){
+  requireOk(record(e),`INVALID_OR_DUPLICATE_ENTITY — entities[${idx}] must be an object.`);
+  const badEntityKeys=Object.keys(e).filter(k=>!ALLOWED_ENTITY_KEYS.includes(k));
+  requireOk(!badEntityKeys.length,`UNKNOWN_ENTITY_FIELD — entities[${idx}] has unexpected key(s): [${badEntityKeys.join(', ')}]. Allowed: ${ALLOWED_ENTITY_KEYS.join(', ')}.`);
+  requireOk(string(e.id,40)&&idPattern.test(e.id)&&!ids.has(e.id)&&string(e.description,650)&&['strict','flexible','off'].includes(e.consistency),`INVALID_OR_DUPLICATE_ENTITY — entities[${idx}] (id=${JSON.stringify(e.id)}) requires unique ASCII id /^[A-Za-z][\\w-]{0,39}$/, description 1..650 chars, consistency in [strict, flexible, off].`);
+  requireOk(optionalText(e.voice,300),`INVALID_ENTITY_VOICE — entities[${idx}].voice must be a string <= 300 chars.`);
+  if(e.dna!==undefined&&e.dna!==null){
+   requireOk(record(e.dna),`INVALID_ENTITY_DNA — entities[${idx}].dna must be an object.`);
+   const badDnaKeys=Object.keys(e.dna).filter(k=>!(ALLOWED_DNA_KEYS as readonly string[]).includes(k));
+   requireOk(!badDnaKeys.length,`INVALID_ENTITY_DNA — entities[${idx}].dna has unexpected key(s): [${badDnaKeys.join(', ')}]. Allowed: ${ALLOWED_DNA_KEYS.join(', ')}.`);
+   for(const dk of ALLOWED_DNA_KEYS)requireOk(optionalText((e.dna as Record<string,unknown>)[dk],300),`INVALID_ENTITY_DNA — entities[${idx}].dna.${dk} must be a string <= 300 chars.`);
+  }
+  const normAnchorMode=absent(e.anchorMode)?undefined:e.anchorMode;
+  requireOk(normAnchorMode===undefined||ALLOWED_ANCHOR_MODES.includes(normAnchorMode),`INVALID_ANCHOR_MODE — entities[${idx}].anchorMode=${JSON.stringify(e.anchorMode)} must be one of [${ALLOWED_ANCHOR_MODES.join(', ')}].`);
+  requireOk(e.referenceNodeId===undefined||e.referenceNodeId===null||(typeof e.referenceNodeId==='string'&&e.referenceNodeId.length<=128&&(!e.referenceNodeId.trim()||string(e.referenceNodeId,128))),`INVALID_REFERENCE_NODE — entities[${idx}].referenceNodeId must be an existing image node ID string or omitted.`);
+  ids.add(e.id);
+ }
  for(const [i,s] of v.shots.entries()){
-  requireOk(record(s)&&Object.keys(s).every(k=>['id','action','camera','lighting','environment','audio','durationSeconds','entityIds','boundary','startFrame','endFrame','strategy'].includes(k)),'UNKNOWN_SHOT_FIELD');
-  requireOk(record(s)&&string(s.id,40)&&idPattern.test(s.id)&&!shotIds.has(s.id)&&string(s.action,850)&&finite(s.durationSeconds)&&s.durationSeconds>=1&&s.durationSeconds<=15,'INVALID_OR_DUPLICATE_SHOT');
-  requireOk(Array.isArray(s.entityIds)&&s.entityIds.every(x=>typeof x==='string'&&ids.has(x))&&new Set(s.entityIds).size===s.entityIds.length,'UNKNOWN_OR_DUPLICATE_ENTITY');
-  requireOk(allowedBoundary.has(s.boundary)&&(i===0?s.boundary==='initial'||s.boundary==='morph':s.boundary!=='initial'),'INVALID_BOUNDARY');
-  for(const k of ['camera','lighting','environment','audio','startFrame','endFrame'] as const)requireOk(optionalText(s[k],800),'INVALID_SHOT_FIELD_'+k.toUpperCase());
-  requireOk(s.strategy===undefined||['auto','t2v','reference','keyframe_i2v'].includes(s.strategy),'INVALID_SHOT_STRATEGY');
-  if(s.boundary==='morph')requireOk(string(s.startFrame)&&string(s.endFrame),'MORPH_ENDPOINTS_REQUIRED');
+  requireOk(record(s),`INVALID_OR_DUPLICATE_SHOT — shots[${i}] must be an object.`);
+  const badShotKeys=Object.keys(s).filter(k=>!ALLOWED_SHOT_KEYS.includes(k));
+  requireOk(!badShotKeys.length,`UNKNOWN_SHOT_FIELD — shots[${i}] has unexpected key(s): [${badShotKeys.join(', ')}]. Allowed: ${ALLOWED_SHOT_KEYS.join(', ')}.`);
+  requireOk(string(s.id,40)&&idPattern.test(s.id)&&!shotIds.has(s.id)&&string(s.action,850)&&finite(s.durationSeconds)&&s.durationSeconds>=1&&s.durationSeconds<=15,`INVALID_OR_DUPLICATE_SHOT — shots[${i}] (id=${JSON.stringify(s.id)}) requires unique ASCII id /^[A-Za-z][\\w-]{0,39}$/, action 1..850 chars (got ${typeof s.action==='string'?s.action.length:typeof s.action}), durationSeconds 1..15 (got ${JSON.stringify(s.durationSeconds)}).`);
+  requireOk(Array.isArray(s.entityIds)&&s.entityIds.every(x=>typeof x==='string'&&ids.has(x))&&new Set(s.entityIds).size===s.entityIds.length,`UNKNOWN_OR_DUPLICATE_ENTITY — shots[${i}] (${s.id}) entityIds=${JSON.stringify(s.entityIds)} must only reference unique declared entity ids=[${[...ids].join(', ')}].`);
+  requireOk(s.speakerIds===undefined||s.speakerIds===null||(Array.isArray(s.speakerIds)&&s.speakerIds.every(x=>typeof x==='string'&&s.entityIds.includes(x))&&new Set(s.speakerIds).size===s.speakerIds.length),`INVALID_SPEAKER_IDS — shots[${i}] (${s.id}) speakerIds=${JSON.stringify(s.speakerIds)} must be a unique subset of this shot's entityIds=[${s.entityIds.join(', ')}] (use [] for a silent closed-mouth shot).`);
+  requireOk(allowedBoundary.has(s.boundary)&&(i===0?s.boundary==='initial'||s.boundary==='morph':s.boundary!=='initial'),`INVALID_BOUNDARY — shots[${i}] (${s.id}) boundary=${JSON.stringify(s.boundary)} invalid (shot 0 must be "initial" or "morph"; shots 1+ cannot be "initial").`);
+  for(const k of ['camera','lighting','environment','audio','startFrame','endFrame'] as const)requireOk(optionalText(s[k],800),`INVALID_SHOT_FIELD_${k.toUpperCase()} — shots[${i}].${k} must be string <= 800 chars.`);
+  requireOk(optionalText(s.spatial,400),`INVALID_SHOT_FIELD_SPATIAL — shots[${i}].spatial must be string <= 400 chars.`);
+  requireOk(optionalText(s.dialogue,500),`INVALID_SHOT_FIELD_DIALOGUE — shots[${i}].dialogue must be string <= 500 chars.`);
+  const normStrategy=absent(s.strategy)?undefined:s.strategy;
+  requireOk(normStrategy===undefined||['auto','t2v','reference','keyframe_i2v'].includes(normStrategy),`INVALID_SHOT_STRATEGY — shots[${i}].strategy=${JSON.stringify(s.strategy)} must be auto, t2v, keyframe_i2v, or reference.`);
+  if(s.boundary==='morph')requireOk(string(s.startFrame)&&string(s.endFrame),`MORPH_ENDPOINTS_REQUIRED — shots[${i}] (${s.id}) with boundary="morph" requires non-empty startFrame and endFrame.`);
   shotIds.add(s.id);
  }
  const cross=v.shots.slice(1).filter(s=>s.boundary==='crossfade').length;
- requireOk(!cross||cross===v.shots.length-1,'MIXED_CROSSFADE_UNSUPPORTED');
- const overlap=cross?v.crossfadeSeconds??0.5:0;
- requireOk(finite(overlap)&&overlap>=0&&overlap<=2&&(!cross||(overlap>0&&v.shots.every(s=>s.durationSeconds>overlap))),'INVALID_CROSSFADE');
- requireOk(Math.abs(v.shots.reduce((a,s)=>a+s.durationSeconds,0)-cross*overlap-v.durationSeconds)<0.01,'TIMELINE_DURATION_MISMATCH');
+ requireOk(!cross||cross===v.shots.length-1,'MIXED_CROSSFADE_UNSUPPORTED — either all non-initial shots use "crossfade" or none do.');
+ const overlap=cross?(absent(v.crossfadeSeconds)?0.5:(typeof v.crossfadeSeconds==='number'?v.crossfadeSeconds:NaN)):0;
+ requireOk(finite(overlap)&&overlap>=0&&overlap<=2&&(!cross||(overlap>0&&v.shots.every((s,idx)=>s.durationSeconds>(idx>0&&idx<v.shots.length-1?2*overlap:overlap)))),'INVALID_CROSSFADE — crossfadeSeconds must be 0..2 and shorter than endpoint shots (and < half of middle shots).');
+ const shotSum=v.shots.reduce((a,s)=>a+s.durationSeconds,0);
+ requireOk(Math.abs(shotSum-cross*overlap-v.durationSeconds)<0.01,`TIMELINE_DURATION_MISMATCH — sum(shots.durationSeconds)=${shotSum}s minus crossfadeOverlap(${cross*overlap}s) != intent.durationSeconds(${v.durationSeconds}s).`);
  // Null/blank means no attached reference; never coerce an actual ID or bypass receipt validation.
- const {style,...base}=v;
- return {...base,...(!absent(style)?{style}:{}),
-  entities:v.entities.map(e=>{const {referenceNodeId,...rest}=e;return absent(referenceNodeId)?rest:e;}),
-  shots:v.shots.map(s=>{const {camera,lighting,environment,audio,startFrame,endFrame,strategy,...rest}=s;return {...rest,...(!absent(camera)?{camera}:{}),...(!absent(lighting)?{lighting}:{}),...(!absent(environment)?{environment}:{}),...(!absent(audio)?{audio}:{}),...(!absent(startFrame)?{startFrame}:{}),...(!absent(endFrame)?{endFrame}:{}),...(strategy?{strategy}:{})};})};
+ const {style,serviceTier:_st,qualityTarget:_qt,...base}=v;
+ void _st; void _qt;
+ return {...base,...(!absent(style)?{style}:{}),...(normTier?{serviceTier:normTier}:{}),...(normQuality?{qualityTarget:normQuality}:{}),
+  entities:v.entities.map(e=>{const {voice,dna,anchorMode,referenceNodeId,...rest}=e;const cleanDna=dna?Object.fromEntries(ALLOWED_DNA_KEYS.map(k=>[k,typeof dna[k]==='string'?dna[k]!.trim():'']).filter(([,val])=>Boolean(val))) as EntityDna:undefined;const am=absent(anchorMode)?undefined:anchorMode;return {...rest,...(!absent(voice)?{voice}:{}),...(cleanDna&&Object.keys(cleanDna).length?{dna:cleanDna}:{}),...(am?{anchorMode:am}:{}),...(!absent(referenceNodeId)?{referenceNodeId}:{})};}),
+  shots:v.shots.map(s=>{const {camera,lighting,environment,spatial,dialogue,speakerIds,audio,startFrame,endFrame,strategy,...rest}=s;const st=absent(strategy)?undefined:strategy;return {...rest,...(!absent(camera)?{camera}:{}),...(!absent(lighting)?{lighting}:{}),...(!absent(environment)?{environment}:{}),...(!absent(spatial)?{spatial}:{}),...(!absent(dialogue)?{dialogue}:{}),...(Array.isArray(speakerIds)?{speakerIds}:{}),...(!absent(audio)?{audio}:{}),...(!absent(startFrame)?{startFrame}:{}),...(!absent(endFrame)?{endFrame}:{}),...(st?{strategy:st}:{})};})};
 }

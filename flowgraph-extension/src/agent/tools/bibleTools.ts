@@ -9,6 +9,33 @@ import { inspectAndInstallGitHubSkill } from '../skills/GitHubSkillImporter';
 import { createStoryVariation, createStoryVariationBatch, saveStoryDna } from '../story/UniversalStoryEngine';
 import { analyzeYoutubeVideo } from '../youtube/YoutubeVideoAnalyzer';
 
+const STORY_COMPONENT_ENUM_NOTE =
+  'Chỉ dùng tên thành phần hợp lệ trong 20 khóa chuẩn: theme, genre, characters, roles, traits, world, setting, time, initial_state, motivation, goal, trigger, actions, objects, interactions, obstacles, turning_points, climax, outcome, final_state.';
+
+function formatStoryDnaSaveError(code: string, args: Record<string, unknown>): string {
+  if (code === 'INVALID_STORY_STRUCTURE') {
+    return 'INVALID_STORY_STRUCTURE: structure.type phải là một trong linear|three_act|loop|hero_journey|slice_of_life|twist|process_asmr (nấu ăn/quy trình → process_asmr).';
+  }
+  if (code === 'STORY_DNA_MIN_TWO_BEATS_REQUIRED') {
+    return 'STORY_DNA_MIN_TWO_BEATS_REQUIRED: structure.beats cần ≥2 phần tử {id, phase, summary}; phase ∈ initial|trigger|progression|obstacle|turning_point|climax|outcome|final_state.';
+  }
+  if (code === 'STORY_DNA_CORE_FIELDS_REQUIRED') {
+    const story = (args?.story && typeof args.story === 'object' ? args.story : {}) as Record<string, unknown>;
+    const disabled = new Set(Array.isArray(args?.disabled_components) ? args.disabled_components.map(String) : []);
+    const enabled = Array.isArray(args?.enabled_components) && args.enabled_components.length > 0
+      ? new Set(args.enabled_components.map(String))
+      : null;
+    const coreKeys = ['theme', 'genre', 'initial_state', 'outcome'];
+    const missing = coreKeys
+      .filter((k) => (!enabled || enabled.has(k)) && !disabled.has(k))
+      .filter((k) => typeof story[k] !== 'string' || !String(story[k]).trim())
+      .map((k) => `story.${k}`);
+    const list = missing.length ? missing : coreKeys.map((k) => `story.${k}`);
+    return `STORY_DNA_CORE_FIELDS_REQUIRED: thiếu ${list.join(', ')} (hoặc tắt component đó qua disabled_components).`;
+  }
+  return code;
+}
+
 export const BIBLE_TOOL_DEFS: AgentTool[] = [
   {type:'function',function:{name:'get_production_state',description:'Đọc checkpoint và tiến độ hiện tại của đúng project; kiểm tra node bị thay đổi, run receipt tái sử dụng, lỗi và phạm vi downstream. Chỉ đọc; không tự retry, render hoặc xác nhận QC.',parameters:{type:'object',properties:{},additionalProperties:false}}},
   {type:'function',function:{name:'load_director_skills',description:'Nạp các kỹ năng chuyên môn còn thiếu theo yêu cầu hiện tại; chỉ đọc, không sửa canvas.',parameters:{type:'object',properties:{skillIds:{type:'array',items:{type:'string',enum:Object.keys(skillRegistry)}}},required:['skillIds'],additionalProperties:false}}},
@@ -30,7 +57,7 @@ export const BIBLE_TOOL_DEFS: AgentTool[] = [
           section:{type:'string',enum:['project','style','characters','locations','shots','decisions']},
           expectedRevision:{type:'integer',description:'revision từ get_film_bible gần nhất'},
           id:{type:'string',description:'Mã ổn định, chỉ cần cho nhân vật/bối cảnh/shot/quyết định'},
-          fields:{type:'object',description:'CHỈ dùng đúng tên trường cho phép (không tự thêm key như duration/mood/tone/role/prompt): project=[title,logline,genre,targetDuration,aspectRatio]; style=[visual,camera,lighting,pacing,audio]; characters/locations/shots/decisions=[name,description,referenceMediaId]'},
+          fields:{type:'object',description:'CHỈ dùng đúng tên trường cho phép (không tự thêm key như duration/mood/tone/role/prompt): project=[title,logline,genre,targetDuration,aspectRatio]; style=[visual,camera,lighting,pacing,audio]; characters=[name,description,voice,dna,referenceMediaId] (dna gồm các trường tùy chọn: ageGender,face,hair,wardrobe,proportions,accessories,personality,forbiddenDrift); locations/shots/decisions=[name,description,referenceMediaId]'},
         },
         required:['section','expectedRevision','fields'],
       },
@@ -40,7 +67,92 @@ export const BIBLE_TOOL_DEFS: AgentTool[] = [
   {type:'function',function:{name:'save_custom_skill',description:'Lưu hoặc cập nhật 1 kỹ năng tái sử dụng vào kho custom:* (tối đa 1200 ký tự, không ghi đè các skill lõi hay luật an toàn). Có thể gắn extends vào 1 skill lõi để kết hợp.',parameters:{type:'object',properties:{slug:{type:'string'},title:{type:'string'},extends:{type:'string',enum:Object.keys(skillRegistry)},triggers:{type:'array',items:{type:'string'}},instruction:{type:'string',maxLength:1200}},required:['title','instruction'],additionalProperties:false}}},
   {type:'function',function:{name:'import_github_skill',description:'Tự động đọc link repo/file GitHub, nhận biết có phải skill làm video không và có phù hợp/an toàn với FlowGraph Studio không. Nếu phù hợp thì tự động cài vào kho custom:*; nếu không phải skill làm video hoặc không phù hợp thì bỏ qua và báo lý do.',parameters:{type:'object',properties:{url:{type:'string',description:'Link GitHub repo, thư mục tree, file blob hoặc raw.githubusercontent.com'},autoInstall:{type:'boolean',description:'Mặc định true: tự cài nếu đạt chuẩn skill làm video và an toàn'}},required:['url'],additionalProperties:false}}},
   {type:'function',function:{name:'analyze_youtube_video',description:'Phân tích link video/Shorts YouTube (tiêu đề, thời lượng, tỷ lệ khung hình, thể loại, mô tả, transcript) và đánh giá khả năng dựng lại thành workflow FlowGraph (CAN_BUILD / PARTIAL_BUILD / CANNOT_BUILD). LUÔN gọi công cụ này trước khi quyết định dựng lại video YouTube; nếu CANNOT_BUILD thì KHÔNG dựng workflow mà giải thích lý do chặn.',parameters:{type:'object',properties:{url:{type:'string',description:'Link YouTube (youtube.com/watch?v=..., youtube.com/shorts/..., youtu.be/...)'}},required:['url'],additionalProperties:false}}},
-  {type:'function',function:{name:'save_story_dna',description:'Lưu cấu trúc Universal Story DNA (universal_story_v1) với 20 thành phần chuẩn (theme, genre, characters, roles, traits, world, setting, time, initial_state, motivation, goal, trigger, actions, objects, interactions, obstacles, turning_points, climax, outcome, final_state), hỗ trợ bật/tắt linh hoạt qua enabled_components/disabled_components và luật nhân quả variation.causal_rules.',parameters:{type:'object',properties:{id:{type:'string'},enabled_components:{type:'array',items:{type:'string'}},disabled_components:{type:'array',items:{type:'string'}},story:{type:'object'},structure:{type:'object'},presentation:{type:'object'},variation:{type:'object'}},required:['story','structure'],additionalProperties:false}}},
+  {
+    type: 'function',
+    function: {
+      name: 'save_story_dna',
+      description:
+        'Lưu cấu trúc Universal Story DNA (universal_story_v1) với 20 thành phần chuẩn (theme, genre, characters, roles, traits, world, setting, time, initial_state, motivation, goal, trigger, actions, objects, interactions, obstacles, turning_points, climax, outcome, final_state), hỗ trợ bật/tắt linh hoạt qua enabled_components/disabled_components và luật nhân quả variation.causal_rules. Video nấu ăn/quy trình: structure.type=process_asmr, story.characters có thể là đầu bếp hoặc nguyên liệu (role "object"), beats theo từng bước chế biến (initial → progression … → outcome).',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          enabled_components: { type: 'array', items: { type: 'string' }, description: STORY_COMPONENT_ENUM_NOTE },
+          disabled_components: { type: 'array', items: { type: 'string' }, description: STORY_COMPONENT_ENUM_NOTE },
+          story: {
+            type: 'object',
+            properties: {
+              theme: { type: 'string' },
+              genre: { type: 'string' },
+              setting: { type: 'string' },
+              world: { type: 'string' },
+              time: { type: 'string' },
+              initial_state: { type: 'string' },
+              motivation: { type: 'string' },
+              goal: { type: 'string' },
+              trigger: { type: 'string' },
+              climax: { type: 'string' },
+              outcome: { type: 'string' },
+              final_state: { type: 'string' },
+              characters: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    name: { type: 'string' },
+                    role: { type: 'string' },
+                    traits: { type: 'string' },
+                  },
+                  required: ['id', 'name', 'role', 'traits'],
+                },
+              },
+              actions: { type: 'array', items: { type: 'string' } },
+              objects: { type: 'array', items: { type: 'string' } },
+              interactions: { type: 'array', items: { type: 'string' } },
+              obstacles: { type: 'array', items: { type: 'string' } },
+              turning_points: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['theme', 'genre', 'setting', 'characters', 'initial_state', 'outcome'],
+            additionalProperties: true,
+          },
+          structure: {
+            type: 'object',
+            properties: {
+              type: {
+                type: 'string',
+                enum: ['linear', 'three_act', 'loop', 'hero_journey', 'slice_of_life', 'twist', 'process_asmr'],
+                description: 'process_asmr cho video nấu ăn/quy trình/hướng dẫn; three_act cho câu chuyện',
+              },
+              beats: {
+                type: 'array',
+                minItems: 2,
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    phase: {
+                      type: 'string',
+                      enum: ['initial', 'trigger', 'progression', 'obstacle', 'turning_point', 'climax', 'outcome', 'final_state'],
+                    },
+                    summary: { type: 'string' },
+                    characterIds: { type: 'array', items: { type: 'string' } },
+                    transitionHint: { type: 'string', enum: ['cut', 'continuous', 'morph', 'crossfade'] },
+                  },
+                  required: ['id', 'phase', 'summary'],
+                },
+              },
+            },
+            required: ['type', 'beats'],
+          },
+          presentation: { type: 'object' },
+          variation: { type: 'object' },
+        },
+        required: ['story', 'structure'],
+        additionalProperties: false,
+      },
+    },
+  },
   {type:'function',function:{name:'clone_story_variation',description:'Sinh 1 hoặc hàng loạt (3–10) biến thể từ Story DNA đã lưu: khóa locked_fields, kiểm tra nhân quả causal_rules/dependent_fields và chống trùng lặp Jaccard chéo với toàn bộ tập đã sinh. Truyền batchAxes + count để sinh hàng loạt.',parameters:{type:'object',properties:{baseId:{type:'string'},id:{type:'string'},story:{type:'object'},beats:{type:'array',items:{type:'object'}},presentation:{type:'object'},enabled_components:{type:'array',items:{type:'string'}},disabled_components:{type:'array',items:{type:'string'}},batchAxes:{type:'object',description:'Tập lựa chọn theo từng trục biến thiên (VD: {setting:[...], objects:[...], outcome:[...]}) để sinh hàng loạt tập mới'},count:{type:'integer',minimum:1,maximum:10,description:'Số lượng tập biến thể cần sinh khi dùng batchAxes (mặc định 3)'},similarityThreshold:{type:'number',description:'Ngưỡng Jaccard tối đa cho phép (mặc định 0.92)'},strictCausalCheck:{type:'boolean',description:'Nếu true, chặn sinh biến thể khi chưa cập nhật các trường phụ thuộc nhân quả'}},required:['baseId'],additionalProperties:false}}},
 ];
 
@@ -50,7 +162,7 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
   if (name === 'get_production_state') { const pid = rt.getActiveProjectId(); if (!pid || pid !== rt.initialProjectId) return { success: false, error: 'PROJECT_REQUIRED_OR_CHANGED' }; try { return { success: true, state: inspectProductionState(pid, rt.getNodes(), rt.getEdges()) }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'PRODUCTION_MEMORY_UNAVAILABLE' }; } }
   if (name === 'import_github_skill') { return inspectAndInstallGitHubSkill(String(args.url || ''), { autoInstall: args.autoInstall !== false, signal: rt.signal }).then((res) => ({ success: true, ...res })).catch((e) => ({ success: false, error: e instanceof Error ? e.message : 'GITHUB_SKILL_IMPORT_FAILED' })); }
   if (name === 'analyze_youtube_video') { return analyzeYoutubeVideo(String(args.url || ''), rt.signal).then((res) => ({ success: true, ...res })).catch((e) => ({ success: false, error: e instanceof Error ? e.message : 'YOUTUBE_ANALYSIS_FAILED' })); }
-  if (name === 'save_story_dna') { try { return { success: true, dna: saveStoryDna(args as any, rt.getActiveProjectId()) }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'STORY_DNA_SAVE_FAILED' }; } }
+  if (name === 'save_story_dna') { try { return { success: true, dna: saveStoryDna(args as any, rt.getActiveProjectId()) }; } catch (e) { const code = e instanceof Error ? e.message : 'STORY_DNA_SAVE_FAILED'; return { success: false, error: formatStoryDnaSaveError(code, args) }; } }
   if (name === 'clone_story_variation') { try { if (args.batchAxes && typeof args.batchAxes === 'object' && Object.keys(args.batchAxes).length > 0) { return { success: true, mode: 'batch', ...createStoryVariationBatch(args.baseId, { axes: args.batchAxes, count: args.count, similarityThreshold: args.similarityThreshold, strictCausalCheck: args.strictCausalCheck, presentation: args.presentation }, rt.getActiveProjectId()) }; } return { success: true, mode: 'single', ...createStoryVariation(args.baseId, args as any, rt.getActiveProjectId()) }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'STORY_VARIATION_FAILED' }; } }
   if (name === 'list_custom_skills') return { success: true, skills: loadCustomSkills() };
   if (name === 'save_custom_skill') { try { const res = saveCustomSkill({ slug: args.slug, title: args.title, extends: args.extends, triggers: args.triggers, instruction: args.instruction, source: 'ai' }); return { success: true, ...res }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'CUSTOM_SKILL_SAVE_FAILED' }; } }
@@ -66,7 +178,7 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     const allowedBySection: Record<string, string[]> = {
       project: ['title', 'logline', 'genre', 'targetDuration', 'aspectRatio'],
       style: ['visual', 'camera', 'lighting', 'pacing', 'audio'],
-      characters: ['name', 'description', 'referenceMediaId'],
+      characters: ['name', 'description', 'voice', 'dna', 'referenceMediaId'],
       locations: ['name', 'description', 'referenceMediaId'],
       shots: ['name', 'description', 'referenceMediaId'],
       decisions: ['name', 'description', 'referenceMediaId'],

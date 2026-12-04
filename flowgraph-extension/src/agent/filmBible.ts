@@ -3,7 +3,27 @@
  * Local-only metadata; never stores tokens, raw attached images or credentials.
  */
 export type FilmBibleSection = 'project' | 'characters' | 'locations' | 'style' | 'shots' | 'decisions';
-export type BibleEntry = { id: string; name: string; description: string; referenceMediaId?: string };
+export type CharacterDna = {
+  ageGender?: string;
+  face?: string;
+  hair?: string;
+  wardrobe?: string;
+  proportions?: string;
+  accessories?: string;
+  personality?: string;
+  forbiddenDrift?: string;
+};
+export const CHARACTER_DNA_KEYS = [
+  'ageGender',
+  'face',
+  'hair',
+  'wardrobe',
+  'proportions',
+  'accessories',
+  'personality',
+  'forbiddenDrift',
+] as const;
+export type BibleEntry = { id: string; name: string; description: string; voice?: string; dna?: CharacterDna; referenceMediaId?: string };
 export type FilmBible = {
   version: 1;
   projectId: string;
@@ -52,11 +72,33 @@ export function blankFilmBible(projectId: string): FilmBible {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
+function validStoredDna(value: unknown): value is CharacterDna {
+  if (!isRecord(value)) return false;
+  for (const [k, v] of Object.entries(value)) {
+    if (!(CHARACTER_DNA_KEYS as readonly string[]).includes(k)) return false;
+    if (typeof v !== 'string' || v.length > 300 || hasDisallowedControlChar(v)) return false;
+  }
+  return true;
+}
+function cleanCharacterDna(value: unknown): CharacterDna | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isRecord(value)) throw new Error('INVALID_BIBLE_TEXT');
+  const out: CharacterDna = {};
+  for (const [k, v] of Object.entries(value)) {
+    if (!(CHARACTER_DNA_KEYS as readonly string[]).includes(k)) throw new Error('INVALID_FILM_BIBLE_FIELD');
+    if (v === undefined || v === null) continue;
+    const cleaned = cleanText(v, 300);
+    if (cleaned) out[k as keyof CharacterDna] = cleaned;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 function validStoredEntry(value: unknown): value is BibleEntry {
   if (!isRecord(value)) return false;
   return typeof value.id === 'string' && /^[a-zA-Z][\w-]{0,63}$/.test(value.id)
     && typeof value.name === 'string' && value.name.length <= 120
     && typeof value.description === 'string' && value.description.length <= 1600
+    && (value.voice === undefined || (typeof value.voice === 'string' && value.voice.length <= 300))
+    && (value.dna === undefined || validStoredDna(value.dna))
     && (value.referenceMediaId === undefined || (typeof value.referenceMediaId === 'string' && value.referenceMediaId.length <= 150));
 }
 export function readFilmBible(projectId: string, storage?: Pick<Storage,'getItem'>): FilmBible {
@@ -105,7 +147,10 @@ export function updateFilmBible(projectId: string, patch: FilmBiblePatch,
   } else if (entrySections.includes(patch.section as typeof entrySections[number])) {
     if (!patch.id || !/^[a-zA-Z][\w-]{0,63}$/.test(patch.id))
       throw new Error('INVALID_FILM_BIBLE_ENTRY_ID');
-    if (fields.some(([name])=>!['name','description','referenceMediaId'].includes(name)))
+    const allowedEntryFields = patch.section === 'characters'
+      ? ['name', 'description', 'voice', 'dna', 'referenceMediaId']
+      : ['name', 'description', 'referenceMediaId'];
+    if (fields.some(([name])=>!allowedEntryFields.includes(name)))
       throw new Error('INVALID_FILM_BIBLE_FIELD');
     const section=patch.section as typeof entrySections[number];
     const list=next[section];
@@ -114,6 +159,8 @@ export function updateFilmBible(projectId: string, patch: FilmBiblePatch,
     const entry={...previous};
     for (const [name,value] of fields) {
       if (name==='referenceMediaId') entry.referenceMediaId=cleanText(value,150);
+      else if(name==='voice') { const cleaned=cleanText(value,300); if (cleaned) entry.voice=cleaned; else delete entry.voice; }
+      else if(name==='dna') { const cleaned=cleanCharacterDna(value); if (cleaned) entry.dna={...(entry.dna ?? {}), ...cleaned}; else delete entry.dna; }
       else if(name==='name') entry.name=cleanText(value,120);
       else if(name==='description') entry.description=cleanText(value);
     }
