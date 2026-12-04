@@ -834,11 +834,12 @@ export class FlowGraphAgentToolRunner {
     const edgeKeys = new Set<string>();
     for (const edge of inputEdges) {
       const existingSource = mode !== 'replace' && edge.source.startsWith('existing:') ? previousNodes.find(n => n.id === edge.source.slice(9)) : undefined;
+      const existingTarget = mode !== 'replace' && edge.target.startsWith('existing:') ? previousNodes.find(n => n.id === edge.target.slice(9)) : undefined;
       const src = aliases.get(edge.source) ?? existingSource?.id;
-      const dst = aliases.get(edge.target);
+      const dst = aliases.get(edge.target) ?? existingTarget?.id;
       if (!src || !dst) return { success: false, error: 'UNKNOWN_EDGE_ALIAS', message: 'Dây nối tham chiếu alias không tồn tại: ' + edge.source + ' → ' + edge.target };
       const sourceKind = (existingSource ?? planned.find(n => n.id === src))!.data.kind;
-      const targetKind = planned.find(n => n.id === dst)!.data.kind;
+      const targetKind = (existingTarget ?? planned.find(n => n.id === dst))!.data.kind;
       const output = nodePortCatalog[sourceKind]?.outputs.find(p => p.id === edge.sourceHandle && p.connectable !== false);
       const input = nodePortCatalog[targetKind]?.inputs.find(p => p.id === edge.targetHandle && p.connectable !== false);
       if (!output || !input || !portTypesCompatible(output.type, input.type)) {

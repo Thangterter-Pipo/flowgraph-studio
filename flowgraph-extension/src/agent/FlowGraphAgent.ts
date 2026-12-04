@@ -411,7 +411,7 @@ export class FlowGraphAgent {
               if(isBuildTool(call.function.name)&&resultObj.changed===true&&resultObj.validated===true){
                 const compiled=call.function.name==='build_planned_video'||resultObj.recovery==='COMPILED_PLAN_APPLIED';
                 if(compiled){plannerError='';buildError='';failedBuildKey=undefined;}
-                else if(failedBuildKey!==undefined&&failedBuildKey===buildFailureKey(call.function.name,args)){buildError='';failedBuildKey=undefined;}
+                else if(failedBuildKey!==undefined&&(!plannerError||failedBuildKey===buildFailureKey(call.function.name,args))){buildError='';failedBuildKey=undefined;}
               }
             }
             if (GRAPH_EDIT_TOOLS.has(call.function.name)) {

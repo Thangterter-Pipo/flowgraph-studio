@@ -1,7 +1,7 @@
 import {describe,it,expect,vi,beforeEach,afterEach} from 'vitest';
 import {FlowGraphAgent,isExplicitNoRenderPrompt} from '../../src/agent/FlowGraphAgent';
 import {AGENT_TOOLS,type ToolExecutionContext} from '../../src/agent/FlowGraphAgentTools';
-import type {FlowNode,FlowEdge} from '../../src/ui/studio/model';
+import {node,type FlowNode,type FlowEdge} from '../../src/ui/studio/model';
 import fixture from '../fixtures/director-workflow-missing-ref-20261115.json';
 
 class TestStorage {
@@ -200,5 +200,51 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   expect(passedTools).toHaveLength(AGENT_TOOLS.length);
   expect(onRequestApproval).toHaveBeenCalledTimes(1);
   expect(onRunWorkflow).toHaveBeenCalledWith('continue');
+ });
+ it('supports existing:<id> as edge target in build_workflow and clears stale buildError when a retry build_workflow + validate_graph succeeds',async()=>{
+  let nodes:FlowNode[]=[
+   node('31','prompt',40,120,{config:{prompt:'A lantern glows in rain'}}),
+   node('32','t2v',320,120),
+   node('33','videoConcat',900,120),
+  ];
+  let edges:FlowEdge[]=[
+   {id:'e_31_32',source:'31',sourceHandle:'prompt',target:'32',targetHandle:'prompt',type:'default'},
+   {id:'e_32_33',source:'32',sourceHandle:'video',target:'33',targetHandle:'videos',type:'default'},
+  ];
+  const ctx:ToolExecutionContext={
+   getNodes:()=>nodes,setNodes:f=>{nodes=f(nodes)},
+   getEdges:()=>edges,setEdges:f=>{edges=f(edges)},
+   getActiveProject:()=>({projectId:'fixture-project'}),
+   onRequestApproval:vi.fn().mockResolvedValue(true),
+  };
+  const agent=new FlowGraphAgent(ctx,{maxTurns:8});
+  vi.spyOn((agent as any).client,'chat')
+   .mockResolvedValueOnce(tool('build_workflow',{
+    mode:'append',
+    nodes:[
+     {alias:'p8',kind:'prompt',config:{prompt:'A second lantern glows in rain'}},
+     {alias:'shot8',kind:'t2v'},
+    ],
+    edges:[
+     {source:'p8',sourceHandle:'prompt',target:'shot8',targetHandle:'prompt'},
+     {source:'shot8',sourceHandle:'video',target:'existing:999',targetHandle:'videos'},
+    ],
+   },'b1'))
+   .mockResolvedValueOnce(tool('build_workflow',{
+    mode:'append',
+    nodes:[
+     {alias:'p8_fixed',kind:'prompt',config:{prompt:'A second lantern glows in rain'}},
+     {alias:'shot8_fixed',kind:'t2v'},
+    ],
+    edges:[
+     {source:'p8_fixed',sourceHandle:'prompt',target:'shot8_fixed',targetHandle:'prompt'},
+     {source:'shot8_fixed',sourceHandle:'video',target:'existing:33',targetHandle:'videos'},
+    ],
+   },'b2'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockResolvedValueOnce(done);
+  const res=await agent.runPrompt('Thêm cảnh shot 8 nối vào stitch 33');
+  expect(res.success,res.error).toBe(true);
+  expect(edges.some(e=>e.target==='33'&&e.targetHandle==='videos'&&e.source!=='32')).toBe(true);
  });
 });

@@ -6748,6 +6748,32 @@ async function bindRealtimeReferenceMedia(
     // flow-content.google/image/<uuid> in the gallery instead of /asb/<token>.
     // Reloading the project route once makes Flow hydrate /asb/ thumbnails on
     // every gallery tile so picker items match fail-closed via asbFingerprint.
+    let cachedRpcMediaIndex: ProviderProjectMediaEntry[] | null = null;
+    const lookupProjectMediaViaRpc = async (id: string, forceRefresh = false): Promise<{ found: boolean; title: string; thumbnail: string } | null> => {
+      if (tab.id === undefined) return null;
+      if (!cachedRpcMediaIndex || forceRefresh) {
+        try {
+          const response = await timeoutable(runFlowBatchPageRpc({
+            tabId: tab.id,
+            rpcId: FLOW_BATCH_RPC.PROJECT_MEDIA,
+            fReq: buildFlowProjectMediaRequest(expectedProjectId),
+            maxText: 12_000_000,
+          }), 8_000);
+          const rpcPayload = firstFlowBatchPayload(response.text, FLOW_BATCH_RPC.PROJECT_MEDIA);
+          cachedRpcMediaIndex = extractProviderProjectMediaIndex(rpcPayload, expectedProjectId);
+        } catch {
+          return null;
+        }
+      }
+      const match = cachedRpcMediaIndex.find((entry) => entry.mediaId.toLowerCase() === id.toLowerCase());
+      if (!match) return null;
+      return {
+        found: true,
+        title: String(match.prompt || '').trim(),
+        thumbnail: match.thumbnailUrl || match.previewUrl || '',
+      };
+    };
+
     const readGalleryTile = (id: string) => evaluate<{ found: boolean; title: string; thumbnail: string } | null>(`((id) => {
       const img = [...document.querySelectorAll('flow-image-tile img[data-media-id]')]
         .find(x => x.getAttribute('data-media-id') === id);
@@ -6760,19 +6786,32 @@ async function bindRealtimeReferenceMedia(
       return { found: true, title: String(title || '').trim(), thumbnail };
     })(${JSON.stringify(id)})`);
 
-    const waitGalleryTile = async (id:string) => {
-      for(let i=0;i<48;i++){
+    const waitGalleryTile = async (id: string) => {
+      for (let i = 0; i < 8; i++) {
         await ensureProjectGalleryRoute();
-        const tile=await readGalleryTile(id).catch(()=>null);
-        if(tile?.found&&tile.title&&tile.thumbnail)return tile;
-        await new Promise(resolve=>setTimeout(resolve,280));
+        const tile = await readGalleryTile(id).catch(() => null);
+        if (tile?.found && tile.thumbnail) return tile;
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      // Virtualized Flow galleries unmount off-screen tiles (older character/hero refs)
+      // and uploaded images may have no prompt title. Resolve exact project provenance
+      // + /asb/ fingerprint directly from Zzl0ze (PROJECT_MEDIA) RPC before failing.
+      const viaRpc = await lookupProjectMediaViaRpc(id, false);
+      if (viaRpc?.found) return viaRpc;
+      const viaRpcFresh = await lookupProjectMediaViaRpc(id, true);
+      if (viaRpcFresh?.found) return viaRpcFresh;
+      for (let i = 0; i < 16; i++) {
+        await ensureProjectGalleryRoute();
+        const tile = await readGalleryTile(id).catch(() => null);
+        if (tile?.found && tile.thumbnail) return tile;
+        await new Promise((resolve) => setTimeout(resolve, 280));
       }
       return null;
     };
     let needsGalleryReload = false;
     for (const id of mediaIds) {
       const tile = await waitGalleryTile(id);
-      if (tile?.found && (!tile.title || !asbFingerprint(tile.thumbnail))) {
+      if (tile?.found && !asbFingerprint(tile.thumbnail)) {
         needsGalleryReload = true;
         break;
       }
@@ -6876,12 +6915,13 @@ async function bindRealtimeReferenceMedia(
     }
 
     for (const [index, mediaId] of mediaIds.entries()) {
-      // Find exact identity in the project gallery before searching the virtualized picker.
+      // Find exact identity in the project gallery (or Zzl0ze RPC for off-screen / uploaded assets)
+      // before searching the virtualized Components picker.
       const galleryTile = await waitGalleryTile(mediaId);
-      const gallery = galleryTile && galleryTile.title && galleryTile.thumbnail
-        ? { title: galleryTile.title, thumbnail: galleryTile.thumbnail }
+      const gallery = galleryTile?.found
+        ? { title: galleryTile.title || '', thumbnail: galleryTile.thumbnail || '' }
         : null;
-      if (!gallery?.title || !asbFingerprint(gallery.thumbnail))
+      if (!gallery || (!asbFingerprint(gallery.thumbnail) && !gallery.thumbnail))
         throw bridgeError('MEDIA_FAILED', 'Exact Reference Media was not found in the project gallery.', false);
 
       const pickerRootSelector = '.cdk-overlay-pane flow-add-menu-popover-content, .mobile-overlay[aria-label="Add assets to the project"]';
@@ -6948,7 +6988,7 @@ async function bindRealtimeReferenceMedia(
         if(selection.state==='ambiguous')throw bridgeError('MEDIA_FAILED','Multiple identical assets in Flow picker.',false);
         if(selection.state==='selected'){matched=true;break;}
         picker=await evaluate<PickerState|null>(pickerProbe);
-        if(!searched&&attempt>=3&&picker?.search){
+        if(!searched&&attempt>=3&&picker?.search&&gallery.title){
           searched=await evaluate<boolean>(`((title)=>{
             const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(p=>p.getBoundingClientRect().width);
             const inputs=[...new Set(roots.flatMap(p=>[...p.querySelectorAll(${JSON.stringify(searchSelector)})]))].filter(x=>x instanceof HTMLInputElement&&x.getBoundingClientRect().width);
@@ -6958,6 +6998,15 @@ async function bindRealtimeReferenceMedia(
             input.dispatchEvent(new Event('input',{bubbles:true}));
             input.dispatchEvent(new Event('change',{bubbles:true}));return true;
           })(${JSON.stringify(gallery.title)})`);
+        } else if ((!gallery.title || searched) && attempt >= 4 && attempt % 3 === 1) {
+          // Scroll virtualized picker viewport so older or untitled uploaded assets enter DOM.
+          await evaluate(`(() => {
+            const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(p=>p.getBoundingClientRect().width);
+            const root=roots.find(p=>!roots.some(other=>other!==p&&p.contains(other)));
+            if(!root)return;
+            const scroller=root.querySelector('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]')||root;
+            scroller.scrollTop=(scroller.scrollTop||0)+260;
+          })()`).catch(()=>undefined);
         }
         await new Promise(resolve=>setTimeout(resolve,280));
       }

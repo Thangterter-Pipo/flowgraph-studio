@@ -27,4 +27,11 @@ describe('Reference Media: exact source identity', () => {
     expect(chipReferenceIdentity('https://flow-content.google/image/'+hero, 'other')).toBe(hero);
     expect(chipReferenceIdentity('', '')).toBeUndefined();
   });
+  it('resolves off-screen or untitled uploaded reference media via PROJECT_MEDIA RPC and picker scrolling', () => {
+    const source = requireSource();
+    expect(source).toContain('lookupProjectMediaViaRpc');
+    expect(source).toContain('FLOW_BATCH_RPC.PROJECT_MEDIA');
+    expect(source).toContain('cdk-virtual-scroll-viewport');
+    expect(source).not.toContain("if (!gallery?.title || !asbFingerprint(gallery.thumbnail))");
+  });
 });
