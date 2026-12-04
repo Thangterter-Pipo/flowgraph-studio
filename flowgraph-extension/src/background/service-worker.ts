@@ -6921,13 +6921,54 @@ async function bindRealtimeReferenceMedia(
 
       const pickerRootSelector = '.cdk-overlay-pane flow-add-menu-popover-content, .mobile-overlay[aria-label="Add assets to the project"]';
       const searchSelector = 'input.search-input,input[aria-label*="Search" i],input[placeholder*="Search" i],input[placeholder*="assets" i],input[placeholder*="Tìm kiếm" i],input[type="search"],input[role="searchbox"],.search-input input';
-      const pickerProbe = `(() => {
+      const resolvePickerRootJs = `
         const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'};
-        const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(visible);
-        const root=roots.find(p=>!roots.some(other=>other!==p&&p.contains(other)));
+        const findPickerRoot=()=>{
+          const primary=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(visible);
+          if(primary.length)return primary.find(p=>!primary.some(other=>other!==p&&p.contains(other)))||primary[0];
+          const panes=[...document.querySelectorAll('.cdk-overlay-pane,[role="dialog"],[role="menu"],[popover]')].filter(p=>visible(p)&&p.getBoundingClientRect().width>=240);
+          const byPane=panes.find(p=>
+            p.querySelector('flow-add-menu-asset-item')
+            || [...p.querySelectorAll(${JSON.stringify(searchSelector)})].some(visible)
+            || [...p.querySelectorAll('button')].some(b=>visible(b)&&/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim()))
+          );
+          if(byPane)return byPane;
+          // Fallback independent of wrapper class/role: anchor on the picker's confirm button
+          // ("Thêm vào câu lệnh" / "Add to prompt") or its "Tìm kiếm thành phần" input and walk
+          // up to the floating overlay container that holds both the search box and thumbnail rows.
+          const confirmBtn=[...document.querySelectorAll('button')].find(b=>visible(b)&&/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim()));
+          const pickerInput=[...document.querySelectorAll('input')].find(i=>visible(i)&&/tìm kiếm thành phần|search ingredients|search assets/i.test((i.placeholder||'')+' '+(i.getAttribute('aria-label')||'')));
+          const anchor=confirmBtn||pickerInput;
+          if(!anchor)return null;
+          let cur=anchor.parentElement, best=null;
+          for(let d=0;d<12&&cur&&cur!==document.body;d+=1){
+            const r=cur.getBoundingClientRect();
+            if(r.width>=window.innerWidth*0.96&&r.height>=window.innerHeight*0.96)break;
+            if(r.width>=240&&r.height>=180&&(cur.querySelectorAll('img').length>0||cur.querySelector('input'))){
+              best=cur;
+              if((!confirmBtn||cur.contains(confirmBtn))&&(!pickerInput||cur.contains(pickerInput))&&cur.querySelectorAll('img').length>=2)return cur;
+            }
+            cur=cur.parentElement;
+          }
+          return best;
+        };
+        const findPickerRows=(root)=>{
+          const native=[...root.querySelectorAll('flow-add-menu-asset-item')];
+          if(native.length)return native;
+          return [...root.querySelectorAll('[role="option"],[role="listitem"],li,button,div[tabindex]')].filter(el=>{
+            const imgs=[...el.querySelectorAll('img')];
+            if(imgs.length!==1)return false;
+            const r=el.getBoundingClientRect();
+            return r.width>0&&r.height>0&&r.height<=140&&!el.querySelector('video');
+          });
+        };
+      `;
+      const pickerProbe = `(() => {
+        ${resolvePickerRootJs}
+        const root=findPickerRoot();
         if(!root)return null;
         const inputs=[...root.querySelectorAll(${JSON.stringify(searchSelector)})].filter(visible);
-        const rows=[...root.querySelectorAll('flow-add-menu-asset-item')].map(row=>{
+        const rows=findPickerRows(root).map(row=>{
           const imgs=[...row.querySelectorAll('img')];
           const urls=imgs.flatMap(i=>[i.currentSrc,i.src,i.getAttribute('data-src')]).filter(Boolean);
           const ids=[row.getAttribute('data-media-id'),...imgs.map(i=>i.getAttribute('data-media-id'))].filter(Boolean);
@@ -6950,6 +6991,9 @@ async function bindRealtimeReferenceMedia(
           await new Promise(resolve=>setTimeout(resolve,200));
           picker=await evaluate<PickerState|null>(pickerProbe);
           if(picker&&(picker.rows.length||picker.search))break;
+          if(ready===3&&!picker){
+            await clickAt(trigger).catch(()=>undefined);
+          }
         }
       }
       if(!picker)throw bridgeError('UI_NOT_READY','Flow Components picker did not mount.',true);
@@ -6961,14 +7005,13 @@ async function bindRealtimeReferenceMedia(
         // Custom-element hosts may have zero geometry; inspect the thumbnail instead.
         const selection=await evaluate<{state:'selected'|'missing'|'ambiguous';search:boolean}>(`((id,fp,projectId)=>{
           if(!location.pathname.includes('/project/'+projectId)||location.pathname.includes('/edit/'))return {state:'missing',search:false};
-          const visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'};
-          const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(visible);
-          const root=roots.find(p=>!roots.some(other=>other!==p&&p.contains(other)));
+          ${resolvePickerRootJs}
+          const root=findPickerRoot();
           if(!root)return {state:'missing',search:false};
           const search=[...root.querySelectorAll(${JSON.stringify(searchSelector)})].filter(visible).length===1;
           const fingerprint=u=>u?.match(/\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/)?.[1];
           const uuid=u=>u?.match(/\\/image\\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1]?.toLowerCase();
-          const exact=[...root.querySelectorAll('flow-add-menu-asset-item')].filter(row=>{
+          const exact=findPickerRows(root).filter(row=>{
             const imgs=[...row.querySelectorAll('img')];
             const ids=[row,...imgs].map(e=>e.getAttribute('data-media-id')?.toLowerCase()).filter(Boolean);
             const urls=imgs.flatMap(i=>[i.currentSrc,i.src,i.getAttribute('data-src')]).filter(Boolean);
@@ -6979,14 +7022,16 @@ async function bindRealtimeReferenceMedia(
           const row=exact[0],thumb=row.querySelector('.asset-thumbnail,img');
           if(!row.isConnected||!thumb||!visible(thumb))return {state:'missing',search};
           row.click();return {state:'selected',search};
-        })(${JSON.stringify(mediaId)},${JSON.stringify(asbFingerprint(gallery.thumbnail))},${JSON.stringify(expectedProjectId)})`);
+        })(${JSON.stringify(mediaId.toLowerCase())},${JSON.stringify(asbFingerprint(gallery.thumbnail))},${JSON.stringify(expectedProjectId)})`);
         if(selection.state==='ambiguous')throw bridgeError('MEDIA_FAILED','Multiple identical assets in Flow picker.',false);
         if(selection.state==='selected'){matched=true;break;}
         picker=await evaluate<PickerState|null>(pickerProbe);
         if(!searched&&attempt>=3&&picker?.search&&gallery.title){
           searched=await evaluate<boolean>(`((title)=>{
-            const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(p=>p.getBoundingClientRect().width);
-            const inputs=[...new Set(roots.flatMap(p=>[...p.querySelectorAll(${JSON.stringify(searchSelector)})]))].filter(x=>x instanceof HTMLInputElement&&x.getBoundingClientRect().width);
+            ${resolvePickerRootJs}
+            const root=findPickerRoot();
+            if(!root)return false;
+            const inputs=[...root.querySelectorAll(${JSON.stringify(searchSelector)})].filter(x=>x instanceof HTMLInputElement&&visible(x));
             if(inputs.length!==1)return false;
             const input=inputs[0];input.focus();
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,title);
@@ -6996,8 +7041,8 @@ async function bindRealtimeReferenceMedia(
         } else if ((!gallery.title || searched) && attempt >= 4 && attempt % 3 === 1) {
           // Scroll virtualized picker viewport so older or untitled uploaded assets enter DOM.
           await evaluate(`(() => {
-            const roots=[...document.querySelectorAll(${JSON.stringify(pickerRootSelector)})].filter(p=>p.getBoundingClientRect().width);
-            const root=roots.find(p=>!roots.some(other=>other!==p&&p.contains(other)));
+            ${resolvePickerRootJs}
+            const root=findPickerRoot();
             if(!root)return;
             const scroller=root.querySelector('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]')||root;
             scroller.scrollTop=(scroller.scrollTop||0)+260;
@@ -7013,8 +7058,7 @@ async function bindRealtimeReferenceMedia(
       let directCommit = false;
       let confirm = false;
       const confirmExpression = `(() => {
-        const roots=[...document.querySelectorAll('.cdk-overlay-pane flow-add-menu-popover-content,.mobile-overlay[aria-label="Add assets to the project"]')];
-        const buttons=[...new Set(roots.flatMap(p=>[...p.querySelectorAll('button')]))].filter(b=>/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim())&&!b.disabled&&b.getBoundingClientRect().width);
+        const buttons=[...document.querySelectorAll('button')].filter(b=>/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim())&&!b.disabled&&b.getBoundingClientRect().width);
         return buttons.length===1;
       })()`;
       for(let settle=0;settle<24;settle++){
@@ -7026,8 +7070,7 @@ async function bindRealtimeReferenceMedia(
       if(!directCommit){
         if(!confirm)throw bridgeError('UI_NOT_READY','Flow Add to prompt unavailable and no exact media chip was committed.',true);
         const clicked=await evaluate<boolean>(`(() => {
-          const roots=[...document.querySelectorAll('.cdk-overlay-pane flow-add-menu-popover-content,.mobile-overlay[aria-label="Add assets to the project"]')];
-          const buttons=[...new Set(roots.flatMap(p=>[...p.querySelectorAll('button')]))].filter(b=>/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim())&&!b.disabled&&b.getBoundingClientRect().width);
+          const buttons=[...document.querySelectorAll('button')].filter(b=>/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim())&&!b.disabled&&b.getBoundingClientRect().width);
           if(buttons.length!==1)return false;buttons[0].click();return true;
         })()`);
         if(!clicked)throw bridgeError('UI_NOT_READY','Exact Add to prompt control changed before commit.',true);
