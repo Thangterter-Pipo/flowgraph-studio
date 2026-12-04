@@ -4,16 +4,21 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function imageThumbnail(record: unknown): string | undefined {
   const found: string[] = [];
+  const fallback: string[] = [];
   const visit = (node: unknown, depth: number): void => {
     if (depth > 10 || found.length >= 8) return;
     if (typeof node === 'string') {
-      if (/^https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com)\/asb\//i.test(node)) found.push(node);
+      if (/^https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com|flow-content\.google)\/asb\//i.test(node)) {
+        found.push(node);
+      } else if (fallback.length < 4 && /^https:\/\/flow-content\.google\/image\//i.test(node)) {
+        fallback.push(node);
+      }
       return;
     }
     if (Array.isArray(node)) for (const child of node) visit(child, depth + 1);
   };
   visit(record, 0);
-  return found[0];
+  return found[0] ?? fallback[0];
 }
 
 function extractRawImagePrompt(record: unknown[]): string | undefined {

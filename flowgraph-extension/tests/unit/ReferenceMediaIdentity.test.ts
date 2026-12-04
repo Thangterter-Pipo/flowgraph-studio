@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 const requireSource = () => readFileSync(resolve(process.cwd(), 'src/background/service-worker.ts'), 'utf8');
 import { asbFingerprint, sameReferenceThumbnail, chipReferenceIdentity } from '../../src/background/referenceMediaIdentity';
+import { extractProviderProjectMediaIndex } from '../../src/ui/studio/providerProjectMedia';
 
 describe('Reference Media: exact source identity', () => {
   const hero = 'b01ea02a-b033-4b25-a2a8-ab5f221acb9f';
@@ -32,6 +33,13 @@ describe('Reference Media: exact source identity', () => {
     expect(source).toContain('lookupProjectMediaViaRpc');
     expect(source).toContain('FLOW_BATCH_RPC.PROJECT_MEDIA');
     expect(source).toContain('cdk-virtual-scroll-viewport');
-    expect(source).not.toContain("if (!gallery?.title || !asbFingerprint(gallery.thumbnail))");
+    expect(source).not.toContain('Exact Reference Media was not found in the project gallery.');
+
+    const projectId = '08628f12-f493-45b4-b2da-b26dc8ce0dac';
+    const mediaId = '11111111-2222-3333-4444-555555555555';
+    const asbUrl = `https://flow-content.google/asb/${token}=s1600-rw`;
+    const entries = extractProviderProjectMediaIndex([null, [], [[mediaId, projectId, null, null, null, [asbUrl]]]], projectId);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].thumbnailUrl).toBe(asbUrl);
   });
 });

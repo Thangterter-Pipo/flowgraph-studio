@@ -6787,25 +6787,19 @@ async function bindRealtimeReferenceMedia(
     })(${JSON.stringify(id)})`);
 
     const waitGalleryTile = async (id: string) => {
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 4; i++) {
         await ensureProjectGalleryRoute();
         const tile = await readGalleryTile(id).catch(() => null);
         if (tile?.found && tile.thumbnail) return tile;
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        await new Promise((resolve) => setTimeout(resolve, 200));
       }
       // Virtualized Flow galleries unmount off-screen tiles (older character/hero refs)
       // and uploaded images may have no prompt title. Resolve exact project provenance
-      // + /asb/ fingerprint directly from Zzl0ze (PROJECT_MEDIA) RPC before failing.
+      // + /asb/ fingerprint directly from Zzl0ze (PROJECT_MEDIA) RPC.
       const viaRpc = await lookupProjectMediaViaRpc(id, false);
       if (viaRpc?.found) return viaRpc;
       const viaRpcFresh = await lookupProjectMediaViaRpc(id, true);
       if (viaRpcFresh?.found) return viaRpcFresh;
-      for (let i = 0; i < 16; i++) {
-        await ensureProjectGalleryRoute();
-        const tile = await readGalleryTile(id).catch(() => null);
-        if (tile?.found && tile.thumbnail) return tile;
-        await new Promise((resolve) => setTimeout(resolve, 280));
-      }
       return null;
     };
     let needsGalleryReload = false;
@@ -6915,14 +6909,15 @@ async function bindRealtimeReferenceMedia(
     }
 
     for (const [index, mediaId] of mediaIds.entries()) {
-      // Find exact identity in the project gallery (or Zzl0ze RPC for off-screen / uploaded assets)
-      // before searching the virtualized Components picker.
+      // Best-effort gallery/RPC metadata (prompt title + /asb/ fingerprint) for fast
+      // picker lookup. Even if the tile is scrolled out of the virtualized gallery,
+      // the Components picker below still matches fail-closed by exact data-media-id
+      // or /image/<uuid> and verifies the bound chip identity after selection.
       const galleryTile = await waitGalleryTile(mediaId);
-      const gallery = galleryTile?.found
-        ? { title: galleryTile.title || '', thumbnail: galleryTile.thumbnail || '' }
-        : null;
-      if (!gallery || (!asbFingerprint(gallery.thumbnail) && !gallery.thumbnail))
-        throw bridgeError('MEDIA_FAILED', 'Exact Reference Media was not found in the project gallery.', false);
+      const gallery = {
+        title: galleryTile?.title || '',
+        thumbnail: galleryTile?.thumbnail || '',
+      };
 
       const pickerRootSelector = '.cdk-overlay-pane flow-add-menu-popover-content, .mobile-overlay[aria-label="Add assets to the project"]';
       const searchSelector = 'input.search-input,input[aria-label*="Search" i],input[placeholder*="Search" i],input[placeholder*="assets" i],input[placeholder*="Tìm kiếm" i],input[type="search"],input[role="searchbox"],.search-input input';
