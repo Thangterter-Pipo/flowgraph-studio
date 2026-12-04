@@ -1,7 +1,7 @@
 import type {ChatCompletionResponse} from './AgentClient';
 import type {AgentStreamSnapshot} from './streamTypes';
 import { redactSensitiveText } from '../shared/security';
-type PartialCall={id:string;name:string;args:string};
+type PartialCall={id:string;name:string;args:string;sortKey:number;order:number};
 const MAX_BYTES=4*1024*1024;
 const isRecord=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
 export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:AbortSignal,onSnapshot?:(snapshot:AgentStreamSnapshot)=>void):Promise<ChatCompletionResponse>{
@@ -9,6 +9,9 @@ export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:Abort
  let bytes=0,buffer='',data:string[]=[],done=false,finish:string|undefined,content='';
  let usage:ChatCompletionResponse['usage'];
  const calls=new Map<number,PartialCall>();
+ const indexToSlot=new Map<number,number>();
+ const idToSlot=new Map<string,number>();
+ let nextSlot=0,lastSlot=-1,maxSortKey=-1;
  function fail(code:string):never{throw Error('EVAL_SSE_'+code);}
  const event=()=>{
   if(!data.length)return;const raw=data.join('\n');data=[];
@@ -19,31 +22,85 @@ export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:Abort
   const payload=p as Record<string,unknown>&{choices:unknown[]};
   if(isRecord(payload.usage)){const u=payload.usage;const hasAny=u.prompt_tokens!==undefined||u.completion_tokens!==undefined||u.total_tokens!==undefined;if(hasAny){const pt=u.prompt_tokens??0,ct=u.completion_tokens??0,tt=u.total_tokens??(Number(pt)+Number(ct));if(typeof pt==='number'&&typeof ct==='number'&&typeof tt==='number'&&[pt,ct,tt].every(n=>Number.isSafeInteger(n)&&n>=0))usage={promptTokens:pt,completionTokens:ct,totalTokens:tt};else fail('INVALID_USAGE');}}
   for(const choice of payload.choices){
-   if(!isRecord(choice)||choice.index!==0)fail('UNSUPPORTED_CHOICE');
+   if(!isRecord(choice)||(choice.index!==undefined&&choice.index!==0))fail('UNSUPPORTED_CHOICE');
    const cObj=choice as Record<string,unknown>;
    const d:Record<string,unknown>=isRecord(cObj.delta)?cObj.delta:{};
-   const rawFinish=cObj.finish_reason==='end_turn'?'stop':cObj.finish_reason==='function_call'?'tool_calls':typeof cObj.finish_reason==='string'?cObj.finish_reason:undefined;
+   const finishStr=typeof cObj.finish_reason==='string'?cObj.finish_reason.trim().toLowerCase():'';
+   const rawFinish=finishStr==='end_turn'?'stop':finishStr==='function_call'||finishStr==='tool_use'?'tool_calls':finishStr==='max_tokens'?'length':finishStr||undefined;
    const hasContent=d.content!=null&&d.content!=='';
    const hasTools=Array.isArray(d.tool_calls)&&d.tool_calls.length>0;
-   if(finish){if(hasContent||hasTools||(rawFinish!=null&&rawFinish!==finish))fail('AFTER_FINISH');continue;}
+   if(finish){if(hasContent||hasTools||(rawFinish!=null&&rawFinish!==finish&&!(finish==='tool_calls'&&rawFinish==='stop')))fail('AFTER_FINISH');continue;}
    if(d.role!==undefined&&d.role!==null&&d.role!==''&&d.role!=='assistant')fail('ROLE');
    if(d.content!=null){if(typeof d.content!=='string')fail('CONTENT');content+=d.content;}
-   if(d.tool_calls!==undefined){
+   if(d.tool_calls!==undefined&&d.tool_calls!==null){
     const toolCalls=d.tool_calls;
     if(!Array.isArray(toolCalls))return fail('TOOL_CALLS');
     for(const tc of toolCalls){
-     if(!isRecord(tc)||!Number.isSafeInteger(tc.index)||Number(tc.index)<0||Number(tc.index)>=40||(tc.type!==undefined&&tc.type!=='function'))fail('TOOL_INDEX');
-     const tcIdx=Number(tc.index);
+     if(!isRecord(tc))fail('TOOL_INDEX');
+     if(tc.type!==undefined&&tc.type!==null&&tc.type!==''&&tc.type!=='function')fail('TOOL_INDEX');
+     let explicitIdx:number|undefined;
+     if(tc.index!==undefined&&tc.index!==null){
+      const parsed=typeof tc.index==='string'&&/^-?\d+$/.test(tc.index.trim())?Number(tc.index.trim()):tc.index;
+      if(!Number.isSafeInteger(parsed)||Number(parsed)<-1)fail('TOOL_INDEX');
+      explicitIdx=Number(parsed)===-1?undefined:Number(parsed);
+     }
+     if(tc.function!==undefined&&tc.function!==null&&!isRecord(tc.function))fail('TOOL_FRAGMENT');
      const fn=isRecord(tc.function)?tc.function:undefined;
-     const x=calls.get(tcIdx)??{id:'',name:'',args:''};
-     for(const [key,v] of [['id',tc.id],['name',fn?.name],['args',fn?.arguments]] as const){if(v!==undefined){if(typeof v!=='string')fail('TOOL_FRAGMENT');x[key]+=v;}}
+     const rawId=tc.id===undefined||tc.id===null?undefined:tc.id;
+     if(rawId!==undefined&&typeof rawId!=='string')fail('TOOL_FRAGMENT');
+     const rawName=fn?.name===undefined||fn?.name===null?undefined:fn.name;
+     if(rawName!==undefined&&typeof rawName!=='string')fail('TOOL_FRAGMENT');
+     let rawArgs:string|undefined;
+     if(fn?.arguments!==undefined&&fn?.arguments!==null){
+      if(typeof fn.arguments==='string')rawArgs=fn.arguments;
+      else if(isRecord(fn.arguments))rawArgs=JSON.stringify(fn.arguments);
+      else fail('TOOL_FRAGMENT');
+     }
+     const alloc=(sortKey:number)=>{if(calls.size>=40)fail('TOOL_INDEX');const s=nextSlot++;if(sortKey>maxSortKey)maxSortKey=sortKey;calls.set(s,{id:'',name:'',args:'',sortKey,order:s});return s;};
+     const nextSort=()=>Math.max(nextSlot,maxSortKey+1);
+     const startsNewCall=(existing:PartialCall|undefined)=>Boolean(
+      existing&&(
+       (rawId&&existing.id&&rawId!==existing.id&&(rawName||existing.name))
+       ||(rawName&&existing.name&&existing.args.trim().endsWith('}')&&(rawName!==existing.name||Boolean(rawArgs?.trim().startsWith('{'))))
+      )
+     );
+     let slot:number;
+     if(rawId&&idToSlot.has(rawId)){
+      slot=idToSlot.get(rawId)!;
+     }else if(explicitIdx!==undefined){
+      const existingSlot=indexToSlot.get(explicitIdx);
+      const existing=existingSlot!==undefined?calls.get(existingSlot):undefined;
+      if(existing!==undefined&&!startsNewCall(existing)){
+       slot=existingSlot!;
+      }else{
+       slot=alloc(explicitIdx);
+       indexToSlot.set(explicitIdx,slot);
+      }
+      if(rawId)idToSlot.set(rawId,slot);
+     }else if(rawId){
+      slot=alloc(nextSort());
+      idToSlot.set(rawId,slot);
+     }else{
+      const prev=lastSlot>=0?calls.get(lastSlot):undefined;
+      if(prev&&!startsNewCall(prev)){
+       slot=lastSlot;
+      }else{
+       slot=alloc(nextSort());
+      }
+     }
+     const x=calls.get(slot)!;
+     const repeatedSameId=Boolean(rawId&&x.id===rawId);
+     if(rawId&&!repeatedSameId){x.id+=rawId;idToSlot.set(x.id,slot);}
+     if(rawName&&x.name!==rawName)x.name+=rawName;
+     if(rawArgs!==undefined)x.args+=rawArgs;
      if(x.args.length>200000||x.id.length>160||x.name.length>96)fail('TOOL_LIMIT');
-     calls.set(tcIdx,x);
+     lastSlot=slot;
     }
    }
    if(rawFinish!=null){if(!['stop','tool_calls','length'].includes(rawFinish))fail('FINISH_REASON');finish=rawFinish;}
   }
-  onSnapshot?.({text:content,tools:[...calls].sort(([a],[b])=>a-b).map(([index,x])=>({index,name:/^[a-zA-Z_][a-zA-Z0-9_]{0,95}$/.test(x.name)?x.name:'',argumentChars:x.args.length,fields:previewFields(x.args)}))});
+  const snapOrdered=[...calls.values()].sort((a,b)=>a.sortKey-b.sortKey||a.order-b.order);
+  onSnapshot?.({text:content,tools:snapOrdered.map((x,index)=>({index,name:/^[a-zA-Z_][a-zA-Z0-9_]{0,95}$/.test(x.name)?x.name:'',argumentChars:x.args.length,fields:previewFields(x.args)}))});
  };
  const line=(s:string)=>{if(s===''){event();return;}if(s.startsWith(':'))return;const i=s.indexOf(':');const field=i<0?s:s.slice(0,i);let v=i<0?'':s.slice(i+1);if(v.startsWith(' '))v=v.slice(1);if(field==='data')data.push(v);};
  const flush=(eof=false)=>{for(;;){const m=/[\r\n]/.exec(buffer);if(!m)break;const i=m.index;if(!eof&&buffer[i]==='\r'&&i===buffer.length-1)break;const skip=buffer[i]==='\r'&&buffer[i+1]==='\n'?2:1;line(buffer.slice(0,i));buffer=buffer.slice(i+skip);}if(eof&&buffer){line(buffer);buffer='';}};
@@ -64,13 +121,22 @@ export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:Abort
    if(!done||(!content.trim()&&!calls.size))fail('INCOMPLETE');
    finish=calls.size?'tool_calls':'stop';
   }
-  const ordered=[...calls].sort(([a],[b])=>a-b);
+  const ordered=[...calls.values()].sort((a,b)=>a.sortKey-b.sortKey||a.order-b.order);
   if(finish!=='length'){
+   // Gemini OpenAI-compatible gateways often emit finish_reason="stop" with function calls.
+   if(finish==='stop'&&ordered.length>0)finish='tool_calls';
    if((finish==='tool_calls')!==(ordered.length>0))fail('FINISH_MISMATCH');
    const ids=new Set<string>();
-   for(const [i,x] of ordered){if(i!==ids.size||!/^[\w.-]+$/.test(x.id)||ids.has(x.id)||!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(x.name))fail('TOOL_IDENTITY');ids.add(x.id);try{const a=JSON.parse(x.args);if(!a||typeof a!=='object'||Array.isArray(a))fail('TOOL_ARGUMENTS');}catch{fail('TOOL_ARGUMENTS');}}
+   for(const [i,x] of ordered.entries()){
+    if(!x.id){let n=i;while(ids.has('call_'+n))n++;x.id='call_'+n;}
+    if(!/^[\w.:/+=-]+$/.test(x.id)||ids.has(x.id)||!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(x.name))fail('TOOL_IDENTITY');
+    ids.add(x.id);
+    const argsText=x.args.trim()===''?'{}':x.args;
+    x.args=argsText;
+    try{const a=JSON.parse(argsText);if(!a||typeof a!=='object'||Array.isArray(a))fail('TOOL_ARGUMENTS');}catch{fail('TOOL_ARGUMENTS');}
+   }
   }
-  return {message:{role:'assistant',content:content||null,...(ordered.length?{tool_calls:ordered.map(([,x])=>({id:x.id,type:'function' as const,function:{name:x.name,arguments:x.args}}))}:{})},finishReason:finish,...(usage?{usage}:{})};
+  return {message:{role:'assistant',content:content||null,...(ordered.length?{tool_calls:ordered.map((x)=>({id:x.id,type:'function' as const,function:{name:x.name,arguments:x.args}}))}:{})},finishReason:finish,...(usage?{usage}:{})};
  }finally{signal?.removeEventListener('abort',abort);void reader.cancel().catch(()=>{});reader.releaseLock();}
 }
 
@@ -110,7 +176,15 @@ export async function fetchDirectorStream(url:string,headers:Record<string,strin
  const timeout=setTimeout(abort,180000);
  try{
   const res=await fetch(url,{method:'POST',redirect:'error',headers:{...headers,Accept:'text/event-stream, application/json'},body:JSON.stringify({...payload,stream:true,stream_options:{include_usage:true}}),signal:controller.signal});
-  if(!res.ok){const e=Error('AI Gateway error HTTP '+res.status) as Error&{status?:number;responseText?:string};e.status=res.status;e.responseText=redactSensitiveText((await res.text()).slice(0,1200));throw e;}
+  if(!res.ok){
+   const rawErr=redactSensitiveText(await res.text().catch(()=>''));
+   const safeBody=rawErr.slice(0,1200);
+   const isQuota=/429|rate.?limit|quota|resource_exhausted/i.test(safeBody);
+   const resetMatch=safeBody.match(/reset\s+after\s+(\d+\s*[smh])/i);
+   const hint=isQuota?` (chạm giới hạn tốc độ/quota${resetMatch?`, thử lại sau ${resetMatch[1]}`:''})`:'';
+   const e=Error(`AI Gateway error HTTP ${res.status}${hint}`) as Error&{status?:number;responseText?:string};
+   e.status=res.status;e.responseText=safeBody;throw e;
+  }
   const ct=res.headers.get('content-type')?.toLowerCase()??'';
   if(ct.includes('text/event-stream')){
    if(!res.body)throw Error('AI_STREAM_EMPTY_BODY');

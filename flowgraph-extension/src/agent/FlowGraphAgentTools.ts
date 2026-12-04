@@ -4,6 +4,7 @@ import { WorkflowReconciler, type WorkflowSnapshot } from '../engine/WorkflowRec
 import { nodePortCatalog, portTypesCompatible } from '../ui/studio/ports';
 import { validateGraph, type NodeSpecForValidation, type ValidationReport } from '../runtime/GraphValidator';
 import { deriveRegistryConfig } from '../ui/studio/flowModelRegistry';
+import { calculateAutoLayout, calculateAutoLayoutResult } from '../ui/studio/autoLayout';
 import { registryModelResolver } from '../runtime/registryModelResolver';
 import { capabilityFor, runtimeCapabilityMatrix } from '../ui/studio/capabilities';
 import type { AgentApprovalRequest, AgentTool, SceneSummary } from './types';
@@ -62,6 +63,130 @@ export interface ToolExecutionContext {
   getRunFeedback?: () => string;
   onCancelRun?: () => void;
 }
+
+function parsePositiveDurationSeconds(value: unknown): number | undefined {
+  const match = String(value ?? '').trim().match(/^(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?|giây)?$/i);
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isFinite(parsed) && parsed >= 0.5 ? parsed : undefined;
+}
+
+function stitchTransitionOverlapSeconds(config: Record<string, string>): number {
+  const transition = String(config.transition ?? 'cut').trim().toLowerCase();
+  if (transition === 'cut') return 0;
+  if (transition === 'crossfade_1s') return 1;
+  const match = String(config.transitionDuration ?? '0.5s').trim().match(/^(\d+(?:\.\d+)?)\s*(?:s|sec|secs|seconds?|giây)?$/i);
+  const parsed = match ? Number(match[1]) : NaN;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : 0.5;
+}
+
+function syncDownstreamStitchMetadata(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  editedNodeId: string,
+  durationChanged: boolean,
+  editedTitleExplicit: boolean,
+): FlowNode[] {
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const editedNode = nodeById.get(editedNodeId);
+  if (!editedNode) return nodes;
+  const targetStitchIds = new Set<string>();
+  if (editedNode.data.kind === 'videoConcat') {
+    targetStitchIds.add(editedNodeId);
+  } else if (durationChanged) {
+    for (const edge of edges) {
+      if (edge.source === editedNodeId && edge.targetHandle === 'videos') {
+        const dst = nodeById.get(edge.target);
+        if (dst?.data.kind === 'videoConcat') targetStitchIds.add(dst.id);
+      }
+    }
+  }
+  if (!targetStitchIds.size) return nodes;
+
+  const editedDurationSec = parsePositiveDurationSeconds(editedNode.data.config.duration);
+
+  return nodes.map((node) => {
+    if (!targetStitchIds.has(node.id)) return node;
+    const videoEdges = edges.filter((e) => e.target === node.id && e.targetHandle === 'videos');
+    if (!videoEdges.length) return node;
+
+    const existingRaw = node.data.config.clipDurationsSeconds;
+    let parsedArray: number[] | undefined;
+    if (typeof existingRaw === 'string' && existingRaw.trim()) {
+      try {
+        const arr = JSON.parse(existingRaw);
+        if (Array.isArray(arr) && arr.length === videoEdges.length) {
+          const nums = arr.map((v) => Number(v));
+          if (nums.every((n) => Number.isFinite(n) && n >= 0.5)) {
+            parsedArray = nums;
+          }
+        }
+      } catch {
+        parsedArray = undefined;
+      }
+    }
+
+    let updatedClipDurationsJson: string | undefined;
+    let effectiveDurations: number[] | undefined = parsedArray ? [...parsedArray] : undefined;
+
+    if (editedNode.data.kind !== 'videoConcat' && durationChanged && editedDurationSec !== undefined && effectiveDurations) {
+      let modified = false;
+      for (let i = 0; i < videoEdges.length; i += 1) {
+        if (videoEdges[i].source === editedNodeId && effectiveDurations[i] !== editedDurationSec) {
+          effectiveDurations[i] = editedDurationSec;
+          modified = true;
+        }
+      }
+      if (modified) {
+        updatedClipDurationsJson = JSON.stringify(effectiveDurations);
+      }
+    }
+
+    if (!effectiveDurations) {
+      const derived = videoEdges.map((e) => parsePositiveDurationSeconds(nodeById.get(e.source)?.data.config.duration));
+      if (derived.every((d): d is number => d !== undefined)) {
+        effectiveDurations = derived;
+      }
+    }
+
+    let nextTitle = node.data.title;
+    const preserveCustomTitle = node.id === editedNodeId && editedTitleExplicit;
+    if (!preserveCustomTitle && effectiveDurations && /^(Stitch\s*·\s*)\d+(?:\.\d+)?s$/i.test(node.data.title.trim())) {
+      const overlap = stitchTransitionOverlapSeconds(node.data.config);
+      const total = effectiveDurations.reduce(
+        (sum, len, idx) => sum + len - (idx < effectiveDurations.length - 1 ? overlap : 0),
+        0,
+      );
+      if (Number.isFinite(total) && total > 0) {
+        const formatted = Math.round(total * 10) / 10;
+        nextTitle = node.data.title.trim().replace(/\d+(?:\.\d+)?s$/i, `${formatted}s`);
+      }
+    }
+
+    if (updatedClipDurationsJson === undefined && nextTitle === node.data.title) {
+      return node;
+    }
+
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        title: nextTitle,
+        config:
+          updatedClipDurationsJson !== undefined
+            ? { ...node.data.config, clipDurationsSeconds: updatedClipDurationsJson }
+            : node.data.config,
+      },
+    };
+  });
+}
+
+const TIER_RELEVANT_NODE_KINDS = new Set([
+  't2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend', 'imageUpscale', 'videoUpscale',
+]);
+const DERIVED_IDENTITY_CONFIG_KEYS = new Set([
+  'serviceTier', 'estimatedCredits', 'registrySource', 'nativeAudio',
+]);
 
 function aliasesHasId(aliases: Map<string, string>, id: string): boolean { return [...aliases.values()].includes(id); }
 
@@ -385,9 +510,9 @@ export class FlowGraphAgentToolRunner {
       if (value && typeof value === 'object') {
         const out: Record<string, unknown> = {};
         for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-          // serviceTier is an account-level entitlement synced by Studio UI effects
-          // and must not invalidate a validated workflow graph identity.
-          if (key === 'serviceTier') continue;
+          // Account entitlement and derived display metadata synced by Studio UI effects
+          // (e.g. Ultra serviceTier -> estimatedCredits) must not invalidate a validated graph identity.
+          if (DERIVED_IDENTITY_CONFIG_KEYS.has(key)) continue;
           const v = (value as Record<string, unknown>)[key];
           if (v !== undefined) out[key] = canonicalize(v);
         }
@@ -438,7 +563,9 @@ export class FlowGraphAgentToolRunner {
 
   private applyEffectiveServiceTier(created: FlowNode): FlowNode {
     const tier = this.getValidEffectiveServiceTier();
-    if (!tier || !created.data.config.serviceTier || created.data.config.serviceTier === tier) return created;
+    if (!tier) return created;
+    if (!TIER_RELEVANT_NODE_KINDS.has(created.data.kind) && !created.data.config.serviceTier) return created;
+    if (created.data.config.serviceTier === tier) return created;
     return {
       ...created,
       data: {
@@ -502,8 +629,15 @@ export class FlowGraphAgentToolRunner {
           const plan = compileVideoIntent(planIntent, projectId, this.ctx.getNodes(), this.ctx.getEdges(), { allowMissingReferenceFallback: true, allowPendingReferenceSource: true });
           const id = 'director-plan-' + (++this.qcState.directorPlanSequence);
           this.directorPlan = { id, graph: this.planEvidenceIdentity(), plan };
-          return { success: true, planId: id, shotCount: plan.shotCount, methods: plan.methods, nodeCount: plan.nodes.length, edgeCount: plan.edges.length, targetDurationSeconds: plan.targetDurationSeconds, warnings: plan.warnings, graph: plan, atomic: plan.atomic, note: 'PLANNED only; apply the entire DAG in one build_planned_video call after explicit user intent. Never split it.' };
-        } catch (error) { this.planFailure = error instanceof Error ? error.message : 'PLANNER_FAILED'; return { success: false, error: this.planFailure }; }
+          return { success: true, planId: id, shotCount: plan.shotCount, methods: plan.methods, nodeCount: plan.nodes.length, edgeCount: plan.edges.length, targetDurationSeconds: plan.targetDurationSeconds, warnings: plan.warnings, graph: plan, atomic: plan.atomic, note: 'PLANNED only; informational registry/review warnings do not require replanning. Immediately call build_planned_video(planId, mode) in one atomic step, then validate_graph. Do NOT call update_node_config or add_node in this turn.' };
+        } catch (error) {
+          const raw = error instanceof Error ? error.message : 'PLANNER_FAILED';
+          const sep = raw.indexOf(' — ');
+          const code = sep >= 0 ? raw.slice(0, sep) : raw;
+          const detail = sep >= 0 ? raw.slice(sep + 3) : undefined;
+          this.planFailure = code;
+          return { success: false, error: code, ...(detail ? { message: detail } : {}) };
+        }
       }
       case 'build_planned_video': {
         const saved = this.directorPlan;
@@ -518,7 +652,12 @@ export class FlowGraphAgentToolRunner {
         try {
           const result = await this.toolBuildWorkflow({ mode, nodes: saved.plan.nodes.map(n => ({ ...n, y: n.y + offsetY })), edges: saved.plan.edges }, saved.graph, saved.plan.descriptor, signal);
           if (result.success === true && result.changed === true) { this.directorPlan = undefined; this.appliedPlan = { id: saved.id, graph: this.planEvidenceIdentity(), mode, plan: saved.plan }; }
-          return { ...result, planId: saved.id, atomic: result.success === true };
+          return {
+            ...result,
+            planId: saved.id,
+            atomic: result.success === true,
+            ...(result.success === true ? { note: 'Compiled DAG committed atomically with complete prompts. Do NOT call update_node_config/add_node/connect_nodes in this turn (blocked by atomic plan guard); run auto_layout (optional) and validate_graph, then report the summary.' } : {}),
+          };
         } finally { this.workflowBuildInFlight = false; }
       }
       case 'get_available_nodes':
@@ -808,6 +947,9 @@ export class FlowGraphAgentToolRunner {
     if (expectedPlanEvidence !== undefined && expectedPlanEvidence !== this.planEvidenceIdentity())
       return { success: false, reason: 'STALE_PLAN_EVIDENCE', message: 'Media or graph changed before commit; replan.' };
     this.ctx.onBeforeGraphMutation?.('build_workflow');
+    if (mode === 'replace' || previousNodes.length === 0) {
+      candidateNodes = calculateAutoLayout(candidateNodes, candidateEdges, { strategy: 'pipeline' });
+    }
     if (this.ctx.commitGraph) {
       if (!this.ctx.commitGraph(candidateNodes, candidateEdges)) return { success: false, error: 'WORKFLOW_COMMIT_REJECTED', message: 'Canvas owner changed before commit.' };
     } else {
@@ -933,9 +1075,17 @@ export class FlowGraphAgentToolRunner {
       ...parsedConfig.config,
     });
     const configChanged = JSON.stringify(target.data.config) !== JSON.stringify(updatedConfig);
+    const currentEdges = this.ctx.getEdges();
     const affected = configChanged
-      ? collectDownstreamNodeIds([nodeId], this.ctx.getEdges())
+      ? collectDownstreamNodeIds([nodeId], currentEdges)
       : new Set<string>();
+    const durationChanged = String(target.data.config.duration ?? '') !== String(updatedConfig.duration ?? '');
+    const stitchMetaChanged =
+      target.data.kind === 'videoConcat' && (
+        String(target.data.config.transition ?? '') !== String(updatedConfig.transition ?? '') ||
+        String(target.data.config.transitionDuration ?? '') !== String(updatedConfig.transitionDuration ?? '') ||
+        String(target.data.config.clipDurationsSeconds ?? '') !== String(updatedConfig.clipDurationsSeconds ?? '')
+      );
 
     const nextTitle = typeof args.title === 'string' && args.title ? args.title : undefined;
     this.ctx.onBeforeGraphMutation?.('update_node_config');
@@ -951,10 +1101,13 @@ export class FlowGraphAgentToolRunner {
           },
         };
       });
+      const synced = configChanged && (durationChanged || stitchMetaChanged)
+        ? syncDownstreamStitchMetadata(patched, currentEdges, nodeId, durationChanged, Boolean(nextTitle))
+        : patched;
       // Semantic edits invalidate the edited node and EVERY downstream node,
       // including stale media/receipts. A green node cannot represent a new
       // prompt while still showing its predecessor's provider video ID.
-      return configChanged ? resetRuntimeStateForNodes(patched, affected) : patched;
+      return configChanged ? resetRuntimeStateForNodes(synced, affected) : synced;
     });
 
     return {
@@ -1172,62 +1325,12 @@ export class FlowGraphAgentToolRunner {
     const strategy = typeof strategyArg === 'string' && strategyArg ? strategyArg : 'pipeline';
     const nodes = this.ctx.getNodes();
     const edges = this.ctx.getEdges();
-
-    // Sắp xếp phân tầng theo Topological Sort đơn giản
-    const inDegree: Record<string, number> = {};
-    const adj: Record<string, string[]> = {};
-    for (const n of nodes) {
-      inDegree[n.id] = 0;
-      adj[n.id] = [];
-    }
-    for (const e of edges) {
-      if (adj[e.source]) adj[e.source].push(e.target);
-      if (inDegree[e.target] !== undefined) inDegree[e.target]++;
-    }
-
-    const layers: string[][] = [];
-    let currentLayer = nodes.filter((n) => inDegree[n.id] === 0).map((n) => n.id);
-    const visited = new Set<string>();
-
-    while (currentLayer.length > 0) {
-      layers.push(currentLayer);
-      currentLayer.forEach((id) => visited.add(id));
-      const nextLayer: string[] = [];
-      for (const id of currentLayer) {
-        for (const neighbor of adj[id] || []) {
-          inDegree[neighbor]--;
-          if (inDegree[neighbor] === 0 && !visited.has(neighbor)) {
-            nextLayer.push(neighbor);
-          }
-        }
-      }
-      currentLayer = nextLayer;
-    }
-
-    // Các node mồ côi hoặc trong chu trình nếu còn sót
-    const remaining = nodes.filter((n) => !visited.has(n.id)).map((n) => n.id);
-    if (remaining.length > 0) {
-      layers.push(remaining);
-    }
-
-    const positions: Record<string, { x: number; y: number }> = {};
-    const X_GAP = 360;
-    const Y_GAP = 280;
-    const START_X = 80;
-    const START_Y = 120;
-
-    layers.forEach((layerNodeIds, layerIdx) => {
-      layerNodeIds.forEach((nodeId, nodeIdxInLayer) => {
-        const x = START_X + layerIdx * X_GAP;
-        const y = START_Y + nodeIdxInLayer * Y_GAP;
-        positions[nodeId] = { x, y };
-      });
-    });
+    const computed = calculateAutoLayoutResult(nodes, edges, { strategy });
 
     this.ctx.onBeforeGraphMutation?.('auto_layout');
     this.ctx.setNodes((prev) =>
       prev.map((n) => {
-        const p = positions[n.id];
+        const p = computed.positions[n.id];
         return p ? { ...n, position: p } : n;
       })
     );
@@ -1235,8 +1338,8 @@ export class FlowGraphAgentToolRunner {
     return {
       success: true,
       strategy,
-      layersCount: layers.length,
-      nodePositions: positions,
+      layersCount: computed.layersCount,
+      nodePositions: computed.positions,
     };
   }
 

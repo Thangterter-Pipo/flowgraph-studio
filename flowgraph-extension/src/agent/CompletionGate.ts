@@ -40,6 +40,11 @@ const GATE_RESET_TOOLS = new Set([
   'apply_selective_repair',
   'trigger_render',
   'update_node_config',
+  'add_node',
+  'remove_node',
+  'connect_nodes',
+  'disconnect_edge',
+  'clear_canvas',
   'build_workflow',
   'build_planned_video',
 ]);
@@ -50,9 +55,12 @@ export function productionIntent(text: string) {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/đ/g, 'd');
-  const negative = /^(?:khong (?:can |duoc )?(?:xuat|tai|download|render|qc)|only plan|chi lap phuong an)/.test(t);
+  const explain = /^(?:tai sao|vi sao|giai thich|phan biet|what is|why|explain|how does)\b/.test(t.trim());
+  const negative = explain || /^(?:khong (?:can |duoc )?(?:xuat|tai|download|render|qc)|only plan|chi lap phuong an)/.test(t);
+  const masterNegated = /\b(?:khong|ko|dung|chua|no|without)\s+(?:can\s+|duoc\s+)?(?:xuat|export|download|tai)(?:\s+ban)?\s+master\b/.test(t);
   const master =
     !negative &&
+    !masterNegated &&
     /(?:xuat|export|download|tai).{0,45}(?:master|phim hoan chinh)|master.{0,30}(?:hoan chinh|delivery)/.test(t);
   const qc =
     master ||

@@ -3,6 +3,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';
+import { MAX_DIRECTOR_TEXT_BYTES } from '../../src/agent/directorContextBudget';
 import { parseChatSSE } from '../../src/agent/directorStreaming';
 import { node } from '../../src/ui/studio/model';
 vi.mock('../../src/ui/studio/SettingsModal', () => ({ loadSettings: () => ({ aiGatewayUrl: 'http://127.0.0.1:10100/v1', aiApiKey: 'fixture-local-key', aiModel: 'fixture' }), saveSettings: vi.fn() }));
@@ -60,7 +61,7 @@ describe('Production Director SSE lifecycle', () => {
         v.unmount(); renderDock(); expect(document.body.textContent).toContain('END_LONG_PROMPT_123'); expect(connections).toHaveLength(1);
     });
     it('rejects oversized input before dispatch without losing the draft', async () => {
-        renderDock(); const text = 'x'.repeat(512 * 1024 + 1); const field = screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement; fireEvent.change(field, { target: { value: text } }); fireEvent.click(screen.getByTitle('Gửi')); await wait(); expect(connections).toHaveLength(0); expect(field.value).toBe(text);
+        renderDock(); const text = 'x'.repeat(MAX_DIRECTOR_TEXT_BYTES + 1); const field = screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement; fireEvent.change(field, { target: { value: text } }); fireEvent.click(screen.getByTitle('Gửi')); await wait(); expect(connections).toHaveLength(0); expect(field.value).toBe(text);
     });
     it('partial argument previews never reveal prompt or token values', async () => {
         const bytes = ['data: ' + JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'a', function: { name: 'add_node', arguments: JSON.stringify({ kind: 'prompt', config: { prompt: 'PRIVATE PROMPT', token: 'PRIVATE TOKEN' } }) } }] }, finish_reason: 'tool_calls' }] }) + '\n\n', 'data: [DONE]\n\n']; const seen: any[] = [];

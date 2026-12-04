@@ -8,6 +8,11 @@ import { selectToolsForRoute } from './router/toolScoping';
 import { readFilmBible, directorBibleContext } from './filmBible';
 import { AGENT_TOOLS, FlowGraphAgentToolRunner, type ToolExecutionContext } from './FlowGraphAgentTools';
 import { extractYoutubeUrls, fetchYoutubeStoryboardFrames } from './youtube/YoutubeVideoAnalyzer';
+import {
+  fetchYoutubeShotBreakdown,
+  shotBreakdownToContentParts,
+  YOUTUBE_NATIVE_ADVISORY,
+} from './youtube/YoutubeRemakeBridge';
 import type {
   AgentExecutionOptions,
   AgentChatMessage,
@@ -138,21 +143,44 @@ export class FlowGraphAgent {
 
     const ytUrls = extractYoutubeUrls(currentUserRequest || promptText);
     let effectiveMediaParts = mediaParts;
+    let nativeBreakdown = false;
     if (ytUrls.length > 0 && mediaParts.length === 0) {
+      this.emitStep({
+        type: 'thought',
+        title: '🎬 Đang tách shot video YouTube (helper cục bộ)',
+        details: ytUrls[0],
+      });
       try {
-        const sampledFrames = await fetchYoutubeStoryboardFrames(ytUrls[0], signal);
-        if (sampledFrames.length > 0) {
-          effectiveMediaParts = sampledFrames;
-        }
+        const breakdown = await fetchYoutubeShotBreakdown(ytUrls[0], signal);
+        effectiveMediaParts = shotBreakdownToContentParts(breakdown);
+        nativeBreakdown = true;
       } catch {
         if (signal.aborted) {
           return { success: false, error: 'Tác vụ đã bị hủy bởi người dùng.' };
         }
+        this.emitStep({
+          type: 'thought',
+          title: 'Helper chưa sẵn sàng, dùng storyboard YouTube',
+          details: 'Chuyển về lấy storyboard trực tiếp từ YouTube.',
+        });
+        try {
+          const sampledFrames = await fetchYoutubeStoryboardFrames(ytUrls[0], signal);
+          if (sampledFrames.length > 0) {
+            effectiveMediaParts = sampledFrames;
+          }
+        } catch {
+          if (signal.aborted) {
+            return { success: false, error: 'Tác vụ đã bị hủy bởi người dùng.' };
+          }
+        }
       }
     }
-    const youtubeAdvisory = ytUrls.length > 0
+    const baseYoutubeAdvisory = ytUrls.length > 0
       ? `YOUTUBE LINK DETECTED (${ytUrls[0]}): Call analyze_youtube_video first to read exact duration, aspect ratio, transcript, and feasibility verdict (CAN_BUILD / PARTIAL_BUILD / CANNOT_BUILD). Never build a workflow if verdict is CANNOT_BUILD.`
       : '';
+    const youtubeAdvisory = nativeBreakdown
+      ? `${baseYoutubeAdvisory}\n${YOUTUBE_NATIVE_ADVISORY}`
+      : baseYoutubeAdvisory;
 
     const fullAutopilot = this.options.fullAutopilot === true;
     const noRenderRequested = isExplicitNoRenderPrompt(effectiveUserRequest);

@@ -138,8 +138,14 @@ export class AgentClient {
       if (!frame || frame === '[DONE]') continue;
       try {
         const chunk: unknown = JSON.parse(frame);
-        parsedAny = true;
         if (!isPlainRecord(chunk)) continue;
+        if (chunk.error) {
+          const msg = isPlainRecord(chunk.error) && typeof chunk.error.message === 'string'
+            ? redactSensitiveText(chunk.error.message).slice(0, 400)
+            : 'SSE_UPSTREAM_ERROR';
+          throw new Error(`AI Gateway SSE error: ${msg}`);
+        }
+        parsedAny = true;
         if (isPlainRecord(chunk.usage)) usage = chunk.usage as RawUsage;
         const choices = Array.isArray(chunk.choices) ? chunk.choices : undefined;
         const ch = choices && isPlainRecord(choices[0]) ? choices[0] : undefined;
@@ -201,7 +207,7 @@ export class AgentClient {
           throw new Error('AI Gateway trả về phản hồi JSON không hợp lệ hoặc chứa nhiều sự kiện. Chưa xác nhận model đã nhận được media; hãy chọn model/gateway có hỗ trợ multimodal.');
         }
       }
-      throw new Error(`Invalid JSON returned from AI Gateway: ${redactSensitiveText(clean.slice(0, 150))}...`);
+      throw new Error(`Invalid JSON returned from AI Gateway: ${redactSensitiveText(clean).slice(0, 150)}...`);
     }
   }
 
@@ -415,7 +421,7 @@ export class AgentClient {
 
     if (Array.isArray(resMsg.tool_calls)) {
       for (const tc of resMsg.tool_calls) {
-        if (tc.type === 'function' && tc.function?.name) {
+        if ((!tc.type || tc.type === 'function') && tc.function?.name) {
           toolCalls.push({
             id: tc.id || `call_${Math.random().toString(36).slice(2, 9)}`,
             type: 'function',
