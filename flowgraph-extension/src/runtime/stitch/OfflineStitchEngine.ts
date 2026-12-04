@@ -5,7 +5,13 @@ import { RuntimeError } from '../RuntimeError';
 import type { StitchArtifact } from './StitchArtifactStore';
 import { selectStitchClipDurations, planStitchTimeline, stitchFrames } from './StitchTimeline';
 import { stitchWait, stitchYield } from './StitchAsync';
-import { MAX_AUDIO_BYTES, STITCH_SAMPLE_RATE, mixStitchPcm } from './StitchAudio';
+import {
+  MAX_AUDIO_BYTES,
+  STITCH_SAMPLE_RATE,
+  computeClipLevelingGain,
+  mixStitchPcm,
+  parseAudioCrossfadeSeconds,
+} from './StitchAudio';
 import type { MasterMixOptions, MixMetrics } from '../post/MasterAudioMixer';
 export type OfflinePostMix={options:MasterMixOptions;onMetrics?:(metrics:MixMetrics)=>void};
 
@@ -91,8 +97,10 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     if (!sources.length || sources.length > 32 || sources.some(s => typeof s !== 'string' || !s.trim()) || ![24, 25, 30, 60].includes(fps)) {
       throw new RuntimeError('INVALID_INPUT', 'Invalid Offline Stitch sources or frame rate.');
     }
-    // Validate transition syntax before fetching; real durations are checked below.
+    // Validate transition & audio-fade syntax before fetching; real durations are checked below.
     planStitchTimeline(sources.map(() => 4), config);
+    const audioEdgeFade = parseAudioCrossfadeSeconds(config);
+    const normalizeLoudness = config.normalizeAudioLoudness === true || config.normalizeAudioLoudness === 'true';
     if (typeof OffscreenCanvas === 'undefined' || typeof AudioBuffer === 'undefined'
       || !['VideoEncoder', 'AudioEncoder', 'VideoDecoder', 'AudioDecoder'].every(name => typeof (globalThis as unknown as Record<string, unknown>)[name] === 'function')) fail();
     const {Input,BlobSource,MP4,WEBM,VideoSampleSink,AudioBufferSink,Output,WebMOutputFormat,Mp4OutputFormat,canEncodeVideo,canEncodeAudio,StreamTarget,CanvasSource,AudioBufferSource,Quality}=await import('mediabunny');
@@ -145,7 +153,16 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       tracks.push({ video: video!, audio: audio!, duration: Math.min(videoEnd, audioEnd), audioEnd, rate, channels, width, height, priming: audioStart < 0 && (codec === 'opus' || codec === 'aac') });
     }
     stage='TIMELINE_VALIDATION';
-    const durations = selectStitchClipDurations(tracks.map(t => t.duration), config);
+    const rawDurations = selectStitchClipDurations(tracks.map(t => t.duration), config);
+    // Veo 3.1 nominal integer clip lengths (4s/6s/8s) commonly decode 2 frames
+    // shy (e.g. 190/24 = 7.9167s for 8s). Clamp only tiny nominal container
+    // rounding on >=3.5s clips down to actual decoded coverage (zero padding),
+    // while still failing closed on real overruns (e.g. 1.1s on a 1.0s clip).
+    const durations = rawDurations.map((d, i) => {
+      const actual = tracks[i].duration;
+      if (actual >= 3.5 && d > actual && d - actual <= 0.095) return actual;
+      return d;
+    });
     if (durations.some((d, i) => d > tracks[i].duration + 1e-6)) throw new RuntimeError('INVALID_INPUT', 'Stitch cannot pad beyond decoded source coverage.');
     const timeline = planStitchTimeline(durations, config);
     if (timeline.duration > 180) throw new RuntimeError('INVALID_INPUT', 'Stitch timeline exceeds 180 seconds.');
@@ -209,9 +226,34 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       // final sample may be held within its own sample interval, never preallocated zero padding.
       if (Math.ceil(lastPosition - SAMPLE_EPSILON) >= available
         && available < Math.ceil(track.audioEnd * track.rate - SAMPLE_EPSILON)) fail();
-      await mixStitchPcm(pcm, sourcePcm.map(channel => channel.subarray(0, available)), track.rate, timeline.starts[i], durations[i], timeline.overlap, i > 0, i < tracks.length - 1, controller.signal);
+      const clipPcm = sourcePcm.map(channel => channel.subarray(0, available));
+      const clipGain = normalizeLoudness && tracks.length > 1 ? computeClipLevelingGain(clipPcm) : 1;
+      await mixStitchPcm(
+        pcm,
+        clipPcm,
+        track.rate,
+        timeline.starts[i],
+        durations[i],
+        timeline.overlap,
+        i > 0,
+        i < tracks.length - 1,
+        controller.signal,
+        audioEdgeFade,
+        clipGain,
+      );
     }
     if(postMix){const {mixMasterAudio}=await import('../post/MasterAudioMixer');check();const metrics=await mixMasterAudio(mixed,postMix.options,controller.signal);postMix.onMetrics?.(metrics);}
+    else if(normalizeLoudness){
+      const {normalizeMasterLoudness}=await import('../post/MasterLoudness');
+      check();
+      try {
+        await normalizeMasterLoudness(mixed,controller.signal);
+      } catch (loudnessError) {
+        if (!(loudnessError instanceof Error) || loudnessError.message !== 'MASTER_LOUDNESS_SILENT_OR_TOO_SHORT') {
+          throw loudnessError;
+        }
+      }
+    }
     const { width, height } = tracks[0];
     stage='CANVAS_SETUP';
     canvas = new OffscreenCanvas(width, height);

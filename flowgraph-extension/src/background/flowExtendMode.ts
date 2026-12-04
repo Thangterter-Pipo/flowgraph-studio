@@ -59,8 +59,8 @@ export const EXTEND_ENGAGE_EXPRESSION = `(async () => {
   const findItem = () => {
     const tagged = document.querySelector('flow-menu-item.extend-clip-option button, flow-menu-item.extend-clip-option [role="menuitem"]');
     if (tagged) return tagged;
-    return [...document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button')]
-      .find((b) => /^(keyboard_double_arrow_right\\s*)?(Mở rộng|Kéo dài|Extend)\\b/i.test(clean(b.innerText))) || null;
+    return [...document.querySelectorAll('[role="menu"] [role="menuitem"], [role="menu"] button, .cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane button')]
+      .find((b) => /^(?:keyboard_double_arrow_right\\s*|fast_forward\\s*|»\\s*)?(Mở rộng|Kéo dài|Extend)\\b/i.test(clean(b.innerText))) || null;
   };
   let item = findItem();
   for (let open = 0; open < 3 && !item; open += 1) {
@@ -99,6 +99,21 @@ export function isExtendForwardPayload(payload: { kind?: string; mode?: string; 
 export function extendModeAllowsWrite(field: string): boolean {
   return field === 'prompt';
 }
+
+/** Page expression: find the visible "Chuyển sang Trình dựng cảnh" / "Go to SceneBuilder" toast button after creating a new scene. */
+export const SCENE_BUILDER_TOAST_BUTTON_EXPRESSION = `(() => {
+  const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+  const btn = [...document.querySelectorAll('button, a[role="button"]')]
+    .find((b) => {
+      const r = b.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return false;
+      const text = clean(b.innerText || b.getAttribute('aria-label') || '');
+      return /Chuyển sang Trình dựng cảnh|Mở trong Trình dựng cảnh|Go to Scene\\s*Builder|Open in Scene\\s*Builder|Go to scene/i.test(text);
+    });
+  if (!btn) return null;
+  const r = btn.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2, text: clean(btn.innerText || btn.getAttribute('aria-label') || '') };
+})()`;
 
 /** Result of a Flow generate RPC is only a true extension when Flow used fZytfe. */
 export const FLOW_EXTEND_RPC = 'fZytfe';

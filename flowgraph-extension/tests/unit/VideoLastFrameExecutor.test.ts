@@ -143,13 +143,58 @@ describe('VideoLastFrameExecutor: real decoded terminal image media', () => {
 
   it('never uploads if a recovered provider video is not the exact requested media', async () => {
     const { adapter, decodeFrame } = mocks();
+    const captureStitchVideo = vi.fn();
     adapter.waitForMedia.mockResolvedValueOnce({
       status: 'SUCCESSFUL',
       media: { mediaId: 'other-video', projectId: 'p1', type: 'VIDEO', previewUrl: 'https://example.com/other.mp4' },
     });
-    const run = new VideoLastFrameExecutor({ adapter, decodeFrame });
+    const run = new VideoLastFrameExecutor({ adapter: { ...adapter, captureStitchVideo }, decodeFrame });
     await expect(run.execute(context({ mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl: '' })))
       .rejects.toThrow('exact source video');
+    expect(captureStitchVideo).not.toHaveBeenCalled();
+    expect(decodeFrame).not.toHaveBeenCalled();
+    expect(adapter.uploadImage).not.toHaveBeenCalled();
+  });
+
+  it('falls back to exact captureStitchVideo when waitForMedia still returns a Flow /asb/ poster URL', async () => {
+    const { adapter, decodeFrame } = mocks();
+    const dataUrl = 'data:video/mp4;base64,AAAAIGZ0eXBpc29t';
+    adapter.waitForMedia.mockResolvedValueOnce({
+      status: 'SUCCESSFUL',
+      media: { mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl: 'https://flow.google.com/asb/poster-token' },
+    });
+    const captureStitchVideo = vi.fn()
+      .mockRejectedValueOnce(new Error('Exact clip capture did not get an accessible Flow blob'))
+      .mockResolvedValueOnce({
+        mediaId: 'video-abc', projectId: 'p1', mimeType: 'video/mp4', dataUrl,
+      });
+    const output = await new VideoLastFrameExecutor({
+      adapter: { ...adapter, captureStitchVideo },
+      decodeFrame,
+    }).execute(context({
+      mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl: 'https://flow.google.com/asb/poster-token',
+    }));
+    expect(captureStitchVideo).toHaveBeenCalledTimes(2);
+    expect(captureStitchVideo).toHaveBeenCalledWith('video-abc', 'p1');
+    expect(decodeFrame).toHaveBeenCalledWith(dataUrl, undefined);
+    expect(output.result?.mediaId).toBe('uploaded-frame-id');
+  });
+
+  it('fails closed if captureStitchVideo returns mismatched mediaId for an unresolved poster URL', async () => {
+    const { adapter, decodeFrame } = mocks();
+    adapter.waitForMedia.mockResolvedValueOnce({
+      status: 'SUCCESSFUL',
+      media: { mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl: 'https://flow.google.com/asb/poster-token' },
+    });
+    const captureStitchVideo = vi.fn(async () => ({
+      mediaId: 'wrong-video', projectId: 'p1', mimeType: 'video/mp4', dataUrl: 'data:video/mp4;base64,AAAA',
+    }));
+    await expect(new VideoLastFrameExecutor({
+      adapter: { ...adapter, captureStitchVideo },
+      decodeFrame,
+    }).execute(context({
+      mediaId: 'video-abc', projectId: 'p1', type: 'VIDEO', previewUrl: 'https://flow.google.com/asb/poster-token',
+    }))).rejects.toThrow('no supported playback URL');
     expect(decodeFrame).not.toHaveBeenCalled();
     expect(adapter.uploadImage).not.toHaveBeenCalled();
   });

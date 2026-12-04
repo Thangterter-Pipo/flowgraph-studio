@@ -201,6 +201,7 @@ import { resolveExtendModelCommit } from '../shared/extendModelPolicy';
 import {
   EXTEND_CHIP_TEXT_EXPRESSION,
   EXTEND_ENGAGE_EXPRESSION,
+  SCENE_BUILDER_TOAST_BUTTON_EXPRESSION,
   extendChipModelLabel,
   extendModeAllowsWrite,
   extendSubmitUsedWrongRpc,
@@ -6015,10 +6016,22 @@ async function bindRealtimeVideoInput(
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
 
+    let cachedAsbPrefix = '';
+    const rightClickAt = async (x: number, y: number): Promise<void> => {
+      await debuggerSendCommand(target, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }).catch(() => undefined);
+      await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
+        type: 'mousePressed', x, y, button: 'right', buttons: 2, clickCount: 1,
+      }).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 70));
+      await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
+        type: 'mouseReleased', x, y, button: 'right', buttons: 0, clickCount: 1,
+      }).catch(() => undefined);
+    };
+    const isSceneAddClipReady = () => evaluate<boolean>(`location.href.includes('/scene/') && [...document.querySelectorAll('button')].some((b) => /^(Thêm đoạn video|Add clip)$/i.test((b.getAttribute('aria-label') || '').trim()))`).catch(() => false);
     const openSceneViaGalleryForVideo = async (): Promise<{ ok: boolean; diag: string }> => {
       // Read the exact /asb/ fingerprint while still on /edit/<mediaId> because gallery
       // <flow-video-tile> cards no longer carry data-media-id in the DOM.
-      let targetAsbPrefix = '';
+      let targetAsbPrefix = cachedAsbPrefix;
       for (let w = 0; w < 36 && !targetAsbPrefix; w += 1) {
         const rawSrc = await evaluate<string>(`(() => {
           const media = document.querySelector('flow-editor-history-step-video img, flow-video-editor video, flow-editor-history-step-video video');
@@ -6028,6 +6041,7 @@ async function bindRealtimeVideoInput(
         if (fp) {
           // Gallery thumbnails and full video posters share the first ~32 token characters.
           targetAsbPrefix = fp.slice(0, 32);
+          cachedAsbPrefix = targetAsbPrefix;
           break;
         }
         await new Promise((resolve) => setTimeout(resolve, 250));
@@ -6075,6 +6089,14 @@ async function bindRealtimeVideoInput(
         y: Math.round(tileCenter.cy),
       }).catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, 300));
+      const readAddScenePt = () => evaluate<{ x: number; y: number } | null>(`(() => {
+        const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+        const item = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane button')]
+          .find((b) => /Thêm vào cảnh|Add to scene/i.test(clean(b.innerText)));
+        if (!item) return null;
+        const r = item.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+      })()`).catch(() => null);
       const morePt = await evaluate<{ x: number; y: number } | null>(`((id, fpPrefix) => {
         const byAttr = document.querySelector('[data-media-id="' + id + '"]');
         const byAsb = fpPrefix
@@ -6085,98 +6107,161 @@ async function bindRealtimeVideoInput(
           : null;
         const el = byAttr || byAsb;
         const tile = el?.closest('flow-video-tile, flow-tile-container') || el?.parentElement;
-        const btn = tile?.querySelector('button[aria-label*="Tuỳ chọn" i], button[aria-label*="More" i], button.mat-mdc-menu-trigger');
+        const btn = tile?.querySelector('button[aria-label*="Tuỳ chọn" i], button[aria-label*="Tùy chọn" i], button[aria-label*="More" i], button.mat-mdc-menu-trigger');
         if (!btn) return null;
         btn.click();
         const r = btn.getBoundingClientRect();
         return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
       })(${JSON.stringify(mediaId)}, ${JSON.stringify(targetAsbPrefix)})`).catch(() => null);
-      if (!morePt) return { ok: false, diag: 'no-more-btn' };
-      await new Promise((resolve) => setTimeout(resolve, 450));
-      const readAddScenePt = () => evaluate<{ x: number; y: number } | null>(`(() => {
-        const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
-        const item = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane button')]
-          .find((b) => /Thêm vào cảnh|Add to scene/i.test(clean(b.innerText)));
-        if (!item) return null;
-        const r = item.getBoundingClientRect();
-        return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
-      })()`).catch(() => null);
-      let addScenePt = await readAddScenePt();
+      let addScenePt: { x: number; y: number } | null = null;
+      if (morePt) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        addScenePt = await readAddScenePt();
+        if (!addScenePt) {
+          await clickAt(morePt.x, morePt.y).catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          addScenePt = await readAddScenePt();
+        }
+      }
       if (!addScenePt) {
-        await clickAt(morePt.x, morePt.y).catch(() => undefined);
+        // Live Flow gallery video tiles also open the exact same mat-menu on right-click,
+        // even when hover fails to mount the "..." trigger button.
+        await rightClickAt(Math.round(tileCenter.cx), Math.round(tileCenter.cy));
         await new Promise((resolve) => setTimeout(resolve, 500));
         addScenePt = await readAddScenePt();
       }
-      if (!addScenePt) return { ok: false, diag: 'no-add-scene-item' };
-      await clickAt(addScenePt.x, addScenePt.y).catch(() => undefined);
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      if (!addScenePt) return { ok: false, diag: morePt ? 'no-add-scene-item' : 'no-more-btn' };
       const readNewScenePt = () => evaluate<{ x: number; y: number } | null>(`(() => {
         const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
-        const sub = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane button')]
+        const sub = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane button')]
           .find((b) => /Cảnh mới|New scene/i.test(clean(b.innerText)));
         if (!sub) return null;
         const r = sub.getBoundingClientRect();
-        return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+        return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
       })()`).catch(() => null);
-      let newScenePt = await readNewScenePt();
-      if (!newScenePt) {
+      // Angular Material nested mat-menu triggers open reliably on hover + mouseenter;
+      // try hover first, then CDP pointer click, then DOM click without dismissing prematurely.
+      let newScenePt: { x: number; y: number } | null = null;
+      for (let subAttempt = 0; subAttempt < 3 && !newScenePt; subAttempt += 1) {
+        const freshAdd = await readAddScenePt();
+        const pt = freshAdd ?? addScenePt;
         await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
           type: 'mouseMoved',
-          x: Math.round(addScenePt.x),
-          y: Math.round(addScenePt.y),
+          x: Math.round(pt.x),
+          y: Math.round(pt.y),
         }).catch(() => undefined);
-        await evaluate<boolean>(`(() => {
-          const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
-          const item = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane button')]
-            .find((b) => /Thêm vào cảnh|Add to scene/i.test(clean(b.innerText)));
-          item?.click();
-          return Boolean(item);
-        })()`).catch(() => false);
-        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (subAttempt === 0) {
+          await evaluate<boolean>(`(() => {
+            const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+            const item = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane button')]
+              .find((b) => /Thêm vào cảnh|Add to scene/i.test(clean(b.innerText)));
+            if (!item) return false;
+            item.dispatchEvent(new MouseEvent('pointerenter', { bubbles: true }));
+            item.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+            item.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+            return true;
+          })()`).catch(() => false);
+          await new Promise((resolve) => setTimeout(resolve, 450));
+        } else if (subAttempt === 1) {
+          await clickAt(pt.x, pt.y).catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 550));
+        } else {
+          await evaluate<boolean>(`(() => {
+            const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+            const item = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane button')]
+              .find((b) => /Thêm vào cảnh|Add to scene/i.test(clean(b.innerText)));
+            item?.click();
+            return Boolean(item);
+          })()`).catch(() => false);
+          await new Promise((resolve) => setTimeout(resolve, 550));
+        }
         newScenePt = await readNewScenePt();
       }
-      if (newScenePt) {
-        await clickAt(newScenePt.x, newScenePt.y).catch(() => undefined);
+      if (!newScenePt) {
+        return { ok: false, diag: 'no-new-scene-item' };
       }
-      for (let wait = 0; wait < 10; wait += 1) {
-        const ready = await evaluate<boolean>(`location.href.includes('/scene/') && [...document.querySelectorAll('button')].some((b) => /^(Thêm đoạn video|Add clip)$/i.test((b.getAttribute('aria-label') || '').trim()))`).catch(() => false);
-        if (ready) return { ok: true, diag: 'scene-ready' };
+      await clickAt(newScenePt.x, newScenePt.y).catch(() => undefined);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      if (await readNewScenePt()) {
+        await evaluate<boolean>(`(() => {
+          const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+          const sub = [...document.querySelectorAll('[role="menu"] [role="menuitem"], .cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane button')]
+            .find((b) => /Cảnh mới|New scene/i.test(clean(b.innerText)));
+          sub?.click();
+          return Boolean(sub);
+        })()`).catch(() => false);
+      }
+      // After clicking "Cảnh mới", Flow displays a toast with "Chuyển sang Trình dựng cảnh"
+      // ("Go to SceneBuilder") that jumps directly to the exact newly created /scene/<sceneId>.
+      let clickedToast = false;
+      for (let wait = 0; wait < 24; wait += 1) {
+        if (await isSceneAddClipReady()) return { ok: true, diag: clickedToast ? 'scene-ready-toast' : 'scene-ready' };
+        if (!clickedToast) {
+          const toastPt = await evaluate<{ x: number; y: number; text: string } | null>(SCENE_BUILDER_TOAST_BUTTON_EXPRESSION).catch(() => null);
+          if (toastPt) {
+            clickedToast = true;
+            await evaluate<boolean>(`(() => {
+              const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
+              const btn = [...document.querySelectorAll('button, a[role="button"]')]
+                .find((b) => /Chuyển sang Trình dựng cảnh|Mở trong Trình dựng cảnh|Go to Scene\\s*Builder|Open in Scene\\s*Builder|Go to scene/i.test(clean(b.innerText || b.getAttribute('aria-label') || '')));
+              btn?.click();
+              return Boolean(btn);
+            })()`).catch(() => false);
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            const enteredScene = await evaluate<boolean>("location.href.includes('/scene/')").catch(() => false);
+            if (!enteredScene) {
+              await clickAt(toastPt.x, toastPt.y).catch(() => undefined);
+            }
+          }
+        }
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
-      // Flow often stays on the gallery after "Cảnh mới": dismiss any open menu, switch to "Cảnh" rail tab and open the first scene tile.
+      if (clickedToast) {
+        for (let wait = 0; wait < 40; wait += 1) {
+          if (await isSceneAddClipReady()) return { ok: true, diag: 'scene-ready-toast' };
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+      }
+      // Fallback if toast already dismissed: switch to "Cảnh" rail tab once and open the newest scene tile.
       await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
       await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
-      const sceneTabPt = await evaluate<{ x: number; y: number } | null>(`(() => {
+      const sceneTabInfo = await evaluate<{ x: number; y: number; clicked: boolean } | null>(`(() => {
         const clean = (v) => (v || '').replace(/\\s+/g, ' ').trim();
         const sceneTab = [...document.querySelectorAll('button')].find((b) => /movie\\s+Cảnh|\\bCảnh$|\\bScenes$/i.test(clean(b.innerText)));
         if (!sceneTab) return null;
         sceneTab.click();
         const r = sceneTab.getBoundingClientRect();
-        return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+        return r.width > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2, clicked: true } : null;
       })()`).catch(() => null);
-      if (sceneTabPt) {
-        await clickAt(sceneTabPt.x, sceneTabPt.y).catch(() => undefined);
-      }
       await new Promise((resolve) => setTimeout(resolve, 900));
+      const findSceneTilePt = () => evaluate<{ x: number; y: number } | null>(`(() => {
+        const direct = document.querySelector('flow-scene-tile');
+        const byCard = direct || [...document.querySelectorAll('[role="group"], flow-tile-container, [aria-label*="Scene" i], [aria-label*="Cảnh" i]')].find((el) => {
+          if (el.closest('nav, [role="navigation"], [role="menu"], .cdk-overlay-pane')) return false;
+          const r = el.getBoundingClientRect();
+          if (r.width < 120 || r.height < 80) return false;
+          const label = ((el.getAttribute('aria-label') || '') + ' ' + (el.innerText || '')).replace(/\\s+/g, ' ').trim();
+          return /Untitled Scene|Lướt dòng thời gian|Scene\\s+\\d/i.test(label) || Boolean(el.querySelector('[role="slider"], input[type="range"]'));
+        });
+        if (!byCard) return null;
+        byCard.click();
+        const r = byCard.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 ? { x: r.left + Math.min(80, r.width / 2), y: r.top + Math.min(80, r.height / 2) } : null;
+      })()`).catch(() => null);
       let tilePt: { x: number; y: number } | null = null;
       for (let wait = 0; wait < 16 && !tilePt; wait += 1) {
-        tilePt = await evaluate<{ x: number; y: number } | null>(`(() => {
-          const t = document.querySelector('flow-scene-tile');
-          if (!t) return null;
-          t.click();
-          const r = t.getBoundingClientRect();
-          return r.width > 0 && r.height > 0 ? { x: r.left + 80, y: r.top + 80 } : null;
-        })()`).catch(() => null);
+        if (wait === 4 && sceneTabInfo) {
+          await clickAt(sceneTabInfo.x, sceneTabInfo.y).catch(() => undefined);
+        }
+        tilePt = await findSceneTilePt();
         if (!tilePt) await new Promise((resolve) => setTimeout(resolve, 250));
       }
       if (!tilePt) return { ok: false, diag: 'scene-timeout' };
       for (let wait = 0; wait < 48; wait += 1) {
-        const ready = await evaluate<boolean>(`location.href.includes('/scene/') && [...document.querySelectorAll('button')].some((b) => /^(Thêm đoạn video|Add clip)$/i.test((b.getAttribute('aria-label') || '').trim()))`).catch(() => false);
-        if (ready) return { ok: true, diag: 'scene-ready' };
+        if (await isSceneAddClipReady()) return { ok: true, diag: 'scene-ready-tab' };
         if (wait === 6 || wait === 16) {
           const alreadyInScene = await evaluate<boolean>("location.href.includes('/scene/')").catch(() => false);
           if (!alreadyInScene) {
-            await evaluate("document.querySelector('flow-scene-tile')?.click()").catch(() => undefined);
             await clickAt(tilePt.x, tilePt.y).catch(() => undefined);
           }
         }
@@ -6195,17 +6280,22 @@ async function bindRealtimeVideoInput(
       // composer chip "Thoát khỏi chế độ mở rộng". Self-heals via SceneBuilder
       // gallery path when /edit/<mediaId> no longer renders the timeline add button.
       let engage: { ok: boolean; stage: string; chip: string; itemRect?: { x: number; y: number } | null } = { ok: false, stage: 'not-run', chip: '' };
-      let triedGalleryScene = false;
+      let gallerySceneAttempts = 0;
       let sceneDiag = '';
       for (let attempt = 0; attempt < EXTEND_ENGAGE_ATTEMPTS && !engage.ok; attempt += 1) {
         if (attempt > 0) {
           await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
           await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
-          if (engage.stage === 'no-add-button' && !triedGalleryScene) {
-            triedGalleryScene = true;
+          const onSceneNow = await evaluate<boolean>(`location.href.includes('/scene/')`).catch(() => false);
+          if (engage.stage === 'no-add-button' && gallerySceneAttempts < 2 && !onSceneNow) {
+            gallerySceneAttempts += 1;
+            if (!cachedAsbPrefix && !(await evaluate<boolean>(`location.href.includes(${JSON.stringify(`/edit/${mediaId}`)})`).catch(() => false))) {
+              await debuggerSendCommand(target, 'Page.navigate', { url: editUrl }).catch(() => undefined);
+              await new Promise((resolve) => setTimeout(resolve, 800));
+            }
             const sceneRes = await openSceneViaGalleryForVideo().catch((e) => ({ ok: false, diag: String(e) }));
             sceneDiag = sceneRes.diag;
-          } else if (engage.stage === 'no-add-button' && !(await evaluate<boolean>(`location.href.includes('/scene/')`).catch(() => false))) {
+          } else if (engage.stage === 'no-add-button' && !onSceneNow) {
             await debuggerSendCommand(target, 'Page.navigate', { url: editUrl }).catch(() => undefined);
             for (let wait = 0; wait < 20; wait += 1) {
               const ready = await evaluate<boolean>(`document.readyState === 'complete' && (location.href.includes(${JSON.stringify(`/edit/${mediaId}`)}) || location.href.includes('/scene/'))`).catch(() => false);
@@ -6217,8 +6307,8 @@ async function bindRealtimeVideoInput(
         }
         engage = await evaluate<{ ok: boolean; stage: string; chip: string; itemRect?: { x: number; y: number } | null }>(EXTEND_ENGAGE_EXPRESSION)
           .catch((error) => ({ ok: false, stage: `eval:${error instanceof Error ? error.message : String(error)}`, chip: '', itemRect: null }));
-        if (!engage.ok && engage.stage === 'no-add-button' && !triedGalleryScene) {
-          triedGalleryScene = true;
+        if (!engage.ok && engage.stage === 'no-add-button' && gallerySceneAttempts < 2) {
+          gallerySceneAttempts += 1;
           const sceneRes = await openSceneViaGalleryForVideo().catch((e) => ({ ok: false, diag: String(e) }));
           sceneDiag = sceneRes.diag;
           if (sceneRes.ok) {

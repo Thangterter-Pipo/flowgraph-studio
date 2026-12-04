@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   EXTEND_CHIP_TEXT_EXPRESSION,
   EXTEND_ENGAGE_EXPRESSION,
+  SCENE_BUILDER_TOAST_BUTTON_EXPRESSION,
   extendChipModelLabel,
   extendModeAllowsWrite,
   extendSubmitUsedWrongRpc,
@@ -88,6 +89,49 @@ describe('Flow Extend mode engagement (DOM clicks, live structure)', () => {
     expect(await run<string>(EXTEND_CHIP_TEXT_EXPRESSION)).toBe('');
     (document.querySelector('button[aria-label="Thêm đoạn video"]') as HTMLButtonElement).click();
     expect(await run<string>(EXTEND_CHIP_TEXT_EXPRESSION)).toBe('');
+  });
+
+  it('engages Scene Builder "Kéo dài" menu item inside .cdk-overlay-pane even without role="menu"', async () => {
+    document.body.innerHTML = `
+      <div class="timeline"><button aria-label="Thêm đoạn video">add</button></div>
+      <div class="composer"><button aria-label="Bắt đầu tạo">arrow_forward</button></div>
+      <div class="cdk-overlay-container"></div>`;
+    const clicks: string[] = [];
+    document.querySelector('button[aria-label="Thêm đoạn video"]')!.addEventListener('click', () => {
+      clicks.push('add');
+      const overlay = document.querySelector('.cdk-overlay-container')!;
+      overlay.innerHTML = `
+        <div class="cdk-overlay-pane"><div class="scene-popover">
+          <div><button role="menuitem" class="new-clip">Thêm đoạn video</button></div>
+          <div><button role="menuitem" class="extend-opt">Kéo dài</button></div>
+        </div></div>`;
+      overlay.querySelector('.new-clip')!.addEventListener('click', () => clicks.push('NEW_CLIP'));
+      overlay.querySelector('.extend-opt')!.addEventListener('click', () => {
+        clicks.push('extend');
+        overlay.innerHTML = '';
+        const chip = document.createElement('button');
+        chip.setAttribute('aria-label', 'Thoát khỏi chế độ mở rộng');
+        chip.innerText = 'Kéo dài close';
+        document.querySelector('.composer')!.appendChild(chip);
+      });
+    });
+    const result = await run<{ ok: boolean; stage: string; chip: string }>(EXTEND_ENGAGE_EXPRESSION);
+    expect(result).toMatchObject({ ok: true, stage: 'engaged', chip: 'Kéo dài close' });
+    expect(clicks).toEqual(['add', 'extend']);
+  });
+
+  it('locates Flow\'s post-"Cảnh mới" SceneBuilder toast button in Vietnamese and English', async () => {
+    document.body.innerHTML = `
+      <div><button>Đóng</button><button>Chuyển sang Trình dựng cảnh</button></div>`;
+    const viHit = await run<{ x: number; y: number; text: string } | null>(SCENE_BUILDER_TOAST_BUTTON_EXPRESSION);
+    expect(viHit).toMatchObject({ text: 'Chuyển sang Trình dựng cảnh' });
+
+    document.body.innerHTML = `<div><button>Go to SceneBuilder</button></div>`;
+    const enHit = await run<{ x: number; y: number; text: string } | null>(SCENE_BUILDER_TOAST_BUTTON_EXPRESSION);
+    expect(enHit).toMatchObject({ text: 'Go to SceneBuilder' });
+
+    document.body.innerHTML = `<div><button>Đóng</button></div>`;
+    expect(await run(SCENE_BUILDER_TOAST_BUTTON_EXPRESSION)).toBeNull();
   });
 });
 

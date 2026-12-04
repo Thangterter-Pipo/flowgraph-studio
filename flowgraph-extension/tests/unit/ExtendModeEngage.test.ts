@@ -43,4 +43,9 @@ describe('Extend Forward engages Flow\'s real Extend mode', () => {
     expect(sw).toMatch(/if \(extendForwardRun\) return;/);
     expect(sw).toMatch(/extendModeAllowsWrite\(settingWrites\[index\]\.field\)/);
   });
+  it('supports right-click gallery menu fallback, fail-closed submenu check, and SceneBuilder toast handoff', () => {
+    expect(sw).toContain('SCENE_BUILDER_TOAST_BUTTON_EXPRESSION');
+    expect(sw).toContain("diag: 'no-new-scene-item'");
+    expect(sw).toContain("button: 'right'");
+  });
 });

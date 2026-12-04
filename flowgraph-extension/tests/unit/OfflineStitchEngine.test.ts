@@ -176,6 +176,11 @@ describe('offline engine mocked browser boundaries (not encoded fixture evidence
   it('enforces actual source end rather than old 120ms tolerance', async () => {
     await expect(renderOfflineStitch(['test'], { clipDurationsSeconds: [1.1] })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
   });
+  it('clamps nominal Veo 8s rounding (7.9167s decoded) without padding beyond source coverage', async () => {
+    Object.assign(media, { videoEnd: 190 / 24, audioEnd: 7.93 });
+    const artifact = await renderOfflineStitch(['test'], { fps: 24, clipDurationsSeconds: [8], expectedDurationSeconds: 8 });
+    expect(artifact.duration).toBeCloseTo(190 / 24, 5);
+  });
   it('rejects oversized content length and aborts stream', async () => {
     vi.mocked(fetch).mockResolvedValue(new Response(Uint8Array.of(1), { headers: { 'Content-Length': '134217729' } }));
     await expect(renderOfflineStitch(['test'], {})).rejects.toMatchObject({ code: 'MEDIA_FAILED' });

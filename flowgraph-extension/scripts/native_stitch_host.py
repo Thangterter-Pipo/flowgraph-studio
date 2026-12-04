@@ -47,7 +47,7 @@ def main():
         requested=start.get('clipDurationsSeconds')
         if isinstance(requested,str) and requested:requested=json.loads(requested)
         if requested not in (None,''):
-            if not isinstance(requested,list) or len(requested)!=count or any(abs(float(a)-b)>.05 for a,b in zip(requested,durations)):raise ValueError('trim not supported')
+            if not isinstance(requested,list) or len(requested)!=count or any(abs(float(a)-b)>.15 for a,b in zip(requested,durations)):raise ValueError('trim not supported')
         duration=sum(durations)
         if duration>180:raise ValueError('timeline cap')
         expected=start.get('expectedDurationSeconds')

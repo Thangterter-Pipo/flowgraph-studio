@@ -58,6 +58,31 @@ export class VideoLastFrameExecutor implements NodeExecutor {
     const source = asMedia(context.inputs.video)!;
     const projectId = context.context.activeProject.projectId;
     let release: (()=>void)|undefined;
+    const captureExactVideoDataUrl = async (): Promise<string | undefined> => {
+      if (isStitchArtifact(source.mediaId) || !this.options.adapter.captureStitchVideo) return undefined;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        context.context?.throwIfAborted?.();
+        if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
+        try {
+          const capturePromise = this.options.adapter.captureStitchVideo(source.mediaId, projectId);
+          capturePromise.catch(() => undefined);
+          const captured = await raceWithSignal(capturePromise, signal);
+          if (captured.mediaId === source.mediaId && captured.projectId === projectId && captured.dataUrl?.startsWith('data:video/mp4;base64,')) {
+            return captured.dataUrl;
+          }
+          return undefined;
+        } catch (captureError) {
+          context.context?.throwIfAborted?.();
+          if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
+          const text = captureError instanceof Error ? captureError.message : '';
+          if (attempt !== 0 || !/Exact clip capture did not get an accessible Flow blob|Provider blob capture: Failed to fetch/i.test(text)) {
+            return undefined;
+          }
+          await new Promise<void>((resolve) => setTimeout(resolve, 600));
+        }
+      }
+      return undefined;
+    };
     try {
     let url = source.previewUrl || '';
     if (isStitchArtifact(source.mediaId)) {
@@ -71,14 +96,21 @@ export class VideoLastFrameExecutor implements NodeExecutor {
       if (status.status !== 'SUCCESSFUL'
         || status.media?.mediaId !== source.mediaId
         || status.media?.projectId !== projectId
-        || status.media?.type !== 'VIDEO'
-        || !status.media.previewUrl) {
+        || status.media?.type !== 'VIDEO') {
         throw new RuntimeError('MEDIA_FAILED', 'Could not verify the exact source video in the current Flow project.', { nodeId: context.nodeId });
       }
-      url = status.media.previewUrl;
+      url = status.media.previewUrl || '';
+      if (!url || isPosterUrl(url) || (!/^https:\/\//i.test(url) && !/^blob:/i.test(url))) {
+        const capturedDataUrl = await captureExactVideoDataUrl();
+        if (capturedDataUrl) {
+          url = capturedDataUrl;
+        } else if (!status.media.previewUrl) {
+          throw new RuntimeError('MEDIA_FAILED', 'Could not verify the exact source video in the current Flow project.', { nodeId: context.nodeId });
+        }
+      }
     }
 
-    if (isPosterUrl(url) || (!/^https:\/\//i.test(url) && !/^blob:/i.test(url))) {
+    if (isPosterUrl(url) || (!/^https:\/\//i.test(url) && !/^blob:/i.test(url) && !/^data:video\//i.test(url))) {
       throw new RuntimeError('MEDIA_FAILED', 'Source video has no supported playback URL.', { nodeId: context.nodeId });
     }
 
@@ -90,13 +122,11 @@ export class VideoLastFrameExecutor implements NodeExecutor {
     } catch (error) {
       context.context?.throwIfAborted?.();
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Frame extraction was cancelled.', { nodeId: context.nodeId });
-      if (!isStitchArtifact(source.mediaId) && !this.options.decodeFrame && this.options.adapter.captureStitchVideo) {
+      if (!isStitchArtifact(source.mediaId) && !this.options.decodeFrame && !/^data:video\//i.test(url) && this.options.adapter.captureStitchVideo) {
         try {
-          const capturePromise = this.options.adapter.captureStitchVideo(source.mediaId, projectId);
-          capturePromise.catch(() => undefined);
-          const captured = await raceWithSignal(capturePromise, signal);
-          if (captured.mediaId === source.mediaId && captured.projectId === projectId && captured.dataUrl?.startsWith('data:video/mp4;base64,')) {
-            frame = await decodeActualLastFrame(captured.dataUrl, signal);
+          const capturedDataUrl = await captureExactVideoDataUrl();
+          if (capturedDataUrl) {
+            frame = await decodeActualLastFrame(capturedDataUrl, signal);
           }
         } catch {
           context.context?.throwIfAborted?.();
