@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { parseChatSSE } from '../../src/agent/directorStreaming';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fetchDirectorStream, parseChatSSE } from '../../src/agent/directorStreaming';
 import { parseVideoIntent } from '../../src/agent/planner/workflowIntentParser';
 import { FlowGraphAgentToolRunner, type ToolExecutionContext } from '../../src/agent/FlowGraphAgentTools';
 import type { FlowEdge, FlowNode } from '../../src/ui/studio/model';
@@ -216,4 +216,83 @@ describe('plan_video_workflow — Gemini null optional fields & actionable diagn
     expect(badSum.message).toContain('20s');
   });
 });
+
+describe('fetchDirectorStream — idle activity timeout vs user abort', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('resets the idle timer on each incoming SSE chunk so long active responses do not fail with EVAL_SSE_ABORTED', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunks = [
+          sse({ choices: [{ index: 0, delta: { role: 'assistant', content: 'Phần 1 ' }, finish_reason: null }] }),
+          sse({ choices: [{ index: 0, delta: { content: 'Phần 2 ' }, finish_reason: null }] }),
+          sse({ choices: [{ index: 0, delta: { content: 'Phần 3' }, finish_reason: 'stop' }] }) + 'data: [DONE]\n\n',
+        ];
+        chunks.forEach((chunk, idx) => {
+          setTimeout(() => {
+            controller.enqueue(enc.encode(chunk));
+            if (idx === chunks.length - 1) controller.close();
+          }, (idx + 1) * 45);
+        });
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })));
+
+    // Total stream duration (~135ms) exceeds idleMs (90ms), yet succeeds because chunks keep arriving.
+    const raw = await fetchDirectorStream(
+      'https://gateway.example/v1/chat/completions',
+      { 'Content-Type': 'application/json' },
+      { model: 'test', messages: [] },
+      undefined,
+      () => {},
+      { idleMs: 90, maxTotalMs: 2_000 },
+    );
+    const parsed = JSON.parse(raw) as { choices: Array<{ message: { content: string } }> };
+    expect(parsed.choices[0].message.content).toBe('Phần 1 Phần 2 Phần 3');
+  });
+
+  it('reports AI_STREAM_TIMEOUT instead of raw EVAL_SSE_ABORTED when the gateway stalls', async () => {
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(enc.encode(sse({ choices: [{ index: 0, delta: { content: 'Đang trả lời...' }, finish_reason: null }] })));
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stalled, { headers: { 'Content-Type': 'text/event-stream' } })));
+
+    await expect(
+      fetchDirectorStream(
+        'https://gateway.example/v1/chat/completions',
+        { 'Content-Type': 'application/json' },
+        { model: 'test', messages: [] },
+        undefined,
+        () => {},
+        { idleMs: 60, maxTotalMs: 2_000 },
+      ),
+    ).rejects.toThrow(/AI_STREAM_TIMEOUT.*không phản hồi thêm dữ liệu/);
+  });
+
+  it('still reports EVAL_SSE_ABORTED when cancelled explicitly by the caller signal', async () => {
+    const stalled = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(enc.encode(sse({ choices: [{ index: 0, delta: { content: 'Đang trả lời...' }, finish_reason: null }] })));
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(stalled, { headers: { 'Content-Type': 'text/event-stream' } })));
+
+    const caller = new AbortController();
+    const pending = fetchDirectorStream(
+      'https://gateway.example/v1/chat/completions',
+      { 'Content-Type': 'application/json' },
+      { model: 'test', messages: [] },
+      caller.signal,
+      () => {},
+      { idleMs: 5_000, maxTotalMs: 10_000 },
+    );
+    setTimeout(() => caller.abort(), 20);
+    await expect(pending).rejects.toThrow('EVAL_SSE_ABORTED');
+  });
+});
+
 

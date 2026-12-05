@@ -4,7 +4,12 @@ import { redactSensitiveText } from '../shared/security';
 type PartialCall={id:string;name:string;args:string;sortKey:number;order:number};
 const MAX_BYTES=4*1024*1024;
 const isRecord=(value:unknown):value is Record<string,unknown>=>Boolean(value)&&typeof value==='object'&&!Array.isArray(value);
-export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:AbortSignal,onSnapshot?:(snapshot:AgentStreamSnapshot)=>void):Promise<ChatCompletionResponse>{
+export async function parseChatSSE(
+ body:ReadableStream<Uint8Array>,
+ signal?:AbortSignal,
+ onSnapshot?:(snapshot:AgentStreamSnapshot)=>void,
+ onActivity?:()=>void,
+):Promise<ChatCompletionResponse>{
  const reader=body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});
  let bytes=0,buffer='',data:string[]=[],done=false,finish:string|undefined,content='';
  let usage:ChatCompletionResponse['usage'];
@@ -110,7 +115,7 @@ export async function parseChatSSE(body:ReadableStream<Uint8Array>,signal?:Abort
  signal?.addEventListener('abort',abort,{once:true});
  try{
   if(signal?.aborted)throw Error('EVAL_SSE_ABORTED');
-  while(true){const next=await Promise.race([reader.read(),cancelled]);if(next.done)break;bytes+=next.value.byteLength;if(bytes>MAX_BYTES)fail('BYTE_LIMIT');buffer+=decoder.decode(next.value,{stream:true});flush();}
+  while(true){const next=await Promise.race([reader.read(),cancelled]);if(next.done)break;onActivity?.();bytes+=next.value.byteLength;if(bytes>MAX_BYTES)fail('BYTE_LIMIT');buffer+=decoder.decode(next.value,{stream:true});flush();}
   buffer+=decoder.decode();flush(true);if(data.length)event();
   // A valid terminal finish_reason is authoritative even when compatible
   // gateways omit [DONE]. [DONE] alone is also explicit termination.
@@ -167,15 +172,38 @@ export function assertSafeGatewayEndpoint(url:string,errorCode='AI_STREAM_ENDPOI
  }
 }
 
+export const DIRECTOR_STREAM_IDLE_TIMEOUT_MS = 180_000;
+export const DIRECTOR_STREAM_MAX_TOTAL_MS = 600_000;
+
 /** A Studio extension page already has gateway host permission. Fetch directly
  * so abort cancels the HTTP body itself (not only a message bridge callback).
  * No automatic retry after any response has been accepted. */
-export async function fetchDirectorStream(url:string,headers:Record<string,string>,payload:Record<string,unknown>,signal:AbortSignal|undefined,onSnapshot:(snapshot:AgentStreamSnapshot)=>void):Promise<string>{
+export async function fetchDirectorStream(
+ url:string,
+ headers:Record<string,string>,
+ payload:Record<string,unknown>,
+ signal:AbortSignal|undefined,
+ onSnapshot:(snapshot:AgentStreamSnapshot)=>void,
+ timeouts?:{idleMs?:number;maxTotalMs?:number},
+):Promise<string>{
  assertSafeGatewayEndpoint(url,'AI_STREAM_ENDPOINT_INVALID');
- const controller=new AbortController();const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
- const timeout=setTimeout(abort,180000);
+ const idleMs = timeouts?.idleMs ?? DIRECTOR_STREAM_IDLE_TIMEOUT_MS;
+ const maxTotalMs = timeouts?.maxTotalMs ?? DIRECTOR_STREAM_MAX_TOTAL_MS;
+ const controller=new AbortController();
+ let timeoutReason:'idle'|'total'|null=null;
+ const abort=()=>controller.abort();
+ signal?.addEventListener('abort',abort,{once:true});
+ if(signal?.aborted)abort();
+ let idleTimer:ReturnType<typeof setTimeout>|undefined;
+ const resetIdle=()=>{
+  if(idleTimer!==undefined)clearTimeout(idleTimer);
+  idleTimer=setTimeout(()=>{timeoutReason='idle';abort();},idleMs);
+ };
+ resetIdle();
+ const totalTimer=setTimeout(()=>{timeoutReason='total';abort();},maxTotalMs);
  try{
   const res=await fetch(url,{method:'POST',redirect:'error',headers:{...headers,Accept:'text/event-stream, application/json'},body:JSON.stringify({...payload,stream:true,stream_options:{include_usage:true}}),signal:controller.signal});
+  resetIdle();
   if(!res.ok){
    const rawErr=redactSensitiveText(await res.text().catch(()=>''));
    const safeBody=rawErr.slice(0,1200);
@@ -188,11 +216,25 @@ export async function fetchDirectorStream(url:string,headers:Record<string,strin
   const ct=res.headers.get('content-type')?.toLowerCase()??'';
   if(ct.includes('text/event-stream')){
    if(!res.body)throw Error('AI_STREAM_EMPTY_BODY');
-   const result=await parseChatSSE(res.body,controller.signal,onSnapshot);
+   const result=await parseChatSSE(res.body,controller.signal,onSnapshot,resetIdle);
    return JSON.stringify({choices:[{message:result.message,finish_reason:result.finishReason}],usage:result.usage?{prompt_tokens:result.usage.promptTokens,completion_tokens:result.usage.completionTokens,total_tokens:result.usage.totalTokens}:undefined});
   }
   // Some compatible gateways ignore stream=true and send a single JSON body.
   if(!ct.includes('application/json'))throw Error('AI_STREAM_UNSUPPORTED_CONTENT_TYPE');
   return await res.text();
- }finally{clearTimeout(timeout);signal?.removeEventListener('abort',abort);}
+ }catch(err){
+  if(timeoutReason==='idle'&&!signal?.aborted){
+   const secs=Math.max(1,Math.round(idleMs/1000));
+   throw Error(`AI_STREAM_TIMEOUT: AI Gateway không phản hồi thêm dữ liệu trong ${secs} giây. Hãy thử gửi lại hoặc chọn model nhanh hơn.`);
+  }
+  if(timeoutReason==='total'&&!signal?.aborted){
+   const mins=Math.max(1,Math.round(maxTotalMs/60000));
+   throw Error(`AI_STREAM_TIMEOUT: Phản hồi AI vượt quá giới hạn tối đa ${mins} phút. Hãy chia nhỏ yêu cầu hoặc thử lại.`);
+  }
+  throw err;
+ }finally{
+  if(idleTimer!==undefined)clearTimeout(idleTimer);
+  clearTimeout(totalTimer);
+  signal?.removeEventListener('abort',abort);
+ }
 }
