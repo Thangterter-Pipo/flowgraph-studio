@@ -98,41 +98,61 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
     }
 
     const outputs: Record<string, ReturnType<typeof mediaValue>> = {};
-    let first: RuntimeMediaRef | undefined;
-    for (let i = 0; i < crops.length; i += 1) {
+    const uploadedShots: Array<RuntimeMediaRef | undefined> = new Array(crops.length);
+    const UPLOAD_CONCURRENCY = 3;
+    for (let batchStart = 0; batchStart < crops.length; batchStart += UPLOAD_CONCURRENCY) {
       context.context.throwIfAborted();
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Storyboard upload was cancelled.', { nodeId: context.nodeId });
-      const fileName = 'storyboard-' + image.mediaId.slice(0, 20).replace(/[^a-z0-9_-]/gi, '') + '-shot-' + (i + 1) + '.jpg';
-      let uploaded: Awaited<ReturnType<typeof adapter.uploadImage>>;
-      try {
-        uploaded = await adapter.uploadImage({
+      const batchIndices = Array.from(
+        { length: Math.min(UPLOAD_CONCURRENCY, crops.length - batchStart) },
+        (_, offset) => batchStart + offset,
+      );
+      await Promise.all(batchIndices.map(async (i) => {
+        context.context.throwIfAborted();
+        if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Storyboard upload was cancelled.', { nodeId: context.nodeId });
+        const fileName = 'storyboard-' + image.mediaId.slice(0, 20).replace(/[^a-z0-9_-]/gi, '') + '-shot-' + (i + 1) + '.jpg';
+        let uploaded: Awaited<ReturnType<typeof adapter.uploadImage>>;
+        try {
+          uploaded = await adapter.uploadImage({
+            projectId,
+            mimeType: 'image/jpeg',
+            fileName,
+            imageBytesBase64: crops[i].slice('data:image/jpeg;base64,'.length),
+            autoConfirmGeneratedImageRights: true,
+          });
+        } catch (error) {
+          context.context?.throwIfAborted?.();
+          if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Storyboard upload was cancelled.', { nodeId: context.nodeId });
+          if (error instanceof RuntimeError) throw error;
+          throw new RuntimeError('MEDIA_FAILED', 'Storyboard shot ' + (i + 1) + ' failed to upload: ' + (error instanceof Error ? error.message : String(error)), { nodeId: context.nodeId });
+        }
+        context.context.throwIfAborted();
+        if (!uploaded?.mediaId || uploaded.projectId !== projectId || uploaded.type !== 'IMAGE') {
+          throw new RuntimeError('MEDIA_FAILED', 'Storyboard shot ' + (i + 1) + ' was not verified as a Google Flow project IMAGE.', { nodeId: context.nodeId });
+        }
+        uploadedShots[i] = {
+          provider: 'GOOGLE_FLOW',
+          type: 'IMAGE',
+          mediaId: uploaded.mediaId,
           projectId,
+          previewUrl: uploaded.previewUrl,
           mimeType: 'image/jpeg',
           fileName,
-          imageBytesBase64: crops[i].slice('data:image/jpeg;base64,'.length),
-          autoConfirmGeneratedImageRights: true,
-        });
-      } catch (error) {
-        context.context?.throwIfAborted?.();
-        if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Storyboard upload was cancelled.', { nodeId: context.nodeId });
-        if (error instanceof RuntimeError) throw error;
-        throw new RuntimeError('MEDIA_FAILED', 'Storyboard shot ' + (i + 1) + ' failed to upload: ' + (error instanceof Error ? error.message : String(error)), { nodeId: context.nodeId });
-      }
-      context.context.throwIfAborted();
-      if (!uploaded?.mediaId || uploaded.projectId !== projectId || uploaded.type !== 'IMAGE') {
-        throw new RuntimeError('MEDIA_FAILED', 'Storyboard shot ' + (i + 1) + ' was not verified as a Google Flow project IMAGE.', { nodeId: context.nodeId });
-      }
-      const shot: RuntimeMediaRef = {
-        provider: 'GOOGLE_FLOW',
-        type: 'IMAGE',
-        mediaId: uploaded.mediaId,
-        projectId,
-        previewUrl: uploaded.previewUrl,
-        mimeType: 'image/jpeg',
-        fileName,
-      };
+        };
+      }));
+    }
+    const shotPreviews: Array<{ shotIndex: number; previewUrl: string; mediaId?: string }> = [];
+    let first: RuntimeMediaRef | undefined;
+    for (let i = 0; i < uploadedShots.length; i += 1) {
+      const shot = uploadedShots[i];
+      if (!shot) continue;
       first ??= shot;
       outputs['shot' + (i + 1)] = mediaValue(shot);
+      shotPreviews.push({
+        shotIndex: i + 1,
+        previewUrl: shot.previewUrl || crops[i],
+        mediaId: shot.mediaId,
+      });
     }
     if (!first) throw new RuntimeError('MEDIA_FAILED', 'Storyboard produced no uploaded images.', { nodeId: context.nodeId });
     return {
@@ -144,6 +164,7 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
         previewUrl: first.previewUrl || '',
         fileName: first.fileName,
         mimeType: 'image/jpeg',
+        shotPreviews,
       },
     };
     } finally {
@@ -188,19 +209,37 @@ async function sliceStoryboardImage(
             const x1 = Math.floor(image.naturalWidth * (col + 1) / dim);
             const y0 = Math.floor(image.naturalHeight * row / dim);
             const y1 = Math.floor(image.naturalHeight * (row + 1) / dim);
-            const marginX = cleanBorders ? Math.floor((x1 - x0) * 0.02) : 0;
-            const marginY = cleanBorders ? Math.floor((y1 - y0) * 0.02) : 0;
-            const width = x1 - x0 - 2 * marginX;
-            const height = y1 - y0 - 2 * marginY;
-            if (width < 1 || height < 1) throw new Error('Storyboard panel has no pixels.');
+            const marginX = cleanBorders ? Math.floor((x1 - x0) * 0.01) : 0;
+            const marginY = cleanBorders ? Math.floor((y1 - y0) * 0.01) : 0;
+            const rawWidth = x1 - x0 - 2 * marginX;
+            const rawHeight = y1 - y0 - 2 * marginY;
+            if (rawWidth < 1 || rawHeight < 1) throw new Error('Storyboard panel has no pixels.');
             const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
+            canvas.width = rawWidth;
+            canvas.height = rawHeight;
             const ctx = canvas.getContext('2d');
             if (!ctx) throw new Error('Storyboard 2D canvas is unavailable.');
             ctx.imageSmoothingQuality = 'high';
-            ctx.drawImage(image, x0 + marginX, y0 + marginY, width, height, 0, 0, width, height);
-            result.push(canvas.toDataURL('image/jpeg', 0.92));
+            ctx.drawImage(image, x0 + marginX, y0 + marginY, rawWidth, rawHeight, 0, 0, rawWidth, rawHeight);
+
+            let outCanvas = canvas;
+            if (cleanBorders && rawWidth >= 48 && rawHeight >= 48) {
+              const trim = detectUniformGutterTrim(ctx, rawWidth, rawHeight);
+              const trimmedW = rawWidth - trim.left - trim.right;
+              const trimmedH = rawHeight - trim.top - trim.bottom;
+              if ((trim.top || trim.bottom || trim.left || trim.right) && trimmedW >= 32 && trimmedH >= 32) {
+                const trimmedCanvas = document.createElement('canvas');
+                trimmedCanvas.width = trimmedW;
+                trimmedCanvas.height = trimmedH;
+                const tctx = trimmedCanvas.getContext('2d');
+                if (tctx) {
+                  tctx.imageSmoothingQuality = 'high';
+                  tctx.drawImage(canvas, trim.left, trim.top, trimmedW, trimmedH, 0, 0, trimmedW, trimmedH);
+                  outCanvas = trimmedCanvas;
+                }
+              }
+            }
+            result.push(outCanvas.toDataURL('image/jpeg', 0.92));
           }
         }
         finish(undefined, result);
@@ -210,4 +249,54 @@ async function sliceStoryboardImage(
     };
     image.src = url;
   });
+}
+
+/**
+ * Scan inward up to 8% from each edge to detect uniform dark/light AI storyboard
+ * gutter lines (borders between 3x3/2x2 panels) without clipping real scene content.
+ */
+function detectUniformGutterTrim(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): { top: number; bottom: number; left: number; right: number } {
+  const maxY = Math.min(Math.floor(height * 0.08), 48);
+  const maxX = Math.min(Math.floor(width * 0.08), 48);
+  let data: Uint8ClampedArray;
+  try {
+    data = ctx.getImageData(0, 0, width, height).data;
+  } catch {
+    return { top: 0, bottom: 0, left: 0, right: 0 };
+  }
+
+  const isUniformGutterLine = (isRow: boolean, index: number): boolean => {
+    const length = isRow ? width : height;
+    const step = Math.max(1, Math.floor(length / 48));
+    let count = 0;
+    let sum = 0;
+    let sumSq = 0;
+    for (let pos = 0; pos < length; pos += step) {
+      const px = isRow ? (index * width + pos) * 4 : (pos * width + index) * 4;
+      const lum = 0.299 * data[px] + 0.587 * data[px + 1] + 0.114 * data[px + 2];
+      sum += lum;
+      sumSq += lum * lum;
+      count += 1;
+    }
+    if (count === 0) return false;
+    const mean = sum / count;
+    const variance = Math.max(0, sumSq / count - mean * mean);
+    const stdDev = Math.sqrt(variance);
+    return stdDev < 14 && (mean < 24 || mean > 234);
+  };
+
+  let top = 0;
+  while (top < maxY && isUniformGutterLine(true, top)) top += 1;
+  let bottom = 0;
+  while (bottom < maxY && isUniformGutterLine(true, height - 1 - bottom)) bottom += 1;
+  let left = 0;
+  while (left < maxX && isUniformGutterLine(false, left)) left += 1;
+  let right = 0;
+  while (right < maxX && isUniformGutterLine(false, width - 1 - right)) right += 1;
+
+  return { top, bottom, left, right };
 }

@@ -17,6 +17,7 @@ export interface NodeMediaResult {
   projectId?: string;
   watermarkStatus?: 'cleaned' | 'unchanged';
   watermarkReason?: string;
+  shotPreviews?: Array<{ shotIndex: number; previewUrl: string; mediaId?: string }>;
 }
 
 export interface FlowNodeData extends Record<string, unknown> {

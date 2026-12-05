@@ -334,6 +334,14 @@ export function checkNodeConnectionSemantics(
     }
   }
 
+  if (target.kind === 'storyboardSplit' && (source.kind === 't2i' || source.kind === 'imageSelect')) {
+    return {
+      compatible: false,
+      code: 'STORYBOARD_REQUIRES_UPSCALE',
+      reason: 'Ảnh lưới T2I 1K chia 3×3/2×2 sẽ bị mờ (~340px/ô). Bắt buộc đặt Image Upscale (4K) TRƯỚC Storyboard Split: T2I → Image Upscale (4K) → Storyboard Split → I2V → Stitch (chỉ tốn 1 lần upscale cho cả 9 cảnh).',
+    };
+  }
+
   return { compatible: true };
 }
 

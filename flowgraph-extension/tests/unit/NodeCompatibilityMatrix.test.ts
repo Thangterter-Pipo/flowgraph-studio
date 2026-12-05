@@ -88,6 +88,13 @@ describe('Node compatibility matrix (all 21 runtime node kinds)', () => {
     }
   });
 
+  it('requires Image Upscale (4K) before storyboardSplit when sourced from T2I', () => {
+    expect(checkNodeConnectionSemantics({ kind: 't2i' }, { kind: 'storyboardSplit' }).compatible).toBe(false);
+    expect(checkNodeConnectionSemantics({ kind: 't2i' }, { kind: 'storyboardSplit' }).code).toBe('STORYBOARD_REQUIRES_UPSCALE');
+    expect(checkNodeConnectionSemantics({ kind: 'imageSelect' }, { kind: 'storyboardSplit' }).compatible).toBe(false);
+    expect(checkNodeConnectionSemantics({ kind: 'imageUpscale', config: { targetResolution: '4K' } }, { kind: 'storyboardSplit' }).compatible).toBe(true);
+  });
+
   it('validates a full end-to-end Flow pipeline without false positives', () => {
     const nodes = [
       makeNode('u1', 'uploadImage', { mediaId: 'local-1' }),

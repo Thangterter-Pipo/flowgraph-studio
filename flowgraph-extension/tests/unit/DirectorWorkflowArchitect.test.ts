@@ -90,6 +90,7 @@ describe('AI Director canonical knowledge and atomic workflow construction',()=>
     const n=[
       {alias:'gridText',kind:'prompt',config:{prompt:'3x3 storyboard grid of a futuristic cafe with multiple scenes'}},
       {alias:'gridImage',kind:'t2i',config:{batchCount:'1'}},
+      {alias:'gridUpscale',kind:'imageUpscale',config:{targetResolution:'4K'}},
       {alias:'split',kind:'storyboardSplit'},
       ...[1,2,3].flatMap(i=>[
         {alias:'motion'+i,kind:'prompt',config:{prompt:'Shot '+i+': precise cinematic camera movement in cafe'}},
@@ -100,7 +101,8 @@ describe('AI Director canonical knowledge and atomic workflow construction',()=>
     ];
     const e=[
       {source:'gridText',sourceHandle:'prompt',target:'gridImage',targetHandle:'prompt'},
-      {source:'gridImage',sourceHandle:'image',target:'split',targetHandle:'image'},
+      {source:'gridImage',sourceHandle:'image',target:'gridUpscale',targetHandle:'image'},
+      {source:'gridUpscale',sourceHandle:'image',target:'split',targetHandle:'image'},
       ...[1,2,3].flatMap(i=>[
         {source:'split',sourceHandle:'shot'+i,target:'clip'+i,targetHandle:'image'},
         {source:'motion'+i,sourceHandle:'prompt',target:'clip'+i,targetHandle:'prompt'},

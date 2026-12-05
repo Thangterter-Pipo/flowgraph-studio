@@ -661,9 +661,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     if (count === 2) return index === 0 ? '33%' : '67%';
     if (count === 3) return ['25%', '50%', '75%'][index] ?? '50%';
     if (count === 4) return ['20%', '40%', '60%', '80%'][index] ?? '50%';
-    // Cho các node có mật độ cổng cao (như Storyboard Cửu Cung 9 shots) phân bổ đều trong chiều cao card
-    const step = 82 / (count - 1);
-    return `${9 + index * step}%`;
+    // Cho các node có mật độ cổng cao (như Storyboard Cửu Cung 9 shots):
+    // bắt đầu từ 16% (dưới thanh header) đến 94% để Shot 1 không đè lên nút Hoàn tất.
+    const step = 78 / (count - 1);
+    return `${16 + index * step}%`;
   };
 
   const togglePlay = (e: React.MouseEvent) => {
@@ -843,8 +844,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       data-node-status={nodeVisualState ?? 'idle'}
       className={`flow-card-stitch media-first-node archetype-${archetype} ${spec.isMediaHolder ? 'has-media-surface' : 'has-text-surface'} ${data.kind} ${data.tone} ${selected ? 'selected' : ''} ${nodeVisualState === 'running' ? 'running' : ''} ${nodeVisualState === 'success' ? 'completed' : ''} ${nodeVisualState === 'cache' ? 'cached' : ''} ${nodeVisualState === 'queued' ? 'queued' : ''} ${nodeVisualState === 'skipped' ? 'skipped' : ''} ${nodeVisualState === 'error' ? 'error' : ''} ${isCollapsed ? 'collapsed-node' : ''}`}
       style={{
-        minHeight: data.kind === 'storyboardSplit' ? 360 : undefined,
-        minWidth: data.kind === 'storyboardSplit' ? 280 : undefined,
+        minHeight: data.kind === 'storyboardSplit' ? (data.config.gridFormat === '2x2' ? 280 : 380) : undefined,
+        minWidth: data.kind === 'storyboardSplit' ? 300 : undefined,
       }}
     >
       {/* Thanh chỉ báo trạng thái đầu thẻ — rõ nét ở mức zoom 45%–50% */}
@@ -1413,6 +1414,56 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                       </div>
                     ))}
                     <span>Nối cổng Images với Select Image để chọn ảnh.</span>
+                  </div>
+                ) : data.kind === 'storyboardSplit' && result?.shotPreviews && result.shotPreviews.length > 1 ? (
+                  <div
+                    className="nodrag nopan"
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: data.config.gridFormat === '2x2' ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)',
+                      gap: 3,
+                      width: '100%',
+                      padding: 4,
+                      boxSizing: 'border-box',
+                    }}
+                  >
+                    {(result.shotPreviews as Array<{ shotIndex: number; previewUrl: string; mediaId?: string }>).map((shot) => (
+                      <div
+                        key={shot.shotIndex}
+                        style={{
+                          position: 'relative',
+                          borderRadius: 4,
+                          overflow: 'hidden',
+                          background: '#0f141e',
+                          aspectRatio: '16 / 9',
+                        }}
+                        title={`Shot ${shot.shotIndex}`}
+                      >
+                        <SafeImage
+                          src={shot.previewUrl || ''}
+                          mediaId={shot.mediaId}
+                          projectId={result.projectId || data.config.projectId}
+                          alt={`Shot ${shot.shotIndex}`}
+                        />
+                        <span
+                          style={{
+                            position: 'absolute',
+                            top: 2,
+                            left: 2,
+                            fontSize: 9,
+                            fontWeight: 700,
+                            lineHeight: 1,
+                            padding: '2px 4px',
+                            borderRadius: 3,
+                            background: 'rgba(10, 14, 22, 0.78)',
+                            color: '#e2e8f0',
+                            pointerEvents: 'none',
+                          }}
+                        >
+                          #{shot.shotIndex}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 ) : result?.previewUrl || result?.mediaId ? (
                   <SafeImage

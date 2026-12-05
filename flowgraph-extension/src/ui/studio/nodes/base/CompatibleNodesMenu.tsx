@@ -268,6 +268,8 @@ export function CompatibleNodesMenu({
       quickSpawnKinds.push({ kind: 't2i', label: 'Text to Image (Nano Banana)', icon: ImageIcon });
     }
     if (acceptsTypes.has('IMAGE') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
+      quickSpawnKinds.push({ kind: 'imageUpscale', label: 'Image Upscale (2K / 4K)', icon: Sparkles });
+      quickSpawnKinds.push({ kind: 'storyboardSplit', label: 'Storyboard 9-Grid (Tách 9 cảnh)', icon: ImageIcon });
       quickSpawnKinds.push({ kind: 'imageInput', label: 'Ảnh cục bộ / Flow', icon: ImageIcon });
     }
     if (acceptsTypes.has('VIDEO') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
@@ -286,8 +288,11 @@ export function CompatibleNodesMenu({
       quickSpawnKinds.push({ kind: 'imageSelect', label: 'Chọn ảnh từ batch (Select Image)', icon: ImageIcon });
     }
     if (emitsTypes.has('IMAGE')) {
+      quickSpawnKinds.push({ kind: 'imageUpscale', label: 'Image Upscale (2K / 4K)', icon: Sparkles });
+      quickSpawnKinds.push({ kind: 'storyboardSplit', label: 'Storyboard 9-Grid (Tách 9 cảnh)', icon: ImageIcon });
       quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'interpolation', label: 'Start - End Frame', icon: Film });
+      quickSpawnKinds.push({ kind: 'download', label: 'Xuất ảnh', icon: ImageIcon });
     }
     if (emitsTypes.has('VIDEO')) {
       quickSpawnKinds.push({ kind: 'extend', label: 'Mở rộng video (Extend)', icon: Film });

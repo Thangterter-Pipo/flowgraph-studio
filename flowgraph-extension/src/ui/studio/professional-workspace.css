@@ -765,6 +765,43 @@ html body .studio-app .media-first-node .single-port-anchor.out {
 }
 
 /* ==========================================================================
+   STORYBOARD 9-GRID SPLITTER: Compact 9-port density + full-bleed grid well
+   ========================================================================== */
+.studio-app .flow-card-stitch.storyboardSplit {
+  display: flex;
+  flex-direction: column;
+}
+
+.studio-app .flow-card-stitch.storyboardSplit .media-stage-box,
+.studio-app .flow-card-stitch.storyboardSplit .flow-card-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.studio-app .flow-card-stitch.storyboardSplit .single-port-anchor.out .single-port-button {
+  width: 22px;
+  height: 22px;
+}
+
+.studio-app .flow-card-stitch.storyboardSplit .single-port-anchor.out .single-port-button .single-port-center-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.studio-app .flow-card-stitch.storyboardSplit .single-port-anchor.out .single-port-pill-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.studio-app .flow-card-stitch.storyboardSplit .flow-card-footer {
+  margin-top: auto;
+}
+
+/* ==========================================================================
    ZOOM-OUT 45% LEGIBLE 6-STATE NODE INDICATORS (Monochrome Minimal, No Glow)
    Top indicator strip + crisp text/icon badge distinguishable at 45%-50% zoom.
    ========================================================================== */
