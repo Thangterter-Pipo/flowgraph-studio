@@ -159,6 +159,10 @@ describe('download and byte-derived image attribution', () => {
     const source = { width: 1376, height: 768, pixels: Array(768).fill(100) };
     const result = { ...source, width: 2752, height: 1536 };
     expect(() => verifyUpscaleRaster(source, result, '2K')).not.toThrow();
+    expect(() => verifyUpscaleRaster(source, { ...source, width: 3840, height: 2160 }, '4K')).not.toThrow();
+    expect(() => verifyUpscaleRaster(source, { ...source, width: 4096, height: 2304 }, '4K')).not.toThrow();
+    expect(() => verifyUpscaleRaster(source, { ...source, width: 5504, height: 3072 }, '4K')).not.toThrow();
+    expect(() => verifyUpscaleRaster(source, result, '4K')).toThrow();
     expect(() => verifyUpscaleRaster(source, source, '2K')).toThrow();
     expect(() => verifyUpscaleRaster(source, { ...result, pixels: Array(768).fill(240) }, '2K')).toThrow();
   });

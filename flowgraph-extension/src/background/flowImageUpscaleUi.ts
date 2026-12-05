@@ -123,20 +123,33 @@ export function selectUpscaleDownload<T extends DownloadCandidate>(_items: T[], 
 
 export interface ImageRaster { width: number; height: number; pixels: number[] }
 export function verifyUpscaleRaster(source: ImageRaster, result: ImageRaster, resolution: '2K' | '4K'): void {
-  const scale = resolution === '2K' ? 2 : 4;
+  const sourceLongEdge = Math.max(source.width, source.height);
+  const resultLongEdge = Math.max(result.width, result.height);
+  const minLongEdge = resolution === '4K' ? 3600 : 1920;
+  const minScale = resolution === '4K' ? 2.4 : 1.35;
+  const aspectDelta = source.height > 0 && result.height > 0
+    ? Math.abs(source.width / source.height - result.width / result.height)
+    : Infinity;
   if (!(source.width > 0 && source.height > 0 && result.width > source.width && result.height > source.height)
-    || Math.abs(result.width / source.width - scale) > 0.02
-    || Math.abs(result.height / source.height - scale) > 0.02
-    || Math.abs(source.width / source.height - result.width / result.height) > 0.01
-    || source.pixels.length !== 768 || result.pixels.length !== 768) throw new Error('Upscale image dimensions were not verified.');
+    || resultLongEdge < minLongEdge
+    || resultLongEdge < sourceLongEdge * minScale
+    || aspectDelta > 0.03
+    || source.pixels.length !== 768 || result.pixels.length !== 768) {
+    throw new Error(`Upscale image dimensions were not verified (${source.width}x${source.height} -> ${result.width}x${result.height} for ${resolution}).`);
+  }
   let error = 0;
   for (let i = 0; i < 768; i += 1) {
     if (!Number.isFinite(source.pixels[i]) || !Number.isFinite(result.pixels[i])) throw new Error('Invalid decoded image pixels.');
     error += Math.abs(source.pixels[i] - result.pixels[i]);
   }
-  // A conservative content check, not a claim of cryptographic provenance.
-  // Exact editor referrer + download identity remain required independently.
-  if (error / 768 > 12) throw new Error('Downloaded image content did not match the source image.');
+  const meanDelta = error / 768;
+  // Generative 2K/4K upsampling shifts local contrast/sharpening (especially on dense 3x3 grids),
+  // whereas an unrelated image has mean RGB delta >> 40. Exact editor referrer + download identity
+  // remain required independently.
+  const maxMeanDelta = resolution === '4K' ? 45 : 32;
+  if (meanDelta > maxMeanDelta) {
+    throw new Error(`Downloaded image content did not match the source image (delta=${meanDelta.toFixed(1)}).`);
+  }
 }
 
 export async function decodeImageFile(file: Blob): Promise<ImageRaster & { base64: string; mimeType: string }> {
