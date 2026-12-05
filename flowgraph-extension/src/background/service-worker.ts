@@ -6903,10 +6903,24 @@ async function bindRealtimeReferenceMedia(
     };
 
     const readGalleryTile = (id: string) => evaluate<{ found: boolean; title: string; thumbnail: string } | null>(`((id) => {
-      const img = [...document.querySelectorAll('flow-image-tile img[data-media-id]')]
-        .find(x => x.getAttribute('data-media-id') === id);
+      const targetId = String(id || '').toLowerCase();
+      const attrMatches = (el) => {
+        if (!el) return false;
+        for (const key of ['data-media-id', 'data-asset-id', 'data-id']) {
+          if (String(el.getAttribute?.(key) || '').toLowerCase() === targetId) return true;
+        }
+        return false;
+      };
+      const img = [...document.querySelectorAll('flow-image-tile img[data-media-id], flow-image-tile img, flow-tile-container img')]
+        .find((x) => {
+          if (attrMatches(x)) return true;
+          const tileEl = x.closest('flow-image-tile, flow-tile-container');
+          if (attrMatches(tileEl)) return true;
+          const src = String(x.getAttribute('src') || x.currentSrc || x.src || '').toLowerCase();
+          return Boolean(targetId && src.includes(targetId));
+        });
       if (!img) return null;
-      const tile = img.closest('flow-image-tile');
+      const tile = img.closest('flow-image-tile, flow-tile-container');
       const title = tile?.querySelector('button.footer-left[aria-label]')?.getAttribute('aria-label')
         || tile?.querySelector('button.footer-left')?.textContent?.trim()
         || (tile?.innerText || '').split('\\n').filter(Boolean).slice(1).join(' ').trim();
@@ -6914,44 +6928,74 @@ async function bindRealtimeReferenceMedia(
       return { found: true, title: String(title || '').trim(), thumbnail };
     })(${JSON.stringify(id)})`);
 
-    const waitGalleryTile = async (id: string) => {
+    const waitGalleryTile = async (id: string, forceRpcRefresh = false) => {
       for (let i = 0; i < 4; i++) {
         await ensureProjectGalleryRoute();
         const tile = await readGalleryTile(id).catch(() => null);
-        if (tile?.found && tile.thumbnail) return tile;
+        if (tile?.found && tile.thumbnail) {
+          if (asbFingerprint(tile.thumbnail)) return tile;
+          const viaRpcAsb = await lookupProjectMediaViaRpc(id, forceRpcRefresh || i === 3);
+          if (viaRpcAsb?.found && asbFingerprint(viaRpcAsb.thumbnail)) return viaRpcAsb;
+          if (i === 3) return tile;
+        }
         await new Promise((resolve) => setTimeout(resolve, 200));
       }
       // Virtualized Flow galleries unmount off-screen tiles (older character/hero refs)
       // and uploaded images may have no prompt title. Resolve exact project provenance
       // + /asb/ fingerprint directly from Zzl0ze (PROJECT_MEDIA) RPC.
-      const viaRpc = await lookupProjectMediaViaRpc(id, false);
-      if (viaRpc?.found) return viaRpc;
+      const viaRpc = await lookupProjectMediaViaRpc(id, forceRpcRefresh);
+      if (viaRpc?.found && asbFingerprint(viaRpc.thumbnail)) return viaRpc;
       const viaRpcFresh = await lookupProjectMediaViaRpc(id, true);
       if (viaRpcFresh?.found) return viaRpcFresh;
-      return null;
+      return viaRpc;
     };
     let needsGalleryReload = false;
     for (const id of mediaIds) {
       const tile = await waitGalleryTile(id);
-      if (tile?.found && !asbFingerprint(tile.thumbnail)) {
+      if (!tile?.found || !asbFingerprint(tile.thumbnail)) {
         needsGalleryReload = true;
         break;
       }
     }
     if (needsGalleryReload) {
+      cachedRpcMediaIndex = null;
       await debuggerSendCommand(target, 'Page.navigate', { url: flowProjectUrlForTab(tab.url ?? '', expectedProjectId) });
       const reloadDeadline = Date.now() + 15_000;
+      let reloadTick = 0;
       while (Date.now() < reloadDeadline) {
         await new Promise((resolve) => setTimeout(resolve, 350));
+        reloadTick += 1;
         const readyNow = await evaluate<boolean>(`((ids) => {
+          const hasComposer = Boolean(document.querySelector('[data-slate-editor="true"][contenteditable="true"], .ProseMirror[contenteditable="true"], [role="textbox"][contenteditable="true"]'));
+          if (!hasComposer) return false;
           return ids.every((id) => {
-            const img = [...document.querySelectorAll('flow-image-tile img[data-media-id]')].find(x => x.getAttribute('data-media-id') === id);
-            const src = img?.getAttribute('src') || '';
+            const low = String(id || '').toLowerCase();
+            const img = [...document.querySelectorAll('flow-image-tile img, flow-tile-container img')].find((x) => {
+              const a = String(x.getAttribute('data-media-id') || '').toLowerCase();
+              const pa = String(x.closest('flow-image-tile, flow-tile-container')?.getAttribute('data-media-id') || '').toLowerCase();
+              return a === low || pa === low;
+            });
+            const src = img?.getAttribute('src') || img?.currentSrc || '';
             return Boolean(img && /\\/asb\\/[A-Za-z0-9_-]{20,}/.test(src));
           });
         })(${JSON.stringify(mediaIds)})`).catch(() => false);
         if (readyNow) break;
+        // Virtualized galleries may not mount older off-screen tiles after reload;
+        // check Zzl0ze RPC periodically once composer is mounted.
+        if (reloadTick % 4 === 0) {
+          cachedRpcMediaIndex = null;
+          let allViaRpc = true;
+          for (const id of mediaIds) {
+            const rpcEntry = await lookupProjectMediaViaRpc(id, false);
+            if (!rpcEntry?.found || !asbFingerprint(rpcEntry.thumbnail)) {
+              allViaRpc = false;
+              break;
+            }
+          }
+          if (allViaRpc) break;
+        }
       }
+      cachedRpcMediaIndex = null;
     }
     // Wait for hydrated composer controls after project navigation. Prefer the
     // actual Ingredients entry point; Settings is only a fallback for Frames.
@@ -7041,7 +7085,7 @@ async function bindRealtimeReferenceMedia(
       // picker lookup. Even if the tile is scrolled out of the virtualized gallery,
       // the Components picker below still matches fail-closed by exact data-media-id
       // or /image/<uuid> and verifies the bound chip identity after selection.
-      const galleryTile = await waitGalleryTile(mediaId);
+      const galleryTile = await waitGalleryTile(mediaId, needsGalleryReload);
       const gallery = {
         title: galleryTile?.title || '',
         thumbnail: galleryTile?.thumbnail || '',
@@ -7125,10 +7169,41 @@ async function bindRealtimeReferenceMedia(
         }
       }
       if(!picker)throw bridgeError('UI_NOT_READY','Flow Components picker did not mount.',true);
-      let matched=false, searched=false;
+      const resetPickerSearchAndScroll = async () => {
+        await evaluate(`(() => {
+          ${resolvePickerRootJs}
+          const root=findPickerRoot();
+          if(!root)return;
+          const inputs=[...root.querySelectorAll(${JSON.stringify(searchSelector)})].filter(x=>x instanceof HTMLInputElement&&visible(x));
+          for(const input of inputs){
+            if(input.value){
+              Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'');
+              input.dispatchEvent(new Event('input',{bubbles:true}));
+              input.dispatchEvent(new Event('change',{bubbles:true}));
+            }
+          }
+          const scrollers=[...root.querySelectorAll('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]'),root]
+            .filter(el=>el&&el.scrollHeight>el.clientHeight+8);
+          for(const scroller of scrollers)scroller.scrollTop=0;
+        })()`).catch(()=>undefined);
+      };
+      await resetPickerSearchAndScroll();
+      const sanitizeSearchQuery = (rawTitle: string): string => {
+        const cleaned = rawTitle.replace(/\s+/g, ' ').trim();
+        if (!cleaned || /^(?:view details|xem chi tiết|chi tiết|details|info|thông tin)$/i.test(cleaned)) return '';
+        return cleaned.slice(0, 48).trim();
+      };
+      let matched=false, searched=false, clearedAfterSearch=false;
       for(let attempt=0;attempt<48;attempt++){
         const onProject=await evaluate<boolean>(`location.pathname.includes('/project/'+${JSON.stringify(expectedProjectId)})&&!location.pathname.includes('/edit/')`);
         if(!onProject)throw bridgeError('PROJECT_MISMATCH','Project changed during picker selection.',false);
+        // Re-check gallery DOM + Zzl0ze if a freshly generated/uploaded image had not hydrated its /asb/ fingerprint yet.
+        if (!asbFingerprint(gallery.thumbnail) && attempt > 0 && attempt % 4 === 0) {
+          const refreshedTile = (await readGalleryTile(mediaId).catch(() => null))
+            ?? (await lookupProjectMediaViaRpc(mediaId, true));
+          if (refreshedTile?.thumbnail) gallery.thumbnail = refreshedTile.thumbnail;
+          if (!gallery.title && refreshedTile?.title) gallery.title = refreshedTile.title;
+        }
         // Resolve and click the exact asset in a single DOM transaction.
         // Custom-element hosts may have zero geometry; inspect the thumbnail instead.
         const selection=await evaluate<{state:'selected'|'missing'|'ambiguous';search:boolean}>(`((id,fp,projectId)=>{
@@ -7138,11 +7213,13 @@ async function bindRealtimeReferenceMedia(
           if(!root)return {state:'missing',search:false};
           const search=[...root.querySelectorAll(${JSON.stringify(searchSelector)})].filter(visible).length===1;
           const fingerprint=u=>u?.match(/\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/)?.[1];
-          const uuid=u=>u?.match(/\\/image\\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1]?.toLowerCase();
+          const uuid=u=>(u?.match(/\\/(?:image|media)\\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1]||u?.match(/getMediaUrlRedirect\\?name=([0-9a-f-]{36})/i)?.[1])?.toLowerCase();
           const exact=findPickerRows(root).filter(row=>{
             const imgs=[...row.querySelectorAll('img')];
-            const ids=[row,...imgs].map(e=>e.getAttribute('data-media-id')?.toLowerCase()).filter(Boolean);
-            const urls=imgs.flatMap(i=>[i.currentSrc,i.src,i.getAttribute('data-src')]).filter(Boolean);
+            const idEls=[row,...row.querySelectorAll('[data-media-id],[data-asset-id],[data-id]'),...imgs];
+            const ids=idEls.flatMap(e=>['data-media-id','data-asset-id','data-id'].map(k=>e.getAttribute?.(k)?.toLowerCase())).filter(Boolean);
+            const bgUrls=[row,...row.querySelectorAll('.asset-thumbnail,[style*="background"]')].map(e=>getComputedStyle(e).backgroundImage||'').filter(v=>v&&v!=='none');
+            const urls=[...imgs.flatMap(i=>[i.currentSrc,i.src,i.getAttribute('src'),i.getAttribute('data-src')]),...bgUrls].filter(Boolean);
             return ids.includes(id)||urls.some(u=>uuid(u)===id||(fp&&fingerprint(u)===fp));
           });
           if(exact.length>1)return {state:'ambiguous',search};
@@ -7154,7 +7231,8 @@ async function bindRealtimeReferenceMedia(
         if(selection.state==='ambiguous')throw bridgeError('MEDIA_FAILED','Multiple identical assets in Flow picker.',false);
         if(selection.state==='selected'){matched=true;break;}
         picker=await evaluate<PickerState|null>(pickerProbe);
-        if(!searched&&attempt>=3&&picker?.search&&gallery.title){
+        const searchQuery = sanitizeSearchQuery(gallery.title);
+        if(!searched&&attempt>=3&&picker?.search&&searchQuery){
           searched=await evaluate<boolean>(`((title)=>{
             ${resolvePickerRootJs}
             const root=findPickerRoot();
@@ -7165,20 +7243,31 @@ async function bindRealtimeReferenceMedia(
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,title);
             input.dispatchEvent(new Event('input',{bubbles:true}));
             input.dispatchEvent(new Event('change',{bubbles:true}));return true;
-          })(${JSON.stringify(gallery.title)})`);
-        } else if ((!gallery.title || searched) && attempt >= 4 && attempt % 3 === 1) {
-          // Scroll virtualized picker viewport so older or untitled uploaded assets enter DOM.
+          })(${JSON.stringify(searchQuery)})`);
+        } else if (searched && !clearedAfterSearch && ((picker && picker.rows.length === 0) || attempt >= 10)) {
+          // Search query over-filtered the picker (common when Flow indexes filename rather than prompt);
+          // clear filter and reset scroll to scan the full virtualized asset list.
+          clearedAfterSearch = true;
+          await resetPickerSearchAndScroll();
+        } else if ((!searchQuery || searched) && attempt >= 4 && attempt % 3 === 1) {
+          // Scroll the real vertical virtualized picker viewport (wrapping to top once bottom is reached)
+          // so both older assets below and fresh assets above enter DOM.
           await evaluate(`(() => {
             ${resolvePickerRootJs}
             const root=findPickerRoot();
             if(!root)return;
-            const scroller=root.querySelector('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]')||root;
-            scroller.scrollTop=(scroller.scrollTop||0)+260;
+            const candidates=[...root.querySelectorAll('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]'),root];
+            const scroller=candidates.find(el=>el&&el.scrollHeight>el.clientHeight+8)||candidates[0];
+            if(!scroller)return;
+            const before=scroller.scrollTop||0;
+            const step=Math.max(260,Math.floor((scroller.clientHeight||320)*0.7));
+            scroller.scrollTop=before+step;
+            if(scroller.scrollTop<=before&&before>0)scroller.scrollTop=0;
           })()`).catch(()=>undefined);
         }
         await new Promise(resolve=>setTimeout(resolve,280));
       }
-      if(!matched)throw bridgeError('MEDIA_FAILED','Exact Reference Media thumbnail missing from picker.',true);
+      if(!matched)throw bridgeError('MEDIA_FAILED',`Exact Reference Media thumbnail missing from picker (id=${mediaId.slice(0,8)}, hasFp=${asbFingerprint(gallery.thumbnail)?1:0}, rows=${picker?.rows.length??0}, searched=${searched?1:0}).`,true);
       // The unique exact asset was already clicked atomically above.
       // Flow may direct-commit the chip while its <img src> hydrates asynchronously (aria-busy="true").
       // Poll briefly for either the hydrated exact chip or an explicit "Add to prompt" button.

@@ -42,4 +42,19 @@ describe('Reference Media: exact source identity', () => {
     expect(entries).toHaveLength(1);
     expect(entries[0].thumbnailUrl).toBe(asbUrl);
   });
+
+  it('invalidates cached Zzl0ze index on reload, refreshes missing /asb/ fingerprints mid-loop, clears over-filtered picker search, and wraps vertical scroll', () => {
+    const source = requireSource();
+    const scope = source.slice(
+      source.indexOf('async function bindRealtimeReferenceMedia('),
+      source.indexOf('async function bindRealtimeMode('),
+    );
+    expect(scope).toContain('if (!tile?.found || !asbFingerprint(tile.thumbnail))');
+    expect(scope).toContain('cachedRpcMediaIndex = null;');
+    expect(scope).toContain('await resetPickerSearchAndScroll();');
+    expect(scope).toContain('if (!asbFingerprint(gallery.thumbnail) && attempt > 0 && attempt % 4 === 0)');
+    expect(scope).toContain('clearedAfterSearch = true;');
+    expect(scope).toContain('if(scroller.scrollTop<=before&&before>0)scroller.scrollTop=0;');
+    expect(scope).toContain('Exact Reference Media thumbnail missing from picker (id=');
+  });
 });

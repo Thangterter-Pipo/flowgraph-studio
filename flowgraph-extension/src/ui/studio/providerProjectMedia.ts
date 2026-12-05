@@ -8,7 +8,7 @@ function imageThumbnail(record: unknown): string | undefined {
   const visit = (node: unknown, depth: number): void => {
     if (depth > 10 || found.length >= 8) return;
     if (typeof node === 'string') {
-      if (/^https:\/\/(?:lh3\.googleusercontent\.com|flow\.google\.com|flow-content\.google)\/asb\//i.test(node)) {
+      if (/^https:\/\/[^/]+\/asb\//i.test(node)) {
         found.push(node);
       } else if (fallback.length < 4 && /^https:\/\/flow-content\.google\/image\//i.test(node)) {
         fallback.push(node);
