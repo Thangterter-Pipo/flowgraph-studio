@@ -2417,3 +2417,38 @@ html[data-theme*="light"] .studio-app .copilot-dock-panel.copilot-director-compa
 }
 
 }
+
+/* Thumbnail ảnh hiển thị trực tiếp trong tin nhắn chat đã gửi */
+.director-chat-image-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.director-chat-user .director-chat-image-grid {
+  justify-content: flex-end;
+}
+
+.director-chat-image-link {
+  display: inline-block;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line, rgba(148, 163, 184, 0.25));
+  background: var(--panel-2, #111827);
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.director-chat-image-link:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent, #8b5cf6);
+}
+
+.director-chat-image-thumb {
+  display: block;
+  max-width: 160px;
+  max-height: 160px;
+  width: auto;
+  height: auto;
+  object-fit: cover;
+}

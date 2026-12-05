@@ -181,13 +181,17 @@ export function extractClipboardImages(
 ): ClipboardImageExtractionResult {
   const collected: File[] = [];
   const seenKey = new Set<string>();
+  const seenContentSig = new Set<string>();
 
-  const pushFile = (file: File | null | undefined) => {
+  const pushFile = (file: File | null | undefined, dedupeByContent = false) => {
     if (!file || collected.length >= maxImages) return;
     if (!classifyDirectorMedia(file)) return;
     const key = `${file.name}:${file.size}:${file.type}`;
+    const contentSig = `${file.size}:${file.type}`;
     if (seenKey.has(key)) return;
+    if (dedupeByContent && seenContentSig.has(contentSig)) return;
     seenKey.add(key);
+    seenContentSig.add(contentSig);
     collected.push(file);
   };
 
@@ -200,17 +204,27 @@ export function extractClipboardImages(
     }
   }
 
+  const hasDirectFiles = collected.length > 0;
   const html = typeof clipboardData.getData === 'function' ? clipboardData.getData('text/html') : '';
   const rtf = typeof clipboardData.getData === 'function' ? clipboardData.getData('text/rtf') : '';
 
   if (collected.length < maxImages && html) {
-    for (const file of extractImagesFromHtml(html, maxImages - collected.length)) {
-      pushFile(file);
+    const htmlFiles = extractImagesFromHtml(html, maxImages);
+    // When user copies a single image from a browser/app, clipboard carries both
+    // the direct binary file (`image.png`) and an identical HTML `<img src="data:...">`.
+    // Skip single-image HTML duplicates when direct file(s) were already extracted.
+    if (!hasDirectFiles || htmlFiles.length > 1) {
+      for (const file of htmlFiles) {
+        pushFile(file, true);
+      }
     }
   }
   if (collected.length < maxImages && rtf) {
-    for (const file of extractImagesFromRtf(rtf, maxImages - collected.length)) {
-      pushFile(file);
+    const rtfFiles = extractImagesFromRtf(rtf, maxImages);
+    if (!hasDirectFiles || rtfFiles.length > 1) {
+      for (const file of rtfFiles) {
+        pushFile(file, true);
+      }
     }
   }
 

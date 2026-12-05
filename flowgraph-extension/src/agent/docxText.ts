@@ -244,6 +244,16 @@ export async function extractDocxContent(
   const text = docxXmlToText(xml);
 
   const images: ExtractedDocxImage[] = [];
+  const seenImageSigs = new Set<string>();
+  const quickBytesSig = (b: Uint8Array): string => {
+    let hash = 2166136261;
+    const step = Math.max(1, Math.floor(b.byteLength / 2048));
+    for (let i = 0; i < b.byteLength; i += step) {
+      hash ^= b[i];
+      hash = Math.imul(hash, 16777619);
+    }
+    return `${b.byteLength}:${(hash >>> 0).toString(16)}`;
+  };
   if (maxImages > 0) {
     const mediaEntries = entries
       .filter((e) => e.name.toLowerCase().startsWith('word/media/'))
@@ -258,6 +268,9 @@ export async function extractDocxContent(
       try {
         const imgBytes = await readZipEntryBytes(bytes, view, entry, maxImageBytes);
         if (imgBytes.byteLength > 0) {
+          const sig = quickBytesSig(imgBytes);
+          if (seenImageSigs.has(sig)) continue;
+          seenImageSigs.add(sig);
           images.push({ name: baseName, mimeType, bytes: imgBytes });
         }
       } catch {

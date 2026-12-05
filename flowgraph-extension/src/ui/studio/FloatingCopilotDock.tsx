@@ -85,15 +85,24 @@ const MIN_DOCK_HEIGHT = 200;
 const MAX_DOCK_HEIGHT = 1600;
 const DEFAULT_DOCK_HEIGHT = MAX_DOCK_HEIGHT;
 
-type DirectorMessage = { id: string; role: 'user' | 'assistant'; text: string; rawPrompt?: string; error?: boolean };
+type DirectorMessage = {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  rawPrompt?: string;
+  error?: boolean;
+  /** In-memory compressed image thumbnails for display in chat; stripped before localStorage save. */
+  images?: Array<{ name: string; url: string }>;
+};
 
 function boundedDirectorHistory(messages: DirectorMessage[]): DirectorMessage[] {
   const kept: DirectorMessage[] = [];
   let bytes = 0;
   for (const message of messages.slice(-40).reverse()) {
-    const cost = directorTextBytes(JSON.stringify(message));
+    const { images: _memOnly, ...persistable } = message;
+    const cost = directorTextBytes(JSON.stringify(persistable));
     if (bytes + cost > 2 * 1024 * 1024) break;
-    kept.unshift(message);
+    kept.unshift(persistable);
     bytes += cost;
   }
   return kept;
@@ -1072,9 +1081,29 @@ function FloatingCopilotDockImpl({
     resumeChatScroll();
     const fileLabels = attachedFiles.filter(f => f.supported)
       .map(f => '📎 ' + f.name.replace(/[\r\n]/g, ' ').slice(0, 90)).join(', ');
-    const displayedPrompt = [rawPrompt.trim(), fileLabels].filter(Boolean).join(' ') || 'Yêu cầu mới';
+    const sentImages: Array<{ name: string; url: string }> = [];
+    if (turnImageAttachments.length > 0) {
+      let imgIdx = 0;
+      for (const part of mediaParts) {
+        if (part.type === 'image_url' && part.image_url?.url) {
+          const att = turnImageAttachments[imgIdx];
+          if (att) {
+            sentImages.push({ name: att.name, url: part.image_url.url });
+            imgIdx += 1;
+          }
+        }
+      }
+    }
+    const displayedPrompt = [rawPrompt.trim(), sentImages.length === 0 ? fileLabels : attachedFiles.filter(f => f.supported && f.type !== 'image').map(f => '📎 ' + f.name.replace(/[\r\n]/g, ' ').slice(0, 90)).join(', ')].filter(Boolean).join(' ')
+      || (sentImages.length > 0 ? '' : 'Yêu cầu mới');
     setChatHistory(previous => [...previous,
-      { id: messageId, role: 'user' as const, text: displayedPrompt, ...(rawPrompt.trim() ? { rawPrompt: rawPrompt.trim() } : {}) }].slice(-40));
+      {
+        id: messageId,
+        role: 'user' as const,
+        text: displayedPrompt,
+        ...(rawPrompt.trim() ? { rawPrompt: rawPrompt.trim() } : {}),
+        ...(sentImages.length > 0 ? { images: sentImages } : {}),
+      }].slice(-40));
     openChatAtMaxHeight();
     setApprovalRequest(null);
     setSubmittedApprovalId(null);
@@ -1662,12 +1691,30 @@ function FloatingCopilotDockImpl({
                   <React.Fragment key={message.id}>
                     <div className={'director-chat-message director-chat-' + message.role + (message.error ? ' is-error' : '')}>
                       <span className="director-chat-speaker">{message.role === 'user' ? 'Bạn' : <><Sparkles size={12} aria-hidden="true" />AI Director</>}</span>
-                      <div className="director-chat-text">
-                        <DirectorChatContent
-                          text={message.text}
-                          error={message.error || (message.role === 'assistant' && /Agent chưa xác minh đồ thị bằng validate_graph/i.test(message.text))}
-                        />
-                      </div>
+                      {message.images && message.images.length > 0 && (
+                        <div className="director-chat-image-grid" aria-label="Ảnh đã gửi">
+                          {message.images.map((img, idx) => (
+                            <a
+                              key={`${message.id}-img-${idx}`}
+                              href={img.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="director-chat-image-link"
+                              title={img.name}
+                            >
+                              <img src={img.url} alt={img.name} className="director-chat-image-thumb" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                      {message.text && (
+                        <div className="director-chat-text">
+                          <DirectorChatContent
+                            text={message.text}
+                            error={message.error || (message.role === 'assistant' && /Agent chưa xác minh đồ thị bằng validate_graph/i.test(message.text))}
+                          />
+                        </div>
+                      )}
                       <div className="director-message-actions">
                         {message.role === 'user' ? (
                           <>
