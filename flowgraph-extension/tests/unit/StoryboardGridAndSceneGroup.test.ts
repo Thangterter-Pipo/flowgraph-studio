@@ -5,7 +5,7 @@ import { portsForKind } from '../../src/ui/studio/ports';
 import { mediaValue } from '../../src/runtime/RuntimeValue';
 import type { NodeExecutionContext } from '../../src/engine/execution/NodeExecutor';
 
-describe('Storyboard 9-Grid Pipeline (LibTV Architecture)', () => {
+describe('Storyboard 9-Grid Pipeline', () => {
   const baseContext = (overrides: Partial<NodeExecutionContext> = {}): NodeExecutionContext => ({
     runId: 'run-1',
     nodeId: 'node-test',
@@ -127,16 +127,32 @@ describe('Storyboard 9-Grid Pipeline (LibTV Architecture)', () => {
 
   });
 
-  describe('Builtin LibTV Storyboard Template', () => {
-    it('contains the new LibTV Storyboard 9-Grid pipeline template', () => {
-      const tpl = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-libtv-storyboard-grid');
+  describe('Builtin Pro Storyboard 9-Grid Template', () => {
+    const STORYBOARD_ID = 'tpl-pro-storyboard-9grid-film';
+
+    it('contains the professional Storyboard 9-Grid pipeline template', () => {
+      const tpl = BUILTIN_TEMPLATES.find((t) => t.id === STORYBOARD_ID);
       expect(tpl).toBeDefined();
-      expect(tpl?.title).toContain('Storyboard 9-Grid');
-      expect(tpl?.category).toBe('cinematic');
+      expect(tpl?.title).toMatch(/Storyboard/i);
+      expect(tpl?.templateKind).toBe('workflow');
+    });
+
+    it('splits a 4K-upscaled 3x3 T2I grid (never a raw T2I) and stitches the clips', () => {
+      const tpl = BUILTIN_TEMPLATES.find((t) => t.id === STORYBOARD_ID)!;
+      const splits = tpl.nodes.filter((n) => n.data.kind === 'storyboardSplit');
+      expect(splits).toHaveLength(1);
+      expect(String(splits[0].data.config.gridFormat ?? '3x3')).toBe('3x3');
+      const feeders = tpl.edges.filter((e) => e.target === splits[0].id);
+      expect(feeders).toHaveLength(1);
+      const feeder = tpl.nodes.find((n) => n.id === feeders[0].source)!;
+      expect(feeder.data.kind).toBe('imageUpscale');
+      const upscaleFeeders = tpl.edges.filter((e) => e.target === feeder.id);
+      expect(upscaleFeeders.map((e) => tpl.nodes.find((n) => n.id === e.source)?.data.kind)).toEqual(['t2i']);
+      expect(tpl.nodes.some((n) => n.data.kind === 'videoConcat')).toBe(true);
     });
 
     it('wires the storyboardSplit pipeline nodes directly with 100% valid port handles', () => {
-      const tpl = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-libtv-storyboard-grid')!;
+      const tpl = BUILTIN_TEMPLATES.find((t) => t.id === STORYBOARD_ID)!;
       expect(tpl.nodes.some((n) => n.data.kind === 'sceneGroup')).toBe(false);
       for (const edge of tpl.edges) {
         const sourceNode = tpl.nodes.find((n) => n.id === edge.source)!;

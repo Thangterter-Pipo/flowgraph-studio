@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { existsSync, statSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/react';
@@ -15,7 +15,11 @@ import {
   substituteTemplateString,
   VIDEO_TEMPLATE_VARIABLES,
 } from '../../src/ui/studio/videoTemplateVariables';
-import { extractSafeCanvasPreview } from '../../src/ui/studio/templatePreviewMedia';
+import {
+  defaultPreviewForTemplate,
+  extractSafeCanvasPreview,
+  LEGACY_STOCK_PREVIEW_SRCS,
+} from '../../src/ui/studio/templatePreviewMedia';
 import { TemplatesModal } from '../../src/ui/studio/TemplatesModal';
 import { validateWorkflowGraph } from '../../src/ui/studio/runWorkflowExecution';
 import { routeDirectorIntent } from '../../src/agent/router/IntentRouter';
@@ -23,6 +27,8 @@ import { node, type FlowNode } from '../../src/ui/studio/model';
 
 beforeEach(() => localStorage.clear());
 afterEach(() => cleanup());
+
+const VIDEO_GEN_KINDS = new Set(['t2v', 'i2v', 'interpolation', 'reference']);
 
 const EXPECTED_KEYS = [
   'chủ_đề',
@@ -69,47 +75,48 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
   });
 
   it('provides valid Bimo/Naya-style 6-section Character Sheet templates that pass validator', () => {
-    const studioSheet = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-character-sheet-studio');
-    const sheetToVideo = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-character-sheet-to-video');
+    const charTemplates = BUILTIN_TEMPLATES.filter((t) => t.templateKind === 'character');
+    const bibleSheet = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-pro-character-bible-sheet');
+    const consistency = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-pro-character-consistency-scenes');
 
-    expect(studioSheet).toBeDefined();
-    expect(sheetToVideo).toBeDefined();
-    expect(studioSheet?.templateKind).toBe('character');
-    expect(sheetToVideo?.templateKind).toBe('character');
-    expect(studioSheet?.blueprintSections).toHaveLength(CHARACTER_SHEET_BLUEPRINT_SECTIONS.length);
-    expect(sheetToVideo?.blueprintSections).toHaveLength(6);
+    expect(bibleSheet).toBeDefined();
+    expect(consistency).toBeDefined();
+    expect(charTemplates.length).toBeGreaterThanOrEqual(2);
+    expect(bibleSheet?.templateKind).toBe('character');
+    expect(consistency?.templateKind).toBe('character');
+    expect(bibleSheet?.blueprintSections).toHaveLength(CHARACTER_SHEET_BLUEPRINT_SECTIONS.length);
 
-    const sheetReport = validateWorkflowGraph(studioSheet!.nodes, studioSheet!.edges, 'char-sheet-proj');
+    const sheetReport = validateWorkflowGraph(bibleSheet!.nodes, bibleSheet!.edges, 'char-sheet-proj');
     expect(sheetReport.valid, JSON.stringify(sheetReport.errors)).toBe(true);
 
-    const videoResolved = resolveTemplateWithVariables(sheetToVideo!, {
+    const resolvedValues = {
       'nhân_vật': 'Naya, nữ 26 tuổi',
       'ngoại_hình': 'Tóc búi cao nâu đậm, áo thun coral, quần ống suông kem',
       'tỷ_lệ': '9:16',
-      'thời_lượng': '12s',
-    });
-
-    const masterSheetImg = videoResolved.nodes.find((n) => n.id === 'csv-sheet-img');
-    const sceneImg = videoResolved.nodes.find((n) => n.id === 'csv-scene-img');
-    const vid = videoResolved.nodes.find((n) => n.id === 'csv-vid');
-    expect(masterSheetImg?.data.config.aspectRatio).toBe('16:9');
-    expect(sceneImg?.data.config.aspectRatio).toContain('9:16');
-    expect(vid?.data.config.duration).toBe('12 seconds');
-
-    const videoReport = validateWorkflowGraph(videoResolved.nodes, videoResolved.edges, 'char-video-proj');
-    expect(videoReport.valid, JSON.stringify(videoReport.errors)).toBe(true);
+    };
+    for (const tpl of charTemplates) {
+      const resolved = resolveTemplateWithVariables(tpl, { ...tpl.defaultValues, ...resolvedValues });
+      const prompts = resolved.nodes
+        .filter((n) => n.data.kind === 'prompt')
+        .map((n) => String(n.data.config.prompt))
+        .join('\n');
+      expect(prompts, `${tpl.id} prompts must carry the swapped character`).toContain('Naya, nữ 26 tuổi');
+      expect(prompts).not.toMatch(/\{(?:nhân_vật|ngoại_hình|tỷ_lệ)\}/);
+      const report = validateWorkflowGraph(resolved.nodes, resolved.edges, 'char-video-proj');
+      expect(report.valid, `${tpl.id}: ${JSON.stringify(report.errors)}`).toBe(true);
+    }
   });
 
-  it('resolves tpl-video-template-story-3act prompts, aspectRatio, duration, and concat budget cleanly and passes validator', () => {
-    const raw = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-video-template-story-3act');
+  it('resolves a stitched workflow template: prompts, aspectRatio, per-clip duration and concat budget stay consistent and pass validator', () => {
+    const raw = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-pro-ugc-ad-32s');
     expect(raw).toBeDefined();
-    expect(extractTemplateVariables(raw!)).toHaveLength(17);
+    expect(raw!.templateKind).toBe('workflow');
+    expect(extractTemplateVariables(raw!).length).toBeGreaterThanOrEqual(3);
 
     const resolved = resolveTemplateWithVariables(raw!, {
+      ...raw!.defaultValues,
       'nhân_vật': 'Chú Bé Gốm',
       'bối_cảnh': 'Làng gốm Bát Tràng',
-      'thời_lượng': '15s',
-      'tỷ_lệ': '16:9',
     });
 
     const promptNodes = resolved.nodes.filter((n) => n.data.kind === 'prompt');
@@ -120,18 +127,27 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
     expect(promptNodes.some((p) => p.data.config.prompt.includes('Chú Bé Gốm'))).toBe(true);
     expect(promptNodes.some((p) => p.data.config.prompt.includes('Làng gốm Bát Tràng'))).toBe(true);
 
-    const mediaNodes = resolved.nodes.filter((n) => ['t2i', 'i2v'].includes(n.data.kind));
-    for (const m of mediaNodes) {
-      expect(m.data.config.aspectRatio).toContain('16:9');
+    const aspect = String(raw!.defaultValues?.['tỷ_lệ'] ?? '').match(/(16:9|9:16)/)?.[1];
+    if (aspect) {
+      for (const m of resolved.nodes.filter((n) => ['i2v', 't2v'].includes(n.data.kind))) {
+        expect(m.data.config.aspectRatio).toContain(aspect);
+      }
     }
 
-    const i2vNodes = resolved.nodes.filter((n) => n.data.kind === 'i2v');
-    for (const vid of i2vNodes) {
-      expect(vid.data.config.duration).toBe('5 seconds');
+    const clipSeconds = resolved.nodes
+      .filter((n) => VIDEO_GEN_KINDS.has(n.data.kind))
+      .map((n) => Number.parseInt(String(n.data.config.duration), 10));
+    expect(clipSeconds.length).toBeGreaterThanOrEqual(2);
+    for (const sec of clipSeconds) {
+      expect(sec).toBeGreaterThanOrEqual(3);
+      expect(sec).toBeLessThanOrEqual(10);
     }
 
     const concatNode = resolved.nodes.find((n) => n.data.kind === 'videoConcat');
-    expect(concatNode?.data.config.expectedDurationSeconds).toBe('15');
+    expect(concatNode, 'stitched template must contain a videoConcat').toBeDefined();
+    expect(Number(concatNode?.data.config.expectedDurationSeconds)).toBe(
+      clipSeconds.reduce((sum, sec) => sum + sec, 0),
+    );
 
     const validation = validateWorkflowGraph(resolved.nodes, resolved.edges, 'template-var-project');
     expect(validation.valid, JSON.stringify(validation.errors)).toBe(true);
@@ -151,8 +167,8 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
         <TemplatesModal isOpen onClose={close} onApplyTemplate={apply} />,
       );
 
-      // Default selected template is Character Sheet Studio: shows 6 blueprint cells, zero manual 17-field form wall!
-      expect(container.querySelectorAll('.tpl-blueprint-cell')).toHaveLength(6);
+      // Default selected template is the first built-in Character Sheet: shows blueprint cells, zero manual 17-field form wall!
+      expect(container.querySelectorAll('.tpl-blueprint-cell')).toHaveLength(CHARACTER_SHEET_BLUEPRINT_SECTIONS.length);
       expect(container.querySelectorAll('.tpl-var-field')).toHaveLength(0);
 
       const briefInput = getByLabelText('Mô tả ngắn cho AI tự điền mẫu') as HTMLTextAreaElement;
@@ -171,12 +187,14 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
       // Filter by Video mẫu & verify un-extended standard Google Flow video cards render
       fireEvent.click(getByRole('button', { name: /Video mẫu/i }));
       const videoCards = [...container.querySelectorAll<HTMLElement>('.tpl-card-showcase')];
-      expect(videoCards).toHaveLength(5);
+      expect(videoCards).toHaveLength(BUILTIN_TEMPLATES.filter((t) => t.templateKind === 'video').length);
+      expect(videoCards.length).toBeGreaterThanOrEqual(3);
 
       // Switch back to Nhân vật filter & click Tạo bằng AI (tự điền mẫu)
       fireEvent.click(getByRole('button', { name: /Nhân vật/i }));
       const charCards = [...container.querySelectorAll<HTMLElement>('.tpl-card-showcase')];
-      expect(charCards).toHaveLength(3);
+      expect(charCards).toHaveLength(BUILTIN_TEMPLATES.filter((t) => t.templateKind === 'character').length);
+      expect(charCards.length).toBeGreaterThanOrEqual(2);
       const studioBrief = getByLabelText('Mô tả ngắn cho AI tự điền mẫu') as HTMLTextAreaElement;
       fireEvent.change(studioBrief, {
         target: { value: 'Nữ đầu bếp Naya 26 tuổi, tóc búi cao nâu đậm, áo thun coral' },
@@ -223,63 +241,72 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
     expect(created).toBeDefined();
     expect(created?.variables).toEqual(['nhân_vật', 'bối_cảnh']);
     expect(created?.nodes.some((n) => n.data.kind === 't2v')).toBe(true);
-    expect(created?.preview?.src).toBeTruthy();
+    // Custom templates never inherit bundled stock art: preview is either a captured canvas image or the empty placeholder.
+    expect(created?.preview).toBeDefined();
+    expect(String(created?.preview?.src ?? '')).not.toContain('template-previews/');
 
     const validation = validateWorkflowGraph(created!.nodes, created!.edges, 'custom-var-tpl');
     expect(validation.valid, JSON.stringify(validation.errors)).toBe(true);
   });
 
-  it('ships every built-in template (all 16) with existing preview media files on disk', () => {
-    expect(BUILTIN_TEMPLATES.length).toBeGreaterThanOrEqual(16);
+  it('ships no built-in that references template-previews/ stock art, and omitted previews are valid', () => {
+    expect(BUILTIN_TEMPLATES.length).toBeGreaterThanOrEqual(11);
     const publicDir = resolve(__dirname, '../../public');
 
     for (const tpl of BUILTIN_TEMPLATES) {
-      expect(tpl.preview, `missing preview on ${tpl.id}`).toBeDefined();
-      expect(tpl.preview?.src).toBeTruthy();
-      expect(tpl.preview?.alt.trim().length).toBeGreaterThan(0);
-
-      const srcPath = resolve(publicDir, tpl.preview!.src);
-      expect(existsSync(srcPath), `missing file ${srcPath}`).toBe(true);
-      expect(statSync(srcPath).size).toBeGreaterThan(0);
-
-      if (tpl.preview!.kind === 'video') {
-        expect(tpl.preview!.poster, `missing video poster on ${tpl.id}`).toBeTruthy();
-        const posterPath = resolve(publicDir, tpl.preview!.poster!);
-        expect(existsSync(posterPath), `missing poster file ${posterPath}`).toBe(true);
-        expect(statSync(posterPath).size).toBeGreaterThan(0);
+      const srcs = [tpl.preview?.src, tpl.preview?.poster, tpl.sampleCharacterOutput?.preview?.src].filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      );
+      for (const src of srcs) {
+        expect(src.includes('template-previews/'), `${tpl.id} references stock art ${src}`).toBe(false);
+        expect(LEGACY_STOCK_PREVIEW_SRCS.has(src), `${tpl.id} reuses legacy stock preview ${src}`).toBe(false);
+        // Anything bundled that IS referenced must really exist on disk (no dangling paths).
+        if (!/^(data:|blob:|https?:|idb:)/.test(src)) {
+          expect(existsSync(resolve(publicDir, src)), `${tpl.id} dangling preview ${src}`).toBe(true);
+        }
       }
+      if (tpl.preview) expect(tpl.preview.alt.trim().length).toBeGreaterThan(0);
     }
+
+    // The retired stock art directory must not be used by any built-in at all.
+    const placeholderPreview = defaultPreviewForTemplate({ id: 'x', title: 'Mẫu', templateKind: 'video' });
+    expect(placeholderPreview.src).toBe('');
   });
 
-  it('renders image/video sample previews on every card, Inspector player, and Escape-closable Lightbox', () => {
+  it('renders the neutral placeholder (no stock image/video) on every card and in the Inspector when previews are omitted', () => {
     const closeModal = vi.fn();
     const { container, getByRole, queryByRole } = render(
       <TemplatesModal isOpen onClose={closeModal} onApplyTemplate={vi.fn(() => true)} />,
     );
 
-    const cardMediaImgs = [...container.querySelectorAll<HTMLImageElement>('.tpl-card-showcase .tpl-card-media img')];
-    expect(cardMediaImgs).toHaveLength(BUILTIN_TEMPLATES.length);
-    for (const img of cardMediaImgs) {
-      expect(img.getAttribute('src')).toBeTruthy();
-      expect((img.getAttribute('alt') || '').trim().length).toBeGreaterThan(0);
+    const cards = [...container.querySelectorAll<HTMLElement>('.tpl-card-showcase')];
+    expect(cards).toHaveLength(BUILTIN_TEMPLATES.length);
+    const withoutPreview = BUILTIN_TEMPLATES.filter((t) => !t.preview).length;
+    expect(withoutPreview).toBeGreaterThan(0);
+    const placeholders = cards.filter((card) => card.querySelector('.tpl-card-media')?.textContent?.includes('Chưa có ảnh/video mẫu'));
+    expect(placeholders).toHaveLength(withoutPreview);
+    for (const card of cards) {
+      const media = card.querySelector('.tpl-card-media');
+      expect(media, 'every card keeps a media slot').toBeTruthy();
+      for (const el of media!.querySelectorAll('img, video')) {
+        expect(el.getAttribute('src') ?? '').not.toContain('template-previews/');
+      }
     }
 
-    // Default first template is tpl-character-sheet-studio (image)
-    const inspectorImg = container.querySelector<HTMLImageElement>('.tpl-inspector-media img');
-    expect(inspectorImg?.getAttribute('src')).toContain('tpl-character-sheet-studio.jpg');
+    // Default selected template (first built-in) shows the neutral placeholder in the Inspector, with no zoom/lightbox.
+    const first = BUILTIN_TEMPLATES[0];
+    if (!first.preview) {
+      expect(container.querySelector('.tpl-inspector-media')?.textContent).toContain('Chưa có ảnh/video mẫu');
+      expect(container.querySelector('.tpl-inspector-media img')).toBeNull();
+      expect(container.querySelector('.tpl-inspector-media video')).toBeNull();
+      expect(queryByRole('button', { name: /Phóng to/i })).toBeNull();
+    }
 
-    // Open Lightbox & verify Escape closes lightbox without closing parent modal
-    fireEvent.click(getByRole('button', { name: /Phóng to/i }));
-    expect(getByRole('dialog', { name: 'Xem mẫu kích thước lớn' })).toBeTruthy();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(queryByRole('dialog', { name: 'Xem mẫu kích thước lớn' })).toBeNull();
-    expect(closeModal).not.toHaveBeenCalled();
-
-    // Select video template & verify <video> renders with src and poster in Inspector
+    // Switching tabs keeps the placeholder (never falls back to stock art).
     fireEvent.click(getByRole('button', { name: /Video mẫu/i }));
-    const inspectorVideo = container.querySelector<HTMLVideoElement>('.tpl-inspector-media video');
-    expect(inspectorVideo?.getAttribute('src')).toContain('tpl-video-template-short-t2v.mp4');
-    expect(inspectorVideo?.getAttribute('poster')).toContain('tpl-video-template-short-t2v.jpg');
+    expect(container.querySelector('.tpl-inspector-media')?.textContent).toContain('Chưa có ảnh/video mẫu');
+    expect(container.querySelector('.tpl-inspector-media video')).toBeNull();
+    expect(closeModal).not.toHaveBeenCalled();
   });
 
   it('extractSafeCanvasPreview keeps local data URLs and rejects signed provider https URLs', () => {

@@ -6,7 +6,8 @@ import { deriveRegistryConfig, durationOptions, modelFamilyOptions } from '../..
 
 describe('All built-in FlowGraph workflow templates — automated acceptance matrix', () => {
   it('has unique, non-empty template ids and titles', () => {
-    expect(BUILTIN_TEMPLATES.length).toBeGreaterThan(0);
+    expect(BUILTIN_TEMPLATES.length).toBeGreaterThanOrEqual(11);
+    expect(BUILTIN_TEMPLATES.every(t => t.id.trim().length > 0 && t.title.trim().length > 0)).toBe(true);
     expect(new Set(BUILTIN_TEMPLATES.map(t => t.id)).size).toBe(BUILTIN_TEMPLATES.length);
     expect(new Set(BUILTIN_TEMPLATES.map(t => t.title)).size).toBe(BUILTIN_TEMPLATES.length);
   });

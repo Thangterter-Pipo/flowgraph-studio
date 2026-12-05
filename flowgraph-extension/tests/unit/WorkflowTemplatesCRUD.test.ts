@@ -17,11 +17,23 @@ describe('WorkflowTemplates CRUD — Add, Edit, Clone, Delete Custom Templates',
     };
   };
 
-  it('starts empty when custom storage is empty (no default built-in templates)', () => {
+  it('returns exactly the professional built-ins when custom storage is empty', () => {
     const storage = createMockStorage();
     const list = loadAllTemplates(storage);
-    expect(BUILTIN_TEMPLATES).toEqual([]);
-    expect(list).toEqual([]);
+    expect(BUILTIN_TEMPLATES.length).toBeGreaterThanOrEqual(11);
+    expect(list).toEqual(BUILTIN_TEMPLATES);
+    expect(list.some((t) => t.id.startsWith('custom-tpl-'))).toBe(false);
+  });
+
+  it('keeps built-ins first and appends custom templates after them', () => {
+    const storage = createMockStorage();
+    const created = saveCustomTemplate(
+      { title: 'Order Probe', description: 'd', category: 'custom', tags: [], nodes: [], edges: [] },
+      storage,
+    );
+    const list = loadAllTemplates(storage);
+    expect(list.slice(0, BUILTIN_TEMPLATES.length)).toEqual(BUILTIN_TEMPLATES);
+    expect(list.at(-1)?.id).toBe(created.id);
   });
 
   it('adds a new custom template (THÊM)', () => {

@@ -18,6 +18,7 @@ import {
 } from '../../src/ui/studio/workflowTemplates';
 import {
   applyQuickBriefToValues,
+  extractTemplateVariables,
   resolveTemplateWithVariables,
   validateTemplateAspectRatio,
   validateTemplateDuration,
@@ -481,11 +482,19 @@ describe('Wave 2 — TemplatesModal Quick Brief, Live Preview, Validation & Cust
     expect(validateTemplateDuration('abc')).toMatch(/thời lượng chưa hợp lệ/i);
     expect(validateTemplateDuration('999s')).toMatch(/3s đến 300s/i);
 
-    const storyTpl = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-video-template-story-3act')!;
-    const mapped = applyQuickBriefToValues(storyTpl, storyTpl.defaultValues ?? {}, 'Cuộc đua xe bay trên mây');
-    expect(mapped.appliedToKey).toBe('chủ_đề');
+    const storyTpl = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-pro-ugc-ad-32s')!;
+    expect(storyTpl).toBeDefined();
+    const storyVars = extractTemplateVariables(storyTpl);
+    const expectedKey = (['chủ_đề', 'câu_chuyện', 'bối_cảnh', 'nhân_vật'] as const).find((key) =>
+      storyVars.includes(key),
+    );
+    expect(expectedKey).toBeDefined();
+    const mapped = applyQuickBriefToValues(storyTpl, {}, 'Cuộc đua xe bay trên mây');
+    expect(mapped.appliedToKey).toBe(expectedKey);
     const resolved = resolveTemplateWithVariables(storyTpl, storyTpl.defaultValues ?? {}, 'Cuộc đua xe bay trên mây');
-    expect(resolved.promptTemplate).toContain('Cuộc đua xe bay trên mây');
+    expect(resolved.promptTemplate ?? resolved.nodes.map((n) => n.data.config.prompt ?? '').join('\n')).toContain(
+      'Cuộc đua xe bay trên mây',
+    );
 
     render(<TemplatesModal isOpen onClose={vi.fn()} onApplyTemplate={vi.fn(() => true)} />);
     // Select Video mẫu so quick tỷ_lệ & thời_lượng inputs are displayed

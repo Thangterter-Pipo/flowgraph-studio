@@ -133,20 +133,15 @@ describe('Node conflict remediation — palette & templates', () => {
     }
   });
 
-  it('gemini enhance template actually contains a gemini node', () => {
-    const template = BUILTIN_TEMPLATES.find((item) => item.id === 'tpl-gemini-enhance-t2i');
-    expect(template).toBeDefined();
-    expect(template?.nodes.some((node) => node.data.kind === 'gemini')).toBe(true);
-  });
-
-  it('benchmark template does not stack two nodes on the same coordinates', () => {
-    const template = BUILTIN_TEMPLATES.find((item) => item.id === 'tpl-all-nodes-benchmark');
-    expect(template).toBeDefined();
-    const seen = new Set<string>();
-    for (const node of template?.nodes ?? []) {
-      const key = `${node.position.x},${node.position.y}`;
-      expect(seen.has(key), `${node.id} at ${key}`).toBe(false);
-      seen.add(key);
+  it('built-in templates are non-empty and never stack two nodes on the same coordinates', () => {
+    expect(BUILTIN_TEMPLATES.length).toBeGreaterThan(0);
+    for (const template of BUILTIN_TEMPLATES) {
+      const seen = new Set<string>();
+      for (const node of template.nodes) {
+        const key = `${node.position.x},${node.position.y}`;
+        expect(seen.has(key), `${template.id}: ${node.id} at ${key}`).toBe(false);
+        seen.add(key);
+      }
     }
   });
 

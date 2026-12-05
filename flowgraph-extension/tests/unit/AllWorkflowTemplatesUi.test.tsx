@@ -7,7 +7,11 @@ import { BUILTIN_TEMPLATES } from '../../src/ui/studio/workflowTemplates';
 beforeEach(() => localStorage.clear());
 afterEach(() => cleanup());
 
-describe('Templates Library UI — load all 12 built-in workflows from FlowGraph controls', () => {
+describe('Templates Library UI — load every built-in professional workflow from FlowGraph controls', () => {
+  it('has a non-empty built-in catalog to exercise', () => {
+    expect(BUILTIN_TEMPLATES.length).toBeGreaterThanOrEqual(11);
+  });
+
   it.each(BUILTIN_TEMPLATES)('applies $id via its visible Dùng mẫu button', template => {
     const apply = vi.fn().mockReturnValue(true);
     const close = vi.fn();

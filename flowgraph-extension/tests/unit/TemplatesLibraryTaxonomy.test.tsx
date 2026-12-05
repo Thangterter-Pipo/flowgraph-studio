@@ -48,6 +48,15 @@ function getRuleDecls(root: Root, selectorPattern: RegExp): Record<string, strin
   return decls;
 }
 
+/** Category tab (not a template card whose title may also start with the same words). */
+function categoryButton(label: string): HTMLButtonElement {
+  const match = [...document.querySelectorAll<HTMLButtonElement>('.tpl-category-filters .tpl-cat-btn')].find((b) =>
+    (b.textContent ?? '').replace(/\s+/g, ' ').trim().startsWith(label),
+  );
+  if (!match) throw new Error('category tab not found: ' + label);
+  return match;
+}
+
 beforeEach(() => {
   localStorage.clear();
 });
@@ -99,7 +108,7 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
 
   it('guarantees EVERY built-in Nhân vật recipe includes a sample character output in metadata, Inspector UI, and applied graph', () => {
     const charTemplates = BUILTIN_TEMPLATES.filter((t) => t.templateKind === 'character');
-    expect(charTemplates.length).toBeGreaterThanOrEqual(3);
+    expect(charTemplates.length).toBeGreaterThanOrEqual(2);
 
     for (const tpl of charTemplates) {
       expect(tpl.sampleCharacterOutput, `missing sampleCharacterOutput on ${tpl.id}`).toBeDefined();
@@ -110,7 +119,10 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
       expect(sample.outputFormat.trim().length).toBeGreaterThan(0);
       expect(sample.colorPalette.length).toBeGreaterThanOrEqual(3);
       expect(sample.highlights.length).toBeGreaterThanOrEqual(2);
-      expect(sample.preview.src).toBeTruthy();
+      // Built-ins intentionally ship no stock art: the preview slot may be an empty neutral placeholder,
+      // but it must never point at bundled template-previews/ stock files.
+      expect(sample.preview, `missing preview slot on ${tpl.id}`).toBeDefined();
+      expect(String(sample.preview.src ?? '')).not.toContain('template-previews/');
       expect(sample.outputNodeId).toBeTruthy();
 
       const outputNode = tpl.nodes.find((n) => n.id === sample.outputNodeId);
@@ -131,7 +143,7 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     const { container } = render(
       <TemplatesModal isOpen onClose={vi.fn()} onApplyTemplate={apply} />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /^Nhân vật/i }));
+    fireEvent.click(categoryButton('Nhân vật'));
     const sampleCard = container.querySelector('.tpl-char-sample-card');
     expect(sampleCard).toBeTruthy();
     expect(sampleCard?.textContent).toContain('Đầu ra nhân vật mẫu');
@@ -161,7 +173,7 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     );
 
     // Switch to Nhân vật tab and click "Lưu canvas thành mẫu" -> opens editor defaulting to Nhân vật
-    fireEvent.click(screen.getByRole('button', { name: /^Nhân vật/i }));
+    fireEvent.click(categoryButton('Nhân vật'));
     fireEvent.click(screen.getByRole('button', { name: /Lưu canvas thành mẫu/i }));
 
     const kindSelect = screen.getByLabelText('Loại mẫu') as HTMLSelectElement;
@@ -184,15 +196,15 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     expect(created?.sampleCharacterOutput?.visualAppearance).toContain('Tóc bạch kim');
 
     // Visible in Nhân vật
-    fireEvent.click(screen.getByRole('button', { name: /^Nhân vật/i }));
+    fireEvent.click(categoryButton('Nhân vật'));
     expect(container.textContent).toContain('Công thức Luna Starlight');
 
     // Visible in Của tôi
-    fireEvent.click(screen.getByRole('button', { name: /^Của tôi/i }));
+    fireEvent.click(categoryButton('Của tôi'));
     expect(container.textContent).toContain('Công thức Luna Starlight');
 
     // Visible in Tất cả
-    fireEvent.click(screen.getByRole('button', { name: /^Tất cả/i }));
+    fireEvent.click(categoryButton('Tất cả'));
     expect(container.textContent).toContain('Công thức Luna Starlight');
 
     // Validation passes cleanly
@@ -203,14 +215,17 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
 
   it('strictly enforces standard Google Flow un-extended duration limits (no extend, no concat, <= 10s single gen) in Video mẫu', () => {
     const videoTemplates = BUILTIN_TEMPLATES.filter((t) => t.templateKind === 'video');
-    expect(videoTemplates.length).toBeGreaterThanOrEqual(5);
+    expect(videoTemplates.length).toBeGreaterThanOrEqual(3);
 
     // Multi-scene / extended films must NOT be in Video mẫu
     const videoIds = new Set(videoTemplates.map((t) => t.id));
-    expect(videoIds.has('tpl-video-template-story-3act')).toBe(false);
-    expect(videoIds.has('tpl-multi-extend-sequence')).toBe(false);
-    expect(videoIds.has('tpl-extend-sequence')).toBe(false);
+    expect(videoIds.has('tpl-pro-storyboard-9grid-film')).toBe(false);
+    expect(videoIds.has('tpl-pro-dialogue-two-shot-16s')).toBe(false);
+    expect(videoIds.has('tpl-pro-ugc-ad-32s')).toBe(false);
     expect(videoIds.has('tpl-professional-film60-character-lock')).toBe(false);
+    for (const id of ['tpl-pro-product-hero-8s', 'tpl-pro-cinematic-establishing-8s', 'tpl-pro-before-after-morph-8s']) {
+      expect(videoIds.has(id), `${id} must be a Video mẫu`).toBe(true);
+    }
 
     for (const tpl of videoTemplates) {
       // Zero extend nodes and zero videoConcat stitch nodes
@@ -243,7 +258,7 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     const { container } = render(
       <TemplatesModal isOpen onClose={vi.fn()} onApplyTemplate={vi.fn(() => true)} />,
     );
-    fireEvent.click(screen.getByRole('button', { name: /^Video mẫu/i }));
+    fireEvent.click(categoryButton('Video mẫu'));
     expect(container.querySelector('.tpl-duration-badge')?.textContent).toMatch(/Chuẩn Flow/i);
 
     const durationInput = screen.getByLabelText('Nhập thời lượng video');
@@ -254,15 +269,19 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
 
   it('equips Quy trình short-film workflows with editable Nhân vật, Bối cảnh, Câu chuyện & Công thức thời lượng controls', () => {
     const workflowTemplates = BUILTIN_TEMPLATES.filter((t) => t.templateKind === 'workflow');
-    expect(workflowTemplates.length).toBeGreaterThanOrEqual(8);
+    expect(workflowTemplates.length).toBeGreaterThanOrEqual(6);
 
     const workflowIds = new Set(workflowTemplates.map((t) => t.id));
-    expect(workflowIds.has('tpl-video-template-story-3act')).toBe(true);
-    expect(workflowIds.has('tpl-professional-film60-character-lock')).toBe(true);
-    expect(workflowIds.has('tpl-professional-cooking-shorts-com-chien-trung-40s')).toBe(true);
-    expect(workflowIds.has('tpl-multi-extend-sequence')).toBe(true);
-    expect(workflowIds.has('tpl-extend-sequence')).toBe(true);
-    expect(workflowIds.has('tpl-libtv-storyboard-grid')).toBe(true);
+    for (const id of [
+      'tpl-pro-storyboard-9grid-film',
+      'tpl-pro-dialogue-two-shot-16s',
+      'tpl-pro-ugc-ad-32s',
+      'tpl-professional-film60-character-lock',
+      'tpl-professional-cooking-shorts-com-chien-trung-40s',
+      'tpl-professional-cooking-shorts-ga-xao-sa-ot-10shot',
+    ]) {
+      expect(workflowIds.has(id), `${id} must be a Quy trình`).toBe(true);
+    }
 
     for (const tpl of workflowTemplates) {
       expect(tpl.durationFormula, `${tpl.id} missing durationFormula`).toBeDefined();
@@ -275,7 +294,7 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
       <TemplatesModal isOpen onClose={vi.fn()} onApplyTemplate={apply} />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /^Quy trình/i }));
+    fireEvent.click(categoryButton('Quy trình'));
     expect(container.querySelector('.tpl-workflow-customizer')).toBeTruthy();
 
     const charInput = screen.getByLabelText('Nhân vật quy trình') as HTMLInputElement;
@@ -313,8 +332,8 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     expect(report.valid, JSON.stringify(report.errors)).toBe(true);
 
     // Director prompt also carries the duration formula & swapped inputs
-    const story3Act = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-video-template-story-3act')!;
-    const directorPrompt = buildDirectorPromptFromTemplate(story3Act, {
+    const ugcAd = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-pro-ugc-ad-32s')!;
+    const directorPrompt = buildDirectorPromptFromTemplate(ugcAd, {
       'nhân_vật': 'Sora, phi công tàu lượn 22 tuổi',
       'bối_cảnh': 'Quần đảo gió nổi trên tầng mây bạc',
       'câu_chuyện': 'Sora vượt bão sét để giao bản đồ hải trình cổ',
@@ -348,15 +367,15 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     );
 
     // Visible in Của tôi
-    fireEvent.click(screen.getByRole('button', { name: /^Của tôi/i }));
+    fireEvent.click(categoryButton('Của tôi'));
     expect(container.textContent).toContain(customWf.title);
 
     // Visible in Quy trình
-    fireEvent.click(screen.getByRole('button', { name: /^Quy trình/i }));
+    fireEvent.click(categoryButton('Quy trình'));
     expect(container.textContent).toContain(customWf.title);
 
     // Visible in Tất cả
-    fireEvent.click(screen.getByRole('button', { name: /^Tất cả/i }));
+    fireEvent.click(categoryButton('Tất cả'));
     expect(container.textContent).toContain(customWf.title);
   });
 
@@ -433,14 +452,15 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     expect(catButtons.slice(1).every((b) => b.getAttribute('aria-pressed') === 'false')).toBe(true);
 
     // Switch to Nhân vật -> aria-pressed updates and cards show sample character output caption
-    fireEvent.click(screen.getByRole('button', { name: /^Nhân vật/i }));
+    fireEvent.click(categoryButton('Nhân vật'));
     expect(catButtons[1].getAttribute('aria-pressed')).toBe('true');
     const sampleCaptions = [...container.querySelectorAll('.tpl-card-sample-caption')];
-    expect(sampleCaptions.length).toBeGreaterThanOrEqual(3);
+    expect(sampleCaptions.length).toBe(BUILTIN_TEMPLATES.filter((t) => t.templateKind === 'character').length);
+    expect(sampleCaptions.length).toBeGreaterThanOrEqual(2);
     expect(sampleCaptions[0].textContent).toMatch(/Mẫu đầu ra:/i);
 
     // Switch to Video mẫu -> quick presets include 5s, 8s, 10s, 15s (and manual drawer also restricts thời_lượng presets to <=15s!)
-    fireEvent.click(screen.getByRole('button', { name: /^Video mẫu/i }));
+    fireEvent.click(categoryButton('Video mẫu'));
     const quickDurationGroup = screen.getByLabelText('Nhập thời lượng video').closest('.tpl-quick-group')!;
     const quickPresetLabels = [...quickDurationGroup.querySelectorAll<HTMLButtonElement>('.tpl-var-preset-btn')].map(
       (b) => b.textContent?.trim(),
@@ -479,7 +499,7 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     );
 
     // Go to Video mẫu and click "Lưu canvas thành mẫu" -> warns because canvas has extend node!
-    fireEvent.click(screen.getByRole('button', { name: /^Video mẫu/i }));
+    fireEvent.click(categoryButton('Video mẫu'));
     fireEvent.click(screen.getByRole('button', { name: /Lưu canvas thành mẫu/i }));
 
     const guardNote = container.querySelector('.tpl-editor-video-guard-note');

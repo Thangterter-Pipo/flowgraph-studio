@@ -20,6 +20,8 @@ import {
   type WorkflowDurationFormulaSpec,
   type WorkflowTemplate,
 } from './customTemplateStorage';
+import { CHARACTER_AND_SHORT_TEMPLATES } from './builtinTemplates/characterAndShortTemplates';
+import { PRODUCTION_WORKFLOW_TEMPLATES } from './builtinTemplates/productionWorkflowTemplates';
 
 export {
   TEMPLATE_STORAGE_KEY,
@@ -132,10 +134,14 @@ export function buildTemplateNodesFromPromptTemplate(
 }
 
 /**
- * Built-in templates intentionally start empty so the user builds their own
- * curated template library from scratch.
+ * Professional built-in catalog: character/short templates plus production-grade
+ * multi-stage workflows. Built-ins ship without stock preview art (the UI shows a
+ * neutral placeholder) and are never run through custom-template sanitizers.
  */
-export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [];
+export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
+  ...CHARACTER_AND_SHORT_TEMPLATES,
+  ...PRODUCTION_WORKFLOW_TEMPLATES,
+];
 
 export function loadAllTemplates(storage?: Pick<Storage, 'getItem'>): WorkflowTemplate[] {
   try {

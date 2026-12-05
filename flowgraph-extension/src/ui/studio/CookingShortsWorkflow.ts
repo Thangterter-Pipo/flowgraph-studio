@@ -44,14 +44,12 @@ export const EGG_FRIED_RICE_SHORTS: CookingShortsSpec = {
     'Ít muối và tiêu tùy khẩu vị',
   ],
   styleBible: [
-    'ONE consistent bright clean contemporary Vietnamese home kitchen.',
-    'Pale beige stone countertop, ONE single-handle dark cast-iron wok, walnut chopping board, white ceramic ingredient bowls, warm natural window light.',
-    'Only one adult cook visible through two clean bare hands entering from the bottom/side edge, no jewelry, neutral dark-blue apron.',
-    'Photoreal professional food commercial cinematography, unobstructed framing, ultra detailed appetizing steam, authentic ingredient colors, realistic physics.',
-    'Vertical 9:16 full-frame composition, all key cooking action within central safe 70%, no letterbox.',
-    'NO tripod, NO camera gear, NO camera stand, NO overhead rig, NO hands from opposite sides, no graphic overlays, NO on-screen text, NO subtitles, NO watermark or logos, NO extra fingers, NO changing utensils, NO ingredient substitutions.',
-    'Keep continuity of quantity: one bowl of cold rice, exactly two eggs, one wok. Edible-looking food, properly cooked.',
-    'Pure natural kitchen ASMR sound only (knife chops, ceramic bowl, egg sizzling, wok stirring), NO background music, NO piano, NO voiceover.',
+    'ONE bright clean Vietnamese home kitchen: pale beige stone counter, ONE dark cast-iron wok, walnut board, white ceramic bowls, warm window light.',
+    'One adult cook seen only as two clean bare hands from the bottom edge, dark-blue apron.',
+    'Photoreal food commercial look, vertical 9:16, key action inside the central safe 70%.',
+    'NO tripod, NO camera gear, no graphic overlays, NO text, NO subtitles, NO logos, NO extra fingers.',
+    'Constant quantities: one bowl of cold rice, two eggs, one wok.',
+    'Pure kitchen ASMR sound only, NO background music, NO voiceover.',
   ].join(' '),
   stages: [
     {
@@ -236,7 +234,7 @@ export function buildCookingShortsWorkflow(spec: CookingShortsSpec = EGG_FRIED_R
 
   const t2vBaseConfig = sourceSeconds === 10
     ? {
-        model: 'Omni 1.1 Flash', usageKey: 'veo_omni_flash_10s', duration: '10 seconds', aspectRatio: '9:16 (Portrait)',
+        model: 'Omni 1.1 Flash', usageKey: 'veo_omni_flash_10s', duration: '10 seconds', aspectRatio: '9:16',
         targetResolution: '720p', resolution: '720p', serviceTier: 'SERVICE_TIER_INTERMEDIATE', batchCount: '1', nativeAudio: 'Enabled',
       }
     : chooseConfig('t2v', '9:16', 'SERVICE_TIER_INTERMEDIATE', sourceSeconds, 'standard')!;

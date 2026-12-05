@@ -21,12 +21,12 @@ export const TIGER_FILM_60: Film60Spec = {
   characterBible: HERO,
   environmentBible: WORLD,
   beats: [
-    { title: 'Mở đầu', keyframe: 'Wide forest landscape with single cyber tiger entering wet path, distant research station; low crane angle and blue mushrooms.', motion: '10s: One slowly descending crane tracking shot of adult cyber tiger walking naturally through rainy jungle, then hearing distant distressed cry and stopping. Rain, insects, wet paws, low synth drone. No jump cuts.' },
-    { title: 'Phát hiện', keyframe: 'Low medium shot: same adult cyber tiger approaches tiny orange cub trapped behind bent glowing abandoned laboratory cage bars.', motion: '10s: Slow sideways dolly reveals frightened tiger cub behind bent bars, adult carefully lowers head with concern. Realistic motion. Native sound of whimper, rain, electric hum, gentle worried strings.' },
-    { title: 'Đe dọa', keyframe: 'Low angle, three BLACK hunter drones with narrow RED searchlight beams high in wet jungle, adult cyborg tiger shielding cub.', motion: '10s: Three drones descend searching trees, red scans lock onto tiger, tiger places body between hunters and cub. Slow camera push and rack focus. Buzzing drones, beep scans, tense bass pulse and rain.' },
-    { title: 'Truy đuổi', keyframe: 'Dynamic side view of SAME cybernetic adult tiger sprinting away from cub while drones pursue along turquoise forest path.', motion: '10s: Continuous lateral tracking tiger sprint through dense wet forest to lure drones away, energy sparks strike empty trees behind, physically plausible foot strikes. Splashing paws, drone motors, percussion.' },
-    { title: 'Hy sinh và hồi sinh', keyframe: 'Emotional medium shot of same adult cyber tiger protecting small cub under hanging vines, shoulder armor and blue reactor visible.', motion: '10s: One drone beam hits armor harmlessly, adult stumbles, blue chest core dims; cub touches its robotic paw; luminescent vines reenergize its core and it slowly rises. Impact followed by silence, rain and rising hopeful strings. No graphic violence.' },
-    { title: 'Bình minh', keyframe: 'Very wide back three-quarter shot of same cyber tiger and rescued cub heading toward golden dawn beyond wet turquoise forest.', motion: '10s: Adult tiger and rescued cub slowly walk side by side away from ruined lab; camera gracefully cranes up and pulls back, clouds part and forest lights up at sunrise. Natural bird sounds, wind and hopeful orchestral finale. No credits or text.' },
+    { title: 'Mở đầu', keyframe: 'Wide forest landscape with single cyber tiger entering wet path, distant research station; low crane angle and blue mushrooms.', motion: '10s: One slowly descending crane shot follows the adult cyber tiger walking naturally along the rainy jungle path until it stops and lifts its head toward a distant distressed cry. Rain, insects and wet paws on mud only, no music, no jump cuts.' },
+    { title: 'Phát hiện', keyframe: 'Low medium shot: same adult cyber tiger approaches tiny orange cub trapped behind bent glowing abandoned laboratory cage bars.', motion: '10s: One slow sideways dolly reveals the frightened tiger cub behind the bent bars while the adult carefully lowers its head with concern. Whimper, steady rain and a faint electric hum only, no music.' },
+    { title: 'Đe dọa', keyframe: 'Low angle, three BLACK hunter drones with narrow RED searchlight beams high in wet jungle, adult cyborg tiger shielding cub.', motion: '10s: Three drones descend through the trees and the adult tiger steps its body between the red scan beams and the cub. One slow push-in. Drone motors, beeping scans and rain only, no music.' },
+    { title: 'Truy đuổi', keyframe: 'Dynamic side view of SAME cybernetic adult tiger sprinting away from cub while drones pursue along turquoise forest path.', motion: '10s: The adult cyber tiger sprints along the turquoise forest path to lure the drones away from the cub, physically plausible foot strikes. One continuous lateral tracking shot. Splashing paws and drone motors only, no music.' },
+    { title: 'Hy sinh và hồi sinh', keyframe: 'Emotional medium shot of same adult cyber tiger protecting small cub under hanging vines, shoulder armor and blue reactor visible.', motion: '10s: The cub touches the dimmed robotic paw and glowing vines re-energize the blue chest core as the adult slowly rises. One slow push-in. Rain, soft crackle of vines and a calm exhale only, no music, no graphic violence.' },
+    { title: 'Bình minh', keyframe: 'Very wide back three-quarter shot of same cyber tiger and rescued cub heading toward golden dawn beyond wet turquoise forest.', motion: '10s: The adult tiger and the rescued cub walk side by side away from the ruined lab toward the golden dawn as clouds part. One graceful crane-up pull-back. Birdsong and wind only, no music, no credits or text.' },
   ],
 };
 
@@ -71,7 +71,7 @@ export function buildProfessionalFilm60(spec: Film60Spec = TIGER_FILM_60): Workf
     nodes.push(node(picturePrompt, 'prompt', 80, y, {
       title: String(n).padStart(2, '0') + ' · ' + beat.title,
       subtitle: 'Film keyframe direction',
-      config: { prompt: 'FILM ' + spec.title + ' / SHOT ' + n + '/6. Frame ONE. ' + shared +
+      config: { prompt: 'FILM ' + spec.title.replace(/\s*[—–]\s*/g, ', ') + ' / SHOT ' + n + '/6. Frame ONE. ' + shared +
         '\nKEYFRAME COMPOSITION: ' + beat.keyframe +
         '\nMatch the attached hero image strictly for actor identity and blue-purple visual style. No grid, no text.' },
     }));
