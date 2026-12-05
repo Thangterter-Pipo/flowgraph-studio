@@ -262,6 +262,34 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     const nodes = rt.getNodes();
     const edges = rt.getEdges();
     if (nodes.length === 0) return { success: false, error: 'CANVAS_EMPTY_FOR_TEMPLATE' };
+    const activePid = rt.getActiveProjectId();
+    const bible = activePid ? readFilmBible(activePid) : null;
+    const inferredDefaults: VideoTemplateValues = {};
+    if (bible?.characters?.length) {
+      inferredDefaults['nhân_vật'] = bible.characters.map((c) => c.name).filter(Boolean).join(', ');
+    } else {
+      const refTitles = nodes
+        .filter((n) => (n.data?.kind === 'uploadImage' || n.data?.kind === 't2i') && n.data?.title)
+        .map((n) => String(n.data.title).replace(/^Ảnh\s*\d+\s*[·:-]?\s*/i, '').replace(/\s*[·-]\s*Phục hồi chi tiết$/i, '').trim())
+        .filter(Boolean);
+      const uniqueRefs = Array.from(new Set(refTitles)).slice(0, 4);
+      if (uniqueRefs.length) inferredDefaults['nhân_vật'] = uniqueRefs.join(', ');
+    }
+    if (bible?.locations?.length) {
+      inferredDefaults['bối_cảnh'] = bible.locations.map((l) => l.name || l.description).filter(Boolean).join(', ');
+    }
+    if (bible?.project?.logline) inferredDefaults['câu_chuyện'] = bible.project.logline;
+    else if (typeof args.description === 'string' && args.description.trim()) {
+      inferredDefaults['câu_chuyện'] = args.description.trim();
+    }
+    if (bible?.style?.visual) inferredDefaults['phong_cách_hình_ảnh'] = bible.style.visual;
+    const firstVideoNode = nodes.find((n) => ['t2v', 'i2v', 'interpolation', 'reference'].includes(n.data?.kind));
+    const aspectMatch = String(firstVideoNode?.data?.config?.aspectRatio ?? '').match(/\b(16:9|9:16|1:1)\b/)?.[1];
+    if (aspectMatch) inferredDefaults['tỷ_lệ'] = aspectMatch;
+    const mergedDefaults: VideoTemplateValues = {
+      ...inferredDefaults,
+      ...(args.defaultValues && typeof args.defaultValues === 'object' ? (args.defaultValues as VideoTemplateValues) : {}),
+    };
     const created = saveCustomTemplate({
       title,
       description: typeof args.description === 'string' ? args.description.trim() : `Mẫu quy trình tạo từ Canvas (${nodes.length} node).`,
@@ -270,7 +298,7 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
       tags,
       nodes,
       edges,
-      ...(args.defaultValues && typeof args.defaultValues === 'object' ? { defaultValues: args.defaultValues as VideoTemplateValues } : {}),
+      ...(Object.keys(mergedDefaults).length > 0 ? { defaultValues: mergedDefaults } : {}),
       ...(typeof args.promptTemplate === 'string' ? { promptTemplate: args.promptTemplate } : {}),
     });
     return { success: true, template: { id: created.id, title: created.title, category: created.category, templateKind: created.templateKind, nodeCount: created.nodes.length, edgeCount: created.edges.length } };

@@ -5,6 +5,7 @@ import type {
   VideoTemplateVarKey,
 } from './videoTemplateVariables';
 import {
+  captureAndPersistCanvasPreview,
   cleanupTemplatePreviewMedia,
   defaultPreviewForTemplate,
   extractSafeCanvasPreview,
@@ -255,16 +256,55 @@ function notifyCustomTemplatesUpdated(): void {
   }
 }
 
+const VIDEO_SHOT_NODE_KINDS = new Set(['t2v', 'i2v', 'interpolation', 'reference']);
+
+export function inferDurationFormulaFromNodes(
+  nodes: readonly FlowNode[],
+): WorkflowDurationFormulaSpec | undefined {
+  const shotNodes = nodes.filter((n) => VIDEO_SHOT_NODE_KINDS.has(n.data?.kind));
+  const extendNodes = nodes.filter((n) => n.data?.kind === 'extend');
+  const shotCount = shotNodes.length;
+  if (shotCount === 0 && extendNodes.length === 0) return undefined;
+
+  const parseSec = (node: FlowNode): number => {
+    const raw = String(node.data?.config?.duration ?? '');
+    const m = raw.match(/(\d+)/);
+    const parsed = m ? Number.parseInt(m[1], 10) : 8;
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 8;
+  };
+  const allClips = [...shotNodes, ...extendNodes];
+  const totalSeconds = allClips.reduce((sum, n) => sum + parseSec(n), 0);
+  const effectiveShots = Math.max(1, shotCount || extendNodes.length);
+  const secondsPerShot = Math.max(1, Math.round(totalSeconds / allClips.length));
+  const hasConcat = nodes.some((n) => n.data?.kind === 'videoConcat');
+  const hasStoryboard = nodes.some((n) => n.data?.kind === 'storyboardSplit');
+  const mode: WorkflowDurationFormulaSpec['mode'] = hasStoryboard
+    ? 'storyboard-grid'
+    : hasConcat
+      ? 'multi-scene-concat'
+      : extendNodes.length > 0
+        ? 'extend-chain'
+        : 'hybrid';
+
+  return {
+    mode,
+    shotCount: effectiveShots,
+    secondsPerShot,
+    totalSeconds,
+    ...(extendNodes.length > 0 ? { extendStages: extendNodes.length } : {}),
+    formulaLabel: `${effectiveShots} cảnh × ${secondsPerShot}s = ${totalSeconds}s`,
+  };
+}
+
 export function saveCustomTemplate(
   template: Omit<WorkflowTemplate, 'id'>,
   storage?: Pick<Storage, 'getItem' | 'setItem'>,
 ): WorkflowTemplate {
   const s = getStorage(storage);
   const id = `custom-tpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const preview =
-    template.preview ??
-    extractSafeCanvasPreview(template.nodes) ??
-    defaultPreviewForTemplate(template);
+  const syncCanvasPreview = template.preview ?? extractSafeCanvasPreview(template.nodes);
+  const preview = syncCanvasPreview ?? defaultPreviewForTemplate(template);
+  const durationFormula = template.durationFormula ?? inferDurationFormulaFromNodes(template.nodes);
   const sanitizedBaseNodes = sanitizeTemplateNodes(template.nodes);
   const sampleCharacterOutput = ensureSampleCharacterOutput(
     { ...template, nodes: sanitizedBaseNodes, preview },
@@ -281,6 +321,7 @@ export function saveCustomTemplate(
     id,
     category: 'custom',
     preview,
+    ...(durationFormula ? { durationFormula } : {}),
     ...(sampleCharacterOutput ? { sampleCharacterOutput } : {}),
   };
   if (!s) return newTpl;
@@ -292,6 +333,11 @@ export function saveCustomTemplate(
     notifyCustomTemplatesUpdated();
   } catch (err) {
     console.warn('Failed to save custom template:', err);
+  }
+  if (!syncCanvasPreview && template.nodes.length > 0) {
+    void captureAndPersistCanvasPreview(template.nodes, template.title).then((captured) => {
+      if (captured) updateCustomTemplate(id, { preview: captured }, storage);
+    });
   }
   return newTpl;
 }

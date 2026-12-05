@@ -17,11 +17,11 @@ describe('WorkflowTemplates CRUD — Add, Edit, Clone, Delete Custom Templates',
     };
   };
 
-  it('loads builtin templates when custom storage is empty', () => {
+  it('starts empty when custom storage is empty (no default built-in templates)', () => {
     const storage = createMockStorage();
     const list = loadAllTemplates(storage);
-    expect(list.length).toBeGreaterThanOrEqual(BUILTIN_TEMPLATES.length);
-    expect(list.map((t) => t.id)).toEqual(expect.arrayContaining(['tpl-standard-t2i-i2v', 'tpl-pure-t2v']));
+    expect(BUILTIN_TEMPLATES).toEqual([]);
+    expect(list).toEqual([]);
   });
 
   it('adds a new custom template (THÊM)', () => {
@@ -85,14 +85,24 @@ describe('WorkflowTemplates CRUD — Add, Edit, Clone, Delete Custom Templates',
 
   it('clones an existing template into a new custom template (NHÂN BẢN)', () => {
     const storage = createMockStorage();
-    const builtin = BUILTIN_TEMPLATES[0];
+    const source = saveCustomTemplate(
+      {
+        title: 'Base Film Pipeline',
+        description: 'Reusable base template',
+        category: 'custom',
+        tags: ['Film'],
+        nodes: [],
+        edges: [],
+      },
+      storage,
+    );
 
-    const cloned = cloneAsCustomTemplate(builtin, 'Custom Clone of ' + builtin.title, storage);
+    const cloned = cloneAsCustomTemplate(source, 'Custom Clone of ' + source.title, storage);
     expect(cloned.id).toMatch(/^custom-tpl-/);
-    expect(cloned.title).toBe('Custom Clone of ' + builtin.title);
+    expect(cloned.title).toBe('Custom Clone of ' + source.title);
     expect(cloned.category).toBe('custom');
-    expect(cloned.nodes.length).toBe(builtin.nodes.length);
-    expect(cloned.edges.length).toBe(builtin.edges.length);
+    expect(cloned.nodes.length).toBe(source.nodes.length);
+    expect(cloned.edges.length).toBe(source.edges.length);
 
     const list = loadAllTemplates(storage);
     expect(list.some((t) => t.id === cloned.id)).toBe(true);

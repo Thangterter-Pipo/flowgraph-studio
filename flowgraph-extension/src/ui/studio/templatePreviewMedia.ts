@@ -67,38 +67,134 @@ export function extractSafeCanvasPreview(nodes: readonly FlowNode[]): TemplatePr
   return undefined;
 }
 
+export const LEGACY_STOCK_PREVIEW_SRCS = new Set([
+  'template-previews/tpl-character-sheet-studio.jpg',
+  'template-previews/tpl-video-template-story-3act.mp4',
+  'template-previews/tpl-video-template-story-3act.jpg',
+  'template-previews/tpl-gemini-enhance-t2i.jpg',
+]);
+
 export function defaultPreviewForTemplate(template: {
   id?: string;
   title?: string;
   templateKind?: 'character' | 'video' | 'workflow';
   nodes?: readonly FlowNode[];
 }): TemplatePreviewMedia {
-  if (template.templateKind === 'character') {
-    return {
-      kind: 'image',
-      src: 'template-previews/tpl-character-sheet-studio.jpg',
-      alt: template.title || 'Character Sheet mẫu',
-      aspect: '16/9',
-    };
-  }
-
   const hasVideoNode = (template.nodes ?? []).some((n) => VIDEO_PREVIEW_NODE_KINDS.has(n.data?.kind));
   if (template.templateKind === 'video' || hasVideoNode) {
     return {
       kind: 'video',
-      src: 'template-previews/tpl-video-template-story-3act.mp4',
-      poster: 'template-previews/tpl-video-template-story-3act.jpg',
-      alt: template.title || 'Video mẫu quy trình',
+      src: '',
+      alt: template.title || 'Chưa có video mẫu',
       aspect: '16/9',
     };
   }
 
   return {
     kind: 'image',
-    src: 'template-previews/tpl-gemini-enhance-t2i.jpg',
-    alt: template.title || 'Ảnh mẫu quy trình',
+    src: '',
+    alt: template.title || 'Chưa có ảnh mẫu',
     aspect: '16/9',
   };
+}
+
+/**
+ * Best-effort async extraction of a real visual preview (image or video poster frame)
+ * from rendered canvas nodes (supports data:, blob:, https:, and local mediaStorage keys),
+ * persisted to IndexedDB so custom templates show their actual artwork instead of stock art.
+ */
+export async function captureAndPersistCanvasPreview(
+  nodes: readonly FlowNode[],
+  keyHint?: string,
+): Promise<TemplatePreviewMedia | undefined> {
+  if (typeof document === 'undefined' || !nodes.length) return undefined;
+
+  const preferredOrder = [
+    ...nodes.filter((n) => n.data?.kind === 't2i' || n.data?.kind === 'imageUpscale'),
+    ...nodes.filter((n) => n.data?.kind === 'uploadImage' || n.data?.kind === 'imageInput'),
+    ...nodes.filter((n) => n.data?.kind === 'videoConcat' || VIDEO_PREVIEW_NODE_KINDS.has(n.data?.kind)),
+    ...nodes,
+  ];
+  const seen = new Set<string>();
+  const ordered = preferredOrder.filter((n) => {
+    if (seen.has(n.id)) return false;
+    seen.add(n.id);
+    return true;
+  });
+
+  const slugHint = (keyHint || 'canvas')
+    .replace(/[^a-zA-Z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 24);
+  const storageKey = `tpl-preview:${slugHint || 'canvas'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+  const blobToDataUrl = (blob: Blob): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('read failed')));
+      reader.onerror = () => reject(new Error('read failed'));
+      reader.readAsDataURL(blob);
+    });
+
+  for (const node of ordered) {
+    const candidates: string[] = [];
+    const resUrl = node.data?.result?.previewUrl;
+    const cfgPreview = node.data?.config?.previewDataUrl;
+    const mediaId = node.data?.config?.mediaId;
+    if (typeof resUrl === 'string' && resUrl.trim()) candidates.push(resUrl.trim());
+    if (typeof cfgPreview === 'string' && cfgPreview.trim()) candidates.push(cfgPreview.trim());
+    if (typeof mediaId === 'string' && /^(local-|dropped-)/i.test(mediaId.trim())) {
+      const stored = await getMediaBlob(mediaId.trim()).catch(() => null);
+      if (stored) candidates.push(stored);
+    }
+
+    for (const candidate of candidates) {
+      try {
+        if (candidate.startsWith('data:image/')) {
+          const optimized = await downscaleImageDataUrl(candidate, 960);
+          const src = await persistPreviewBlob(storageKey, optimized);
+          return {
+            kind: 'image',
+            src,
+            alt: node.data?.title ? `Ảnh mẫu từ ${node.data.title}` : 'Ảnh mẫu từ canvas',
+            aspect: '16/9',
+          };
+        }
+        if (candidate.startsWith('blob:') || candidate.startsWith('https://')) {
+          const resp = await fetch(candidate);
+          if (!resp.ok) continue;
+          const blob = await resp.blob();
+          if (blob.type.startsWith('image/')) {
+            const rawDataUrl = await blobToDataUrl(blob);
+            const optimized = await downscaleImageDataUrl(rawDataUrl, 960);
+            const src = await persistPreviewBlob(storageKey, optimized);
+            return {
+              kind: 'image',
+              src,
+              alt: node.data?.title ? `Ảnh mẫu từ ${node.data.title}` : 'Ảnh mẫu từ canvas',
+              aspect: '16/9',
+            };
+          }
+          if (blob.type.startsWith('video/')) {
+            const rawDataUrl = await blobToDataUrl(blob);
+            const posterDataUrl = await captureVideoPosterDataUrl(rawDataUrl);
+            if (posterDataUrl) {
+              const poster = await persistPreviewBlob(`${storageKey}:poster`, posterDataUrl);
+              return {
+                kind: 'image',
+                src: poster,
+                alt: node.data?.title ? `Khung hình mẫu từ ${node.data.title}` : 'Khung hình mẫu từ canvas',
+                aspect: '16/9',
+              };
+            }
+          }
+        }
+      } catch {
+        // Try next candidate
+      }
+    }
+  }
+  return undefined;
 }
 
 function readFileAsDataUrl(file: File): Promise<string> {

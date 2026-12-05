@@ -1012,16 +1012,32 @@ export function TemplatesModal({
                 {filtered.length === 0 ? (
                   <div className="tpl-empty-showcase">
                     <BookmarkPlus size={44} color="var(--muted)" aria-hidden="true" />
-                    <strong>Không tìm thấy mẫu phù hợp</strong>
-                    <span>Thử từ khóa khác hoặc tạo mẫu mới từ canvas.</span>
-                    <button
-                      type="button"
-                      className="fg-btn fg-btn-primary"
-                      style={{ marginTop: 12 }}
-                      onClick={() => handleOpenCreateDialog(false)}
-                    >
-                      <Plus size={14} aria-hidden="true" /> Tạo mẫu mới
-                    </button>
+                    <strong>{templates.length === 0 ? 'Chưa có mẫu nào' : 'Không tìm thấy mẫu phù hợp'}</strong>
+                    <span>
+                      {templates.length === 0
+                        ? 'Tạo mẫu mới hoặc lưu workflow đang mở trên Canvas để bắt đầu bộ mẫu riêng của bạn.'
+                        : 'Thử từ khóa khác hoặc tạo mẫu mới từ canvas.'}
+                    </span>
+                    <div style={{ display: 'inline-flex', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <button
+                        type="button"
+                        className="fg-btn fg-btn-primary"
+                        onClick={() => handleOpenCreateDialog(false)}
+                        disabled={locked}
+                      >
+                        <Plus size={14} aria-hidden="true" /> Tạo mẫu mới
+                      </button>
+                      {currentNodes.length > 0 && (
+                        <button
+                          type="button"
+                          className="fg-btn"
+                          onClick={() => handleOpenCreateDialog(true)}
+                          disabled={locked}
+                        >
+                          <BookmarkCheck size={14} aria-hidden="true" /> Lưu canvas thành mẫu
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   filtered.map((rawTpl) => {
