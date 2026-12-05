@@ -160,29 +160,47 @@ export function workflowStorageKey(projectId: string, workflowId: string) {
   return `${WORKFLOW_KEY_PREFIX}.${encodeURIComponent(projectId)}.${encodeURIComponent(workflowId)}`;
 }
 
+const MAX_INLINE_LOCAL_DATA_URL_CHARS = 120_000;
+
 function nodesForPersistence(nodes: FlowNode[]): FlowNode[] {
   return nodes.map((node) => {
-    // Nếu là ảnh/video cục bộ dạng data: URL an toàn thì bảo tồn để khi reload không mất ảnh;
-    // mọi URL tạm thời (blob:, signed HTTPS, transient) đều bị loại bỏ.
+    // Ảnh/video cục bộ có mediaId đã được lưu trong IndexedDB (MediaBlobStore)
+    // nên không nhồi lại data: URL lớn vào localStorage để tránh tràn quota 5MB.
+    const mediaId = (node.data.result?.mediaId || node.data.config?.mediaId || '').trim();
+    const hasIndexedDbBackedMedia = Boolean(mediaId && /^(?:local-|dropped-|local-vid-)/.test(mediaId));
     const rawPreview = node.data.result?.previewUrl;
     const rawLocal = node.data.config?.localDataUrl;
     let previewUrl = '';
-    if (typeof rawPreview === 'string' && rawPreview.startsWith('data:') && isSafeMediaDisplayUrl(rawPreview)) {
+    if (
+      !hasIndexedDbBackedMedia
+      && typeof rawPreview === 'string'
+      && rawPreview.startsWith('data:')
+      && rawPreview.length <= MAX_INLINE_LOCAL_DATA_URL_CHARS
+      && isSafeMediaDisplayUrl(rawPreview)
+    ) {
       previewUrl = rawPreview;
-    } else if (typeof rawLocal === 'string' && rawLocal.startsWith('data:') && isSafeMediaDisplayUrl(rawLocal)) {
+    } else if (
+      !hasIndexedDbBackedMedia
+      && typeof rawLocal === 'string'
+      && rawLocal.startsWith('data:')
+      && rawLocal.length <= MAX_INLINE_LOCAL_DATA_URL_CHARS
+      && isSafeMediaDisplayUrl(rawLocal)
+    ) {
       previewUrl = rawLocal;
     }
 
     const result = node.data.result ? { ...node.data.result, previewUrl } : undefined;
 
-    // Strip signed/transient URLs and non-durable localDataUrl values.
+    // Strip signed/transient URLs and large/IDB-backed localDataUrl values.
     const config = { ...node.data.config };
     for (const key of TRANSIENT_NODE_URL_KEYS) {
       delete config[key];
     }
     if (
       typeof config.localDataUrl === 'string' &&
-      !(config.localDataUrl.startsWith('data:') && isSafeMediaDisplayUrl(config.localDataUrl))
+      (hasIndexedDbBackedMedia
+        || config.localDataUrl.length > MAX_INLINE_LOCAL_DATA_URL_CHARS
+        || !(config.localDataUrl.startsWith('data:') && isSafeMediaDisplayUrl(config.localDataUrl)))
     ) {
       delete config.localDataUrl;
     }
