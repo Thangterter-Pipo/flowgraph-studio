@@ -19,10 +19,16 @@ export interface ToolScopeOptions{hasMedia?:boolean;hasQcIntent?:boolean;hasMast
 export function selectToolsForRoute(route:DirectorRoute,allTools:readonly AgentTool[],options:ToolScopeOptions={}):AgentTool[]{
  const allowed=new Set<string>(ROUTE_TOOL_NAMES[route]??ROUTE_TOOL_NAMES.production);
  if(route==='chat'){
-  if(options.hasMedia){for(const n of QC_READ_TOOLS)allowed.add(n);}
+  if(options.hasMedia){
+   for(const n of QC_READ_TOOLS)allowed.add(n);
+   allowed.add('import_chat_image');
+  }
   return allTools.filter(t=>allowed.has(t.function.name));
  }
- if(options.hasMedia){for(const n of QC_READ_TOOLS)allowed.add(n);}
+ if(options.hasMedia){
+  for(const n of QC_READ_TOOLS)allowed.add(n);
+  allowed.add('import_chat_image');
+ }
  if(options.hasQcIntent){
   for(const n of (route==='inspect'?QC_INSPECT_TOOLS:QC_ACTIVE_TOOLS))allowed.add(n);
  }

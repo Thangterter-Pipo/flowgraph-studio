@@ -607,5 +607,25 @@ describe('UniversalStoryEngine -> VideoIntent End-to-End Bridge & Network Resili
     expect(img.dataUrl).toMatch(/^data:image\/png;base64,/);
     expect(img.size).toBe('1792x1024');
     expect(img.model).toBe('gemini/gemini-3-pro-image-preview');
+
+    // Codex image model SSE stream response (cx/gpt-image-2.5)
+    const ssePayload = [
+      'data: {"status":"generating"}',
+      'data: {"data":[{"b64_json":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}]}',
+      'data: [DONE]',
+    ].join('\n\n');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(
+      new Response(ssePayload, { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    ));
+    const codexImg = await generateGatewayImage({
+      baseUrl: 'https://example.invalid/v1',
+      apiKey: 'test-token',
+      model: 'cx/gpt-image-2.5',
+      prompt: 'A cute tabby cat chef in a sunlit kitchen',
+      aspectRatio: '9:16',
+    });
+    expect(codexImg.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(codexImg.size).toBe('1024x1792');
+    expect(codexImg.model).toBe('cx/gpt-image-2.5');
   });
 });

@@ -20,7 +20,7 @@ import {
   type FlowGraphTheme,
 } from '../themeSystem';
 import { isImeComposing } from './canvasKeyboard';
-import { fetchGatewayImageModels } from '../../agent/gatewayImageClient';
+import { CODEX_IMAGE_MODEL_PRESETS, fetchGatewayImageModels } from '../../agent/gatewayImageClient';
 import {
   ensureGatewayHostPermission,
   saveSettings,
@@ -539,7 +539,13 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                     id="settings-ref-image-source"
                     className="form-select"
                     value={form.aiRefImageSource ?? 'google_flow'}
-                    onChange={(e) => update('aiRefImageSource', e.target.value as 'google_flow' | 'ai_gateway')}
+                    onChange={(e) => {
+                      const next = e.target.value as 'google_flow' | 'ai_gateway';
+                      update('aiRefImageSource', next);
+                      if (next === 'ai_gateway' && !(form.aiImageModel || '').trim()) {
+                        update('aiImageModel', CODEX_IMAGE_MODEL_PRESETS[0]);
+                      }
+                    }}
                   >
                     <option value="google_flow">Google Flow (Nano Banana t2i — khuyên dùng)</option>
                     <option value="ai_gateway">AI Gateway (9Router /v1/images/generations)</option>
@@ -569,10 +575,10 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                         style={{ minWidth: 0, maxWidth: '100%' }}
                         value={form.aiImageModel ?? ''}
                         onChange={(e) => update('aiImageModel', e.target.value)}
-                        placeholder="VD: gemini/gemini-3-pro-image-preview hoặc openai/gpt-image-1"
+                        placeholder="VD: cx/gpt-image-2.5 hoặc gemini/gemini-3-pro-image-preview"
                       />
                       <datalist id="settings-ai-image-model-list">
-                        {availableImageModels.map((m) => (
+                        {Array.from(new Set([...availableImageModels, ...CODEX_IMAGE_MODEL_PRESETS])).map((m) => (
                           <option key={m} value={m} />
                         ))}
                       </datalist>

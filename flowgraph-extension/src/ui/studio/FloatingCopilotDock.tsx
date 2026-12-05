@@ -1000,11 +1000,11 @@ function FloatingCopilotDockImpl({
       .filter((f) => f.supported && f.type === 'image' && f.file)
       .map((f) => ({ id: f.id, name: f.name, file: f.file!, mimeType: f.file!.type || 'image/png' }));
     if (turnImageAttachments.length > 0) {
-      recentImageAttachmentsRef.current = turnImageAttachments;
+      const seenIds = new Set(turnImageAttachments.map((a) => a.id));
+      const priorKept = recentImageAttachmentsRef.current.filter((a) => !seenIds.has(a.id));
+      recentImageAttachmentsRef.current = [...turnImageAttachments, ...priorKept].slice(0, DIRECTOR_MEDIA_LIMITS.maxImages);
     }
-    const availableImageAttachments = turnImageAttachments.length > 0
-      ? turnImageAttachments
-      : recentImageAttachmentsRef.current;
+    const availableImageAttachments = recentImageAttachmentsRef.current;
     const docTexts = attachedFiles
       .filter((f) => f.supported && f.textContent)
       .map((f) => `--- Tài liệu đính kèm: ${f.name} ---\n${f.textContent}`)

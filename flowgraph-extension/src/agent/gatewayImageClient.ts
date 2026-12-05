@@ -127,6 +127,78 @@ export async function fetchGatewayImageModels(
   return allIds.filter((id) => IMAGE_MODEL_NAME_RE.test(id));
 }
 
+export const CODEX_IMAGE_MODEL_PRESETS = [
+  'cx/gpt-image-2.5',
+  'cx/gpt-image-2.5-flare',
+  'cx/gpt-image-2.5-sunburst',
+  'cx/gpt-image-2.6-flare',
+  'cx/gpt-image-2.6-sunburst',
+  'cx/gpt-image-2',
+  'cx/gpt-image-1.5',
+  'cx/gpt-6.0-sol-image',
+] as const;
+
+function isCodexImageModel(model: string): boolean {
+  return /^(?:cx|codex)\//i.test(model.trim());
+}
+
+function parseSseOrJsonImagePayload(rawText: string): { b64_json?: string; url?: string; revised_prompt?: string } | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+
+  const extractFromObj = (obj: unknown): { b64_json?: string; url?: string; revised_prompt?: string } | null => {
+    if (!obj || typeof obj !== 'object') return null;
+    const rec = obj as Record<string, unknown>;
+    if (Array.isArray(rec.data)) {
+      for (const item of rec.data) {
+        if (item && typeof item === 'object') {
+          const entry = item as { b64_json?: unknown; url?: unknown; revised_prompt?: unknown };
+          const b64 = typeof entry.b64_json === 'string' && entry.b64_json.trim() ? entry.b64_json.trim() : undefined;
+          const url = typeof entry.url === 'string' && entry.url.trim() ? entry.url.trim() : undefined;
+          if (b64 || url) {
+            return {
+              ...(b64 ? { b64_json: b64 } : {}),
+              ...(url ? { url } : {}),
+              ...(typeof entry.revised_prompt === 'string' ? { revised_prompt: entry.revised_prompt } : {}),
+            };
+          }
+        }
+      }
+    }
+    const directB64 = typeof rec.b64_json === 'string' && rec.b64_json.trim()
+      ? rec.b64_json.trim()
+      : typeof rec.result === 'string' && rec.result.length > 100 && /^[A-Za-z0-9+/=]+$/.test(rec.result.trim())
+        ? rec.result.trim()
+        : undefined;
+    const directUrl = typeof rec.url === 'string' && rec.url.trim() ? rec.url.trim() : undefined;
+    if (directB64 || directUrl) {
+      return {
+        ...(directB64 ? { b64_json: directB64 } : {}),
+        ...(directUrl ? { url: directUrl } : {}),
+      };
+    }
+    return null;
+  };
+
+  try {
+    const direct = extractFromObj(JSON.parse(trimmed));
+    if (direct) return direct;
+  } catch { /* may be SSE text/event-stream */ }
+
+  let lastMatch: { b64_json?: string; url?: string; revised_prompt?: string } | null = null;
+  for (const line of trimmed.split(/\r?\n/)) {
+    const clean = line.trim();
+    if (!clean.startsWith('data:')) continue;
+    const dataPart = clean.slice(5).trim();
+    if (!dataPart || dataPart === '[DONE]') continue;
+    try {
+      const parsed = extractFromObj(JSON.parse(dataPart));
+      if (parsed) lastMatch = parsed;
+    } catch { /* ignore partial/heartbeat SSE lines */ }
+  }
+  return lastMatch;
+}
+
 export async function generateGatewayImage(req: GatewayImageRequest): Promise<GatewayImageResult> {
   const base = normalizeGatewayBase(req.baseUrl);
   const model = (req.model || '').trim();
@@ -135,40 +207,82 @@ export async function generateGatewayImage(req: GatewayImageRequest): Promise<Ga
   if (!model) throw new Error('GATEWAY_IMAGE_MODEL_REQUIRED');
   if (!prompt) throw new Error('IMAGE_PROMPT_REQUIRED');
 
+  const codex = isCodexImageModel(model);
   const size = aspectRatioToSize(req.aspectRatio);
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: codex ? 'text/event-stream' : 'application/json, text/event-stream',
+  };
   if (req.apiKey?.trim()) headers.Authorization = `Bearer ${req.apiKey.trim()}`;
 
-  const body: Record<string, unknown> = {
-    model,
-    prompt,
-    size,
-    response_format: 'b64_json',
-    ...(req.quality ? { quality: req.quality } : {}),
-  };
+  const body: Record<string, unknown> = codex
+    ? {
+        model,
+        prompt,
+        n: 1,
+        size,
+        quality: req.quality ?? 'auto',
+        background: 'auto',
+        image_detail: 'high',
+        output_format: 'png',
+        watermark: false,
+        prompt_extend: false,
+      }
+    : {
+        model,
+        prompt,
+        size,
+        response_format: 'b64_json',
+        ...(req.quality ? { quality: req.quality } : {}),
+      };
 
-  const res = await fetch(`${base}/images/generations`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal: req.signal,
-  });
+  const endpoint = `${base}/images/generations`;
+  let rawText = '';
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`GATEWAY_IMAGE_HTTP_${res.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`);
+  if (typeof chrome !== 'undefined' && chrome?.runtime?.sendMessage) {
+    const bridgeRes = await new Promise<{
+      data?: { ok?: boolean; status?: number; text?: string };
+      payload?: { ok?: boolean; status?: number; text?: string };
+    } | undefined>((resolve) => {
+      chrome.runtime.sendMessage(
+        {
+          type: 'FLOWGRAPH_PROXY_FETCH',
+          payload: { url: endpoint, method: 'POST', headers, body: JSON.stringify(body) },
+        },
+        (reply) => resolve(reply),
+      );
+    });
+    const proxyRes = bridgeRes?.data ?? bridgeRes?.payload;
+    if (proxyRes) {
+      if (!proxyRes.ok) {
+        throw new Error(`GATEWAY_IMAGE_HTTP_${proxyRes.status ?? 0}${proxyRes.text ? `: ${proxyRes.text.slice(0, 200)}` : ''}`);
+      }
+      rawText = proxyRes.text || '';
+    }
   }
 
-  const contentType = (res.headers.get('content-type') || '').toLowerCase();
-  if (contentType.startsWith('image/')) {
-    const { dataUrl, mimeType } = await blobOrResponseToDataUrl(res, 'image/png');
-    return { dataUrl, mimeType, model, size };
+  if (!rawText) {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal: req.signal,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`GATEWAY_IMAGE_HTTP_${res.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`);
+    }
+
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.startsWith('image/')) {
+      const { dataUrl, mimeType } = await blobOrResponseToDataUrl(res, 'image/png');
+      return { dataUrl, mimeType, model, size };
+    }
+    rawText = await res.text();
   }
 
-  const payload = (await res.json()) as {
-    data?: Array<{ b64_json?: string; url?: string; revised_prompt?: string }>;
-  };
-  const first = Array.isArray(payload?.data) ? payload.data[0] : undefined;
+  const first = parseSseOrJsonImagePayload(rawText);
   if (!first) throw new Error('GATEWAY_IMAGE_EMPTY_RESPONSE');
 
   if (typeof first.b64_json === 'string' && first.b64_json.trim()) {

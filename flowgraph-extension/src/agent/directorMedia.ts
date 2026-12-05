@@ -9,11 +9,11 @@ export interface DirectorMediaInput {
 }
 
 export const DIRECTOR_MEDIA_LIMITS = {
-  maxFiles: 8,
-  maxImages: 8,
+  maxFiles: 16,
+  maxImages: 16,
   maxVideos: 1,
   maxAudios: 1,
-  maxFrames: 6,
+  maxFrames: 20,
   maxImageBytes: 15 * 1024 * 1024,
   maxVideoBytes: 100 * 1024 * 1024,
   maxAudioBytes: 20 * 1024 * 1024,
@@ -121,11 +121,11 @@ async function audioForChat(file:File):Promise<{data:string;format:'mp3'|'wav';s
 export async function prepareDirectorMedia(inputs:DirectorMediaInput[],
   signal?:AbortSignal):Promise<AgentContentPart[]> {
   if(inputs.length>DIRECTOR_MEDIA_LIMITS.maxFiles)
-    throw new Error('Chỉ gửi tối đa 4 tệp media mỗi lần.');
+    throw new Error(`Chỉ gửi tối đa ${DIRECTOR_MEDIA_LIMITS.maxFiles} tệp media mỗi lần.`);
   if(inputs.filter(x=>x.kind==='video').length>DIRECTOR_MEDIA_LIMITS.maxVideos
     ||inputs.filter(x=>x.kind==='audio').length>DIRECTOR_MEDIA_LIMITS.maxAudios
     ||inputs.filter(x=>x.kind==='image').length>DIRECTOR_MEDIA_LIMITS.maxImages)
-    throw new Error('Mỗi lượt tối đa 1 video, 1 audio và 4 ảnh (không quá 4 tệp).');
+    throw new Error(`Mỗi lượt tối đa ${DIRECTOR_MEDIA_LIMITS.maxVideos} video, ${DIRECTOR_MEDIA_LIMITS.maxAudios} audio và ${DIRECTOR_MEDIA_LIMITS.maxImages} ảnh (không quá ${DIRECTOR_MEDIA_LIMITS.maxFiles} tệp).`);
   const parts:AgentContentPart[]=[];
   let frames=0;
   for(const {file,kind} of inputs) {
@@ -146,7 +146,7 @@ export async function prepareDirectorMedia(inputs:DirectorMediaInput[],
     try {
       const extracted=await captureVisualFrames(url,kind,signal);
       if(frames+extracted.length>DIRECTOR_MEDIA_LIMITS.maxFrames)
-        throw new Error('Tổng ảnh và frame video vượt 6 khung. Hãy gửi ít media hơn.');
+        throw new Error(`Tổng ảnh và frame video vượt ${DIRECTOR_MEDIA_LIMITS.maxFrames} khung. Hãy gửi ít media hơn.`);
       parts.push({type:'text',text:kind==='video'
         ? 'Video người dùng: '+safeName(file.name)+'. Chỉ 3 frame tại khoảng 10%, 50%, 90% thời lượng; KHÔNG có âm thanh hay đủ khung hình để xác nhận toàn bộ chuyển động.'
         : 'Ảnh người dùng: '+safeName(file.name)});

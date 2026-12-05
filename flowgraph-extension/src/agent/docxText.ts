@@ -228,7 +228,7 @@ export interface ExtractedDocxContent {
  */
 export async function extractDocxContent(
   input: ArrayBuffer | Uint8Array,
-  maxImages = 8,
+  maxImages = 16,
   maxImageBytes = 15 * 1024 * 1024,
 ): Promise<ExtractedDocxContent> {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
