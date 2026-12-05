@@ -37,9 +37,15 @@ export function resolveSpawnConnection(args: {
   const inputs = portsForKind(targetNode!.data.kind).inputs
     .filter(p => p.connectable !== false)
     .sort((a, b) => Number(b.id === targetHandle) - Number(a.id === targetHandle));
+  const targetIncoming = edges.filter(edge => edge.target === targetNode!.id);
+  const isUnifiedI2v = targetNode!.data.kind === 'i2v';
+  const i2vHasStart = isUnifiedI2v && targetIncoming.some(edge => edge.targetHandle === 'image' || (!edge.targetHandle && inputs.length === 1));
+  const i2vHasRefs = isUnifiedI2v && targetIncoming.some(edge => edge.targetHandle === 'references');
   for (const input of inputs) {
-    if (!input.multiple && edges.some(edge => edge.target === targetNode!.id
-        && (edge.targetHandle === input.id || (!edge.targetHandle && inputs.length === 1)))) continue;
+    if (isUnifiedI2v && input.id === 'references' && i2vHasStart) continue;
+    if (isUnifiedI2v && input.id === 'image' && i2vHasRefs) continue;
+    if (!input.multiple && targetIncoming.some(edge =>
+        edge.targetHandle === input.id || (!edge.targetHandle && inputs.length === 1))) continue;
     for (const out of sourceOutputs) {
       if (portTypesCompatible(out.type, input.type)) {
         return { source: newId, sourceHandle: out.id, target: targetNode!.id, targetHandle: input.id };

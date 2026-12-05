@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {captureVisualFrames} from '../../src/agent/qcFrameCapture';
-import {classifyDirectorMedia,prepareDirectorMedia} from '../../src/agent/directorMedia';
+import {classifyDirectorMedia,DIRECTOR_MEDIA_LIMITS,prepareDirectorMedia} from '../../src/agent/directorMedia';
 import {FlowGraphAgent} from '../../src/agent/FlowGraphAgent';
 import {AgentClient} from '../../src/agent/AgentClient';
 import type {AgentChatMessage,AgentContentPart} from '../../src/agent/types';
@@ -50,8 +50,8 @@ describe('Director multimodal user media boundary',()=>{
   expect(captureVisualFrames).toHaveBeenCalledWith('blob:flowgraph-upload-test','video',undefined);
  });
  it('rejects too many media files before any decoding',async()=>{
-  const files=Array.from({length:5},(_,i)=>({kind:'image' as const,file:input('photo'+i+'.png','image/png')}));
-  await expect(prepareDirectorMedia(files)).rejects.toThrow('tối đa 4');
+  const files=Array.from({length:DIRECTOR_MEDIA_LIMITS.maxFiles+1},(_,i)=>({kind:'image' as const,file:input('photo'+i+'.png','image/png')}));
+  await expect(prepareDirectorMedia(files)).rejects.toThrow(`tối đa ${DIRECTOR_MEDIA_LIMITS.maxFiles}`);
   expect(captureVisualFrames).not.toHaveBeenCalled();
  });
  it('sends real MP3 audio bytes in input_audio, not transcribed text',async()=>{

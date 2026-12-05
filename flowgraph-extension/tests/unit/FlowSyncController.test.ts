@@ -325,5 +325,21 @@ describe('FlowSyncController', () => {
     });
     expect(ready.ok).toBe(true);
     expect(ready.blocking).toHaveLength(0);
+
+    const readyRefOnly = harness.controller.preflight({
+      ...base,
+      values: { ...base.values, referenceMedia: [{ mediaId: 'ref-1' }] },
+      uiVerified: true,
+    });
+    expect(readyRefOnly.ok).toBe(true);
+    expect(readyRefOnly.blocking).toHaveLength(0);
+
+    const conflictingBoth = harness.controller.preflight({
+      ...base,
+      values: { ...base.values, startImage: { mediaId: 'img-1' }, referenceMedia: [{ mediaId: 'ref-1' }] },
+      uiVerified: true,
+    });
+    expect(conflictingBoth.ok).toBe(false);
+    expect(conflictingBoth.blocking.map((check) => check.id)).toContain('mediaBinding');
   });
 });

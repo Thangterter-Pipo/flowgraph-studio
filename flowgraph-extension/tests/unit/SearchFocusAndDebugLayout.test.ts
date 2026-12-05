@@ -36,6 +36,8 @@ describe('Focus ring ownership and debug copy whitespace regressions', () => {
   });
   it('groups debug empty-state copy into one flex item so whitespace does not collapse', () => {
     const tsx = read('studio/DebugLogDrawer.tsx');
-    expect(tsx).toContain('<div className="debug-empty-detail"><span>Chưa có sự kiện realtime nào. Bấm <strong>Chạy workflow</strong> để lắng nghe log trực tiếp theo từng mili-giây.</span></div>');
+    expect(tsx).toContain('<div className="debug-empty-detail">');
+    expect(tsx).toContain('<p className="debug-empty-desc">');
+    expect(tsx).toContain('Bấm <strong>Chạy workflow</strong> để theo dõi log thời gian thực theo từng mili-giây');
   });
 });

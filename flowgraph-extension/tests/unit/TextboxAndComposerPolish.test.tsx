@@ -385,7 +385,7 @@ describe('Textbox & AI Director Composer Craft Polish', () => {
       expect(isBorderless(submitBtn)).toBe(true);
     });
 
-    it('renders all 6 AI Director composer footer controls in one row', () => {
+    it('renders all 7 AI Director composer footer controls in one row', () => {
       const { container } = render(
         React.createElement(
           'div',
@@ -402,13 +402,14 @@ describe('Textbox & AI Director Composer Craft Polish', () => {
 
       expect(screen.getByRole('button', { name: 'Đính kèm tệp' })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Mở danh sách kỹ năng AI' })).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Mở danh sách mẫu quy trình' })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Chọn mô hình AI' })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Full Autopilot' })).toBeTruthy();
       expect(screen.getByRole('button', { name: /hội thoại AI Director/i })).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Gửi yêu cầu' })).toBeTruthy();
 
       const controls = container.querySelector('.copilot-composer-controls');
-      expect(controls?.querySelectorAll('button').length).toBe(6);
+      expect(controls?.querySelectorAll('button').length).toBe(7);
     });
 
     it('never leaks margin-top onto .composer-model-selector inside docked sidebar or director-fixed footer row', () => {

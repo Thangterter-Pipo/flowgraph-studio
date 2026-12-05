@@ -122,6 +122,24 @@ describe('Unified Image to Video node (Start frame + Reference images)', () => {
     }), expect.anything());
   });
 
+  it('maps Omni abra_i2v_* usageKey to abra_r2v_* when Ref port is connected', async () => {
+    const adapter = makeAdapter();
+    const executor = new ImageToVideoExecutor({ adapter });
+    await executor.execute(makeContext(
+      {
+        references: [
+          mediaValue({ provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'char-tam', projectId: 'proj-1' }),
+        ],
+        prompt: textValue('Tam walks across the courtyard'),
+      },
+      { model: 'Omni 1.2 Flash', usageKey: 'abra_i2v_8s', duration: '10 seconds' },
+    ));
+    expect(adapter.generate).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'reference',
+      modelKey: 'abra_r2v_10s',
+    }), expect.anything());
+  });
+
   it('rejects conflicting Start + Ref or cross-project Ref before submitting to provider', async () => {
     const adapter = makeAdapter();
     const executor = new ImageToVideoExecutor({ adapter });

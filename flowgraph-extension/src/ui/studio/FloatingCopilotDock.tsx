@@ -99,7 +99,20 @@ function boundedDirectorHistory(messages: DirectorMessage[]): DirectorMessage[] 
   const kept: DirectorMessage[] = [];
   let bytes = 0;
   for (const message of messages.slice(-40).reverse()) {
-    const { images: _memOnly, ...persistable } = message;
+    const { images: memOnlyImages, ...rest } = message;
+    // Strip base64 thumbnails before localStorage save, but retain sanitized
+    // filenames in persisted text so reloaded history never turns into blank turns.
+    let persistedText = rest.text;
+    if (Array.isArray(memOnlyImages) && memOnlyImages.length > 0) {
+      const missingLabels = memOnlyImages
+        .map((img) => img.name.replace(/[\r\n]/g, ' ').slice(0, 90))
+        .filter((name) => name && !persistedText.includes(name))
+        .map((name) => `📎 ${name}`);
+      if (missingLabels.length > 0) {
+        persistedText = [persistedText, missingLabels.join(', ')].filter(Boolean).join(' ');
+      }
+    }
+    const persistable: DirectorMessage = { ...rest, text: persistedText };
     const cost = directorTextBytes(JSON.stringify(persistable));
     if (bytes + cost > 2 * 1024 * 1024) break;
     kept.unshift(persistable);
@@ -1024,15 +1037,15 @@ function FloatingCopilotDockImpl({
         + docTexts;
       currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${prefixedDocTexts}` : prefixedDocTexts;
     }
+    if (!currentTurnRequest && mediaParts.length) {
+      currentTurnRequest = 'Hãy phân tích media người dùng vừa đính kèm; mô tả rõ những gì có thể quan sát/nghe được, giới hạn bằng chứng và hỏi mục tiêu nếu chưa rõ. Không tự ý chỉnh workflow.';
+    }
     if (turnImageAttachments.length > 0) {
       const imageManifest = turnImageAttachments
         .map((img, idx) => `${idx + 1}. id="${img.id}" name="${img.name.replace(/"/g, "'")}"`)
         .join(', ');
       const imageNote = `[Ảnh người dùng đính kèm trong chat: ${imageManifest}. Khi người dùng muốn đưa ảnh này vào workflow, hãy gọi công cụ import_chat_image với attachmentId hoặc index tương ứng để tạo node uploadImage cục bộ hợp lệ.]`;
       currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${imageNote}` : imageNote;
-    }
-    if (!currentTurnRequest && mediaParts.length) {
-      currentTurnRequest = 'Hãy phân tích media người dùng vừa đính kèm; mô tả rõ những gì có thể quan sát/nghe được, giới hạn bằng chứng và hỏi mục tiêu nếu chưa rõ. Không tự ý chỉnh workflow.';
     }
     const routingUserRequest = rawPrompt.trim() || (mediaParts.length ? currentTurnRequest : '');
     if (!owns()) return;
@@ -1168,7 +1181,7 @@ function FloatingCopilotDockImpl({
           if (!owns()) return Promise.resolve(false);
           const isRenderApproval = request.kind === 'render' || request.kind === undefined;
           const allowAutopilotApproval = autopilotAtSend && (
-            isRenderApproval ? !noRenderAtSend : (request.kind === 'destructive' || request.kind === 'repair')
+            isRenderApproval ? !noRenderAtSend : request.kind === 'repair'
           );
           if (allowAutopilotApproval) {
             setSteps((prev) => [...prev, {

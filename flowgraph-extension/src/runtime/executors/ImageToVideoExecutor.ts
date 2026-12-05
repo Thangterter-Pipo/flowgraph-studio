@@ -87,8 +87,13 @@ export class ImageToVideoExecutor implements NodeExecutor {
         : undefined);
     // Draft may only swap in the cheap Omni key when the node itself is Omni (or
     // unset); a Veo node must never be submitted as Omni (live 2026-10-31 01:48).
+    const refModeConfig = isRefMode && typeof context.config.usageKey === 'string' && /^abra_i2v_/i.test(context.config.usageKey)
+      ? { ...context.config, usageKey: context.config.usageKey.replace(/^abra_i2v_/i, 'abra_r2v_') }
+      : context.config;
     const modelKey = isRefMode
-      ? String(context.config.usageKey ?? context.config.model ?? 'veo_3_1_reference')
+      ? (refModeConfig.usageKey !== undefined || refModeConfig.model !== undefined || isDraft
+        ? resolveExecutorModelKey({ isDraft, draftKey: 'abra_r2v_8s', config: refModeConfig })
+        : 'veo_3_1_reference')
       : resolveExecutorModelKey({ isDraft, draftKey: 'abra_i2v_8s', config: context.config });
 
     // Fail before touching the Flow UI. An empty prompt used to be replaced by a

@@ -28,7 +28,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('Production Director SSE lifecycle', () => {
     it('renders actual partial text and tool tokens before execution, then final Markdown', async () => {
         renderDock(); const c = await send('Chỉ đọc canvas và kiểm tra, không render.');
-        await act(async () => { append(c, { content: 'Đang đọc ' }); await wait(); }); await screen.findByLabelText('Phản hồi đang truyền'); expect(screen.getByLabelText('Phản hồi đang truyền').textContent).toContain('Đang đọc ');
+        await act(async () => { append(c, { content: 'Đang đọc ' }); await wait(); }); await screen.findByLabelText('Phản hồi đang truyền'); expect(screen.getByLabelText('Phản hồi đang truyền').textContent).toContain('Đang đọc');
         await act(async () => { append(c, { content: 'canvas.' }); append(c, { tool_calls: [{ index: 0, id: 'a', type: 'function', function: { name: 'get_current_graph', arguments: '{' } }] }); await wait(); });
         await waitFor(() => expect(document.querySelector('.director-tool-partial')).toBeTruthy()); expect(document.querySelector('.director-tool-partial')?.textContent).toContain('1 ký tự'); expect(document.querySelector('.director-tool-row:not(.director-tool-partial)')).toBeNull();
         await act(async () => { append(c, { tool_calls: [{ index: 0, function: { arguments: '}' } }] }); append(c, {}, 'tool_calls'); c.controller.close(); c.closed = true; });

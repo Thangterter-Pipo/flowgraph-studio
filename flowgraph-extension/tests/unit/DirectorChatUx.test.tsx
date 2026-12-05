@@ -135,14 +135,14 @@ describe('Director chat follow & content UX', () => {
         expect(screen.queryByRole('listbox', { name: 'Chọn kỹ năng AI' })).toBeNull();
     });
 
- it('renders sticky-ready scrollable table with row-count meta when table exceeds 6 data rows',()=>{
+ it('renders sticky-ready scrollable table with row-count meta when table exceeds 4 data rows',()=>{
   const makeTable=(rows:number)=>[
    '| Shot | Prompt |',
    '| --- | --- |',
    ...Array.from({length:rows},(_,i)=>`| #${i+1} | Cảnh ${i+1} |`),
   ].join('\n');
 
-  const {container,rerender}=render(<DirectorChatContent text={makeTable(6)}/>);
+  const {container,rerender}=render(<DirectorChatContent text={makeTable(4)}/>);
   expect(container.querySelector('.director-chat-table-card')).toBeTruthy();
   const wrap=container.querySelector('.director-chat-table-wrap') as HTMLElement;
   expect(wrap).toBeTruthy();
@@ -151,12 +151,12 @@ describe('Director chat follow & content UX', () => {
   const headers=[...container.querySelectorAll('.director-chat-table thead th')];
   expect(headers).toHaveLength(2);
   expect(headers.every((th)=>th.getAttribute('scope')==='col')).toBe(true);
-  expect(container.querySelector('.director-chat-table-meta')).toBeNull();
+  expect(container.querySelector('.director-table-toolbar-meta')).toBeNull();
 
   rerender(<DirectorChatContent text={makeTable(8)}/>);
-  const meta=container.querySelector('.director-chat-table-meta');
+  const meta=container.querySelector('.director-table-toolbar-meta');
   expect(meta).toBeTruthy();
-  expect(meta?.textContent).toBe('8 hàng · cuộn để xem');
+  expect(meta?.textContent).toBe('8 dòng · 2 cột');
  });
 
  it('renders responsive wide table attributes and opens/closes expanded table modal', () => {

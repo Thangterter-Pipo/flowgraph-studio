@@ -229,16 +229,40 @@ export class FlowSyncController {
             : { id: 'duration', status: 'fail', code: 'PREFLIGHT_FAILED', message: 'Duration is required' },
         );
       }
-      if (capability.fields.includes('startImage')) {
+      const supportsStartImage = capability.fields.includes('startImage');
+      const supportsReferenceMedia = capability.fields.includes('referenceMedia');
+      const hasStartImage = has(
+        'startImage',
+        (v) => typeof v === 'object' && v !== null && typeof (v as { mediaId?: unknown }).mediaId === 'string',
+      );
+      const hasReferenceMedia = has('referenceMedia', (v) => Array.isArray(v) && v.length > 0);
+      if (supportsStartImage && supportsReferenceMedia) {
+        if (hasStartImage && hasReferenceMedia) {
+          push({
+            id: 'mediaBinding',
+            status: 'fail',
+            code: 'PREFLIGHT_FAILED',
+            message: 'Start frame and reference media cannot both be bound at once',
+          });
+        } else if (hasStartImage || hasReferenceMedia) {
+          push({ id: 'mediaBinding', status: 'pass' });
+        } else {
+          push({
+            id: 'mediaBinding',
+            status: 'fail',
+            code: 'PREFLIGHT_FAILED',
+            message: 'Upstream image or reference media binding required',
+          });
+        }
+      } else if (supportsStartImage) {
         push(
-          has('startImage', (v) => typeof v === 'object' && v !== null && typeof (v as { mediaId?: unknown }).mediaId === 'string')
+          hasStartImage
             ? { id: 'mediaBinding', status: 'pass' }
             : { id: 'mediaBinding', status: 'fail', code: 'PREFLIGHT_FAILED', message: 'Upstream image binding required' },
         );
-      }
-      if (capability.fields.includes('referenceMedia')) {
+      } else if (supportsReferenceMedia) {
         push(
-          has('referenceMedia', (v) => Array.isArray(v) && v.length > 0)
+          hasReferenceMedia
             ? { id: 'mediaBinding', status: 'pass' }
             : { id: 'mediaBinding', status: 'fail', code: 'PREFLIGHT_FAILED', message: 'At least one reference media required' },
         );

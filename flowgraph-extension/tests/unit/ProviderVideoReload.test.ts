@@ -68,7 +68,8 @@ describe('provider video persistence reload', () => {
     n.data.status = 'idle';
     const { saved, restored } = roundTrip([n]);
     expect(saved.runtimeResults).toBeUndefined();
-    expect(restored.nodes[0].data.result).toEqual(n.data.result);
+    // IndexedDB-backed local media strips inline data URLs from localStorage to avoid 5MB quota overflow.
+    expect(restored.nodes[0].data.result).toEqual({ ...n.data.result, previewUrl: '' });
     expect(restored.nodes[0].data.status).toBe('idle');
   });
 
@@ -97,5 +98,27 @@ describe('provider video persistence reload', () => {
     expect(saved.runtimeResults?.[n.id]?.type).toBe('image');
     expect(restored.nodes[0].data.result).toEqual({ ...n.data.result, previewUrl: '' });
     expect(restored.nodes[0].data.status).toBe('success');
+  });
+
+  it('strips transient shotPreviews.previewUrl before persistence while preserving shot metadata on restore', () => {
+    const n = node('sb-1', 'storyboardSplit', 10, 20);
+    n.data.status = 'success';
+    n.data.result = {
+      type: 'image',
+      mediaId: mediaIds[0],
+      projectId,
+      previewUrl: 'https://flow-content.google/image/grid?sig=secret',
+      shotPreviews: [
+        { shotIndex: 1, mediaId: 'shot-1', previewUrl: 'data:image/jpeg;base64,HUGE_SHOT_1' },
+        { shotIndex: 2, mediaId: 'shot-2', previewUrl: 'https://flow-content.google/image/shot2?sig=secret' },
+      ],
+    };
+    const { saved, restored } = roundTrip([n]);
+    expect(JSON.stringify(saved)).not.toContain('HUGE_SHOT_1');
+    expect(JSON.stringify(saved)).not.toContain('sig=secret');
+    expect(restored.nodes[0].data.result?.shotPreviews).toEqual([
+      { shotIndex: 1, mediaId: 'shot-1', previewUrl: '' },
+      { shotIndex: 2, mediaId: 'shot-2', previewUrl: '' },
+    ]);
   });
 });

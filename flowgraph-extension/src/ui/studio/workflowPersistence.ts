@@ -189,7 +189,19 @@ function nodesForPersistence(nodes: FlowNode[]): FlowNode[] {
       previewUrl = rawLocal;
     }
 
-    const result = node.data.result ? { ...node.data.result, previewUrl } : undefined;
+    const sanitizedShotPreviews = Array.isArray(node.data.result?.shotPreviews)
+      ? node.data.result.shotPreviews.map((shot) => ({
+          ...shot,
+          previewUrl: '',
+        }))
+      : undefined;
+    const result = node.data.result
+      ? {
+          ...node.data.result,
+          previewUrl,
+          ...(sanitizedShotPreviews ? { shotPreviews: sanitizedShotPreviews } : {}),
+        }
+      : undefined;
 
     // Strip signed/transient URLs and large/IDB-backed localDataUrl values.
     const config = { ...node.data.config };
@@ -399,6 +411,9 @@ export function restoreWorkflow(
             mimeType: media.mimeType,
             fileName: media.fileName,
             projectId: media.projectId || node.data.result?.projectId,
+            ...(Array.isArray(node.data.result?.shotPreviews)
+              ? { shotPreviews: node.data.result.shotPreviews }
+              : {}),
           };
           restored.data.status = 'success';
         } else if (

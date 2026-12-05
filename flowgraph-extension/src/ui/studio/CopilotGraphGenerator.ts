@@ -305,14 +305,24 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
     edges.push(makeEdge('e-p-to-t2i', 'cp-prompt-master', 'prompt', 'cp-t2i-master', 'prompt', W_PROMPT));
 
     nodes.push(
-      node('cp-sb-split', 'storyboardSplit', 880, 80, {
+      node('cp-img-upscale-master', 'imageUpscale', 840, 120, {
+        title: 'Upscale 4K Master Grid',
+        subtitle: 'Image Upscale',
+        tone: 'blue',
+        config: { targetResolution: '4K', model: '4k' },
+      }),
+    );
+    edges.push(makeEdge('e-t2i-to-upscale', 'cp-t2i-master', 'image', 'cp-img-upscale-master', 'image', W_IMAGE));
+
+    nodes.push(
+      node('cp-sb-split', 'storyboardSplit', 1200, 80, {
         title: 'Storyboard 9-Grid Splitter',
         subtitle: 'Auto Crop & Clean Borders',
         tone: 'blue',
         config: { cleanBorders: 'true', gridFormat: '3x3' },
       }),
     );
-    edges.push(makeEdge('e-t2i-to-split', 'cp-t2i-master', 'image', 'cp-sb-split', 'image', W_IMAGE));
+    edges.push(makeEdge('e-upscale-to-split', 'cp-img-upscale-master', 'image', 'cp-sb-split', 'image', W_IMAGE));
 
     const shotsToGenerate = 9;
     const videoNodeIds: string[] = [];
@@ -325,7 +335,7 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
       const shotY = 40 + (i - 1) * 230;
 
       nodes.push(
-        node(vNodeId, 'i2v', 1260, shotY, {
+        node(vNodeId, 'i2v', 1580, shotY, {
           title: `Shot ${i}: ${sceneData?.title || `Phân cảnh ${i}`}`,
           subtitle: 'I2V Motion',
           tone: 'green',
@@ -342,7 +352,7 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
     }
 
     nodes.push(
-      node('cp-stitch-timeline', 'videoConcat', 1700, 240, {
+      node('cp-stitch-timeline', 'videoConcat', 2020, 240, {
         title: 'Stitch / Timeline',
         subtitle: 'Video Sequencer',
         tone: 'orange',
@@ -355,7 +365,7 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
     });
 
     nodes.push(
-      node('cp-master-output', 'download', 2080, 240, {
+      node('cp-master-output', 'download', 2400, 240, {
         title: 'Phim Master · 9 Shot',
         subtitle: 'Full Film Export',
         tone: 'orange',
@@ -373,7 +383,7 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
         nodes,
         edges,
       },
-      summary: `🎬 [AI Director] ${story.directorNotes || 'Đã thiết lập quy trình Cửu Cung 9 Ô'} (1 Master Prompt ➔ T2I Grid ➔ Splitter ${shotsToGenerate} Shots ➔ I2V ➔ Stitch Film).`,
+      summary: `🎬 [AI Director] ${story.directorNotes || 'Đã thiết lập quy trình Cửu Cung 9 Ô'} (1 Master Prompt ➔ T2I Grid ➔ Upscale 4K ➔ Splitter ${shotsToGenerate} Shots ➔ I2V ➔ Stitch Film).`,
       story,
     };
   }

@@ -37,6 +37,7 @@ vi.mock('../../src/agent/docxText', async importOriginal => {
   return {
     ...actual,
     extractDocxText: vi.fn(async () => 'Nội dung kịch bản'),
+    extractDocxContent: vi.fn(async () => ({ text: 'Nội dung kịch bản', images: [] })),
   };
 });
 import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';

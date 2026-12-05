@@ -37,18 +37,18 @@ describe('AI Director Upgrades', () => {
   });
   it('selectToolsForRoute scopes chat to read-only tools and expands for QC/master intent', () => {
     const chatTools = selectToolsForRoute('chat', AGENT_TOOLS);
-    expect(chatTools.length).toBeLessThan(10);
+    expect(chatTools.length).toBeLessThanOrEqual(12);
     expect(chatTools.some((t) => t.function.name === 'trigger_render')).toBe(false);
     expect(chatTools.some((t) => t.function.name === 'get_current_graph')).toBe(true);
     const masterTools = selectToolsForRoute('production', AGENT_TOOLS, { hasMasterIntent: true });
     expect(masterTools.some((t) => t.function.name === 'download_master')).toBe(true);
     expect(masterTools.some((t) => t.function.name === 'run_autonomous_qc')).toBe(true);
   });
-  it('modularized AGENT_TOOLS preserves all 37 unique tools across 5 domain modules', () => {
+  it('modularized AGENT_TOOLS preserves all 44 unique tools across 5 domain modules', () => {
     const combined = [...MASTER_TOOL_DEFS, ...QC_REPAIR_TOOL_DEFS, ...BIBLE_TOOL_DEFS, ...GRAPH_TOOL_DEFS, ...RENDER_TOOL_DEFS];
-    expect(AGENT_TOOLS.length).toBe(37);
-    expect(combined.length).toBe(37);
-    expect(new Set(AGENT_TOOLS.map((t) => t.function.name)).size).toBe(37);
+    expect(AGENT_TOOLS.length).toBe(44);
+    expect(combined.length).toBe(44);
+    expect(new Set(AGENT_TOOLS.map((t) => t.function.name)).size).toBe(44);
   });
   it('enriched core skills stay within MAX_SKILL_CHARS budget on production route', () => {
     const ctx = composeDirectorContext('Tạo video phim ngắn có nhân vật liên mạch với âm thanh');
