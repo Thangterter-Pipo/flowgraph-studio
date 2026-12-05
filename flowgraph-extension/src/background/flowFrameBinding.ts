@@ -6,11 +6,13 @@
 // 2. Reject arbitrary images outside the composer (e.g. gallery tiles, prompt text images).
 // 3. Exact mediaId must match either:
 //    - Direct URL containing /image/<mediaId> or attribute data-media-id === mediaId.
-//    - Unambiguous /asb/<token> proxy matching EXACTLY one source grid tile with data-media-id === mediaId.
+//    - Unambiguous /asb/<token> proxy matching EXACTLY one source grid tile with data-media-id === mediaId,
+//      OR (when the source tile is virtualized off-screen and no mounted tile claims that token)
+//      matching a verified expectedAsbFp resolved from Zzl0ze PROJECT_MEDIA RPC for (expectedProjectId, mediaId).
 // 4. Exactly one image element permitted in the semantic slot; fail-closed on empty or multiple.
 // 5. Project URL must match expected projectId.
 
-export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slot) {
+export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slot, expectedAsbFp) {
   slot = slot || 'start';
   if (!mediaId || typeof mediaId !== 'string') return { ok: false, reason: 'missing-media-id' };
   
@@ -55,8 +57,8 @@ export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slo
   var parsed = parseSource(src);
   if (!parsed) return { ok: false, reason: 'unsupported-source' };
   var directId = img.getAttribute('data-media-id');
-  if (directId && directId !== mediaId) return { ok: false, reason: 'conflicting-media-id' };
-  if (parsed.pathname === '/image/' + mediaId) return { ok: true };
+  if (directId && directId.toLowerCase() !== mediaId.toLowerCase()) return { ok: false, reason: 'conflicting-media-id' };
+  if (parsed.pathname.toLowerCase() === ('/image/' + mediaId).toLowerCase()) return { ok: true };
 
   // Compare the complete proxy path (allowing optional FIFE sizing suffix like =s1600-rw), never a query value.
   var asbBase = function (p) {
@@ -80,7 +82,18 @@ export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slo
     });
   });
 
-  if (matchingSources.length === 1 && matchingSources[0].getAttribute('data-media-id') === mediaId) {
+  if (matchingSources.length === 1 && String(matchingSources[0].getAttribute('data-media-id') || '').toLowerCase() === mediaId.toLowerCase()) {
+    return { ok: true };
+  }
+
+  // Off-screen virtualized tile: if no mounted gallery tile claims this /asb/ token,
+  // accept ONLY an exact match against the verified PROJECT_MEDIA RPC fingerprint.
+  if (
+    matchingSources.length === 0
+    && typeof expectedAsbFp === 'string'
+    && /^[A-Za-z0-9_-]{20,}$/.test(expectedAsbFp)
+    && slotBase === '/asb/' + expectedAsbFp
+  ) {
     return { ok: true };
   }
 

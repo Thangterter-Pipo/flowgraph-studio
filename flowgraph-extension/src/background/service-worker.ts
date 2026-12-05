@@ -221,7 +221,13 @@ import {
   isExtendRpcSubmitConfirmed,
 } from './flowExtendMode';
 import {
+  FLOW_ASSET_PICKER_SEARCH_SELECTOR,
   FLOW_EXACT_TILE_READY_SRC,
+  FLOW_FIND_ANIMATE_MENU_ITEM_SRC,
+  FLOW_FIND_TILE_MORE_BUTTON_SRC,
+  FLOW_FRAME_PICKER_RESOLVER_JS,
+  FLOW_FRAME_PICKER_SELECT_EXACT_SRC,
+  FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC,
   START_FRAME_BIND_ATTEMPTS,
   START_FRAME_BIND_VERIFY_TIMEOUT_MS,
   START_FRAME_TILE_READY_TIMEOUT_MS,
@@ -3086,6 +3092,14 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         }
       };
       const beforeRpcEntries = await fetchProjectMediaIndex(4_000);
+      const rpcEntryAsbFp = (id?: string): string => {
+        if (!id) return '';
+        const low = id.toLowerCase();
+        const match = beforeRpcEntries.find((entry) => entry.mediaId.toLowerCase() === low);
+        return asbFingerprint(match?.thumbnailUrl || match?.previewUrl || '') ?? '';
+      };
+      let expectedStartAsbFp = rpcEntryAsbFp(payload.startImage?.mediaId);
+      const expectedEndAsbFp = rpcEntryAsbFp(payload.endImage?.mediaId);
       const beforeRpcVideoIds = isVideoKind(payload.kind)
         ? beforeRpcEntries
             .filter((entry) => entry.mediaType === 'VIDEO')
@@ -3111,7 +3125,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       // exact binding drifted between preflight and debugger attachment.
       const exactStartAlreadyBound = payload.kind === 'i2v' && payload.startImage?.mediaId
         ? Boolean((await evalOnPage<{ ok?: boolean }>(
-            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(payload.startImage.mediaId)}, ${JSON.stringify(payload.projectId)}, 'start')`,
+            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(payload.startImage.mediaId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`,
           ))?.ok)
         : false;
 
@@ -3119,131 +3133,134 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         const startImageId = payload.startImage?.mediaId;
         if (!startImageId) throw bridgeError('INVALID_INPUT', 'Image-to-Video requires startImage.mediaId.', false);
 
-        // The upstream image is bound for Image-to-Video through the tile's
-        // context menu: hover -> "more_vert" -> "Tạo ảnh động" (motion_blur).
-        // A plain click on the tile navigates to the /edit/<assetId> surface
-        // instead, which is image-only and cannot drive I2V on the project page.
-        // The tile's hover-action buttons only render after a real pointer
-        // move, so every step below uses CDP Input.dispatchMouseEvent, not
-        // synthetic element events.
-
-        // 0. A just-generated image needs a moment before its grid tile is
-        //    rendered and decoded; wait for it (bounded) instead of failing.
-        await pollUntil(async () => Boolean((await evalOnPage<{ ready?: boolean }>(
-          `(${FLOW_EXACT_TILE_READY_SRC})(${JSON.stringify(startImageId)})`,
-        ))?.ready), { timeoutMs: START_FRAME_TILE_READY_TIMEOUT_MS, intervalMs: 400 });
-
-        // 1. Locate the exact upstream image tile and its hover center.
-        const mediaCenter = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number }>(`((mediaId) => {
-          const candidates = Array.from(document.querySelectorAll('img, video, a, [data-media-id]'));
-          const matchesMediaId = (el) => {
-            const values = [
-              el.getAttribute?.('data-media-id'),
-              el.getAttribute?.('src'),
-              el.getAttribute?.('href'),
-              el.currentSrc,
-              el.src,
-              el.href,
-            ].filter(Boolean).map(String);
-            return values.some((value) => value.includes(mediaId));
-          };
-          const mediaEl = candidates.find(matchesMediaId);
-          if (!mediaEl) return { ok: false, reason: 'source-media-not-found' };
-          const tile = mediaEl.closest?.('flow-image-tile, flow-tile-container, [role="button"]') || mediaEl.parentElement?.parentElement || mediaEl.parentElement;
-          if (!tile) return { ok: false, reason: 'source-media-not-clickable' };
-          tile.scrollIntoView?.({ block: 'center', inline: 'center' });
-          const rect = tile.getBoundingClientRect();
-          if (!rect.width || !rect.height) return { ok: false, reason: 'tile-not-visible' };
-          return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-        })(${JSON.stringify(startImageId)})`);
-
-        if (!mediaCenter?.ok || mediaCenter.x === undefined || mediaCenter.y === undefined) {
-          throw bridgeError(
-            'MEDIA_FAILED',
-            `Could not locate upstream image ${startImageId} in the Google Flow UI (${mediaCenter?.reason ?? 'unknown'}).`,
-            true,
-          );
+        // Dismiss any stray overlay/menu/picker left open by an earlier attempt
+        // before interacting with gallery tiles or frame slots.
+        for (let esc = 0; esc < 4; esc += 1) {
+          throwIfGenerationAborted(requestId);
+          const hasPane = await evalOnPage<boolean>(`Boolean([...document.querySelectorAll('.cdk-overlay-pane, .cdk-overlay-backdrop, [role="menu"][data-state="open"], .mat-mdc-menu-panel')].some((el) => el.getBoundingClientRect().width > 0))`);
+          if (!hasPane) break;
+          await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+          await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+          await waitWhileNotAborted(150, requestId);
         }
 
-        // 2. Real pointer hover so the tile's "more_vert Khác" action renders.
-        await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
-          type: 'mouseMoved', x: mediaCenter.x, y: mediaCenter.y,
-        });
-        await waitWhileNotAborted(500, requestId);
+        // Primary path: bind via the exact gallery tile's context menu
+        // (hover -> "more_vert" -> "Tạo ảnh động" / motion_blur). When the tile
+        // is virtualized off-screen, hidden in narrow/mobile layout, or the menu
+        // click leaves the slot empty, fall through cleanly to the hardened
+        // Start Frame slot picker (`bindFrameSlotViaPicker`) before failing closed.
+        const tileReadyBudgetMs = expectedStartAsbFp ? 2_500 : START_FRAME_TILE_READY_TIMEOUT_MS;
+        const tileReady = await pollUntil(async () => {
+          throwIfGenerationAborted(requestId);
+          return Boolean((await evalOnPage<{ ready?: boolean }>(
+            `(${FLOW_EXACT_TILE_READY_SRC})(${JSON.stringify(startImageId)})`,
+          ))?.ready);
+        }, { timeoutMs: tileReadyBudgetMs, intervalMs: 400 });
 
-        // 3. Locate the tile's "more_vert Khác" button (top-right overlay).
-        const moreVert = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number }>(`((mediaId) => {
-          const candidates = Array.from(document.querySelectorAll('img, video, a, [data-media-id]'));
-          const matchesMediaId = (el) => {
-            const values = [
-              el.getAttribute?.('data-media-id'),
-              el.getAttribute?.('src'),
-              el.getAttribute?.('href'),
-              el.currentSrc,
-              el.src,
-              el.href,
-            ].filter(Boolean).map(String);
-            return values.some((value) => value.includes(mediaId));
-          };
-          const mediaEl = candidates.find(matchesMediaId);
-          if (!mediaEl) return { ok: false, reason: 'source-media-not-found' };
-          const tile = mediaEl.closest?.('flow-image-tile, flow-tile-container, [role="button"]') || mediaEl.parentElement?.parentElement || mediaEl.parentElement;
-          if (!tile) return { ok: false, reason: 'source-media-not-clickable' };
-          const scopes = [tile, tile.parentElement].filter(Boolean);
-          const btn = scopes.flatMap((s) => Array.from(s.querySelectorAll('button')))
-            .find((b) => (b.innerText || '').includes('Khác') || (b.textContent || '').includes('more_vert') || /tuỳ chọn khác|tùy chọn khác|more options|\bmore\b/i.test(b.getAttribute('aria-label') || ''));
-          if (!btn) return { ok: false, reason: 'tile-menu-button-not-found' };
-          const rect = btn.getBoundingClientRect();
-          if (!rect.width || !rect.height) return { ok: false, reason: 'tile-menu-button-not-visible' };
-          return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-        })(${JSON.stringify(startImageId)})`);
-
-        if (!moreVert?.ok || moreVert.x === undefined || moreVert.y === undefined) {
-          throw bridgeError(
-            'MEDIA_FAILED',
-            `Upstream image ${startImageId} tile "more_vert" action not found (${moreVert?.reason ?? 'unknown'}).`,
-            true,
+        let tileMenuClicked = false;
+        if (tileReady) {
+          const mediaCenter = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number }>(
+            `(${FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC})(${JSON.stringify(startImageId)})`,
           );
-        }
-        await clickAt(moreVert.x, moreVert.y);
-        await waitWhileNotAborted(600, requestId);
+          if (mediaCenter?.ok && mediaCenter.x !== undefined && mediaCenter.y !== undefined) {
+            await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
+              type: 'mouseMoved', x: mediaCenter.x, y: mediaCenter.y,
+            });
+            await waitWhileNotAborted(450, requestId);
 
-        // 4. Locate the "Tạo ảnh động" (motion_blur) menu item in the open Radix menu.
-        const motionItem = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number }>(`(() => {
-          for (const menu of Array.from(document.querySelectorAll('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [data-radix-menu-content], .cdk-overlay-pane'))) {
-            const item = Array.from(menu.querySelectorAll('[role="menuitem"], button'))
-              .find((it) => /Tạo ảnh động|Animate|Khung hình bắt đầu|Start frame|motion_blur/i.test((it.innerText || it.textContent || '').normalize('NFC')));
-            if (item) {
-              const rect = item.getBoundingClientRect();
-              if (!rect.width || !rect.height) continue;
-              return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+            const moreVert = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number; openedDirectly?: boolean }>(
+              `(${FLOW_FIND_TILE_MORE_BUTTON_SRC})(${JSON.stringify(startImageId)}, false)`,
+            );
+            if (moreVert?.ok) {
+              if (!moreVert.openedDirectly && moreVert.x !== undefined && moreVert.y !== undefined) {
+                await clickAt(moreVert.x, moreVert.y);
+              }
+              await waitWhileNotAborted(550, requestId);
+
+              let motionItem = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number; clickedDirectly?: boolean }>(
+                `(${FLOW_FIND_ANIMATE_MENU_ITEM_SRC})(false)`,
+              );
+              // If the pointer click on more_vert missed (e.g. .hover-overlay faded),
+              // force semantic button.click() on the exact tile trigger once.
+              if (!motionItem?.ok && !moreVert.openedDirectly) {
+                const directMore = await evalOnPage<{ ok?: boolean; openedDirectly?: boolean }>(
+                  `(${FLOW_FIND_TILE_MORE_BUTTON_SRC})(${JSON.stringify(startImageId)}, true)`,
+                );
+                if (directMore?.ok) {
+                  await waitWhileNotAborted(450, requestId);
+                  motionItem = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number; clickedDirectly?: boolean }>(
+                    `(${FLOW_FIND_ANIMATE_MENU_ITEM_SRC})(false)`,
+                  );
+                }
+              }
+              for (let retry = 0; retry < 5 && !motionItem?.ok; retry += 1) {
+                await waitWhileNotAborted(180, requestId);
+                motionItem = await evalOnPage<{ ok?: boolean; reason?: string; x?: number; y?: number; clickedDirectly?: boolean }>(
+                  `(${FLOW_FIND_ANIMATE_MENU_ITEM_SRC})(false)`,
+                );
+              }
+              if (motionItem?.ok) {
+                tileMenuClicked = true;
+                if (!motionItem.clickedDirectly && motionItem.x !== undefined && motionItem.y !== undefined) {
+                  await clickAt(motionItem.x, motionItem.y);
+                  await waitWhileNotAborted(250, requestId);
+                  // If mat-menu animation swallowed the pointer click and the item
+                  // is still mounted in the open menu, click it semantically in DOM.
+                  const stillOpen = await evalOnPage<{ ok?: boolean }>(
+                    `(${FLOW_FIND_ANIMATE_MENU_ITEM_SRC})(true)`,
+                  );
+                  if (stillOpen?.ok) await waitWhileNotAborted(250, requestId);
+                } else {
+                  await waitWhileNotAborted(300, requestId);
+                }
+              }
             }
           }
-          return { ok: false, reason: 'tile-motion-item-not-found' };
-        })()`);
-
-        if (!motionItem?.ok || motionItem.x === undefined || motionItem.y === undefined) {
-          throw bridgeError(
-            'MEDIA_FAILED',
-            `Upstream image ${startImageId} "Tạo ảnh động" menu item not found (${motionItem?.reason ?? 'unknown'}).`,
-            true,
-          );
         }
-        await clickAt(motionItem.x, motionItem.y);
-        await waitWhileNotAborted(300, requestId);
 
         // Fail closed: confirm the composer now has the exact upstream image as
         // its bound start thumbnail before we allow generation. This prevents
         // an I2V run from using whatever tile happened to be "last selected".
-        const bindCheckExpression = `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startImageId)}, ${JSON.stringify(payload.projectId)}, 'start')`;
-        // Flow renders the bound chip asynchronously (mode switch + /asb/ proxy
-        // load). Poll (bounded) rather than sampling once.
+        let bindCheckExpression = `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startImageId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`;
         let bindCheck: { ok?: boolean; reason?: string } | undefined;
-        await pollUntil(async () => {
-          throwIfGenerationAborted(requestId);
-          bindCheck = await evalOnPage<{ ok?: boolean; reason?: string }>(bindCheckExpression);
-          return Boolean(bindCheck?.ok);
-        }, { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS });
+        if (tileMenuClicked) {
+          await pollUntil(async () => {
+            throwIfGenerationAborted(requestId);
+            bindCheck = await evalOnPage<{ ok?: boolean; reason?: string }>(bindCheckExpression);
+            return Boolean(bindCheck?.ok);
+          }, { timeoutMs: 4_500 });
+        }
+
+        // Hardened fallback: if tile context menu missed, left slot-empty, or the
+        // tile was virtualized off-screen, bind via Flow's Start Frame slot picker
+        // (`Bắt đầu` -> `<flow-add-menu-popover-content>`) with RPC `/asb/` lookup,
+        // search reset, virtualized scroll wrap, and strict exact-identity verify.
+        if (!bindCheck?.ok) {
+          console.info('[FlowGraph] I2V tile Animate path left start slot unbound; recovering via Start Frame picker', {
+            startImageId,
+            reason: bindCheck?.reason ?? (tileReady ? 'tile-menu-unactivated' : 'tile-not-mounted'),
+          });
+          const pickerResult = await bindFrameSlotViaPicker({
+            target,
+            tab: composerTab,
+            expectedProjectId: payload.projectId,
+            slot: 'start',
+            mediaId: startImageId,
+            requestId,
+            cachedRpcEntries: beforeRpcEntries,
+            clearStaleEndOnModeSwitch: true,
+          });
+          if (pickerResult.asbFp && pickerResult.asbFp !== expectedStartAsbFp) {
+            expectedStartAsbFp = pickerResult.asbFp;
+            bindCheckExpression = `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startImageId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`;
+          }
+          await pollUntil(async () => {
+            throwIfGenerationAborted(requestId);
+            bindCheck = await evalOnPage<{ ok?: boolean; reason?: string }>(bindCheckExpression);
+            return Boolean(bindCheck?.ok);
+          }, { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS });
+        }
+
         if (!bindCheck?.ok) {
           throw bridgeError(
             'MEDIA_FAILED',
@@ -3331,7 +3348,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         throwIfGenerationAborted(requestId);
         if (payload.kind === 'i2v') {
           const proof = await evalOnPage<{ ok?: boolean; reason?: string }>(
-            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(payload.startImage?.mediaId ?? '')}, ${JSON.stringify(payload.projectId)}, 'start')`,
+            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(payload.startImage?.mediaId ?? '')}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`,
           );
           if (!proof?.ok) {
             throw bridgeError('MEDIA_FAILED', `Exact Start Frame changed before Generate (${proof?.reason ?? 'unverified'}). Nothing was submitted.`, false);
@@ -3341,10 +3358,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           const startId = payload.startImage?.mediaId;
           const endId = payload.endImage?.mediaId;
           const startBound = !startId || Boolean((await evalOnPage<{ ok?: boolean }>(
-            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startId)}, ${JSON.stringify(payload.projectId)}, 'start')`,
+            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`,
           ))?.ok);
           const endBound = !endId || Boolean((await evalOnPage<{ ok?: boolean }>(
-            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(endId)}, ${JSON.stringify(payload.projectId)}, 'end')`,
+            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(endId)}, ${JSON.stringify(payload.projectId)}, 'end', ${JSON.stringify(expectedEndAsbFp)})`,
           ))?.ok);
           if (!canSubmitGenerateWithMediaBindings({
             kind: 'interpolation',
@@ -6107,6 +6124,12 @@ async function bindRealtimeStartImage(
   }
   clearModelProof();
   await ensureDesktopViewport(tab);
+  const expectedProjectId = projectIdFromUrl(tab.url ?? '') ?? '';
+  if (expectedProjectId && ((tab.url ?? '').includes('/edit/') || (tab.url ?? '').includes('/scene/'))) {
+    const readyTab = await ensureFlowProjectComposerReady(tab, expectedProjectId);
+    if (readyTab.id !== tab.id) throw bridgeError('PROJECT_MISMATCH', 'Flow tab changed during start frame binding.', false);
+    tab.url = readyTab.url;
+  }
   // Không giật active: true sang tab Flow
   await timeoutable(chrome.tabs.sendMessage(tab.id, {
     type: 'FLOWGRAPH_SYNC_SUPPRESS_ECHO',
@@ -6125,8 +6148,11 @@ async function bindRealtimeStartImage(
     return response.result?.value as T;
   };
   const clickAt = (x: number, y: number) => cdpClickAt(target, x, y, 70);
-  const expectedProjectId = projectIdFromUrl(tab.url ?? '') ?? '';
-  const boundExpression = `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'start'))?.ok)`;
+  let expectedAsbFp = '';
+  const buildBoundExpr = (fp: string) =>
+    `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'start', ${JSON.stringify(fp)}))?.ok)`;
+  let boundExpression = buildBoundExpr(expectedAsbFp);
+  const isBound = () => evaluate<boolean>(boundExpression);
 
   try {
     try {
@@ -6149,181 +6175,89 @@ async function bindRealtimeStartImage(
       await new Promise((resolve) => setTimeout(resolve, 160));
     }
 
+    let cachedRpcEntries: ProviderProjectMediaEntry[] | undefined;
+    const bindViaStartSlotDialog = async (): Promise<boolean> => {
+      const res = await bindFrameSlotViaPicker({
+        target,
+        tab,
+        expectedProjectId,
+        slot: 'start',
+        mediaId,
+        cachedRpcEntries,
+        clearStaleEndOnModeSwitch: true,
+      });
+      if (res.asbFp && res.asbFp !== expectedAsbFp) {
+        expectedAsbFp = res.asbFp;
+        boundExpression = buildBoundExpr(expectedAsbFp);
+      }
+      return res.ok;
+    };
+
+    // Fast probe: if the exact tile is already mounted and decoded, go straight to
+    // the tile menu. Otherwise check Zzl0ze RPC once — an older virtualized tile
+    // already indexed in this project can bind via the Start Frame slot picker
+    // immediately without waiting 20s for a scrolled-out grid tile.
+    let tileReady = Boolean((await evaluate<{ ready?: boolean }>(
+      `(${FLOW_EXACT_TILE_READY_SRC})(${JSON.stringify(mediaId)})`,
+    ))?.ready);
+    if (!tileReady && expectedProjectId) {
+      try {
+        const rpcRes = await timeoutable(runFlowBatchPageRpc({
+          tabId: tab.id,
+          rpcId: FLOW_BATCH_RPC.PROJECT_MEDIA,
+          fReq: buildFlowProjectMediaRequest(expectedProjectId),
+          maxText: 12_000_000,
+        }), 6_000);
+        const rpcPayload = firstFlowBatchPayload(rpcRes.text, FLOW_BATCH_RPC.PROJECT_MEDIA);
+        cachedRpcEntries = extractProviderProjectMediaIndex(rpcPayload, expectedProjectId);
+        const rpcMatch = cachedRpcEntries.find((entry) => entry.mediaId.toLowerCase() === mediaId.toLowerCase());
+        const rpcFp = asbFingerprint(rpcMatch?.thumbnailUrl || rpcMatch?.previewUrl || '') ?? '';
+        if (rpcFp) {
+          expectedAsbFp = rpcFp;
+          boundExpression = buildBoundExpr(expectedAsbFp);
+          if (await isBound()) return { ok: true, mediaId };
+        }
+        if (rpcMatch) {
+          // Asset already exists in project; try the hardened Start Frame picker
+          // directly (virtualized off-screen gallery tiles won't appear at scrollTop=0).
+          if (await bindViaStartSlotDialog() && await pollUntil(isBound, { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
+            return { ok: true, mediaId };
+          }
+        }
+      } catch {
+        // Best-effort RPC probe; fall through to bounded grid wait.
+      }
+    }
+
     // A just-generated output needs a moment before its grid tile is rendered
     // and decoded. Wait for the exact tile (bounded) instead of failing fast.
-    const tileReady = await pollUntil(async () => Boolean((await evaluate<{ ready?: boolean }>(
-      `(${FLOW_EXACT_TILE_READY_SRC})(${JSON.stringify(mediaId)})`,
-    ))?.ready), { timeoutMs: START_FRAME_TILE_READY_TIMEOUT_MS, intervalMs: 400 });
     if (!tileReady) {
+      tileReady = await pollUntil(async () => Boolean((await evaluate<{ ready?: boolean }>(
+        `(${FLOW_EXACT_TILE_READY_SRC})(${JSON.stringify(mediaId)})`,
+      ))?.ready), { timeoutMs: cachedRpcEntries ? 3_000 : START_FRAME_TILE_READY_TIMEOUT_MS, intervalMs: 400 });
+    }
+    if (!tileReady) {
+      if (await bindViaStartSlotDialog() && await pollUntil(isBound, { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
+        return { ok: true, mediaId };
+      }
       throw bridgeError('MEDIA_FAILED', `Exact source media ${mediaId} did not appear in the Flow grid.`, true);
     }
 
-    const tile = await evaluate<{ ok: boolean; x?: number; y?: number; reason?: string }>(`((mediaId) => {
-      const shortPrefix = mediaId.slice(0, 16);
-      const matches = [...document.querySelectorAll('img, video, a, [data-media-id]')]
-        .filter((element) => [
-          element.getAttribute?.('data-media-id'), element.getAttribute?.('src'), element.getAttribute?.('href'),
-          element.currentSrc, element.src, element.href,
-        ].filter(Boolean).some((value) => String(value).includes(mediaId) || String(value).includes(shortPrefix)))
-        .map((element) => ({ element, rect: element.getBoundingClientRect() }))
-        .filter(({ rect }) => rect.width > 0 && rect.height > 0)
-        .sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
-      // Exact tile only: an arbitrary fallback tile would bind the wrong image.
-      const media = matches[0]?.element;
-      if (!media) return { ok: false, reason: 'source-media-not-found' };
-      const card = media.closest?.('flow-tile-container') || media.closest?.('[role="button"]') || media.parentElement;
-      if (!card) return { ok: false, reason: 'source-media-card-not-found' };
-      card.scrollIntoView?.({ block: 'center', inline: 'center' });
-      const rect = card.getBoundingClientRect();
-      return rect.width && rect.height
-        ? { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-        : { ok: false, reason: 'source-media-card-not-visible' };
-    })(${JSON.stringify(mediaId)})`);
+    const tile = await evaluate<{ ok: boolean; x?: number; y?: number; reason?: string }>(
+      `(${FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC})(${JSON.stringify(mediaId)})`,
+    );
     if (!tile.ok || tile.x === undefined || tile.y === undefined) {
+      if (await bindViaStartSlotDialog() && await pollUntil(isBound, { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
+        return { ok: true, mediaId };
+      }
       throw bridgeError('MEDIA_FAILED', `Exact source media ${mediaId} was not found in Flow (${tile.reason ?? 'unknown'}).`, true);
     }
     await debuggerSendCommand(target, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: tile.x, y: tile.y });
     await new Promise((resolve) => setTimeout(resolve, 450));
 
-    const more = await evaluate<{ ok: boolean; x?: number; y?: number; openedDirectly?: boolean; reason?: string }>(`((mediaId) => {
-      const shortPrefix = mediaId.slice(0, 16);
-      const mediaCandidates = [...document.querySelectorAll('img, video, a, [data-media-id]')]
-        .filter((element) => [
-          element.getAttribute?.('data-media-id'), element.getAttribute?.('src'), element.getAttribute?.('href'),
-          element.currentSrc, element.src, element.href,
-        ].filter(Boolean).some((value) => String(value).includes(mediaId) || String(value).includes(shortPrefix)))
-        .map((element) => ({ element, rect: element.getBoundingClientRect() }))
-        .filter(({ rect }) => rect.width > 0 && rect.height > 0)
-        .sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
-      const media = mediaCandidates[0]?.element;
-      const card = media?.closest?.('flow-tile-container') || media?.closest?.('flow-image-tile') || media?.closest?.('[role="button"]') || media?.parentElement;
-      const scopes = [...new Set([
-        card,
-        media?.closest?.('flow-image-tile'),
-        media?.closest?.('flow-tile-container'),
-        card?.parentElement,
-        card?.parentElement?.parentElement,
-      ].filter(Boolean))];
-      const button = scopes.flatMap((scope) => [...scope.querySelectorAll('button')]).find((candidate) =>
-        [...candidate.querySelectorAll('i.google-symbols, .google-symbols, mat-icon, i.material-icons')]
-          .some((icon) => (icon.textContent || '').trim() === 'more_vert')
-          || candidate.getAttribute('aria-label')?.includes('Tuỳ chọn khác')
-          || candidate.getAttribute('aria-label')?.includes('More options')
-          || candidate.classList.contains('mat-mdc-menu-trigger')
-      );
-      if (!button) return { ok: false, reason: 'more-vert-not-found' };
-      const rect = button.getBoundingClientRect();
-      if (rect.width && rect.height) {
-        return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-      }
-      // Trong Angular Flow mới, button hotbar có thể có kích thước ban đầu 0x0 trước khi hover.
-      // Kích hoạt click trực tiếp để mở Angular CDK Overlay Menu:
-      try {
-        button.click();
-        button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-        button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true }));
-        return { ok: true, openedDirectly: true };
-      } catch (err) {
-        // Vẫn trả về true để flow tiếp tục tìm menu mở trong DOM
-        return { ok: true, openedDirectly: true };
-      }
-    })(${JSON.stringify(mediaId)})`);
-    const bindViaStartSlotDialog = async (): Promise<boolean> => {
-      const findStartSlot = () => evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
-        const swap = [...document.querySelectorAll('button')].find((button) =>
-          [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
-            .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
-        const startRoot = swap?.previousElementSibling;
-        const btn = startRoot?.querySelector('button') || startRoot;
-        const rect = btn?.getBoundingClientRect();
-        return rect && rect.width > 0 && rect.height > 0
-          ? { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-          : { ok: false };
-      })()`);
-      let startSlot = await findStartSlot();
-      if (!startSlot.ok) {
-        // If composer is in plain Video or Components mode, switch Settings to "Khung hình" (Frames) first.
-        const settingsPos = await evaluate<{ x: number; y: number } | null>(`(() => {
-          const b = [...document.querySelectorAll('button.settings-trigger-button')].find((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
-          if (!b) return null;
-          const r = b.getBoundingClientRect();
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()`);
-        if (settingsPos) {
-          await clickAt(settingsPos.x, settingsPos.y);
-          await new Promise((resolve) => setTimeout(resolve, 350));
-          const framesBtn = await evaluate<{ x: number; y: number } | null>(`(() => {
-            const panes = [...document.querySelectorAll('.cdk-overlay-pane')].filter((p) => p.getBoundingClientRect().width > 0);
-            const b = panes.flatMap((p) => [...p.querySelectorAll('button')]).find((x) => /Khung hình|Frames/i.test(x.innerText || ''));
-            if (!b) return null;
-            const r = b.getBoundingClientRect();
-            return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
-          })()`);
-          if (framesBtn) {
-            await clickAt(framesBtn.x, framesBtn.y);
-            await new Promise((resolve) => setTimeout(resolve, 350));
-          }
-          for (let esc = 0; esc < 4; esc += 1) {
-            const hasPane = await evaluate<boolean>(`Boolean([...document.querySelectorAll('.cdk-overlay-pane')].some((p) => p.getBoundingClientRect().width > 0))`).catch(() => false);
-            if (!hasPane) break;
-            await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
-            await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
-            await new Promise((resolve) => setTimeout(resolve, 160));
-          }
-          startSlot = await findStartSlot();
-        }
-      }
-      if (!startSlot.ok || startSlot.x === undefined || startSlot.y === undefined) return false;
-      await clickAt(startSlot.x, startSlot.y);
-      await new Promise((resolve) => setTimeout(resolve, 450));
-      if (await evaluate<boolean>(boundExpression)) return true;
-
-      const pickDialogMedia = async () => evaluate<{ ok: boolean; x?: number; y?: number }>(`((mediaId) => {
-        const dialog = [...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
-          .find((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
-        if (!dialog) return { ok: false };
-        const mainTile = [...document.querySelectorAll('flow-image-tile img[data-media-id], [data-media-id]')]
-          .find((el) => el.getAttribute('data-media-id') === mediaId && !dialog.contains(el));
-        const mainSrc = mainTile ? String(mainTile.currentSrc || mainTile.src || mainTile.getAttribute('src') || '') : '';
-        const token = mainSrc.includes('/asb/') ? mainSrc.split('/asb/')[1]?.slice(0, 20) : '';
-        const matches = [...dialog.querySelectorAll('img, video, [data-media-id]')]
-          .filter((element) => {
-            const src = String(element.currentSrc || element.src || element.getAttribute?.('src') || '');
-            const directId = String(element.getAttribute?.('data-media-id') || '');
-            return directId === mediaId || src.includes(mediaId) || (token && src.includes(token)) || (mediaId.length > 8 && src.includes(mediaId.slice(0, 16)));
-          })
-          .map((element) => ({ element, rect: element.getBoundingClientRect() }))
-          .filter(({ rect }) => rect.width > 0 && rect.height > 0)
-          .sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
-        const targetEl = matches[0]?.element;
-        if (!targetEl) return { ok: false };
-        const card = targetEl.closest('[role="button"], button') || targetEl;
-        const r = card.getBoundingClientRect();
-        return r.width && r.height ? { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 } : { ok: false };
-      })(${JSON.stringify(mediaId)})`);
-      let picked = await pickDialogMedia();
-      for (let i = 0; i < 15 && !picked.ok; i += 1) {
-        await new Promise((r) => setTimeout(r, 120));
-        picked = await pickDialogMedia();
-      }
-      if (picked.ok && picked.x !== undefined && picked.y !== undefined) {
-        await clickAt(picked.x, picked.y);
-        await new Promise((resolve) => setTimeout(resolve, 300));
-        const addBtn = await evaluate<{ ok: boolean; x?: number; y?: number }>(`(() => {
-          const dialog = [...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
-            .find((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
-          const button = [...(dialog?.querySelectorAll('button') || [])]
-            .find((candidate) => /Thêm vào câu lệnh|Add to prompt|Xác nhận|Confirm|Chọn|Select/i.test(candidate.innerText || '') && !candidate.disabled);
-          if (!button) return { ok: false };
-          const r = button.getBoundingClientRect();
-          return r.width && r.height ? { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 } : { ok: false };
-        })()`);
-        if (addBtn.ok && addBtn.x !== undefined && addBtn.y !== undefined) {
-          await clickAt(addBtn.x, addBtn.y);
-        }
-      }
-      return true;
-    };
+    const more = await evaluate<{ ok: boolean; x?: number; y?: number; openedDirectly?: boolean; reason?: string }>(
+      `(${FLOW_FIND_TILE_MORE_BUTTON_SRC})(${JSON.stringify(mediaId)}, false)`,
+    );
     if (!more.ok) {
       if (await bindViaStartSlotDialog() && await pollUntil(() => evaluate<boolean>(boundExpression), { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
         return { ok: true, mediaId };
@@ -6335,32 +6269,26 @@ async function bindRealtimeStartImage(
     }
     await new Promise((resolve) => setTimeout(resolve, 550));
 
-    let animate = await evaluate<{ ok: boolean; x?: number; y?: number; clickedDirectly?: boolean }>(`(() => {
-      const scopes = [...document.querySelectorAll('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [data-radix-menu-content], .cdk-overlay-pane, mat-menu-panel, .mat-mdc-menu-panel')];
-      const item = scopes.flatMap((menu) => [...menu.querySelectorAll('[role="menuitem"], [role="option"], button')])
-        .find((candidate) => (candidate.textContent || '').includes('motion_blur') || /Tạo ảnh động|Animate|Khung hình bắt đầu|Start frame/i.test(candidate.innerText || ''));
-      if (!item) return { ok: false };
-      const rect = item.getBoundingClientRect();
-      if (rect.width && rect.height) {
-        return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    let animate = await evaluate<{ ok: boolean; x?: number; y?: number; clickedDirectly?: boolean }>(
+      `(${FLOW_FIND_ANIMATE_MENU_ITEM_SRC})(false)`,
+    );
+    if (!animate.ok && !more.openedDirectly) {
+      // If .hover-overlay faded before pointer click landed, force semantic click on more_vert once.
+      const directMore = await evaluate<{ ok: boolean; openedDirectly?: boolean }>(
+        `(${FLOW_FIND_TILE_MORE_BUTTON_SRC})(${JSON.stringify(mediaId)}, true)`,
+      );
+      if (directMore.ok) {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        animate = await evaluate<{ ok: boolean; x?: number; y?: number; clickedDirectly?: boolean }>(
+          `(${FLOW_FIND_ANIMATE_MENU_ITEM_SRC})(false)`,
+        );
       }
-      item.click();
-      return { ok: true, clickedDirectly: true };
-    })()`);
-    for (let retry = 0; retry < 8 && !animate.ok; retry++) {
+    }
+    for (let retry = 0; retry < 6 && !animate.ok; retry++) {
       await new Promise((r) => setTimeout(r, 200));
-      animate = await evaluate<{ ok: boolean; x?: number; y?: number; clickedDirectly?: boolean }>(`(() => {
-        const scopes = [...document.querySelectorAll('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [data-radix-menu-content], .cdk-overlay-pane, mat-menu-panel, .mat-mdc-menu-panel')];
-        const item = scopes.flatMap((menu) => [...menu.querySelectorAll('[role="menuitem"], [role="option"], button')])
-          .find((candidate) => (candidate.textContent || '').includes('motion_blur') || /Tạo ảnh động|Animate|Khung hình bắt đầu|Start frame/i.test(candidate.innerText || ''));
-        if (!item) return { ok: false };
-        const rect = item.getBoundingClientRect();
-        if (rect.width && rect.height) {
-          return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-        }
-        item.click();
-        return { ok: true, clickedDirectly: true };
-      })()`);
+      animate = await evaluate<{ ok: boolean; x?: number; y?: number; clickedDirectly?: boolean }>(
+        `(${FLOW_FIND_ANIMATE_MENU_ITEM_SRC})(false)`,
+      );
     }
     if (!animate.ok) {
       if (await bindViaStartSlotDialog() && await pollUntil(() => evaluate<boolean>(boundExpression), { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
@@ -6370,8 +6298,17 @@ async function bindRealtimeStartImage(
     }
     if (!animate.clickedDirectly && animate.x !== undefined && animate.y !== undefined) {
       await clickAt(animate.x, animate.y);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      // If Angular Material menu animation swallowed the pointer click and the item is
+      // still mounted in the open menu, click it semantically in DOM.
+      await evaluate<{ ok?: boolean }>(`(${FLOW_FIND_ANIMATE_MENU_ITEM_SRC})(true)`).catch(() => undefined);
     }
-    if (await pollUntil(() => evaluate<boolean>(boundExpression), { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
+    if (await pollUntil(() => evaluate<boolean>(boundExpression), { timeoutMs: 4_500 })) {
+      return { ok: true, mediaId };
+    }
+    // Tile Animate menu did not bind the Start slot (e.g. slot-empty after menu dismiss
+    // or hidden overlay). Recover cleanly through the hardened Start Frame slot picker.
+    if (await bindViaStartSlotDialog() && await pollUntil(isBound, { timeoutMs: START_FRAME_BIND_VERIFY_TIMEOUT_MS })) {
       return { ok: true, mediaId };
     }
     if (!(await evaluate<boolean>(boundExpression))) {
@@ -6391,6 +6328,12 @@ async function bindRealtimeEndImage(
     throw bridgeError('INVALID_VALUE', 'End Frame requires an exact mediaId.', false);
   }
   await ensureDesktopViewport(tab);
+  const expectedProjectId = projectIdFromUrl(tab.url ?? '') ?? '';
+  if (expectedProjectId && ((tab.url ?? '').includes('/edit/') || (tab.url ?? '').includes('/scene/'))) {
+    const readyTab = await ensureFlowProjectComposerReady(tab, expectedProjectId);
+    if (readyTab.id !== tab.id) throw bridgeError('PROJECT_MISMATCH', 'Flow tab changed during end frame binding.', false);
+    tab.url = readyTab.url;
+  }
   // Không giật active: true sang tab Flow
   await timeoutable(chrome.tabs.sendMessage(tab.id, {
     type: 'FLOWGRAPH_SYNC_SUPPRESS_ECHO',
@@ -6410,8 +6353,6 @@ async function bindRealtimeEndImage(
     }
     return response.result?.value as T;
   };
-  const clickAt = (x: number, y: number) => cdpClickAt(target, x, y, 70);
-  const expectedProjectId = projectIdFromUrl(tab.url ?? '') ?? '';
   const endBoundExpression = `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'end'))?.ok)`;
 
   try {
@@ -6427,119 +6368,574 @@ async function bindRealtimeEndImage(
     await ensureInputReachable(target);
     if (await evaluate<boolean>(endBoundExpression)) return { ok: true, mediaId };
 
-    const endSlot = await evaluate<{ ok: boolean; x?: number; y?: number; reason?: string }>(`(() => {
-      const swap = [...document.querySelectorAll('button')].find((button) =>
-        [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
-          .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
-      const endRoot = swap?.nextElementSibling;
-      const triggers = Array.from(document.querySelectorAll('.frame-trigger'));
-      const target = endRoot?.querySelector('button') || triggers[1]?.querySelector('button') || endRoot || triggers[1];
-      if (!target) return { ok: false, reason: 'end-slot-not-found' };
-      const rect = target.getBoundingClientRect();
-      return rect.width && rect.height
-        ? { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
-        : { ok: false, reason: 'end-slot-not-visible' };
-    })()`);
-    if (!endSlot.ok || endSlot.x === undefined || endSlot.y === undefined) {
-      throw bridgeError('UI_NOT_READY', `Flow End Frame slot was not available (${endSlot.reason ?? 'unknown'}).`, true);
-    }
-    await clickAt(endSlot.x, endSlot.y);
-    await new Promise((resolve) => setTimeout(resolve, 450));
-    const dialogOpened = await evaluate<boolean>(`[...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
-      .some((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0)`);
-    if (!dialogOpened) {
-      // Some Flow builds do not route DevTools pointer events to this non-button
-      // Radix trigger. Invoke only the exact semantic End trigger, then verify
-      // that its dialog opened before interacting with any media.
-      const opened = await evaluate<boolean>(`(() => {
-        const swap = [...document.querySelectorAll('button')].find((button) =>
-          [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
-            .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
-        const endRoot = swap?.nextElementSibling;
-        const triggers = Array.from(document.querySelectorAll('.frame-trigger'));
-        const element = endRoot?.querySelector('button')
-          || endRoot
-          || triggers[1]?.querySelector('button')
-          || triggers[1]
-          || [...document.querySelectorAll('[type="button"][aria-haspopup="dialog"], button, div')]
-            .find((candidate) => /^(Kết thúc|End)$/i.test((candidate.textContent || '').trim()));
-        element?.click();
-        return Boolean(element);
-      })()`);
-      if (!opened) throw bridgeError('UI_NOT_READY', 'Flow End Frame dialog trigger disappeared.', true);
-      await new Promise((resolve) => setTimeout(resolve, 600));
-    }
-
-    const readDialogMedia = () => evaluate<{ ok: boolean; x?: number; y?: number; reason?: string }>(`((mediaId) => {
-      const dialog = [...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
-        .find((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
-      
-      // Look up poster token from main page if data-media-id is not inside dialog
-      const mainMedia = [...document.querySelectorAll('img, video, a, [data-media-id]')]
-        .find((el) => [el.getAttribute?.('data-media-id'), el.getAttribute?.('src'), el.currentSrc, el.src]
-          .filter(Boolean).some((v) => String(v).includes(mediaId)));
-      const mainSrc = mainMedia ? (mainMedia.currentSrc || mainMedia.src || '') : '';
-      const token = mainSrc.includes('/asb/') ? mainSrc.split('/asb/')[1]?.slice(0, 20) : '';
-
-      const matches = [...(dialog?.querySelectorAll('img, video, [data-media-id]') || [])]
-        .filter((element) => {
-          const src = String(element.currentSrc || element.src || element.getAttribute?.('src') || '');
-          const directId = String(element.getAttribute?.('data-media-id') || '');
-          return directId === mediaId || src.includes(mediaId) || (token && src.includes(token)) || (mediaId && mediaId.length > 8 && src.includes(mediaId.slice(0, 16)));
-        })
-        .map((element) => ({ element, rect: element.getBoundingClientRect() }))
-        .filter(({ rect }) => rect.width > 0 && rect.height > 0)
-        .sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
-      // Fallback: if exact match not found yet in freshly opened dialog, pick the first media item (newest)
-      const element = matches[0]?.element;
-      if (!element) return { ok: false, reason: 'exact-dialog-media-not-found' };
-      const card = element.closest('[role="button"], button') || element;
-      const rect = card.getBoundingClientRect();
-      return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    })(${JSON.stringify(mediaId)})`);
-    let media = await readDialogMedia();
-    for (let attempt = 0; attempt < 20 && !media.ok; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      media = await readDialogMedia();
-    }
-    if (!media.ok || media.x === undefined || media.y === undefined) {
-      throw bridgeError('MEDIA_FAILED', `Exact End Frame media ${mediaId} was not found (${media.reason ?? 'unknown'}).`, true);
-    }
-    await clickAt(media.x, media.y);
-    await new Promise((resolve) => setTimeout(resolve, 350));
-
-    const readAddButton = () => evaluate<{ ok: boolean; x?: number; y?: number; reason?: string }>(`(() => {
-      const dialog = [...document.querySelectorAll('[role="dialog"], .cdk-overlay-pane, mat-dialog-container')]
-        .find((candidate) => candidate.getBoundingClientRect().width > 0 && candidate.getBoundingClientRect().height > 0);
-      const button = [...(dialog?.querySelectorAll('button') || [])]
-        .find((candidate) => /Thêm vào câu lệnh|Add to prompt|Xác nhận|Confirm|Chọn|Select/i.test(candidate.innerText || ''));
-      if (!button) return { ok: false, reason: 'add-to-prompt-not-found' };
-      if (button.disabled || button.getAttribute('aria-disabled') === 'true') {
-        return { ok: false, reason: 'add-to-prompt-disabled' };
-      }
-      const rect = button.getBoundingClientRect();
-      return { ok: true, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-    })()`);
-    let add = await readAddButton();
-    for (let attempt = 0; attempt < 10 && !add.ok; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      add = await readAddButton();
-    }
-    if (!add.ok || add.x === undefined || add.y === undefined) {
-      throw bridgeError('UI_NOT_READY', `Flow End Frame picker could not commit (${add.reason ?? 'unknown'}).`, true);
-    }
-    await clickAt(add.x, add.y);
-    for (let check = 0; check < 10; check += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      if (await evaluate<boolean>(endBoundExpression)) return { ok: true, mediaId };
-    }
-    if (!(await evaluate<boolean>(endBoundExpression))) {
-      throw bridgeError('MEDIA_FAILED', `Flow did not bind ${mediaId} as the End Frame.`, true);
+    const result = await bindFrameSlotViaPicker({
+      target,
+      tab,
+      expectedProjectId,
+      slot: 'end',
+      mediaId,
+    });
+    if (!result.ok) {
+      throw bridgeError(
+        'MEDIA_FAILED',
+        `Flow did not bind ${mediaId} as the End Frame (${result.reason ?? 'unknown'}).`,
+        true,
+      );
     }
     return { ok: true, mediaId };
   } finally {
     if (attached) await chrome.debugger.detach(target).catch(() => undefined);
   }
+}
+
+async function bindFrameSlotViaPicker(options: {
+  target: chrome.debugger.Debuggee;
+  tab: chrome.tabs.Tab;
+  expectedProjectId: string;
+  slot: 'start' | 'end';
+  mediaId: string;
+  requestId?: string;
+  cachedRpcEntries?: ProviderProjectMediaEntry[];
+  clearStaleEndOnModeSwitch?: boolean;
+}): Promise<{ ok: boolean; reason?: string; asbFp?: string }> {
+  const {
+    target,
+    tab,
+    expectedProjectId,
+    slot,
+    mediaId,
+    requestId,
+    clearStaleEndOnModeSwitch = false,
+  } = options;
+  if (!expectedProjectId || !mediaId) {
+    return { ok: false, reason: 'missing-project-or-media-id' };
+  }
+  const normalizedId = mediaId.trim().toLowerCase();
+  const evaluate = async <T>(expression: string): Promise<T> => {
+    const response = await debuggerSendCommand(target, 'Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    }) as { result?: { value?: T }; exceptionDetails?: { text?: string } };
+    if (response.exceptionDetails) {
+      throw bridgeError('UI_NOT_READY', response.exceptionDetails.text ?? 'Flow DOM evaluation failed.', true);
+    }
+    return response.result?.value as T;
+  };
+  const sleep = async (ms: number) => {
+    if (requestId !== undefined) {
+      await waitWhileNotAborted(ms, requestId);
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+    }
+  };
+  const clickAt = (x: number, y: number) => cdpClickAt(target, x, y, 70, requestId);
+  const closeOverlays = async () => {
+    for (let esc = 0; esc < 4; esc += 1) {
+      const hasPane = await evaluate<boolean>(`Boolean([...document.querySelectorAll('.cdk-overlay-pane, .cdk-overlay-backdrop, .mobile-overlay, [role="menu"][data-state="open"], .mat-mdc-menu-panel')].some((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      }))`).catch(() => false);
+      if (!hasPane) break;
+      await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+      await debuggerSendCommand(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch(() => undefined);
+      await sleep(160);
+    }
+  };
+
+  let galleryRecoveryUsed = false;
+  const ensureProjectGalleryRoute = async (): Promise<void> => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const currentPath = String(await evaluate<string>('location.pathname').catch(() => ''));
+      if (!currentPath) {
+        await sleep(250);
+        continue;
+      }
+      if (!currentPath.includes('/project/' + expectedProjectId)) {
+        throw bridgeError('PROJECT_MISMATCH', 'Flow project changed during frame binding.', false);
+      }
+      if (!currentPath.includes('/edit/') && !currentPath.includes('/scene/')) return;
+      if (!galleryRecoveryUsed) {
+        galleryRecoveryUsed = true;
+        await debuggerSendCommand(target, 'Page.navigate', { url: flowProjectUrlForTab(tab.url ?? '', expectedProjectId) });
+        await ensureInputReachable(target);
+        const deadline = Date.now() + 15_000;
+        while (Date.now() < deadline) {
+          await sleep(300);
+          const ready = await evaluate<boolean>(
+            `location.pathname.includes('/project/' + ${JSON.stringify(expectedProjectId)}) && !location.pathname.includes('/edit/') && !location.pathname.includes('/scene/') && Boolean(document.querySelector('[data-slate-editor="true"][contenteditable="true"], .ProseMirror[contenteditable="true"], [role="textbox"][contenteditable="true"]'))`,
+          ).catch(() => false);
+          if (ready) return;
+        }
+      }
+      throw bridgeError('UI_NOT_READY', 'Frame binding requires project gallery, not media editor.', true);
+    }
+  };
+
+  let cachedRpcMediaIndex: ProviderProjectMediaEntry[] | null = options.cachedRpcEntries ?? null;
+  const lookupProjectMediaViaRpc = async (forceRefresh = false): Promise<{ found: boolean; title: string; thumbnail: string } | null> => {
+    if (tab.id === undefined) return null;
+    if (!cachedRpcMediaIndex || forceRefresh) {
+      try {
+        const response = await timeoutable(runFlowBatchPageRpc({
+          tabId: tab.id,
+          rpcId: FLOW_BATCH_RPC.PROJECT_MEDIA,
+          fReq: buildFlowProjectMediaRequest(expectedProjectId),
+          maxText: 12_000_000,
+        }), 8_000);
+        const rpcPayload = firstFlowBatchPayload(response.text, FLOW_BATCH_RPC.PROJECT_MEDIA);
+        cachedRpcMediaIndex = extractProviderProjectMediaIndex(rpcPayload, expectedProjectId);
+      } catch {
+        return null;
+      }
+    }
+    const match = cachedRpcMediaIndex.find((entry) => entry.mediaId.toLowerCase() === normalizedId);
+    if (!match) return null;
+    return {
+      found: true,
+      title: String(match.prompt || '').trim(),
+      thumbnail: match.thumbnailUrl || match.previewUrl || '',
+    };
+  };
+
+  const readGalleryTile = () => evaluate<{ found: boolean; title: string; thumbnail: string } | null>(`((targetId) => {
+    const attrMatches = (el) => {
+      if (!el) return false;
+      for (const key of ['data-media-id', 'data-asset-id', 'data-id']) {
+        if (String(el.getAttribute?.(key) || '').toLowerCase() === targetId) return true;
+      }
+      return false;
+    };
+    const img = [...document.querySelectorAll('flow-image-tile img[data-media-id], flow-image-tile img, flow-tile-container img')]
+      .find((x) => {
+        if (attrMatches(x)) return true;
+        const tileEl = x.closest('flow-image-tile, flow-tile-container');
+        if (attrMatches(tileEl)) return true;
+        const src = String(x.getAttribute('src') || x.currentSrc || x.src || '').toLowerCase();
+        return Boolean(targetId && src.includes(targetId));
+      });
+    if (!img) return null;
+    const tile = img.closest('flow-image-tile, flow-tile-container');
+    const title = tile?.querySelector('button.footer-left[aria-label]')?.getAttribute('aria-label')
+      || tile?.querySelector('button.footer-left')?.textContent?.trim()
+      || (tile?.innerText || '').split('\\n').filter(Boolean).slice(1).join(' ').trim();
+    const thumbnail = img.getAttribute('src') || img.currentSrc || img.src || '';
+    return { found: true, title: String(title || '').trim(), thumbnail };
+  })(${JSON.stringify(normalizedId)})`);
+
+  await ensureProjectGalleryRoute();
+  await closeOverlays();
+
+  const resolveGalleryMeta = async (forceRpc = false): Promise<{ title: string; thumbnail: string }> => {
+    const domTile = await readGalleryTile().catch(() => null);
+    if (domTile?.found && asbFingerprint(domTile.thumbnail)) {
+      return { title: domTile.title, thumbnail: domTile.thumbnail };
+    }
+    const rpcTile = await lookupProjectMediaViaRpc(forceRpc);
+    if (rpcTile?.found && asbFingerprint(rpcTile.thumbnail)) {
+      return { title: domTile?.title || rpcTile.title, thumbnail: rpcTile.thumbnail };
+    }
+    if (!forceRpc) {
+      const rpcFresh = await lookupProjectMediaViaRpc(true);
+      if (rpcFresh?.found && asbFingerprint(rpcFresh.thumbnail)) {
+        return { title: domTile?.title || rpcFresh.title, thumbnail: rpcFresh.thumbnail };
+      }
+    }
+    return {
+      title: domTile?.title || rpcTile?.title || '',
+      thumbnail: domTile?.thumbnail || rpcTile?.thumbnail || '',
+    };
+  };
+
+  let gallery = await resolveGalleryMeta(false);
+  let currentFp = asbFingerprint(gallery.thumbnail) ?? '';
+  if (!currentFp) {
+    // Freshly generated/uploaded images in the current session may only expose
+    // flow-content.google/image/<uuid> in DOM without /asb/. Reload the project
+    // route once so Flow hydrates /asb/ thumbnails (matching bindRealtimeReferenceMedia).
+    cachedRpcMediaIndex = null;
+    await debuggerSendCommand(target, 'Page.navigate', { url: flowProjectUrlForTab(tab.url ?? '', expectedProjectId) });
+    await ensureInputReachable(target);
+    const reloadDeadline = Date.now() + 15_000;
+    let reloadTick = 0;
+    while (Date.now() < reloadDeadline) {
+      await sleep(350);
+      reloadTick += 1;
+      const domReady = await evaluate<boolean>(`((targetId) => {
+        const hasComposer = Boolean(document.querySelector('[data-slate-editor="true"][contenteditable="true"], .ProseMirror[contenteditable="true"], [role="textbox"][contenteditable="true"]'));
+        if (!hasComposer) return false;
+        const img = [...document.querySelectorAll('flow-image-tile img, flow-tile-container img')].find((x) => {
+          const a = String(x.getAttribute('data-media-id') || '').toLowerCase();
+          const pa = String(x.closest('flow-image-tile, flow-tile-container')?.getAttribute('data-media-id') || '').toLowerCase();
+          return a === targetId || pa === targetId;
+        });
+        const src = img?.getAttribute('src') || img?.currentSrc || '';
+        return Boolean(img && /\\/asb\\/[A-Za-z0-9_-]{20,}/.test(src));
+      })(${JSON.stringify(normalizedId)})`).catch(() => false);
+      if (domReady) break;
+      if (reloadTick % 4 === 0) {
+        const rpcCheck = await lookupProjectMediaViaRpc(true);
+        if (rpcCheck?.found && asbFingerprint(rpcCheck.thumbnail)) break;
+      }
+    }
+    cachedRpcMediaIndex = null;
+    gallery = await resolveGalleryMeta(true);
+    currentFp = asbFingerprint(gallery.thumbnail) ?? '';
+  }
+
+  const verifyBound = () => evaluate<{ ok?: boolean; reason?: string }>(
+    `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, ${JSON.stringify(slot)}, ${JSON.stringify(currentFp)})`,
+  );
+
+  // 1. Ensure VIDEO_FRAMES ("Khung hình" / "Frames") mode is active so swap_horiz
+  //    and both Start/End `.frame-trigger` slots exist inside flow-prompt-box.
+  const inspectSlot = (which: 'start' | 'end') => evaluate<{
+    hasSwap: boolean;
+    hasMedia: boolean;
+    x?: number;
+    y?: number;
+    clickable?: boolean;
+  }>(`((which) => {
+    const promptBox = document.querySelector('flow-prompt-box') || document;
+    const swap = [...promptBox.querySelectorAll('button')].find((button) =>
+      [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons, mat-icon, span')]
+        .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
+    if (!swap) return { hasSwap: false, hasMedia: false };
+    const slotRoot = which === 'end' ? swap.nextElementSibling : swap.previousElementSibling;
+    if (!slotRoot) return { hasSwap: true, hasMedia: false, clickable: false };
+    const hasMedia = Boolean(slotRoot.querySelector('img, video, [data-media-id]'));
+    const btn = slotRoot.querySelector('button.empty-chip') || slotRoot.querySelector('button') || slotRoot;
+    const rect = btn?.getBoundingClientRect();
+    return {
+      hasSwap: true,
+      hasMedia,
+      clickable: Boolean(btn && rect && rect.width > 0 && rect.height > 0),
+      x: rect && rect.width > 0 ? rect.left + rect.width / 2 : undefined,
+      y: rect && rect.height > 0 ? rect.top + rect.height / 2 : undefined,
+    };
+  })(${JSON.stringify(which)})`);
+
+  let slotState = await inspectSlot(slot);
+  let switchedToFramesMode = false;
+  if (!slotState.hasSwap) {
+    switchedToFramesMode = true;
+    const settingsBtn = await evaluate<{ x: number; y: number; expanded: boolean } | null>(`(() => {
+      const b = [...document.querySelectorAll('button.settings-trigger-button, button[data-testid="flow-settings"]')].find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' && !el.disabled;
+      });
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, expanded: b.getAttribute('aria-expanded') === 'true' };
+    })()`);
+    if (settingsBtn) {
+      if (!settingsBtn.expanded) {
+        await clickAt(settingsBtn.x, settingsBtn.y);
+        await sleep(350);
+      }
+      // If composer is still in IMAGE modality (e.g. after a page reload), switch to VIDEO first.
+      const videoToggle = await evaluate<{ x: number; y: number; active: boolean } | null>(`(() => {
+        const panes = [...document.querySelectorAll('.cdk-overlay-pane,[role="dialog"],[role="menu"],.mobile-overlay')].filter((p) => p.getBoundingClientRect().width > 0);
+        const btns = panes.flatMap((p) => [...p.querySelectorAll('flow-toggles button[role="radio"], button[role="radio"], button[role="tab"], button')]);
+        const match = btns.find((b) => {
+          const r = b.getBoundingClientRect();
+          if (!r.width || !r.height || b.disabled) return false;
+          const label = (b.querySelector('.toggle-text')?.textContent || b.innerText || '').replace(/\\s+/g, ' ').trim().replace(/^videocam\\s+/i, '');
+          return /^video$/i.test(label);
+        });
+        if (!match) return null;
+        const r = match.getBoundingClientRect();
+        const active = match.getAttribute('aria-checked') === 'true' || match.getAttribute('aria-selected') === 'true'
+          || match.getAttribute('aria-pressed') === 'true' || match.classList.contains('active')
+          || match.classList.contains('selected') || Boolean(match.closest('mat-button-toggle')?.classList.contains('mat-button-toggle-checked'));
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, active };
+      })()`);
+      if (videoToggle && !videoToggle.active) {
+        await clickAt(videoToggle.x, videoToggle.y);
+        await sleep(350);
+      }
+      const framesToggle = await evaluate<{ x: number; y: number; active: boolean } | null>(`(() => {
+        const panes = [...document.querySelectorAll('.cdk-overlay-pane,[role="dialog"],[role="menu"],.mobile-overlay')].filter((p) => p.getBoundingClientRect().width > 0);
+        const btns = panes.flatMap((p) => [...p.querySelectorAll('flow-toggles button[role="radio"], button[role="radio"], button[role="tab"], button')]);
+        const match = btns.find((b) => {
+          const r = b.getBoundingClientRect();
+          if (!r.width || !r.height || b.disabled) return false;
+          const raw = (b.querySelector('.toggle-text')?.textContent || b.getAttribute('aria-label') || b.innerText || '').replace(/\\s+/g, ' ').trim();
+          const label = raw.replace(/^(?:crop_free|photo_library|view_carousel)\\s+/i, '').trim();
+          return /^(?:Khung hình|Frames)$/i.test(label);
+        });
+        if (!match) return null;
+        const r = match.getBoundingClientRect();
+        const active = match.getAttribute('aria-checked') === 'true' || match.getAttribute('aria-selected') === 'true'
+          || match.getAttribute('aria-pressed') === 'true' || match.classList.contains('active')
+          || match.classList.contains('selected') || Boolean(match.closest('mat-button-toggle')?.classList.contains('mat-button-toggle-checked'));
+        return { x: r.left + r.width / 2, y: r.top + r.height / 2, active };
+      })()`);
+      if (framesToggle && !framesToggle.active) {
+        await clickAt(framesToggle.x, framesToggle.y);
+        await sleep(300);
+        // Semantic fallback in case pointer click missed inside animated Settings pane.
+        await evaluate(`(() => {
+          const panes = [...document.querySelectorAll('.cdk-overlay-pane,[role="dialog"],[role="menu"],.mobile-overlay')].filter((p) => p.getBoundingClientRect().width > 0);
+          const match = panes.flatMap((p) => [...p.querySelectorAll('flow-toggles button[role="radio"], button[role="radio"], button[role="tab"], button')]).find((b) => {
+            const raw = (b.querySelector('.toggle-text')?.textContent || b.getAttribute('aria-label') || b.innerText || '').replace(/\\s+/g, ' ').trim();
+            const label = raw.replace(/^(?:crop_free|photo_library|view_carousel)\\s+/i, '').trim();
+            return /^(?:Khung hình|Frames)$/i.test(label);
+          });
+          if (!match) return;
+          const active = match.getAttribute('aria-checked') === 'true' || match.getAttribute('aria-selected') === 'true' || match.getAttribute('aria-pressed') === 'true';
+          if (!active) match.click();
+        })()`).catch(() => undefined);
+        await sleep(250);
+      }
+      await closeOverlays();
+      for (let wait = 0; wait < 14; wait += 1) {
+        slotState = await inspectSlot(slot);
+        if (slotState.hasSwap) break;
+        await sleep(250);
+      }
+    }
+  }
+  if (!slotState.hasSwap) {
+    return { ok: false, reason: 'frames-mode-not-ready', asbFp: currentFp };
+  }
+
+  // Switching from VIDEO_REFERENCES ("Thành phần") to VIDEO_FRAMES ("Khung hình")
+  // causes Flow's _.k8b to auto-promote reference #1 into FIRST_FRAME and reference #2
+  // into LAST_FRAME. Clear any promoted End frame on I2V Start binding, and clear any
+  // wrong media sitting in the target slot (clicking a filled chip removes it instead
+  // of opening the picker!).
+  const clearFilledSlot = async (which: 'start' | 'end') => {
+    const cleared = await evaluate<boolean>(`((which) => {
+      const promptBox = document.querySelector('flow-prompt-box') || document;
+      const swap = [...promptBox.querySelectorAll('button')].find((button) =>
+        [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons, mat-icon, span')]
+          .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
+      const root = which === 'end' ? swap?.nextElementSibling : swap?.previousElementSibling;
+      if (!root?.querySelector('img, video, [data-media-id]')) return false;
+      const btn = root.matches?.('button') ? root : root.querySelector('button');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })(${JSON.stringify(which)})`).catch(() => false);
+    if (!cleared) return;
+    for (let w = 0; w < 14; w += 1) {
+      await sleep(160);
+      const st = await inspectSlot(which);
+      if (!st.hasMedia) break;
+    }
+  };
+
+  if (switchedToFramesMode && clearStaleEndOnModeSwitch && slot === 'start') {
+    await clearFilledSlot('end');
+  }
+  if ((await verifyBound())?.ok) {
+    return { ok: true, asbFp: currentFp };
+  }
+  slotState = await inspectSlot(slot);
+  if (slotState.hasMedia) {
+    await clearFilledSlot(slot);
+    slotState = await inspectSlot(slot);
+  }
+  if (!slotState.clickable || slotState.x === undefined || slotState.y === undefined) {
+    return { ok: false, reason: `${slot}-slot-not-clickable`, asbFp: currentFp };
+  }
+
+  // 2. Open the exact frame slot's `<flow-add-menu-popover-content>` picker.
+  const pickerProbe = `(() => {
+    ${FLOW_FRAME_PICKER_RESOLVER_JS}
+    const root = findPickerRoot();
+    if (!root) return null;
+    const inputs = [...root.querySelectorAll(${JSON.stringify(FLOW_ASSET_PICKER_SEARCH_SELECTOR)})].filter(visible);
+    const rows = findPickerRows(root).map((row) => {
+      const imgs = [...row.querySelectorAll('img')];
+      const urls = imgs.flatMap((i) => [i.currentSrc, i.src, i.getAttribute('data-src')]).filter(Boolean);
+      const ids = [row.getAttribute('data-media-id'), ...imgs.map((i) => i.getAttribute('data-media-id'))].filter(Boolean);
+      return { urls, ids };
+    });
+    return { search: inputs.length === 1, rows };
+  })()`;
+  type FramePickerState = { search: boolean; rows: Array<{ urls: string[]; ids: string[] }> };
+
+  const clickSlotTriggerDom = () => evaluate<boolean>(`((which) => {
+    const promptBox = document.querySelector('flow-prompt-box') || document;
+    const swap = [...promptBox.querySelectorAll('button')].find((button) =>
+      [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons, mat-icon, span')]
+        .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
+    const root = which === 'end' ? swap?.nextElementSibling : swap?.previousElementSibling;
+    const btn = root?.querySelector('button.empty-chip') || root?.querySelector('button') || root;
+    if (!btn) return false;
+    btn.click();
+    return true;
+  })(${JSON.stringify(slot)})`).catch(() => false);
+
+  await clickAt(slotState.x, slotState.y);
+  let picker: FramePickerState | null = null;
+  for (let ready = 0; ready < 24; ready += 1) {
+    await sleep(200);
+    picker = await evaluate<FramePickerState | null>(pickerProbe).catch(() => null);
+    if (picker && (picker.rows.length > 0 || picker.search)) break;
+    if (ready === 3 && !picker) {
+      await clickSlotTriggerDom();
+    } else if (ready === 8 && !picker) {
+      const refreshed = await inspectSlot(slot);
+      if (refreshed.clickable && refreshed.x !== undefined && refreshed.y !== undefined) {
+        await clickAt(refreshed.x, refreshed.y).catch(() => undefined);
+      }
+    }
+  }
+  if (!picker) {
+    return { ok: false, reason: 'frame-picker-not-mounted', asbFp: currentFp };
+  }
+
+  const resetPickerSearchAndScroll = async () => {
+    await evaluate(`(() => {
+      ${FLOW_FRAME_PICKER_RESOLVER_JS}
+      const root = findPickerRoot();
+      if (!root) return;
+      const inputs = [...root.querySelectorAll(${JSON.stringify(FLOW_ASSET_PICKER_SEARCH_SELECTOR)})].filter((x) => x instanceof HTMLInputElement && visible(x));
+      for (const input of inputs) {
+        if (input.value) {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+      const scrollers = [...root.querySelectorAll('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]'), root]
+        .filter((el) => el && el.scrollHeight > el.clientHeight + 8);
+      for (const scroller of scrollers) scroller.scrollTop = 0;
+    })()`).catch(() => undefined);
+  };
+
+  const sanitizeSearchQuery = (rawTitle: string): string => {
+    const cleaned = rawTitle.replace(/\s+/g, ' ').trim();
+    if (!cleaned || /^(?:view details|xem chi tiết|chi tiết|details|info|thông tin)$/i.test(cleaned)) return '';
+    return cleaned.slice(0, 48).trim();
+  };
+
+  let matched = false;
+  let searched = false;
+  let clearedAfterSearch = false;
+  try {
+    await resetPickerSearchAndScroll();
+    for (let attempt = 0; attempt < 48; attempt += 1) {
+      throwIfGenerationAborted(requestId);
+      const onProject = await evaluate<boolean>(`location.pathname.includes('/project/' + ${JSON.stringify(expectedProjectId)}) && !location.pathname.includes('/edit/')`).catch(() => false);
+      if (!onProject) {
+        throw bridgeError('PROJECT_MISMATCH', 'Project changed during frame picker selection.', false);
+      }
+      if (!currentFp && attempt > 0 && attempt % 4 === 0) {
+        const refreshed = await resolveGalleryMeta(true);
+        if (refreshed.thumbnail) gallery.thumbnail = refreshed.thumbnail;
+        if (!gallery.title && refreshed.title) gallery.title = refreshed.title;
+        currentFp = asbFingerprint(gallery.thumbnail) ?? '';
+      }
+      const selection = await evaluate<{ state: 'selected' | 'missing' | 'ambiguous'; search: boolean }>(
+        `(${FLOW_FRAME_PICKER_SELECT_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)})`,
+      );
+      if (selection.state === 'ambiguous') {
+        throw bridgeError('MEDIA_FAILED', 'Multiple identical assets in Flow frame picker.', false);
+      }
+      if (selection.state === 'selected') {
+        matched = true;
+        break;
+      }
+      picker = await evaluate<FramePickerState | null>(pickerProbe).catch(() => null);
+      const searchQuery = sanitizeSearchQuery(gallery.title);
+      if (!searched && attempt >= 3 && picker?.search && searchQuery) {
+        searched = await evaluate<boolean>(`((title) => {
+          ${FLOW_FRAME_PICKER_RESOLVER_JS}
+          const root = findPickerRoot();
+          if (!root) return false;
+          const inputs = [...root.querySelectorAll(${JSON.stringify(FLOW_ASSET_PICKER_SEARCH_SELECTOR)})].filter((x) => x instanceof HTMLInputElement && visible(x));
+          if (inputs.length !== 1) return false;
+          const input = inputs[0];
+          input.focus();
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, title);
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          input.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        })(${JSON.stringify(searchQuery)})`).catch(() => false);
+      } else if (searched && !clearedAfterSearch && ((picker && picker.rows.length === 0) || attempt >= 10)) {
+        clearedAfterSearch = true;
+        await resetPickerSearchAndScroll();
+      } else if ((!searchQuery || searched) && attempt >= 4 && attempt % 3 === 1) {
+        await evaluate(`(() => {
+          ${FLOW_FRAME_PICKER_RESOLVER_JS}
+          const root = findPickerRoot();
+          if (!root) return;
+          const candidates = [...root.querySelectorAll('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]'), root];
+          const scroller = candidates.find((el) => el && el.scrollHeight > el.clientHeight + 8) || candidates[0];
+          if (!scroller) return;
+          const before = scroller.scrollTop || 0;
+          const step = Math.max(260, Math.floor((scroller.clientHeight || 320) * 0.7));
+          scroller.scrollTop = before + step;
+          if (scroller.scrollTop <= before && before > 0) scroller.scrollTop = 0;
+        })()`).catch(() => undefined);
+      }
+      await sleep(280);
+    }
+
+    if (!matched) {
+      return {
+        ok: false,
+        reason: `exact-frame-missing-from-picker(hasFp=${currentFp ? 1 : 0},rows=${picker?.rows.length ?? 0},searched=${searched ? 1 : 0})`,
+        asbFp: currentFp,
+      };
+    }
+
+    // Commit: either the row click already committed (when it was already active `Kp`),
+    // or click the detail pane's enabled confirm button, or (on narrow/mobile pickers
+    // without a confirm button) re-click the exact same unique row once to trigger
+    // Angular's `assetDoubleClicked` (`pNa.emit`) commit.
+    let confirmClicked = false;
+    let secondClickSent = false;
+    for (let settle = 0; settle < 24; settle += 1) {
+      throwIfGenerationAborted(requestId);
+      if ((await verifyBound())?.ok) break;
+      if (!confirmClicked) {
+        const clickedConfirm = await evaluate<boolean>(`(() => {
+          ${FLOW_FRAME_PICKER_RESOLVER_JS}
+          const root = findPickerRoot();
+          if (!root) return false;
+          const buttons = [...root.querySelectorAll('button')].filter((b) =>
+            visible(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+            && /^(Thêm vào câu lệnh|Add to prompt|Xác nhận|Confirm|Chọn|Select)$/i.test((b.innerText || '').trim()),
+          );
+          if (buttons.length !== 1) return false;
+          buttons[0].click();
+          return true;
+        })()`).catch(() => false);
+        if (clickedConfirm) {
+          confirmClicked = true;
+          await sleep(250);
+          continue;
+        }
+      }
+      if (!confirmClicked && !secondClickSent && settle === 5) {
+        secondClickSent = true;
+        await evaluate<{ state?: string }>(
+          `(${FLOW_FRAME_PICKER_SELECT_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)})`,
+        ).catch(() => undefined);
+      }
+      await sleep(200);
+    }
+  } finally {
+    await closeOverlays();
+  }
+
+  let finalCheck: { ok?: boolean; reason?: string } | undefined;
+  await pollUntil(async () => {
+    throwIfGenerationAborted(requestId);
+    finalCheck = await verifyBound();
+    return Boolean(finalCheck?.ok);
+  }, { timeoutMs: Math.min(6_000, START_FRAME_BIND_VERIFY_TIMEOUT_MS), intervalMs: 250 });
+
+  return {
+    ok: Boolean(finalCheck?.ok),
+    reason: finalCheck?.reason,
+    asbFp: currentFp,
+  };
 }
 
 async function bindRealtimeVideoInput(
