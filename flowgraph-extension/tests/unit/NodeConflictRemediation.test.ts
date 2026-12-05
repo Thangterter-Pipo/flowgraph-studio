@@ -55,9 +55,10 @@ describe('Node conflict remediation — shared port compatibility', () => {
 });
 
 describe('Node conflict remediation — ports vs executors', () => {
-  it('i2v and t2i expose only real Google Flow inputs without redundant Char port', () => {
+  it('i2v, t2i, and reference expose only real Google Flow inputs without redundant Char port', () => {
     expect(portsForKind('i2v').inputs.map((port) => port.id)).toEqual(['image', 'references', 'prompt']);
     expect(portsForKind('t2i').inputs.map((port) => port.id)).toEqual(['prompt', 'references']);
+    expect(portsForKind('reference').inputs.map((port) => port.id)).toEqual(['prompt', 'references']);
   });
 
   it('every matrix executor:true kind is registered in RUNTIME_SUPPORTED_KINDS', () => {

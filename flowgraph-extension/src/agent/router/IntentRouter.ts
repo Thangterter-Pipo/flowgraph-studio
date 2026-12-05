@@ -44,7 +44,9 @@ export function routeDirectorIntent(input: string, hasMedia = false): {route:Dir
  const explain=hit(/^(?:tai sao|vi sao|giai thich|phan biet|khac nhau|what is|why|explain|how does|the nao|la gi)\b/)||(!planning&&hit(/khac nhau[^.!?\n]{0,40}(?:the nao|gi)/));
  const executeInput=t.replace(/\b(?:khong|khong\s+can|ko|chua|chua\s+can|no|without|don'?t|do\s+not|skip)\s+(?:(?:chay|tu|tu\s+dong|auto|bam|kich\s+hoat|trigger|start|run)[- ]+){0,2}render(?:ing)?\b/g,'');
  const execute=/\b(?:render|chay workflow|run(?: the)? workflow|tiep tuc chay|chay tiep|xuat video|xuat ban master|export|download)\b/.test(executeInput);
- const route:DirectorRoute=explain&&!repair?'chat':repair?'repair':youtubeUrl&&feasibilityQuestion&&!hit(/dung lai|tao workflow|build workflow|dung workflow/)?'inspect':mediaToVideo||memoryOrSkillWrite||(planning&&(video||graphEdit||characterOrTemplate))||graphEdit?'production':execute?'execute':hasMedia||youtubeUrl||hit(/\b(?:kiem tra|danh gia|review|inspect|qc|phan tich)\b/)?'inspect':'chat';
+ const approvalProceed=!explain&&hit(/^(?:ok(?:ay|e)?|ukm?|uh|da|vang|duoc|tot|chuan|chot|duyet|dong y|trien khai|ap dung|lam di|lam luon|bat dau|tien hanh|go|proceed|approved?|lgtm|yes|yep)\b/)
+  &&hit(/\b(?:chot|duyet|trien khai|ap dung|lam di|lam luon|bat dau|tien hanh|proceed|approved?|go ahead|ok chot|ok lam)\b/);
+ const route:DirectorRoute=explain&&!repair?'chat':repair?'repair':youtubeUrl&&feasibilityQuestion&&!hit(/dung lai|tao workflow|build workflow|dung workflow/)?'inspect':approvalProceed||mediaToVideo||memoryOrSkillWrite||(planning&&(video||graphEdit||characterOrTemplate))||graphEdit?'production':execute?'execute':hasMedia||youtubeUrl||hit(/\b(?:kiem tra|danh gia|review|inspect|qc|phan tich)\b/)?'inspect':'chat';
  const ids=new Set<SkillId>();
  const add=(...v:SkillId[])=>v.forEach(x=>ids.add(x));
  if(route==='production'){

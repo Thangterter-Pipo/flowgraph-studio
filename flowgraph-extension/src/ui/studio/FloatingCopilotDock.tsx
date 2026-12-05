@@ -1069,11 +1069,11 @@ function FloatingCopilotDockImpl({
         },
         onRequestApproval: (request: AgentApprovalRequest) => {
           if (!owns()) return Promise.resolve(false);
-          if (
-            autopilotAtSend &&
-            request.kind === 'render' &&
-            !noRenderAtSend
-          ) {
+          const isRenderApproval = request.kind === 'render' || request.kind === undefined;
+          const allowAutopilotApproval = autopilotAtSend && (
+            isRenderApproval ? !noRenderAtSend : (request.kind === 'destructive' || request.kind === 'repair')
+          );
+          if (allowAutopilotApproval) {
             setSteps((prev) => [...prev, {
               id: `step_auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
               timestamp: Date.now(),

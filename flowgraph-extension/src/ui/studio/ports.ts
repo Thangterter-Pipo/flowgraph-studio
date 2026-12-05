@@ -116,7 +116,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
     inputs: [
       p('prompt', 'Prompt', 'PROMPT', 'Mô tả video', { required: true, configKey: 'prompt', role: 'P' }),
       p('references', 'Ref', 'IMAGE', 'Ảnh tham chiếu', { required: true, multiple: true, role: 'REF' }),
-      p('characters', 'Char', 'CHARACTER', 'DNA nhân vật', { multiple: true, role: 'CHAR' }),
     ],
     outputs: [p('video', 'Video', 'VIDEO', 'Video ra')],
   },

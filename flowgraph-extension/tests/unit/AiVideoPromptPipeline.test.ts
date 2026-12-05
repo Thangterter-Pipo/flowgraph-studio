@@ -67,6 +67,12 @@ describe('AI Video Prompt Pipeline — Multilingual Intent Routing & Recovered S
 
     // Pure explanation remains chat
     expect(routeDirectorIntent('Giải thích sự khác nhau giữa i2v và reference').route).toBe('chat');
+
+    // Short Vietnamese approval/proceed confirmations unlock production build tools
+    expect(routeDirectorIntent('ok chốt').route).toBe('production');
+    expect(routeDirectorIntent('chốt nhé').route).toBe('production');
+    expect(routeDirectorIntent('duyệt, triển khai đi').route).toBe('production');
+    expect(routeDirectorIntent('xin chào').route).toBe('chat');
   });
 
   it('loads recovered cinematography (lighting & color) and audio-design skills by default on production within MAX_SKILL_CHARS', () => {
