@@ -15,21 +15,68 @@ import {
 import type { MasterMixOptions, MixMetrics } from '../post/MasterAudioMixer';
 export type OfflinePostMix={options:MasterMixOptions;onMetrics?:(metrics:MixMetrics)=>void};
 
-const INPUT_CAP = 128 * 1024 * 1024;
+const SINGLE_INPUT_CAP = 128 * 1024 * 1024;
+const TOTAL_INPUT_CAP = 512 * 1024 * 1024;
 const OUTPUT_CAP = 256 * 1024 * 1024;
 const FETCH_WAIT_MS = 45_000;
 const CODEC_STEP_WAIT_MS = 30_000;
 const AUDIO_ENCODE_WAIT_MS = 60_000;
 const FINALIZE_WAIT_MS = 90_000;
 const CLEANUP_SETTLE_WAIT_MS = 4_000;
-// Fixed 50 ms codec/frame-tail allowance, including 4.000/4.032; never scales with clip length.
+// Fixed 50 ms codec audio-priming allowance; never scales with clip length.
 const SOURCE_TAIL_ALLOWANCE = 0.05;
+// Real Veo 3.1 / upscaled / watermark-removed MP4s commonly end 2–5 frames shy
+// on video vs AAC audio (e.g. 7.9167s vs 8.000s = 83ms, or 3.9167s vs 3.998s).
+// Duration still clamps to Math.min(videoEnd, audioEnd) with zero padding.
+const SOURCE_END_TAIL_ALLOWANCE = 0.25;
+// Sub-millisecond MP4 timescale / edit-list rounding tolerance on videoStart.
+const VIDEO_START_TOLERANCE = 0.001;
 // Arithmetic noise only, expressed in samples; never permits a missing whole sample.
 const SAMPLE_EPSILON = 1e-8;
-const fail = (): never => { throw new RuntimeError('MEDIA_FAILED', 'Offline Stitch media validation failed.'); };
-const dimensions = (w: number, h: number) => {
-  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0 || w > 4096 || h > 4096 || w * h > 3840 * 2160) fail();
+const fail = (reason = 'MEDIA_VALIDATION_FAILED'): never => {
+  throw new RuntimeError('MEDIA_FAILED', 'Offline Stitch media validation failed.', { reason });
 };
+const dimensions = (w: number, h: number) => {
+  if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0 || w > 4096 || h > 4096 || w * h > 4096 * 2304) {
+    fail('DIMENSIONS_UNSUPPORTED');
+  }
+};
+
+function decodeBase64DataUrl(
+  source: string,
+  singleCap: number,
+  remainingCap: number,
+  check: () => void,
+): Uint8Array<ArrayBuffer> {
+  const comma = source.indexOf(',');
+  if (comma < 0) fail('INVALID_DATA_URL');
+  const header = source.slice(5, comma);
+  if (!/;base64$/i.test(header)) fail('INVALID_DATA_URL');
+  const raw = source.slice(comma + 1);
+  const b64 = /\s/.test(raw) ? raw.replace(/\s+/g, '') : raw;
+  if (!b64.length) fail('EMPTY_SOURCE');
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  const expectedBytes = Math.floor((b64.length * 3) / 4) - padding;
+  if (!Number.isSafeInteger(expectedBytes) || expectedBytes <= 0) fail('EMPTY_SOURCE');
+  if (expectedBytes > singleCap || expectedBytes > remainingCap) fail('INPUT_SIZE_EXCEEDED');
+  const out = new Uint8Array(new ArrayBuffer(expectedBytes));
+  const CHAR_CHUNK = 4 * 1024 * 1024;
+  let outOffset = 0;
+  for (let i = 0; i < b64.length; i += CHAR_CHUNK) {
+    check();
+    let bin: string;
+    try {
+      bin = atob(b64.slice(i, i + CHAR_CHUNK));
+    } catch {
+      fail('INVALID_DATA_URL');
+    }
+    if (outOffset + bin!.length > out.length) fail('INVALID_DATA_URL');
+    for (let j = 0; j < bin!.length; j++) {
+      out[outOffset++] = bin!.charCodeAt(j);
+    }
+  }
+  return outOffset === expectedBytes ? out : out.subarray(0, outOffset);
+}
 
 /** Output-byte cap, NOT process peak RAM: library staging and Blob snapshots are additional. */
 export function createStitchOutputCollector(cap = OUTPUT_CAP, signal?: AbortSignal) {
@@ -74,6 +121,9 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
   let contextLost=false;
   let codecPhase=false;
   let stage='SOURCE_PROBE';
+  let probeStep='INIT';
+  let probeClipIndex=-1;
+  let probeMetrics:Record<string,number|string|boolean>={};
   const loseContext=()=>{contextLost=true;controller.abort();};
   const check = () => { if (controller.signal.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.'); };
   signal?.addEventListener('abort', cancel, { once: true });
@@ -107,54 +157,100 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     const audioEdgeFade = parseAudioCrossfadeSeconds(config);
     const normalizeLoudness = config.normalizeAudioLoudness === true || config.normalizeAudioLoudness === 'true';
     if (typeof OffscreenCanvas === 'undefined' || typeof AudioBuffer === 'undefined'
-      || !['VideoEncoder', 'AudioEncoder', 'VideoDecoder', 'AudioDecoder'].every(name => typeof (globalThis as unknown as Record<string, unknown>)[name] === 'function')) fail();
+      || !['VideoEncoder', 'AudioEncoder', 'VideoDecoder', 'AudioDecoder'].every(name => typeof (globalThis as unknown as Record<string, unknown>)[name] === 'function')) fail('API_UNAVAILABLE');
     const {Input,BlobSource,MP4,WEBM,VideoSampleSink,AudioBufferSink,Output,WebMOutputFormat,Mp4OutputFormat,canEncodeVideo,canEncodeAudio,StreamTarget,CanvasSource,AudioBufferSource,Quality}=await import('mediabunny');
     check();
     let bytes = 0;
     const tracks: { video: InputVideoTrack; audio: InputAudioTrack; duration: number; audioEnd: number; rate: number; channels: number; width: number; height: number; priming: boolean }[] = [];
-    for (const source of sources) {
+    for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex++) {
+      const source = sources[sourceIndex];
+      probeClipIndex = sourceIndex;
+      probeMetrics = { clipIndex: sourceIndex, sourceCount: sources.length, totalBytesSoFar: bytes };
       check();
-      const response = await wait(fetch(source, { signal: controller.signal }), response => { void response.body?.cancel().catch(() => undefined); }, FETCH_WAIT_MS);
-      if (!response.ok || !response.body) fail();
-      reader = response.body!.getReader();
-      const declared = response.headers.get('content-length');
-      if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > INPUT_CAP - bytes)) fail();
       const chunks: Uint8Array<ArrayBuffer>[] = [];
       let sourceBytes = 0;
-      for (;;) {
-        const next = await wait(reader.read(), undefined, FETCH_WAIT_MS);
-        if (next.done) break;
-        if (next.value.byteLength > INPUT_CAP - bytes) fail();
-        bytes += next.value.byteLength;
-        sourceBytes += next.value.byteLength;
-        chunks.push(new Uint8Array(next.value));
+      if (source.startsWith('data:')) {
+        probeStep = 'DECODE_DATA_URL';
+        const decoded = decodeBase64DataUrl(source, SINGLE_INPUT_CAP, TOTAL_INPUT_CAP - bytes, check);
+        sourceBytes = decoded.byteLength;
+        bytes += sourceBytes;
+        chunks.push(decoded);
+      } else {
+        probeStep = 'FETCH';
+        const response = await wait(fetch(source, { signal: controller.signal }), response => { void response.body?.cancel().catch(() => undefined); }, FETCH_WAIT_MS);
+        if (!response.ok || !response.body) {
+          probeMetrics.httpStatus = response.status;
+          fail('FETCH_HTTP_ERROR');
+        }
+        probeStep = 'READ_STREAM';
+        reader = response.body!.getReader();
+        const declared = response.headers.get('content-length');
+        if (declared !== null) {
+          if (!/^\d+$/.test(declared)) fail('INVALID_CONTENT_LENGTH');
+          const declaredBytes = Number(declared);
+          probeMetrics.declaredBytes = declaredBytes;
+          if (declaredBytes > SINGLE_INPUT_CAP || declaredBytes > TOTAL_INPUT_CAP - bytes) fail('INPUT_SIZE_EXCEEDED');
+        }
+        for (;;) {
+          const next = await wait(reader.read(), undefined, FETCH_WAIT_MS);
+          if (next.done) break;
+          if (sourceBytes + next.value.byteLength > SINGLE_INPUT_CAP || next.value.byteLength > TOTAL_INPUT_CAP - bytes) {
+            probeMetrics.sourceBytes = sourceBytes + next.value.byteLength;
+            fail('INPUT_SIZE_EXCEEDED');
+          }
+          bytes += next.value.byteLength;
+          sourceBytes += next.value.byteLength;
+          chunks.push(new Uint8Array(next.value));
+        }
+        reader.releaseLock(); reader = undefined;
       }
-      reader.releaseLock(); reader = undefined;
-      if (!sourceBytes) fail();
+      probeMetrics.sourceBytes = sourceBytes;
+      if (!sourceBytes) fail('EMPTY_SOURCE');
+      probeStep = 'PARSE_CONTAINER';
       const input = new Input({ formats: [MP4, WEBM], source: new BlobSource(new Blob(chunks)) });
       inputs.push(input);
-      const video = await wait(input.getPrimaryVideoTrack());
-      const audio = await wait(input.getPrimaryAudioTrack());
-      if (!video || !audio) fail();
-      if (!await wait(video!.canDecode()) || !await wait(audio!.canDecode())) fail();
-      const videoEnd = await wait(video!.computeDuration());
-      const audioEnd = await wait(audio!.computeDuration());
-      if (![videoEnd, audioEnd].every(n => Number.isFinite(n) && n > 0)) fail();
-      if (Math.abs(videoEnd - audioEnd) > SOURCE_TAIL_ALLOWANCE + 1e-6) fail();
+      const video = await wait(input.getPrimaryVideoTrack(), undefined, CODEC_STEP_WAIT_MS);
+      const audio = await wait(input.getPrimaryAudioTrack(), undefined, CODEC_STEP_WAIT_MS);
+      if (!video) fail('MISSING_VIDEO_TRACK');
+      if (!audio) fail('MISSING_AUDIO_TRACK');
+      probeStep = 'DECODER_CHECK';
+      if (!await wait(video!.canDecode(), undefined, CODEC_STEP_WAIT_MS)) fail('VIDEO_CANNOT_DECODE');
+      if (!await wait(audio!.canDecode(), undefined, CODEC_STEP_WAIT_MS)) fail('AUDIO_CANNOT_DECODE');
+      probeStep = 'DURATION_PROBE';
+      const videoEnd = await wait(video!.computeDuration(), undefined, CODEC_STEP_WAIT_MS);
+      const audioEnd = await wait(audio!.computeDuration(), undefined, CODEC_STEP_WAIT_MS);
+      probeMetrics.videoEnd = videoEnd;
+      probeMetrics.audioEnd = audioEnd;
+      if (![videoEnd, audioEnd].every(n => Number.isFinite(n) && n > 0)) fail('INVALID_DURATION');
+      if (Math.abs(videoEnd - audioEnd) > SOURCE_END_TAIL_ALLOWANCE + 1e-6) fail('AV_DURATION_MISMATCH');
+      probeStep = 'AUDIO_META';
       const rate = await wait(audio!.getSampleRate());
       const channels = await wait(audio!.getNumberOfChannels());
-      if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 || ![1, 2].includes(channels)) fail();
+      probeMetrics.rate = rate;
+      probeMetrics.channels = channels;
+      if (!Number.isInteger(rate) || rate < 8000 || rate > 192000 || ![1, 2].includes(channels)) fail('UNSUPPORTED_AUDIO_FORMAT');
+      probeStep = 'TIMESTAMP_PROBE';
       const videoStart = await wait(video!.getFirstTimestamp());
       const audioStart = await wait(audio!.getFirstTimestamp());
-      if (!Number.isFinite(videoStart) || !Number.isFinite(audioStart) || Math.abs(videoStart) > 1e-6) fail();
+      probeMetrics.videoStart = videoStart;
+      probeMetrics.audioStart = audioStart;
+      if (!Number.isFinite(videoStart) || !Number.isFinite(audioStart) || Math.abs(videoStart) > VIDEO_START_TOLERANCE) fail('VIDEO_START_OFFSET');
       // Bounded AAC/Opus preroll is only a candidate: decoded first PCM must cover zero below.
       const codec = await wait(audio!.getCodec());
+      if (codec) probeMetrics.audioCodec = codec;
       if (audioStart > SAMPLE_EPSILON / rate || audioStart < -SOURCE_TAIL_ALLOWANCE
-        || audioStart < -2 / rate && codec !== 'opus' && codec !== 'aac') fail();
+        || audioStart < -2 / rate && codec !== 'opus' && codec !== 'aac') fail('AUDIO_START_OFFSET');
+      probeStep = 'DIMENSIONS_PROBE';
       const width = await wait(video!.getDisplayWidth());
       const height = await wait(video!.getDisplayHeight());
+      const codedWidth = await wait(video!.getCodedWidth());
+      const codedHeight = await wait(video!.getCodedHeight());
+      probeMetrics.width = width;
+      probeMetrics.height = height;
+      probeMetrics.codedWidth = codedWidth;
+      probeMetrics.codedHeight = codedHeight;
       dimensions(width, height);
-      dimensions(await wait(video!.getCodedWidth()), await wait(video!.getCodedHeight()));
+      dimensions(codedWidth, codedHeight);
       tracks.push({ video: video!, audio: audio!, duration: Math.min(videoEnd, audioEnd), audioEnd, rate, channels, width, height, priming: audioStart < 0 && (codec === 'opus' || codec === 'aac') });
     }
     stage='TIMELINE_VALIDATION';
@@ -352,6 +448,22 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
         || /EncodingError|VideoEncoder|AudioEncoder|VideoDecoder|AudioDecoder|codec.*(?:closed|lost|unavailable|reclaimed)/i.test(message);
     };
     const codecFailure = codecPhase && (isCodecDomError(error) || isCodecDomError(cause));
+    const validationReason = error instanceof RuntimeError && error.code === 'MEDIA_FAILED' && error.reason && error.reason !== 'MEDIA_VALIDATION_FAILED'
+      ? error.reason
+      : stage === 'SOURCE_PROBE' && probeStep !== 'INIT' && probeStep !== 'FETCH' && !(error instanceof RuntimeError)
+        ? probeStep
+        : undefined;
+    const errorName = error instanceof Error ? error.name : 'UnknownError';
+    if (!signal?.aborted && !(error instanceof RuntimeError && error.code === 'CANCELLED')) {
+      console.warn('[FlowGraph][OfflineStitch] failed', {
+        stage,
+        probeStep,
+        validationReason,
+        errorName,
+        clipIndex: probeClipIndex,
+        ...probeMetrics,
+      });
+    }
     failure = signal?.aborted
       ? new RuntimeError('CANCELLED', 'Stitch was cancelled.')
       : contextLost || codecFailure
@@ -361,10 +473,10 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       : error instanceof RuntimeError && error.code === 'INVALID_INPUT'
         ? new RuntimeError('INVALID_INPUT', 'Invalid Offline Stitch configuration or source coverage.')
         : new RuntimeError(error instanceof RuntimeError && error.code==='TIMEOUT'?'TIMEOUT':'MEDIA_FAILED',
-          'Offline Stitch failed at '+stage+'.',
+          validationReason ? `Offline Stitch failed at ${stage} (${validationReason}).` : `Offline Stitch failed at ${stage}.`,
           {reason:error instanceof RuntimeError&&error.code==='TIMEOUT'?'TIMEOUT':
-            error instanceof RangeError?'OUT_OF_MEMORY':stage==='MUXER_FINALIZE'?'MUXER_ERROR':
-            stage==='AUDIO_DECODE'||stage==='VIDEO_DECODE_ENCODE'?'DECODE_ERROR':stage});
+            error instanceof RangeError?'OUT_OF_MEMORY':validationReason ?? (stage==='MUXER_FINALIZE'?'MUXER_ERROR':
+            stage==='AUDIO_DECODE'||stage==='VIDEO_DECODE_ENCODE'?'DECODE_ERROR':stage)});
   } finally {
     controller.abort();
     // finalize may outlive cancel in 1.65.0. Revoke its writes before bounded cleanup;
