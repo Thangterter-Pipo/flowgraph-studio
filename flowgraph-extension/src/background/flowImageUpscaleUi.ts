@@ -10,8 +10,8 @@ export function imageMenuAction(action: 'more' | 'download' | '2K' | '4K'): bool
     }
     const label = normalize(el.getAttribute('aria-label') || '');
     const text = normalize(el.innerText || el.textContent || '');
-    const icons = [...el.querySelectorAll('i,mat-icon,.material-icons,.material-symbols-outlined')].map((icon) => icon.textContent?.trim());
-    if (action === 'more') return /^(tuy chon khac|more|more options)$/.test(label);
+    const icons = [...el.querySelectorAll('i,mat-icon,.google-symbols,.material-icons,.material-symbols-outlined')].map((icon) => icon.textContent?.trim());
+    if (action === 'more') return /^(tuy chon khac|more|more options)$/.test(label) || (Boolean(el.closest('flow-editor-header')) && icons.includes('more_vert'));
     if (action === 'download') {
       // Current Flow uses the short Vietnamese label for a resolution submenu.
       // Do not admit a direct download action just because it has the same label.
@@ -65,37 +65,139 @@ export function imageResolutionState(resolution: '2K' | '4K'): 'available' | 'di
 export async function selectImageUpscaleFromEditor(
   resolution: '2K' | '4K', expectedEditorPath: string, waitMs = 8_000,
 ): Promise<{ status: 'clicked' | 'disabled' | 'missing' | 'ambiguous' | 'editor-changed' | 'header-missing' }> {
-  if (location.pathname.replace(/\/$/, '') !== expectedEditorPath.replace(/\/$/, '')) {
+  const expectedPath = expectedEditorPath.replace(/\/$/, '');
+  const isSamePath = () => location.pathname.replace(/\/$/, '') === expectedPath;
+  if (!isSamePath()) {
     return { status: 'editor-changed' };
   }
-  const header = document.querySelector<HTMLElement>(
-    'flow-editor-header button[aria-label="Download media"][aria-haspopup="menu"], flow-editor-header button[aria-label="Tải nội dung nghe nhìn xuống"][aria-haspopup="menu"], flow-editor-header button[aria-label="Tải xuống"][aria-haspopup="menu"]',
-  );
-  if (!header || !header.getBoundingClientRect().width) return { status: 'header-missing' };
-  if (header.getAttribute('aria-expanded') !== 'true') header.click();
-  const normalize = (value: string) => value.toLowerCase().normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
+  const normalize = (value: string) => value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isVisible = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return false;
+    if (el.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
+    for (let parent: HTMLElement | null = el; parent; parent = parent.parentElement) {
+      const style = getComputedStyle(parent);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    }
+    return true;
+  };
+  const isDisabled = (el: HTMLElement) =>
+    el.matches(':disabled,[aria-disabled="true"]') || Boolean(el.closest('[aria-disabled="true"]'));
+  const getIcons = (el: HTMLElement) =>
+    [...el.querySelectorAll('mat-icon,i,.google-symbols,.material-icons,.material-symbols-outlined')]
+      .map((icon) => (icon.textContent || '').trim());
+
+  // Strictly scope header controls to flow-editor-header so external tiles or
+  // global menus can never hijack the active /edit/<mediaId> transaction.
+  const headerButtons = [...document.querySelectorAll<HTMLButtonElement>('flow-editor-header button')]
+    .filter((b) => isVisible(b) && !isDisabled(b));
+  const isDirectHeaderDownload = (b: HTMLButtonElement) => {
+    const aria = normalize(b.getAttribute('aria-label') || '');
+    if (/(?:project|du an|tat ca|all)/.test(aria)) return false;
+    const hasMenu = b.getAttribute('aria-haspopup') === 'menu';
+    const icons = getIcons(b);
+    if (aria === 'download media' || aria === 'tai noi dung nghe nhin xuong') {
+      return hasMenu || icons.includes('download');
+    }
+    if ((aria === 'tai xuong' || aria === 'download') && hasMenu) return true;
+    return hasMenu && icons.includes('download');
+  };
+  const isHeaderOverflow = (b: HTMLButtonElement) => {
+    const aria = normalize(b.getAttribute('aria-label') || '');
+    const icons = getIcons(b);
+    return icons.includes('more_vert')
+      || aria === 'tuy chon khac'
+      || aria === 'more'
+      || aria === 'more options';
+  };
+
+  const directHeaders = headerButtons.filter(isDirectHeaderDownload);
+  if (directHeaders.length > 1) return { status: 'ambiguous' };
+  const header = directHeaders[0] ?? null;
+
+  let overflow: HTMLButtonElement | null = null;
+  if (!header) {
+    const overflows = headerButtons.filter(isHeaderOverflow);
+    if (overflows.length > 1) return { status: 'ambiguous' };
+    overflow = overflows[0] ?? null;
+  }
+  if (!header && !overflow) return { status: 'header-missing' };
+
   const wanted = resolution.toLowerCase() + ' upscaled';
+  const wantedCompact = resolution.toLowerCase() + 'upscaled';
   const localized = resolution.toLowerCase() + ' da tang do phan giai';
+  const localizedCompact = resolution.toLowerCase() + 'da tang do phan giai';
+
+  const findResolutionItems = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((el) => {
+      if (!isVisible(el)) return false;
+      const text = normalize(el.innerText || el.textContent || '');
+      return text === wanted || text === wantedCompact || text === localized || text === localizedCompact;
+    });
+
+  const findDownloadSubmenuItems = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"], mat-menu-item')].filter((el) => {
+      if (!isVisible(el) || isDisabled(el)) return false;
+      const aria = normalize(el.getAttribute('aria-label') || '');
+      const text = normalize(el.innerText || el.textContent || '');
+      const icons = getIcons(el);
+      if (/(?:project|du an|tat ca|all)/.test(text) || /(?:project|du an|tat ca|all)/.test(aria)) return false;
+      const hasSubmenu = el.getAttribute('aria-haspopup') === 'menu';
+      if (/^(?:download\s*)?(?:download media|tai noi dung nghe nhin xuong)$/.test(text)) {
+        return hasSubmenu || icons.includes('download');
+      }
+      if (/^(?:download media|tai noi dung nghe nhin xuong)$/.test(aria)) {
+        return hasSubmenu || icons.includes('download');
+      }
+      return hasSubmenu && icons.includes('download') && /^(?:download\s*)?(?:download|tai xuong)$/.test(text);
+    });
+
+  let submenuTriggered = false;
+  if (header) {
+    if (header.getAttribute('aria-expanded') !== 'true') header.click();
+  } else if (overflow) {
+    // Narrow/side-by-side Flow windows collapse Download media into the
+    // flow-editor-header overflow (more_vert) menu. Avoid toggling it closed
+    // if the overflow or resolution menu is already open.
+    const alreadyHasResolution = findResolutionItems().length > 0;
+    const alreadyHasSubmenu = findDownloadSubmenuItems().length > 0;
+    if (!alreadyHasResolution && !alreadyHasSubmenu && overflow.getAttribute('aria-expanded') !== 'true') {
+      overflow.click();
+    }
+  }
+
   const expires = Date.now() + waitMs;
   while (Date.now() <= expires) {
-    if (location.pathname.replace(/\/$/, '') !== expectedEditorPath.replace(/\/$/, '')) {
+    if (!isSamePath()) {
       return { status: 'editor-changed' };
     }
-    const found = [...document.querySelectorAll<HTMLElement>('button[role="menuitem"]')].filter(el => {
-      const r = el.getBoundingClientRect();
-      if (!r.width || !r.height || el.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
-      const text = normalize(el.innerText || el.textContent || '');
-      return text === wanted || text === localized;
-    });
+    const found = findResolutionItems();
     if (found.length > 1) return { status: 'ambiguous' };
     if (found.length === 1) {
       const item = found[0];
-      if (item.matches(':disabled,[aria-disabled="true"]') || item.closest('[aria-disabled="true"]')) {
+      if (isDisabled(item)) {
         return { status: 'disabled' };
       }
       item.click();
       return { status: 'clicked' };
+    }
+    if (!header && overflow && !submenuTriggered) {
+      const submenus = findDownloadSubmenuItems();
+      if (submenus.length > 1) return { status: 'ambiguous' };
+      if (submenus.length === 1) {
+        submenuTriggered = true;
+        const submenu = submenus[0];
+        if (submenu.getAttribute('aria-expanded') !== 'true') {
+          submenu.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+          submenu.click();
+        }
+      }
     }
     await new Promise(resolve => setTimeout(resolve, 100));
   }

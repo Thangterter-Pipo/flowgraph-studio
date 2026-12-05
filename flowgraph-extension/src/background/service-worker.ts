@@ -2207,12 +2207,28 @@ async function generateImageUpscaleViaFlowUi(
       throw bridgeError('MEDIA_FAILED', 'Cannot capture upscale output from exact image editor.', false);
     }
     imageHookInstalled = true;
+    await assertEditor();
     const hasOpenOverlay = await evaluate<boolean>(`Boolean([...document.querySelectorAll(".cdk-overlay-pane")].some(p => p.getBoundingClientRect().width > 0))`).catch(() => false);
-    if (hasOpenOverlay) await escape();
+    if (hasOpenOverlay) {
+      await escape();
+      await waitFor(
+        () => evaluate<boolean>(`!([...document.querySelectorAll(".cdk-overlay-pane")].some(p => p.getBoundingClientRect().width > 0))`),
+        Boolean,
+        1_500,
+      );
+    }
+    await waitFor(
+      () => evaluate<boolean>(`Boolean([...document.querySelectorAll('flow-editor-header button')].some((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !b.disabled; }))`),
+      Boolean,
+      5_000,
+    );
     // The whole click happens within one Flow-page task. Separate CDP awaits
     // previously let Angular close/rebuild the Download menu between checks.
     // This routine clicks exactly once and never retries a submitted action.
     const editorPath = new URL(activeEditorUrl).pathname;
+    if (!editorPath.startsWith(`${projectPathname}/edit/`)) {
+      throw bridgeError('PROJECT_MISMATCH', 'Exact image editor route was not active.', false);
+    }
     const selected = await evaluate<{ status: string }>(
       `(${selectImageUpscaleFromEditor.toString()})("${targetResolution}", ${JSON.stringify(editorPath)}, 16000)`,
     );

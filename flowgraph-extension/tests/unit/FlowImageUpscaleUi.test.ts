@@ -4,6 +4,7 @@ import { imageMenuAction, imageResolutionState, selectImageUpscaleFromEditor, se
 
 beforeEach(() => {
   document.body.innerHTML = '';
+  window.history.replaceState({}, '', '/');
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 30, height: 20, left: 0, top: 0 } as DOMRect);
 });
 const editor = 'https://flow.google.com/project/project/edit/source';
@@ -77,6 +78,228 @@ describe('image upscale menu behavior', () => {
     expect((await selectImageUpscaleFromEditor('2K', location.pathname, 200)).status).toBe('clicked');
     expect(clickHeader).not.toHaveBeenCalled();
     expect(click2k).toHaveBeenCalledOnce();
+  });
+  it('supports narrow-window Vietnamese overflow more_vert -> NFD Download submenu -> 4K upscale and ignores external tiles', async () => {
+    const editorPath = '/project/556f7e17-7e58-4c6e-b309-5f29fc2847af/edit/1b6786ed-3704-4ae5-9f9c-07a2db5da99d';
+    window.history.replaceState({}, '', editorPath);
+    document.body.innerHTML = `
+      <flow-editor-header>
+        <button aria-label="Nút quay lại để quay về trang trước"><mat-icon>arrow_back</mat-icon></button>
+        <button aria-label="Hiện thông tin về thành phần"><mat-icon>info</mat-icon></button>
+        <button id="hdr-more" aria-label="Tuỳ chọn khác" aria-haspopup="menu" aria-expanded="false"><mat-icon>more_vert</mat-icon></button>
+        <button aria-label="Hiện/ẩn nhật ký"><mat-icon>history</mat-icon></button>
+        <button aria-label="Đã chỉnh sửa xong"><mat-icon>check</mat-icon></button>
+      </flow-editor-header>
+      <flow-image-tile>
+        <button id="tile-more" aria-label="Tuỳ chọn khác" aria-haspopup="menu"><mat-icon>more_vert</mat-icon></button>
+      </flow-image-tile>
+    `;
+    const hdrMore = document.getElementById('hdr-more')!;
+    const tileMore = document.getElementById('tile-more')!;
+    const hdrMoreClicked = vi.fn();
+    const tileMoreClicked = vi.fn();
+    const dlSubClicked = vi.fn();
+    const res4kClicked = vi.fn();
+    tileMore.addEventListener('click', tileMoreClicked);
+    hdrMore.addEventListener('click', () => {
+      hdrMoreClicked();
+      hdrMore.setAttribute('aria-expanded', 'true');
+      const menu = document.createElement('div');
+      // NFD decomposed Vietnamese captured from live flow.google.com
+      const nfdDownload = 'Ta\u0309i n\u00f4\u0323i dung nghe nhi\u0300n xu\u00f4\u0301ng';
+      menu.innerHTML = `
+        <button role="menuitem"><mat-icon>favorite</mat-icon>Yêu thích</button>
+        <button role="menuitem"><mat-icon>share</mat-icon>Chia sẻ nội dung nghe nhìn</button>
+        <button id="dl-sub" role="menuitem" aria-haspopup="menu" aria-expanded="false"><mat-icon>download</mat-icon>${nfdDownload}</button>
+        <button role="menuitem"><mat-icon>delete</mat-icon>Chuyển vào thùng rác</button>
+      `;
+      document.body.append(menu);
+      const dlSub = menu.querySelector('#dl-sub')!;
+      dlSub.addEventListener('click', () => {
+        dlSubClicked();
+        dlSub.setAttribute('aria-expanded', 'true');
+        const sub = document.createElement('div');
+        const nfd1k = '1K\nKi\u0301ch th\u01b0\u01a1\u0301c g\u00f4\u0301c';
+        const nfd2k = '2K\n\u0110a\u0303 t\u0103ng \u0111\u00f4\u0323 ph\u00e2n gia\u0309i';
+        const nfd4k = '4K\n\u0110a\u0303 t\u0103ng \u0111\u00f4\u0323 ph\u00e2n gia\u0309i';
+        sub.innerHTML = `
+          <button role="menuitem">${nfd1k}</button>
+          <button role="menuitem">${nfd2k}</button>
+          <button id="res-4k" role="menuitem">${nfd4k}</button>
+        `;
+        document.body.append(sub);
+        sub.querySelector('#res-4k')!.addEventListener('click', res4kClicked);
+      });
+    });
+
+    // Run via serialized function body to verify Runtime.evaluate compatibility.
+    const serialized = new Function('res', 'path', 'wait', `return (${selectImageUpscaleFromEditor.toString()})(res, path, wait);`);
+    const result = await serialized('4K', editorPath, 600);
+    expect(result).toEqual({ status: 'clicked' });
+    expect(hdrMoreClicked).toHaveBeenCalledOnce();
+    expect(tileMoreClicked).not.toHaveBeenCalled();
+    expect(dlSubClicked).toHaveBeenCalledOnce();
+    expect(res4kClicked).toHaveBeenCalledOnce();
+  });
+  it('supports narrow-window English overflow More options -> Download media (rejecting Download project) -> 2K Upscaled', async () => {
+    const editorPath = '/project/p1/edit/media-1';
+    window.history.replaceState({}, '', editorPath);
+    document.body.innerHTML = `
+      <flow-editor-header>
+        <button id="hdr-more" aria-label="More options" aria-haspopup="menu" aria-expanded="false"><mat-icon>more_vert</mat-icon></button>
+      </flow-editor-header>
+    `;
+    const projectDlClicked = vi.fn();
+    const mediaDlClicked = vi.fn();
+    const res2kClicked = vi.fn();
+    document.getElementById('hdr-more')!.addEventListener('click', () => {
+      const menu = document.createElement('div');
+      menu.innerHTML = `
+        <button id="dl-proj" role="menuitem" aria-haspopup="menu"><mat-icon>download</mat-icon>Download project</button>
+        <button id="dl-media" role="menuitem" aria-haspopup="menu" aria-expanded="false"><mat-icon>download</mat-icon>Download media</button>
+      `;
+      document.body.append(menu);
+      menu.querySelector('#dl-proj')!.addEventListener('click', projectDlClicked);
+      menu.querySelector('#dl-media')!.addEventListener('click', () => {
+        mediaDlClicked();
+        const sub = document.createElement('div');
+        sub.innerHTML = `
+          <button role="menuitem">1K Original size</button>
+          <button id="res-2k" role="menuitem">2K Upscaled</button>
+          <button role="menuitem">4K Upscaled</button>
+        `;
+        document.body.append(sub);
+        sub.querySelector('#res-2k')!.addEventListener('click', res2kClicked);
+      });
+    });
+
+    const result = await selectImageUpscaleFromEditor('2K', editorPath, 600);
+    expect(result).toEqual({ status: 'clicked' });
+    expect(projectDlClicked).not.toHaveBeenCalled();
+    expect(mediaDlClicked).toHaveBeenCalledOnce();
+    expect(res2kClicked).toHaveBeenCalledOnce();
+  });
+  it('prefers direct flow-editor-header Download media button on wide windows even when more_vert is also present', async () => {
+    const editorPath = '/project/p1/edit/media-wide';
+    window.history.replaceState({}, '', editorPath);
+    document.body.innerHTML = `
+      <flow-editor-header>
+        <button id="hdr-dl" aria-label="Download media" aria-haspopup="menu" aria-expanded="false"><mat-icon>download</mat-icon></button>
+        <button id="hdr-more" aria-label="More options" aria-haspopup="menu" aria-expanded="false"><mat-icon>more_vert</mat-icon></button>
+      </flow-editor-header>
+    `;
+    const dlClicked = vi.fn();
+    const moreClicked = vi.fn();
+    const res4kClicked = vi.fn();
+    document.getElementById('hdr-more')!.addEventListener('click', moreClicked);
+    document.getElementById('hdr-dl')!.addEventListener('click', () => {
+      dlClicked();
+      const sub = document.createElement('button');
+      sub.setAttribute('role', 'menuitem');
+      sub.innerText = '4K Upscaled';
+      sub.addEventListener('click', res4kClicked);
+      document.body.append(sub);
+    });
+
+    const result = await selectImageUpscaleFromEditor('4K', editorPath, 400);
+    expect(result).toEqual({ status: 'clicked' });
+    expect(dlClicked).toHaveBeenCalledOnce();
+    expect(moreClicked).not.toHaveBeenCalled();
+    expect(res4kClicked).toHaveBeenCalledOnce();
+  });
+  it('does not toggle narrow overflow closed when Download submenu item is already open', async () => {
+    const editorPath = '/project/p1/edit/media-open';
+    window.history.replaceState({}, '', editorPath);
+    document.body.innerHTML = `
+      <flow-editor-header>
+        <button id="hdr-more" aria-label="Tuỳ chọn khác" aria-haspopup="menu" aria-expanded="false"><mat-icon>more_vert</mat-icon></button>
+      </flow-editor-header>
+      <button id="dl-sub" role="menuitem" aria-haspopup="menu" aria-expanded="false"><mat-icon>download</mat-icon>Tải nội dung nghe nhìn xuống</button>
+    `;
+    const moreClicked = vi.fn();
+    const res4kClicked = vi.fn();
+    document.getElementById('hdr-more')!.addEventListener('click', moreClicked);
+    document.getElementById('dl-sub')!.addEventListener('click', () => {
+      const btn = document.createElement('button');
+      btn.setAttribute('role', 'menuitem');
+      btn.innerText = '4K Đã tăng độ phân giải';
+      btn.addEventListener('click', res4kClicked);
+      document.body.append(btn);
+    });
+
+    const result = await selectImageUpscaleFromEditor('4K', editorPath, 400);
+    expect(result).toEqual({ status: 'clicked' });
+    expect(moreClicked).not.toHaveBeenCalled();
+    expect(res4kClicked).toHaveBeenCalledOnce();
+  });
+  it('fails closed on narrow windows for wrong route, route change mid-menu, external-only more_vert, project-only download, disabled 4K, and ambiguous header buttons', async () => {
+    const editorPath = '/project/p1/edit/target-id';
+    window.history.replaceState({}, '', '/project/p1/edit/other-id');
+    document.body.innerHTML = '<flow-editor-header><button aria-label="More options"><mat-icon>more_vert</mat-icon></button></flow-editor-header>';
+    expect(await selectImageUpscaleFromEditor('4K', editorPath, 150)).toEqual({ status: 'editor-changed' });
+
+    // External tile more_vert without flow-editor-header control -> header-missing
+    window.history.replaceState({}, '', editorPath);
+    document.body.innerHTML = '<flow-image-tile><button id="ext" aria-label="Tuỳ chọn khác"><mat-icon>more_vert</mat-icon></button></flow-image-tile>';
+    const extClicked = vi.fn();
+    document.getElementById('ext')!.addEventListener('click', extClicked);
+    expect(await selectImageUpscaleFromEditor('4K', editorPath, 150)).toEqual({ status: 'header-missing' });
+    expect(extClicked).not.toHaveBeenCalled();
+
+    // Ambiguous duplicate more_vert inside flow-editor-header
+    document.body.innerHTML = '<flow-editor-header><button aria-label="More options"><mat-icon>more_vert</mat-icon></button><button aria-label="More options"><mat-icon>more_vert</mat-icon></button></flow-editor-header>';
+    expect(await selectImageUpscaleFromEditor('4K', editorPath, 150)).toEqual({ status: 'ambiguous' });
+
+    // Route changes after opening overflow menu -> editor-changed before clicking Download submenu
+    document.body.innerHTML = '<flow-editor-header><button id="m1" aria-label="More options"><mat-icon>more_vert</mat-icon></button></flow-editor-header>';
+    const subClickedAfterNav = vi.fn();
+    document.getElementById('m1')!.addEventListener('click', () => {
+      const sub = document.createElement('button');
+      sub.setAttribute('role', 'menuitem');
+      sub.setAttribute('aria-haspopup', 'menu');
+      sub.innerHTML = '<mat-icon>download</mat-icon>Download media';
+      sub.addEventListener('click', subClickedAfterNav);
+      document.body.append(sub);
+      window.history.replaceState({}, '', '/project/p1/edit/navigated-away');
+    });
+    expect(await selectImageUpscaleFromEditor('4K', editorPath, 200)).toEqual({ status: 'editor-changed' });
+    expect(subClickedAfterNav).not.toHaveBeenCalled();
+
+    // Overflow with ONLY Download project -> never clicks it, returns missing
+    window.history.replaceState({}, '', editorPath);
+    document.body.innerHTML = '<flow-editor-header><button id="m2" aria-label="More options"><mat-icon>more_vert</mat-icon></button></flow-editor-header>';
+    const projOnlyClicked = vi.fn();
+    document.getElementById('m2')!.addEventListener('click', () => {
+      const proj = document.createElement('button');
+      proj.setAttribute('role', 'menuitem');
+      proj.setAttribute('aria-haspopup', 'menu');
+      proj.innerHTML = '<mat-icon>download</mat-icon>Download project';
+      proj.addEventListener('click', projOnlyClicked);
+      document.body.append(proj);
+    });
+    expect(await selectImageUpscaleFromEditor('4K', editorPath, 220)).toEqual({ status: 'missing' });
+    expect(projOnlyClicked).not.toHaveBeenCalled();
+
+    // Disabled 4K inside narrow overflow submenu -> disabled without clicking
+    document.body.innerHTML = '<flow-editor-header><button id="m3" aria-label="Tuỳ chọn khác"><mat-icon>more_vert</mat-icon></button></flow-editor-header>';
+    const disabled4kClicked = vi.fn();
+    document.getElementById('m3')!.addEventListener('click', () => {
+      const dl = document.createElement('button');
+      dl.setAttribute('role', 'menuitem');
+      dl.setAttribute('aria-haspopup', 'menu');
+      dl.innerHTML = '<mat-icon>download</mat-icon>Tải nội dung nghe nhìn xuống';
+      dl.addEventListener('click', () => {
+        const res = document.createElement('button');
+        res.setAttribute('role', 'menuitem');
+        res.setAttribute('aria-disabled', 'true');
+        res.innerText = '4K Đã tăng độ phân giải';
+        res.addEventListener('click', disabled4kClicked);
+        document.body.append(res);
+      });
+      document.body.append(dl);
+    });
+    expect(await selectImageUpscaleFromEditor('4K', editorPath, 400)).toEqual({ status: 'disabled' });
+    expect(disabled4kClicked).not.toHaveBeenCalled();
   });
   it('does not close an already-expanded Flow editor Download menu', () => {
     document.body.innerHTML = '<flow-editor-header><button aria-label="Download media" aria-haspopup="menu" aria-expanded="true"><mat-icon>download</mat-icon></button></flow-editor-header><button role="menuitem">2K Upscaled</button>';
