@@ -247,4 +247,43 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   expect(res.success,res.error).toBe(true);
   expect(edges.some(e=>e.target==='33'&&e.targetHandle==='videos'&&e.source!=='32')).toBe(true);
  });
+
+ it('preserves interleaved assistant text across multiple tool-call turns without wiping streamed text', async () => {
+  const nodes: FlowNode[] = [];
+  const edges: FlowEdge[] = [];
+  const streamEvents: Array<{ round: number; phase: string; text: string }> = [];
+  const agent = new FlowGraphAgent(
+   {
+    getNodes: () => nodes,
+    setNodes: () => {},
+    getEdges: () => edges,
+    setEdges: () => {},
+    getActiveProject: () => ({ projectId: 'p-stream' }),
+    onRequestApproval: async () => true,
+   },
+   {
+    onStream: (u) => { streamEvents.push({ round: u.round, phase: u.phase, text: u.text }); },
+   },
+  );
+  vi.spyOn((agent as any).client, 'chat')
+   .mockResolvedValueOnce({
+    message: {
+     role: 'assistant',
+     content: 'Con kiểm tra canvas hiện tại trước nhé.',
+     tool_calls: [{ id: 'c1', type: 'function', function: { name: 'get_current_graph', arguments: '{}' } }],
+    },
+    finishReason: 'tool_calls',
+   })
+   .mockResolvedValueOnce({
+    message: { role: 'assistant', content: 'Canvas hiện đang trống, sẵn sàng dựng mới.' },
+    finishReason: 'stop',
+   });
+
+  const res = await agent.runPrompt('Kiểm tra canvas giúp bố');
+  expect(res.success, res.error).toBe(true);
+  expect(res.summary).toContain('Con kiểm tra canvas hiện tại trước nhé.');
+  expect(res.summary).toContain('Canvas hiện đang trống, sẵn sàng dựng mới.');
+  const round2Start = streamEvents.find((e) => e.round === 2 && e.phase === 'receiving');
+  expect(round2Start?.text).toContain('Con kiểm tra canvas hiện tại trước nhé.');
+ });
 });

@@ -249,6 +249,12 @@ function isPreviewStillReferenced(
   });
 }
 
+function notifyCustomTemplatesUpdated(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('flowgraph:custom-templates-updated'));
+  }
+}
+
 export function saveCustomTemplate(
   template: Omit<WorkflowTemplate, 'id'>,
   storage?: Pick<Storage, 'getItem' | 'setItem'>,
@@ -283,6 +289,7 @@ export function saveCustomTemplate(
     const custom: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
     custom.unshift(newTpl);
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
+    notifyCustomTemplatesUpdated();
   } catch (err) {
     console.warn('Failed to save custom template:', err);
   }
@@ -327,6 +334,7 @@ export function updateCustomTemplate(
     };
     custom[index] = updated;
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
+    notifyCustomTemplatesUpdated();
 
     const prevPreview = previous.preview;
     if (
@@ -356,9 +364,11 @@ export function deleteCustomTemplate(
     if (!raw) return false;
     const custom: WorkflowTemplate[] = JSON.parse(raw);
     const removed = custom.find((t) => t.id === id);
+    if (!removed) return false;
     const filtered = custom.filter((t) => t.id !== id);
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(filtered));
-    if (removed?.preview && !isPreviewStillReferenced(filtered, removed.preview)) {
+    notifyCustomTemplatesUpdated();
+    if (removed.preview && !isPreviewStillReferenced(filtered, removed.preview)) {
       void cleanupTemplatePreviewMedia(removed.preview);
     }
     return true;

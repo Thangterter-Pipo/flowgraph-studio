@@ -20,6 +20,7 @@ import {
   type FlowGraphTheme,
 } from '../themeSystem';
 import { isImeComposing } from './canvasKeyboard';
+import { fetchGatewayImageModels } from '../../agent/gatewayImageClient';
 import {
   ensureGatewayHostPermission,
   saveSettings,
@@ -71,6 +72,47 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
       return [];
     }
   });
+  const [availableImageModels, setAvailableImageModels] = useState<string[]>(() => {
+    try {
+      const cached = localStorage.getItem('flowgraph.aiImageModels.v1');
+      return cached ? JSON.parse(cached) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [imageModelStatus, setImageModelStatus] = useState<{ loading: boolean; message: string; ok?: boolean } | null>(null);
+
+  const handleFetchImageModels = async () => {
+    setImageModelStatus({ loading: true, message: 'Đang tải danh sách model ảnh (/models/image)...' });
+    const perm = await ensureGatewayHostPermission(form.aiGatewayUrl);
+    if (!perm.granted) {
+      setImageModelStatus({ loading: false, ok: false, message: 'Chưa được cấp quyền truy cập host AI Gateway.' });
+      return;
+    }
+    try {
+      const list = await fetchGatewayImageModels(form.aiGatewayUrl, form.aiApiKey);
+      setAvailableImageModels(list);
+      try {
+        localStorage.setItem('flowgraph.aiImageModels.v1', JSON.stringify(list));
+      } catch { /* ignore */ }
+      if (list.length > 0 && !form.aiImageModel) {
+        update('aiImageModel', list[0]);
+      }
+      setImageModelStatus({
+        loading: false,
+        ok: list.length > 0,
+        message: list.length > 0
+          ? `Tìm thấy ${list.length} model tạo ảnh.`
+          : 'Gateway chưa có model ảnh nào ở /models/image hoặc /models. Bố vẫn có thể nhập tay tên model (VD: gemini/gemini-3-pro-image-preview) hoặc bật provider ảnh trên 9Router.',
+      });
+    } catch (err) {
+      setImageModelStatus({
+        loading: false,
+        ok: false,
+        message: err instanceof Error ? err.message : 'Không tải được danh sách model ảnh.',
+      });
+    }
+  };
 
   const fetchModels = async (baseUrl: string, apiKey: string, showToast = false) => {
     const url = `${baseUrl.replace(/\/$/, '')}/models`;
@@ -490,6 +532,71 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                     />
                   )}
                 </div>
+
+                <div className="form-group" style={{ minWidth: 0 }}>
+                  <label htmlFor="settings-ref-image-source">Nguồn sinh ảnh tham chiếu khi viết kịch bản</label>
+                  <select
+                    id="settings-ref-image-source"
+                    className="form-select"
+                    value={form.aiRefImageSource ?? 'google_flow'}
+                    onChange={(e) => update('aiRefImageSource', e.target.value as 'google_flow' | 'ai_gateway')}
+                  >
+                    <option value="google_flow">Google Flow (Nano Banana t2i — khuyên dùng)</option>
+                    <option value="ai_gateway">AI Gateway (9Router /v1/images/generations)</option>
+                  </select>
+                </div>
+
+                {(form.aiRefImageSource ?? 'google_flow') === 'ai_gateway' && (
+                  <>
+                    <div className="form-group" style={{ minWidth: 0 }}>
+                      <label htmlFor="settings-ai-image-model" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <span>Model sinh ảnh (AI Gateway)</span>
+                        <button
+                          type="button"
+                          className="fg-btn fg-btn-secondary"
+                          style={{ padding: '3px 8px', fontSize: 11 }}
+                          disabled={imageModelStatus?.loading}
+                          onClick={() => void handleFetchImageModels()}
+                        >
+                          {imageModelStatus?.loading ? 'Đang tải...' : 'Tải model ảnh (/models/image)'}
+                        </button>
+                      </label>
+                      <input
+                        id="settings-ai-image-model"
+                        type="text"
+                        list="settings-ai-image-model-list"
+                        className="form-input"
+                        style={{ minWidth: 0, maxWidth: '100%' }}
+                        value={form.aiImageModel ?? ''}
+                        onChange={(e) => update('aiImageModel', e.target.value)}
+                        placeholder="VD: gemini/gemini-3-pro-image-preview hoặc openai/gpt-image-1"
+                      />
+                      <datalist id="settings-ai-image-model-list">
+                        {availableImageModels.map((m) => (
+                          <option key={m} value={m} />
+                        ))}
+                      </datalist>
+                      {imageModelStatus && (
+                        <span
+                          className={`test-result-badge ${imageModelStatus.ok ? 'success' : 'error'}`}
+                          role="status"
+                          style={{ marginTop: 6, display: 'inline-block' }}
+                        >
+                          {imageModelStatus.message}
+                        </span>
+                      )}
+                    </div>
+
+                    <label className="form-checkbox-row" style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, cursor: 'pointer', marginBottom: 10 }}>
+                      <input
+                        type="checkbox"
+                        checked={form.autoImportRefImages !== false}
+                        onChange={(e) => update('autoImportRefImages', e.target.checked)}
+                      />
+                      <span>Tự động nhập ảnh tham chiếu AI sinh ra thành node <code>uploadImage</code> trên Canvas</span>
+                    </label>
+                  </>
+                )}
 
                 <div className="connection-test-box" style={{ flexWrap: 'wrap' }}>
                   <button

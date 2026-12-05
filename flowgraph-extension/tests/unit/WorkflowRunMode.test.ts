@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildRunModePlan, runNodeSignatures, createRunReceipt } from '../../src/ui/studio/workflowRunMode';
-import { hydrateNodeData, paletteSpecForKind, type FlowNode, type NodeStatus } from '../../src/ui/studio/model';
+import { hydrateNodeData, paletteSpecForKind, type FlowEdge, type FlowNode, type NodeStatus } from '../../src/ui/studio/model';
 
 const node = (id: string, kind: string, status: NodeStatus = 'success'): FlowNode => ({
   id, type: 'flowNode', position: { x: 0, y: 0 }, data: { ...hydrateNodeData(paletteSpecForKind(kind)!), kind, status, config: { prompt: 'boat' },
@@ -166,6 +166,34 @@ describe('workflow run modes', () => {
     expect(plan.initialCompleted.size).toBe(0);
     expect(plan.bypassCacheNodeIds).toEqual(new Set(['a', 'b']));
     expect(JSON.stringify(nodes)).toBe(before);
+  });
+
+  it('ignores entitlement serviceTier sync on non-paid local nodes like videoLastFrame so continue/selective repair stays safe', () => {
+    const v1 = node('22', 'reference');
+    const lf = node('23', 'videoLastFrame');
+    lf.data.config = {};
+    const v2 = node('25', 'i2v');
+    const links: FlowEdge[] = [
+      { id: 'e1', source: '22', sourceHandle: 'video', target: '23', targetHandle: 'video' },
+      { id: 'e2', source: '23', sourceHandle: 'image', target: '25', targetHandle: 'image' },
+    ];
+    const sigs = runNodeSignatures([v1, lf, v2], links, 'p');
+    v1.data.runReceipt = createRunReceipt(sigs.get('22')!, {
+      video: { type: 'video', value: { provider: 'GOOGLE_FLOW', type: 'VIDEO', mediaId: 'vid-22', projectId: 'p' } },
+    });
+    lf.data.runReceipt = createRunReceipt(sigs.get('23')!, {
+      image: { type: 'image', value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'img-23', projectId: 'p' } },
+    });
+    v2.data.runReceipt = createRunReceipt(sigs.get('25')!, {
+      video: { type: 'video', value: { provider: 'GOOGLE_FLOW', type: 'VIDEO', mediaId: 'vid-25', projectId: 'p' } },
+    });
+
+    // Simulate Studio account entitlement sync writing serviceTier onto local videoLastFrame node
+    lf.data.config = { serviceTier: 'SERVICE_TIER_INTERMEDIATE' };
+
+    const plan = buildRunModePlan('continue', [v1, lf, v2], links, 'p');
+    expect(plan.run).toEqual([]);
+    expect(plan.reuse).toEqual(['22', '23', '25']);
   });
 });
 

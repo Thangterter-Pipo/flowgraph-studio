@@ -375,6 +375,28 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
   if(method==='interpolation'){connect(start!,'image',a,'startImage');connect(end!,'image',a,'endImage');}
   if(index>0&&s.boundary==='hard_cut'&&/(?:one.?shot|continuous|seamless|liền mạch|tiếp nối|from previous frame)/i.test((s.action+' '+(s.camera||'')).toLowerCase())){warnings.push(s.id+': action/camera implies continuous motion but boundary is hard_cut; consider boundary="continuous" for videoLastFrame->i2v or boundary="extend" for 16s Extend Forward.');}
   if(refs.size>0&&method==='t2v'&&anchors.length===0&&s.boundary!=='continuous'&&s.boundary!=='extend'){warnings.push(s.id+': unanchored t2v shot inside a character/anchor-driven workflow risks wardrobe/sleeve/table/prop drift; bind relevant strict entityIds or use strategy="keyframe_i2v" with matching sleeve, surface, lighting, and cooked-dish details.');}
+  const lightWeatherProbe=`${s.lighting??''} ${s.environment??''} ${s.action} ${intent.style??''}`.toLowerCase();
+  if(/\b(?:golden\s+hour|bright\s+sunlight|harsh\s+noon\s+sun|sunny\s+midday)\b/i.test(lightWeatherProbe)&&/\b(?:heavy\s+downpour|torrential\s+rain|pitch\s+dark|midnight|blizzard|thick\s+storm\s+night)\b/i.test(lightWeatherProbe)){
+   warnings.push(`CONFLICTING_LIGHTING_WEATHER:${s.id} — shot mixes contradictory lighting and weather/time cues; align lighting with the physical scene so Google Flow Veo renders consistent light.`);
+  }
+  const camProbe=`${s.camera??''} ${s.action}`.toLowerCase();
+  const camMoveMatches=[
+   /\bdolly\s*(?:in|out|zoom|back|forward)\b/i,
+   /\borbit(?:ing)?\b|\b360[- ]?degree\b/i,
+   /\b(?:whip\s+)?pan\s*(?:left|right|across)\b/i,
+   /\btilt\s*(?:up|down)\b/i,
+   /\bcrane\s*(?:up|down|shot)\b|\bjib\b/i,
+   /\bzoom\s*(?:in|out)\b/i,
+   /\bdrone\s+(?:fly[- ]?through|pull[- ]?back|sweep)\b/i,
+  ].filter(re=>re.test(camProbe)).length;
+  if(camMoveMatches>=2){
+   warnings.push(`MULTI_CAMERA_MOVE_IN_SHOT:${s.id} — shot stacks ${camMoveMatches} distinct camera movements in one ${s.durationSeconds}s Google Flow clip; keep at most 1 smooth camera move per clip or split into separate shots.`);
+  }
+  const buzzwordProbe=`${s.action} ${s.lighting??''} ${s.camera??''} ${intent.style??''}`;
+  const buzzwords=new Set((buzzwordProbe.match(/\b(?:epic|stunning|masterpiece|ultra\s*hd|8k|gorgeous|perfect|awesome|incredible|film[- ]look|high\s+quality|award[- ]winning)\b/gi)??[]).map(w=>w.toLowerCase()));
+  if(buzzwords.size>=3){
+   warnings.push(`ABSTRACT_BUZZWORD_OVERLOAD:${s.id} — shot uses ${buzzwords.size} abstract buzzwords (${[...buzzwords].slice(0,5).join(', ')}); replace vague adjectives with concrete physical lighting, lens, texture, and action cues tailored for Google Flow.`);
+  }
   clips.push(a);methods.push(method);generationDurations.push(actual);
  }
  if(intent.shots.length>1){

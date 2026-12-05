@@ -8,6 +8,14 @@ import { compileStoryDnaToVideoIntent, createStoryVariationBatch, saveStoryDna }
 import { AGENT_TOOLS, FlowGraphAgentToolRunner, type ToolExecutionContext } from '../../src/agent/FlowGraphAgentTools';
 import { FlowGraphAgent } from '../../src/agent/FlowGraphAgent';
 import { auditPrompt } from '../../src/ui/studio/promptSkills/promptRules';
+import {
+  applyTemplateMentionSelection,
+  expandTemplateMentionsForDirector,
+  filterTemplateMentionOptions,
+  findActiveTemplateQuery,
+  listTemplateMentionOptions,
+} from '../../src/agent/templates/templateMentions';
+import { fetchGatewayImageModels, generateGatewayImage } from '../../src/agent/gatewayImageClient';
 import type { FlowEdge, FlowNode } from '../../src/ui/studio/model';
 
 function createRunner() {
@@ -312,5 +320,292 @@ describe('UniversalStoryEngine -> VideoIntent End-to-End Bridge & Network Resili
     expect(res.success).toBe(true);
     const sentMessages = chatSpy.mock.calls[0]?.[0] as Array<{ role: string; content: unknown }>;
     expect(sentMessages.some((m) => typeof m.content === 'string' && m.content.includes('YOUTUBE LINK DETECTED'))).toBe(true);
+  });
+
+  it('triggers bounded professional self-review in plan_video_workflow when actionable warnings exist and clears after refinement', async () => {
+    const s = createRunner();
+    const sparseIntent = {
+      genre: 'noir drama',
+      style: 'Cinematic photorealistic live-action',
+      aspectRatio: '16:9' as const,
+      durationSeconds: 16,
+      entities: [
+        { id: 'linh', consistency: 'strict', description: 'Young Vietnamese detective woman' },
+      ],
+      shots: [
+        {
+          id: 's1',
+          strategy: 'reference' as const,
+          durationSeconds: 8,
+          boundary: 'initial',
+          action: 'Linh walks through a rainy alley and looks around cautiously under neon streetlamps',
+          camera: 'medium wide tracking shot',
+          entityIds: ['linh'],
+        },
+        {
+          id: 's2',
+          strategy: 'reference' as const,
+          durationSeconds: 8,
+          boundary: 'hard_cut',
+          action: 'Linh pushes the wet iron door open and steps inside the dim corridor',
+          camera: 'medium shot',
+          entityIds: ['linh'],
+        },
+      ],
+    };
+
+    const pass1 = await s.runner.executeTool('plan_video_workflow', { intent: sparseIntent }) as {
+      success: boolean;
+      planPass: number;
+      selfReviewRequired: boolean;
+      actionableWarnings: string[];
+      note: string;
+    };
+    expect(pass1.success).toBe(true);
+    expect(pass1.planPass).toBe(1);
+    expect(pass1.actionableWarnings.length).toBeGreaterThan(0);
+    expect(pass1.selfReviewRequired).toBe(true);
+    expect(pass1.note).toMatch(/self-review/i);
+
+    // Refined pass resolves sparse DNA + adds close-up emotional beat
+    const refinedIntent = {
+      ...sparseIntent,
+      entities: [
+        {
+          id: 'linh',
+          consistency: 'strict',
+          description: '26-year-old Vietnamese detective woman in weathered dark navy trench coat',
+          dna: {
+            ageGender: '26-year-old Vietnamese woman',
+            face: 'oval face, sharp dark eyes, light freckles, subtle scar on left brow',
+            hair: 'shoulder-length straight jet-black hair tucked behind ears',
+            wardrobe: 'weathered dark navy trench coat over charcoal turtleneck, silver watch',
+            proportions: 'slender 165cm build, upright poised posture',
+            accessories: 'worn leather satchel strapped diagonally',
+            personality: 'calm, observant, quietly determined',
+            forbiddenDrift: 'never change coat color, never add glasses, keep hair length fixed',
+          },
+        },
+      ],
+      shots: [
+        sparseIntent.shots[0],
+        {
+          id: 's2',
+          strategy: 'reference' as const,
+          durationSeconds: 8,
+          boundary: 'hard_cut',
+          action: 'Linh pauses at the iron door with a resolved expression, exhales visibly in the cool night air and grips the cold iron handle',
+          camera: 'close-up emotional reaction shot, shallow depth of field',
+          entityIds: ['linh'],
+        },
+      ],
+    };
+
+    const pass2 = await s.runner.executeTool('plan_video_workflow', { intent: refinedIntent }) as {
+      success: boolean;
+      planPass: number;
+      selfReviewRequired: boolean;
+      actionableWarnings: string[];
+      planId: string;
+    };
+    expect(pass2.success).toBe(true);
+    expect(pass2.planPass).toBe(2);
+    expect(pass2.actionableWarnings).toEqual([]);
+    expect(pass2.selfReviewRequired).toBe(false);
+
+    const buildRes = await s.runner.executeTool('build_planned_video', { planId: pass2.planId });
+    expect(buildRes.success).toBe(true);
+  });
+
+  it('exposes list_workflow_templates and inspect_workflow_template with Google Flow editable slot analysis', async () => {
+    const s = createRunner();
+    const listRes = await s.runner.executeTool('list_workflow_templates', { category: 'all' }) as {
+      success: boolean;
+      count: number;
+      templates: Array<{ id: string; title: string; directConfigSlotKeys: string[]; contentSlotKeys: string[] }>;
+    };
+    expect(listRes.success).toBe(true);
+    expect(listRes.count).toBeGreaterThan(0);
+    const first = listRes.templates[0]!;
+    expect(first.directConfigSlotKeys).toContain('tỷ_lệ');
+    expect(first.contentSlotKeys).toContain('sản_phẩm_món_ăn');
+    expect(first.contentSlotKeys).toContain('âm_thanh_hiện_trường');
+
+    const inspectRes = await s.runner.executeTool('inspect_workflow_template', { templateId: first.id }) as {
+      success: boolean;
+      template: { id: string; nodesSummary: unknown[]; edges: unknown[] };
+      editableAnalysis: {
+        directConfigSlots: unknown[];
+        contentSlots: unknown[];
+        googleFlowCompatibilityNotes: string[];
+      };
+    };
+    expect(inspectRes.success).toBe(true);
+    expect(inspectRes.template.id).toBe(first.id);
+    expect(inspectRes.template.nodesSummary.length).toBeGreaterThan(0);
+    expect(inspectRes.editableAnalysis.googleFlowCompatibilityNotes.length).toBeGreaterThan(0);
+
+    const missing = await s.runner.executeTool('inspect_workflow_template', { templateId: 'does-not-exist' }) as {
+      success: boolean;
+      error: string;
+    };
+    expect(missing.success).toBe(false);
+    expect(missing.error).toBe('TEMPLATE_NOT_FOUND');
+  });
+
+  it('flags Google Flow lighting conflicts, multi-camera moves, and abstract buzzword overload as actionable warnings', async () => {
+    const s = createRunner();
+    const noisyIntent = {
+      genre: 'scenery montage',
+      style: 'epic stunning masterpiece 8K ultra HD film-look',
+      aspectRatio: '16:9' as const,
+      durationSeconds: 8,
+      entities: [],
+      shots: [
+        {
+          id: 's1',
+          strategy: 't2v' as const,
+          durationSeconds: 8,
+          boundary: 'initial',
+          action: 'Empty neon street at midnight during a heavy downpour',
+          lighting: 'warm golden hour bright sunlight',
+          camera: 'slow dolly in then orbit 360-degree and crane up',
+          entityIds: [],
+        },
+      ],
+    };
+
+    const res = await s.runner.executeTool('plan_video_workflow', { intent: noisyIntent }) as {
+      success: boolean;
+      selfReviewRequired: boolean;
+      actionableWarnings: string[];
+    };
+    expect(res.success).toBe(true);
+    expect(res.selfReviewRequired).toBe(true);
+    expect(res.actionableWarnings.some((w) => w.includes('CONFLICTING_LIGHTING_WEATHER'))).toBe(true);
+    expect(res.actionableWarnings.some((w) => w.includes('MULTI_CAMERA_MOVE_IN_SHOT'))).toBe(true);
+    expect(res.actionableWarnings.some((w) => w.includes('ABSTRACT_BUZZWORD_OVERLOAD'))).toBe(true);
+  });
+
+  it('supports @ template mention autocomplete, filtering, insertion, and director context expansion', () => {
+    const all = listTemplateMentionOptions();
+    expect(all.length).toBeGreaterThan(0);
+
+    const active = findActiveTemplateQuery('Dùng @char', 10);
+    expect(active).toEqual({ start: 5, end: 10, query: 'char' });
+    expect(findActiveTemplateQuery('email@domain.com', 16)).toBeNull();
+
+    const filtered = filterTemplateMentionOptions(all, 'char');
+    expect(filtered.length).toBeGreaterThan(0);
+    const chosen = filtered[0]!;
+
+    const applied = applyTemplateMentionSelection('Dùng @char', active!, chosen);
+    expect(applied.nextText).toBe(`Dùng @${chosen.id} `);
+
+    const expanded = expandTemplateMentionsForDirector(
+      `Dùng @${chosen.id} đổi nhân vật thành Mướp`,
+      `Dùng @${chosen.id} đổi nhân vật thành Mướp`,
+    );
+    expect(expanded).toContain('[TEMPLATE_MENTION — GOOGLE FLOW]');
+    expect(expanded).toContain(`templateId="${chosen.id}"`);
+    expect(expanded).toContain('inspect_workflow_template');
+  });
+
+  it('supports full AI Director CRUD for custom templates while protecting built-in templates', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => { store.set(k, v); },
+      removeItem: (k: string) => { store.delete(k); },
+    });
+
+    const s = createRunner();
+    // Create by cloning a built-in template
+    const listBefore = await s.runner.executeTool('list_workflow_templates', { category: 'all' }) as {
+      templates: Array<{ id: string }>;
+    };
+    const builtinId = listBefore.templates[0]!.id;
+
+    // Built-in templates must be protected from direct update/delete
+    const blockedUpdate = await s.runner.executeTool('update_workflow_template', { templateId: builtinId, title: 'Hack' }) as {
+      success: boolean;
+      error: string;
+    };
+    expect(blockedUpdate.success).toBe(false);
+    expect(blockedUpdate.error).toBe('BUILTIN_TEMPLATE_PROTECTED');
+
+    const blockedDelete = await s.runner.executeTool('delete_workflow_template', { templateId: builtinId }) as {
+      success: boolean;
+      error: string;
+    };
+    expect(blockedDelete.success).toBe(false);
+    expect(blockedDelete.error).toBe('BUILTIN_TEMPLATE_PROTECTED');
+
+    // Create custom template
+    const created = await s.runner.executeTool('save_workflow_template', {
+      title: 'Mẫu Mướp Nấu Ăn',
+      description: 'Bản mẫu riêng của Bố',
+      sourceTemplateId: builtinId,
+      tags: ['Mướp', 'ẨmThực'],
+    }) as { success: boolean; template: { id: string; title: string; category: string } };
+    expect(created.success).toBe(true);
+    expect(created.template.category).toBe('custom');
+
+    // Read
+    const inspected = await s.runner.executeTool('inspect_workflow_template', { templateId: created.template.id }) as {
+      success: boolean;
+      template: { title: string };
+    };
+    expect(inspected.success).toBe(true);
+    expect(inspected.template.title).toBe('Mẫu Mướp Nấu Ăn');
+
+    // Update
+    const updated = await s.runner.executeTool('update_workflow_template', {
+      templateId: created.template.id,
+      title: 'Mẫu Mướp Nấu Ăn v2',
+    }) as { success: boolean; template: { title: string } };
+    expect(updated.success).toBe(true);
+    expect(updated.template.title).toBe('Mẫu Mướp Nấu Ăn v2');
+
+    // Delete
+    const deleted = await s.runner.executeTool('delete_workflow_template', { templateId: created.template.id }) as {
+      success: boolean;
+      deletedTemplateId: string;
+    };
+    expect(deleted.success).toBe(true);
+    expect(deleted.deletedTemplateId).toBe(created.template.id);
+
+    const afterDelete = await s.runner.executeTool('inspect_workflow_template', { templateId: created.template.id }) as {
+      success: boolean;
+      error: string;
+    };
+    expect(afterDelete.success).toBe(false);
+    expect(afterDelete.error).toBe('TEMPLATE_NOT_FOUND');
+  });
+
+  it('supports 9Router /v1/models/image discovery and /v1/images/generations b64_json output', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        data: [{ id: 'gemini/gemini-3-pro-image-preview' }, { id: 'openai/gpt-image-1' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        created: 1735000000,
+        data: [{ b64_json: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const models = await fetchGatewayImageModels('https://example.invalid/v1', 'test-token');
+    expect(models).toEqual(['gemini/gemini-3-pro-image-preview', 'openai/gpt-image-1']);
+
+    const img = await generateGatewayImage({
+      baseUrl: 'https://example.invalid/v1',
+      apiKey: 'test-token',
+      model: 'gemini/gemini-3-pro-image-preview',
+      prompt: 'Studio reference portrait of an orange tabby cat wearing a green apron',
+      aspectRatio: '16:9',
+    });
+    expect(img.dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(img.size).toBe('1792x1024');
+    expect(img.model).toBe('gemini/gemini-3-pro-image-preview');
   });
 });

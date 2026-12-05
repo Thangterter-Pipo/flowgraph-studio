@@ -105,9 +105,6 @@ function DirectorTableBlock({ lines, allowExpand = true }: { lines: string[]; al
           </tbody>
         </table>
       </div>
-      {lines.length > 7 && (
-        <div className="director-chat-table-meta">{lines.length - 1} hàng · cuộn để xem</div>
-      )}
       {isModalOpen && typeof document !== 'undefined' && createPortal(
         <div
           className="director-table-modal-backdrop"

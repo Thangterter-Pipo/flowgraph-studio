@@ -2232,3 +2232,37 @@ html[data-theme="modern-minimal-light"] .templates-modal-window .sk-status.is-wa
   }
 }
 }
+
+.tpl-slot-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tpl-slot-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--fg-border, rgba(148, 163, 184, 0.25));
+  background: transparent;
+  color: var(--fg-muted, #94a3b8);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.tpl-slot-lock-btn[aria-pressed='true'] {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fbbf24;
+}
+
+.tpl-flow-slot-rule {
+  margin: 2px 0 6px;
+  font-size: 11px;
+  color: var(--fg-muted, #94a3b8);
+  line-height: 1.4;
+}

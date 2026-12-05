@@ -117,7 +117,35 @@
 .studio-app { height: 100%; display: grid; grid-template-rows: 48px minmax(0, 1fr); overflow: hidden; background: var(--bg); color: var(--text); user-select: none; }
 .studio-app input,
 .studio-app textarea,
-.studio-app [contenteditable="true"] { user-select: text; }
+.studio-app [contenteditable="true"],
+.studio-app [role="alert"],
+.studio-app [role="status"],
+.studio-app .run-feedback-toast,
+.studio-app .tpl-feedback-toast,
+.studio-app .copilot-feedback-toast,
+.studio-app .node-error-banner,
+.studio-app .node-error-text,
+.studio-app .node-error-raw,
+.studio-app .node-error-message,
+.studio-app .node-error-code,
+.studio-app .copilot-panel-content,
+.studio-app .director-chat-message,
+.studio-app .director-chat-text,
+.studio-app .director-chat-progress,
+.studio-app .copilot-steps-container,
+.studio-app .copilot-approval-card,
+.studio-app .debug-log-body,
+.studio-app .debug-log-body pre,
+.studio-app .debug-log-body code {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.studio-app .copilot-panel-content button,
+.studio-app .debug-log-body button,
+.studio-app .node-error-banner button {
+  user-select: none;
+  -webkit-user-select: none;
+}
 .canvas-wrap,
 .node-library,
 .studio-topbar,

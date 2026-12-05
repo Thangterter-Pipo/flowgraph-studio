@@ -226,6 +226,20 @@ export class FlowGraphAgent {
     let turnCount = 0;
     let finalSummary = '';
     let continuedText = '';
+    const priorTextSegments: string[] = [];
+    const mergeInterleavedText = (segments: readonly string[], current: string): string => {
+      const cleanedCurrent = current.trim();
+      const kept: string[] = [];
+      for (const raw of segments) {
+        const seg = raw.trim();
+        if (!seg) continue;
+        if (cleanedCurrent && cleanedCurrent.includes(seg)) continue;
+        if (kept.includes(seg)) continue;
+        kept.push(seg);
+      }
+      if (cleanedCurrent) kept.push(cleanedCurrent);
+      return kept.join('\n\n');
+    };
     let completedDialogue = false;
     let validatedGraph = false;
     let graphEditAttempted = false;
@@ -317,12 +331,15 @@ export class FlowGraphAgent {
 
         turnCount++;
         const onStream=this.options.onStream;
-        if(onStream)onStream({round:turnCount,phase:'receiving',text:'',tools:[]});
+        const composeRoundText = (roundText: string) =>
+          mergeInterleavedText(priorTextSegments, (continuedText ? `${continuedText}\n` : '') + roundText);
+        if(onStream)onStream({round:turnCount,phase:'receiving',text:composeRoundText(''),tools:[]});
         const response = onStream
-          ? await this.client.chat(messages, activeTools, signal, snapshot=>{if(!signal.aborted)onStream({...snapshot,round:turnCount,phase:'receiving'});})
+          ? await this.client.chat(messages, activeTools, signal, snapshot=>{if(!signal.aborted)onStream({...snapshot,text:composeRoundText(snapshot.text),round:turnCount,phase:'receiving'});})
           : await this.client.chat(messages, activeTools, signal);
         if(signal.aborted)return {success:false,error:'Tác vụ đã bị hủy bởi người dùng.'};
-        if(onStream)onStream({round:turnCount,phase:'settled',text:typeof response.message.content==='string'?response.message.content:'',tools:[]});
+        const rawRoundContent = typeof response.message.content === 'string' ? response.message.content : '';
+        if(onStream)onStream({round:turnCount,phase:'settled',text:composeRoundText(rawRoundContent),tools:[]});
         const assistantMsg = response.message;
         // Never execute partially emitted tool JSON or report a truncated
         // response as a completed action.
@@ -350,7 +367,11 @@ export class FlowGraphAgent {
             title: turnCount === 1 ? '🎬 Bản Định Hướng Đạo Diễn (Director’s Treatment)' : `Tư duy phân cảnh (Lượt ${turnCount})`,
             details: assistantMsg.content,
           });
-          finalSummary = (continuedText ? continuedText + '\n' : '') + assistantMsg.content;
+          const roundSegment = ((continuedText ? continuedText + '\n' : '') + assistantMsg.content).trim();
+          finalSummary = mergeInterleavedText(priorTextSegments, roundSegment);
+          if (assistantMsg.tool_calls && assistantMsg.tool_calls.length > 0 && roundSegment && !priorTextSegments.includes(roundSegment)) {
+            priorTextSegments.push(roundSegment);
+          }
           continuedText = '';
         }
 

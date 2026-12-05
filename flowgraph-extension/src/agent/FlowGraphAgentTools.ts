@@ -29,6 +29,8 @@ import { readVisionReviews } from './visionQcEvidence';
 
 import { DirectorMasterTools, type DirectorAudioAttachment } from './DirectorMasterTools';
 import { setMediaBlob } from '../ui/studio/mediaStorage';
+import { generateGatewayImage } from './gatewayImageClient';
+import { ensureGatewayHostPermission, loadSettings } from '../ui/studio/SettingsModal';
 import { explicitMasterSignoff, hasCompleteReviewEvidence } from './MasterSignoff';
 import { MASTER_TOOL_DEFS, executeMasterTool } from './tools/masterTools';
 import { BIBLE_TOOL_DEFS, executeBibleTool } from './tools/bibleTools';
@@ -444,6 +446,13 @@ interface CancelRenderResult {
   message: string;
 }
 
+const ACTIONABLE_PLAN_WARNING_RE =
+  /SPARSE_CHARACTER_DNA|NO_STRICT_ANCHOR_IN_NARRATIVE|unanchored|MISSING_EMOTIONAL_CLOSEUP|MISSING_VOICE_PROFILE|UNSPECIFIED_LIPSYNC_SPEAKER|TOO_MANY_SPEAKERS_PER_SHOT|DIALOGUE_TOO_LONG_FOR_DURATION|CONFLICTING_LIGHTING_WEATHER|MULTI_CAMERA_MOVE_IN_SHOT|ABSTRACT_BUZZWORD_OVERLOAD|CONFLICT|DUPLICATE|MISMATCH|avoid per-shot background music/i;
+
+function classifyActionablePlanWarnings(warnings: readonly string[]): string[] {
+  return warnings.filter((w) => ACTIONABLE_PLAN_WARNING_RE.test(w));
+}
+
 export class FlowGraphAgentToolRunner {
   private ctx: ToolExecutionContext;
   private nextNodeIdCounter = 1;
@@ -456,6 +465,7 @@ export class FlowGraphAgentToolRunner {
   private qcState: QcRepairState = { qcInFlight: false, qcRequested: 0, directorPlanSequence: 0 };
   private workflowBuildInFlight = false;
   private planAttempted = false;
+  private planPassCount = 0;
   private planFailure?: string;
   private appliedPlan?: { id: string; graph: string; mode: 'reconcile' | 'append' | 'replace'; plan: ReturnType<typeof compileVideoIntent> };
   private masterSignoff?: { identity: string; id: string };
@@ -494,6 +504,7 @@ export class FlowGraphAgentToolRunner {
     this.directorPlan = undefined;
     this.appliedPlan = undefined;
     this.planAttempted = false;
+    this.planPassCount = 0;
     this.planFailure = undefined;
     this.qcState.selectiveRepair = undefined;
     this.qcState.qcRequested = 0;
@@ -593,11 +604,11 @@ export class FlowGraphAgentToolRunner {
    */
   public async executeTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
     if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
-    if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
-    if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
+    if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
+    if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
     if (this.planAttempted && ['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
     if (this.planAttempted && !this.directorPlan && !this.appliedPlan && name === 'build_workflow') return { success: false, error: 'COMPILED_PLAN_REQUIRED', message: 'Repair the failed video plan before applying any workflow. ' + (this.planFailure ?? '') };
-    if (['build_workflow', 'build_planned_video', 'add_node', 'import_chat_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
+    if (['build_workflow', 'build_planned_video', 'add_node', 'import_chat_image', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
       'remove_node', 'clear_canvas', 'auto_layout'].includes(name)) this.approvedRender = null;
     switch (name) {
       case 'get_master_sources':
@@ -615,6 +626,11 @@ export class FlowGraphAgentToolRunner {
       case 'get_production_state':
       case 'load_director_skills':
       case 'list_custom_skills':
+      case 'list_workflow_templates':
+      case 'inspect_workflow_template':
+      case 'save_workflow_template':
+      case 'update_workflow_template':
+      case 'delete_workflow_template':
       case 'save_custom_skill':
       case 'import_github_skill':
       case 'analyze_youtube_video':
@@ -637,8 +653,29 @@ export class FlowGraphAgentToolRunner {
             : args.intent;
           const plan = compileVideoIntent(planIntent, projectId, this.ctx.getNodes(), this.ctx.getEdges(), { allowMissingReferenceFallback: true, allowPendingReferenceSource: true });
           const id = 'director-plan-' + (++this.qcState.directorPlanSequence);
+          this.planPassCount += 1;
+          const actionableWarnings = classifyActionablePlanWarnings(plan.warnings);
+          const selfReviewRequired = actionableWarnings.length > 0 && this.planPassCount < 3;
           this.directorPlan = { id, graph: this.planEvidenceIdentity(), plan };
-          return { success: true, planId: id, shotCount: plan.shotCount, methods: plan.methods, nodeCount: plan.nodes.length, edgeCount: plan.edges.length, targetDurationSeconds: plan.targetDurationSeconds, warnings: plan.warnings, graph: plan, atomic: plan.atomic, note: 'PLANNED only; informational registry/review warnings do not require replanning. Immediately call build_planned_video(planId, mode) in one atomic step, then validate_graph. Do NOT call update_node_config or add_node in this turn.' };
+          const note = selfReviewRequired
+            ? `PLANNED (draft pass ${this.planPassCount}/3) with ${actionableWarnings.length} actionable quality warning(s). Run a professional Director/DOP self-review pass (hook & emotional arc, Character DNA & continuity, shot-scale variety & pacing, lip-sync/voice/audio hygiene, transitions), fix every actionable warning, and re-call plan_video_workflow (max 2 refinement passes, 0 credits) BEFORE calling build_planned_video(planId, mode) + validate_graph.`
+            : 'PLANNED and passed pre-commit checks. For open-ended AI-authored prompts, if you spot any remaining creative/continuity gap on pass 1 you may run 1 optional refinement pass; otherwise immediately call build_planned_video(planId, mode) in one atomic step, then validate_graph, and include a brief professional self-review summary in your reply. Do NOT call update_node_config or add_node in this turn.';
+          return {
+            success: true,
+            planId: id,
+            planPass: this.planPassCount,
+            shotCount: plan.shotCount,
+            methods: plan.methods,
+            nodeCount: plan.nodes.length,
+            edgeCount: plan.edges.length,
+            targetDurationSeconds: plan.targetDurationSeconds,
+            warnings: plan.warnings,
+            actionableWarnings,
+            selfReviewRequired,
+            graph: plan,
+            atomic: plan.atomic,
+            note,
+          };
         } catch (error) {
           const raw = error instanceof Error ? error.message : 'PLANNER_FAILED';
           const sep = raw.indexOf(' — ');
@@ -699,6 +736,8 @@ export class FlowGraphAgentToolRunner {
         return this.toolAddNode(args);
       case 'import_chat_image':
         return await this.toolImportChatImage(args);
+      case 'generate_reference_image':
+        return await this.toolGenerateReferenceImage(args, signal);
       case 'update_node_config':
         return this.toolUpdateNodeConfig(args);
       case 'connect_nodes':
@@ -1212,6 +1251,146 @@ export class FlowGraphAgentToolRunner {
       mediaId: localMediaId,
       fileName: selected.name,
       ...(connectedTo ? { connectedTo } : {}),
+    };
+  }
+
+  private async toolGenerateReferenceImage(args: Record<string, unknown>, signal?: AbortSignal) {
+    const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
+    if (!prompt) {
+      return { success: false, error: 'IMAGE_PROMPT_REQUIRED', message: 'Cần cung cấp prompt mô tả ảnh tham chiếu.' };
+    }
+    const settings = loadSettings();
+    if ((settings.aiRefImageSource ?? 'google_flow') !== 'ai_gateway') {
+      return {
+        success: false,
+        error: 'GATEWAY_IMAGE_SOURCE_DISABLED',
+        message: 'Cài đặt hiện đang dùng Google Flow (t2i Nano Banana). Hãy dựng node prompt -> t2i trên Canvas, hoặc bật nguồn "AI Gateway (9Router)" trong Cài đặt → Google Flow & AI Gateway.',
+      };
+    }
+    const baseUrl = (settings.aiGatewayUrl || '').trim();
+    const model = (settings.aiImageModel || '').trim();
+    if (!baseUrl || !model) {
+      return {
+        success: false,
+        error: 'GATEWAY_IMAGE_NOT_CONFIGURED',
+        message: 'Chưa cấu hình URL AI Gateway hoặc Model sinh ảnh trong Cài đặt → Google Flow & AI Gateway.',
+      };
+    }
+    const perm = await ensureGatewayHostPermission(baseUrl);
+    if (!perm.granted) {
+      return { success: false, error: 'GATEWAY_HOST_PERMISSION_DENIED', message: 'Chưa được cấp quyền truy cập host AI Gateway.' };
+    }
+
+    const aspectRatio = typeof args.aspectRatio === 'string' && args.aspectRatio.trim()
+      ? args.aspectRatio.trim()
+      : (settings.defaultAspectRatio || '16:9');
+    let generated: Awaited<ReturnType<typeof generateGatewayImage>>;
+    try {
+      generated = await generateGatewayImage({
+        baseUrl,
+        apiKey: settings.aiApiKey,
+        model,
+        prompt,
+        aspectRatio,
+        signal,
+      });
+    } catch (err) {
+      return {
+        success: false,
+        error: 'GATEWAY_IMAGE_GENERATION_FAILED',
+        message: err instanceof Error ? err.message : 'Không thể sinh ảnh qua AI Gateway.',
+      };
+    }
+
+    const localMediaId = `local-gw-img-${crypto.randomUUID().slice(0, 12)}`;
+    await setMediaBlob(localMediaId, generated.dataUrl);
+
+    if (settings.autoImportRefImages === false) {
+      return {
+        success: true,
+        importedToCanvas: false,
+        mediaId: localMediaId,
+        model: generated.model,
+        size: generated.size,
+        message: `Đã sinh ảnh tham chiếu bằng ${generated.model} (${generated.size}), chưa tự tạo node vì tùy chọn tự nhập vào Canvas đang tắt.`,
+      };
+    }
+
+    const currentNodes = this.ctx.getNodes();
+    const targetNodeId = typeof args.targetNodeId === 'string' ? args.targetNodeId.trim() : '';
+    const existingTarget = targetNodeId ? currentNodes.find((n) => n.id === targetNodeId) : undefined;
+    const displayTitle = (typeof args.title === 'string' && args.title.trim())
+      ? args.title.trim().slice(0, 120)
+      : `AI Ref · ${model.split('/').pop() || 'Image'}`;
+    const ext = generated.mimeType.includes('jpeg') ? 'jpg' : generated.mimeType.includes('webp') ? 'webp' : 'png';
+    const fileName = `${localMediaId}.${ext}`;
+
+    const id = String(this.nextNodeIdCounter++);
+    const hasValidCoords = typeof args.x === 'number' && Number.isFinite(args.x)
+      && typeof args.y === 'number' && Number.isFinite(args.y);
+    const count = currentNodes.length;
+    const x = hasValidCoords ? (args.x as number) : (existingTarget ? existingTarget.position.x - 320 : 80 + (count % 4) * 320);
+    const y = hasValidCoords ? (args.y as number) : (existingTarget ? existingTarget.position.y : 120 + Math.floor(count / 4) * 260);
+
+    const newNode = this.applyEffectiveServiceTier(node(id, 'uploadImage', x, y, {
+      title: displayTitle,
+      status: 'idle',
+      config: {
+        source: fileName,
+        fileName,
+        mediaId: localMediaId,
+        mediaType: 'IMAGE',
+      },
+      result: {
+        type: 'image',
+        mediaId: localMediaId,
+        previewUrl: generated.dataUrl,
+        fileName,
+        mimeType: generated.mimeType,
+      },
+    }));
+
+    this.ctx.onBeforeGraphMutation?.('generate_reference_image');
+    this.ctx.setNodes((prev) => [...prev, newNode]);
+
+    let connectedTo: { nodeId: string; handle: string } | undefined;
+    if (existingTarget) {
+      const requestedHandle = typeof args.targetHandle === 'string' && args.targetHandle.trim()
+        ? args.targetHandle.trim()
+        : undefined;
+      const spec = nodePortCatalog[existingTarget.data.kind];
+      const defaultHandle = existingTarget.data.kind === 't2i' || existingTarget.data.kind === 'reference'
+        ? 'references'
+        : existingTarget.data.kind === 'interpolation'
+          ? 'startImage'
+          : spec?.inputs.find((p) => p.type === 'IMAGE' || p.type === 'MEDIA')?.id;
+      const chosenHandle = requestedHandle ?? defaultHandle;
+      if (chosenHandle) {
+        try {
+          this.toolConnectNodes({
+            sourceNodeId: newNode.id,
+            targetNodeId: existingTarget.id,
+            sourceHandle: 'image',
+            targetHandle: chosenHandle,
+          });
+          connectedTo = { nodeId: existingTarget.id, handle: chosenHandle };
+        } catch { /* leave node on canvas */ }
+      }
+    }
+
+    return {
+      success: true,
+      importedToCanvas: true,
+      nodeId: newNode.id,
+      kind: newNode.data.kind,
+      title: newNode.data.title,
+      mediaId: localMediaId,
+      model: generated.model,
+      size: generated.size,
+      ...(connectedTo ? { connectedTo } : {}),
+      message: connectedTo
+        ? `Đã sinh ảnh tham chiếu (${generated.model}, ${generated.size}) thành node uploadImage (${newNode.id}) và nối vào ${connectedTo.nodeId}.${connectedTo.handle}.`
+        : `Đã sinh ảnh tham chiếu (${generated.model}, ${generated.size}) thành node uploadImage (${newNode.id}). Có thể truyền referenceNodeId="${newNode.id}" hoặc nối vào i2v/reference.`,
     };
   }
 

@@ -353,4 +353,35 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
     expect(saved.nodes[0].data.config.mediaId).toBeUndefined();
     expect(saved.nodes[0].data.config.model).toBe('Nano Banana 2');
   });
+
+  it('respects lockedSlots and injects Google Flow extended slots cleanly for manual template reuse', () => {
+    const storyTpl = BUILTIN_TEMPLATES.find(
+      (t) => Boolean(t.defaultValues?.['nhân_vật']) && t.nodes.some((n) => n.data.kind === 'prompt'),
+    )!;
+    const defaultChar = storyTpl.defaultValues?.['nhân_vật'] ?? '';
+    const resolved = resolveTemplateWithVariables(
+      storyTpl,
+      {
+        'nhân_vật': 'Nhân vật bị chặn đổi',
+        'bối_cảnh': 'Phố cổ Hội An đêm mưa đèn lồng',
+      },
+      '',
+      {
+        'sản_phẩm_món_ăn': 'Đèn lồng tre thủ công',
+        'âm_thanh_hiện_trường': 'Tiếng mưa rơi trên mái ngói, không nhạc nền',
+      },
+      {
+        'nhân_vật': true,
+      },
+    );
+
+    const promptNodes = resolved.nodes.filter((n) => n.data.kind === 'prompt');
+    const joined = promptNodes.map((n) => n.data.config.prompt).join('\n');
+    expect(joined).toContain(defaultChar);
+    expect(joined).not.toContain('Nhân vật bị chặn đổi');
+    expect(joined).toContain('Phố cổ Hội An đêm mưa đèn lồng');
+    expect(joined).toContain('[Google Flow]');
+    expect(joined).toContain('Đèn lồng tre thủ công');
+    expect(joined).toContain('Tiếng mưa rơi trên mái ngói');
+  });
 });

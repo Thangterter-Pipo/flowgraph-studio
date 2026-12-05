@@ -125,6 +125,42 @@ export const GRAPH_TOOL_DEFS: AgentTool[] = [
   {
     type: 'function',
     function: {
+      name: 'generate_reference_image',
+      description: 'Sinh ảnh tham chiếu (nhân vật, bối cảnh, đạo cụ) thông qua AI Gateway (9Router /v1/images/generations) khi người dùng đã bật nguồn "AI Gateway" trong Cài đặt, rồi tự động lưu vào IndexedDB và tạo node uploadImage trên Canvas để nối vào workflow Google Flow.',
+      parameters: {
+        type: 'object',
+        properties: {
+          prompt: {
+            type: 'string',
+            description: 'Mô tả hình ảnh chi tiết bằng tiếng Anh (không chữ, không watermark, nền/ánh sáng rõ ràng để làm ảnh tham chiếu cho Google Flow).',
+          },
+          title: {
+            type: 'string',
+            description: 'Tiêu đề hiển thị của node uploadImage trên Canvas (VD: "Ref · Mướp").',
+          },
+          aspectRatio: {
+            type: 'string',
+            enum: ['16:9', '9:16', '1:1'],
+            description: 'Tỷ lệ ảnh tham chiếu (mặc định 16:9).',
+          },
+          targetNodeId: {
+            type: 'string',
+            description: 'Tùy chọn: ID của node đích trên Canvas để nối dây ngay sau khi tạo.',
+          },
+          targetHandle: {
+            type: 'string',
+            description: 'Tùy chọn: cổng đích khi nối dây (image, references, startImage, endImage).',
+          },
+          x: { type: 'number', description: 'Tọa độ X trên canvas (tùy chọn).' },
+          y: { type: 'number', description: 'Tọa độ Y trên canvas (tùy chọn).' },
+        },
+        required: ['prompt'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'update_node_config',
       description: 'Cập nhật tiêu đề hoặc các thông số cấu hình của một node đã có trên canvas.',
       parameters: {

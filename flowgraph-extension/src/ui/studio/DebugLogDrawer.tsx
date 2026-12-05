@@ -240,12 +240,44 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                 <span>Trạng thái luồng: <strong>{liveStatus === 'running' ? 'Đang chạy' : 'Sẵn sàng'}</strong></span>
               </div>
               <div className="debug-realtime-meta" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                <span>Sự kiện: {activeLiveEvents.length}</span>
+                <span className="debug-event-counter">Sự kiện: <strong>{activeLiveEvents.length}</strong></span>
+                {activeLiveEvents.length > 0 && (
+                  <button
+                    type="button"
+                    className="debug-copy-inline-btn"
+                    onClick={() => {
+                      const lines = activeLiveEvents.map((evt) => {
+                        const t = new Date(evt.timestamp || Date.now()).toISOString();
+                        const title = nodeTitles[evt.nodeId] || evt.nodeId || 'System';
+                        const detail = evt.error
+                          ? `${evt.error.code}: ${evt.error.message}`
+                          : evt.message || (evt.result?.mediaId ? `Media ID: ${evt.result.mediaId}` : '');
+                        return `[${t}] [${evt.kind || evt.type || 'NODE'}] ${title} (${evt.status || 'running'}) ${detail}`.trim();
+                      });
+                      handleCopy(lines.join('\n'), 'realtime-all');
+                    }}
+                    title="Sao chép toàn bộ log trực tiếp"
+                  >
+                    {copiedId === 'realtime-all' ? (
+                      <><Check size={12} aria-hidden="true" /> Đã chép</>
+                    ) : (
+                      <><Copy size={12} aria-hidden="true" /> Sao chép log</>
+                    )}
+                  </button>
+                )}
               </div>
             </div>
             <div className="debug-realtime-stream">
               {activeLiveEvents.length === 0 ? (
-                <div className="debug-empty-detail"><span>Chưa có sự kiện realtime nào. Bấm <strong>Chạy workflow</strong> để lắng nghe log trực tiếp theo từng mili-giây.</span></div>
+                <div className="debug-empty-detail">
+                  <div className="debug-empty-card">
+                    <Activity size={18} aria-hidden="true" className="debug-empty-icon" />
+                    <div className="debug-empty-title">Chưa có sự kiện trực tiếp</div>
+                    <p className="debug-empty-desc">
+                      Bấm <strong>Chạy workflow</strong> để theo dõi log thời gian thực theo từng mili-giây, hoặc chuyển sang tab <strong>Lịch sử</strong> để xem các phiên chạy trước.
+                    </p>
+                  </div>
+                </div>
               ) : (
                 activeLiveEvents.map((evt, idx) => {
                   const isErr = evt.status === 'failed' || evt.kind?.includes('error');

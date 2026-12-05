@@ -814,16 +814,17 @@ html[data-theme*="light"] .studio-app .copilot-dock-panel.copilot-docked-sidebar
 }
 
 .copilot-docked-sidebar .director-chat-table-wrap {
-  max-height: 220px;
+  max-height: none;
   max-width: 100%;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: visible;
   border: 1px solid var(--line);
   border-radius: 8px;
-  overscroll-behavior: contain;
+  overscroll-behavior-x: contain;
 }
 
 .studio-app .copilot-workspace[data-copilot-dock="bottom"] > .copilot-docked-sidebar .director-chat-table-wrap {
-  max-height: 148px;
+  max-height: none;
 }
 
 .copilot-docked-sidebar .director-chat-table-wrap:focus-visible {
@@ -836,25 +837,29 @@ html[data-theme*="light"] .studio-app .copilot-dock-panel.copilot-docked-sidebar
   border-spacing: 0;
   width: 100%;
   font-size: 12px;
+  line-height: 1.5;
   text-align: left;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .copilot-docked-sidebar .director-chat-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
   background: var(--panel-2);
   font-weight: 650;
   white-space: nowrap;
   overflow-wrap: normal;
+  padding: 9px 12px;
 }
 
 .copilot-docked-sidebar .director-chat-table td {
+  padding: 9px 12px;
+  vertical-align: top;
   overflow-wrap: break-word;
 }
 
 .copilot-docked-sidebar .director-chat-table td:first-child {
-  white-space: nowrap;
+  white-space: normal;
+  min-width: 120px;
 }
 
 @container (max-width: 420px) {
@@ -862,7 +867,7 @@ html[data-theme*="light"] .studio-app .copilot-dock-panel.copilot-docked-sidebar
   .director-chat-table-card .director-chat-table-wrap:has(> .director-chat-table[data-wide-table="true"]) {
     border: 0;
     border-radius: 0;
-    max-height: 300px;
+    max-height: none;
   }
 
   .copilot-docked-sidebar .director-chat-table[data-wide-table="true"],

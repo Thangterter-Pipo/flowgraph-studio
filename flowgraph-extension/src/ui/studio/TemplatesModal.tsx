@@ -7,6 +7,7 @@ import {
   Film,
   Layers,
   LayoutTemplate,
+  Lock,
   Pencil,
   Plus,
   RefreshCw,
@@ -16,6 +17,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
   UserRound,
   Wand2,
@@ -44,6 +46,7 @@ import {
   extractTemplateVariables,
   extractVariablesFromText,
   formatDynamicWorkflowFormula,
+  GOOGLE_FLOW_EXTENDED_SLOTS,
   resolveTemplateWithVariables,
   STANDARD_FLOW_DURATION_PRESETS,
   STANDARD_FLOW_MAX_DURATION_SECONDS,
@@ -53,6 +56,8 @@ import {
   VIDEO_TEMPLATE_VAR_GROUPS,
   VIDEO_TEMPLATE_VARIABLES,
   WORKFLOW_DURATION_PRESETS,
+  type GoogleFlowExtendedValues,
+  type TemplateSlotLocks,
   type VideoTemplateValues,
   type VideoTemplateVarGroup,
 } from './videoTemplateVariables';
@@ -140,9 +145,12 @@ export function TemplatesModal({
     ...(templates[0]?.defaultValues ?? {}),
   }));
   const [touchedVars, setTouchedVars] = useState<Record<string, boolean>>({});
+  const [extendedValues, setExtendedValues] = useState<GoogleFlowExtendedValues>({});
+  const [lockedSlots, setLockedSlots] = useState<TemplateSlotLocks>({});
   const [quickBrief, setQuickBrief] = useState('');
   const [showPipeline, setShowPipeline] = useState(false);
   const [showManualVars, setShowManualVars] = useState(false);
+  const [showFlowSlots, setShowFlowSlots] = useState(false);
   const [varGroupFilter, setVarGroupFilter] = useState<'all' | VideoTemplateVarGroup>('all');
   const [lightboxPreview, setLightboxPreview] = useState<TemplatePreviewMedia | null>(null);
   const [deleteCandidate, setDeleteCandidate] = useState<WorkflowTemplate | null>(null);
@@ -194,10 +202,17 @@ export function TemplatesModal({
     setRawSelectedTpl(tpl);
     setVarValues({ ...(tpl?.defaultValues ?? {}) });
     setTouchedVars({});
+    setExtendedValues({});
+    setLockedSlots({});
     setQuickBrief('');
     setShowPipeline(false);
     setShowManualVars(false);
+    setShowFlowSlots(false);
     setVarGroupFilter('all');
+  };
+
+  const toggleSlotLock = (slotKey: string) => {
+    setLockedSlots((prev) => ({ ...prev, [slotKey]: !prev[slotKey] }));
   };
 
   const onCloseRef = useRef(onClose);
@@ -734,8 +749,8 @@ export function TemplatesModal({
   );
 
   const selectedTpl = useMemo(
-    () => (rawSelectedTpl ? resolveTemplateWithVariables(rawSelectedTpl, varValues, quickBrief) : null),
-    [rawSelectedTpl, varValues, quickBrief],
+    () => (rawSelectedTpl ? resolveTemplateWithVariables(rawSelectedTpl, varValues, quickBrief, extendedValues, lockedSlots) : null),
+    [rawSelectedTpl, varValues, quickBrief, extendedValues, lockedSlots],
   );
 
   const livePromptPreview = useMemo(
@@ -781,7 +796,7 @@ export function TemplatesModal({
 
   const handleSendToDirector = () => {
     if (!rawSelectedTpl) return;
-    const prompt = buildDirectorPromptFromTemplate(rawSelectedTpl, varValues, quickBrief);
+    const prompt = buildDirectorPromptFromTemplate(rawSelectedTpl, varValues, quickBrief, extendedValues, lockedSlots);
     window.dispatchEvent(
       new CustomEvent('flowgraph:director-prompt', {
         detail: { prompt, autoSend: false },
@@ -1229,45 +1244,81 @@ export function TemplatesModal({
                               <span>Đổi Nhân vật, Bối cảnh, Câu chuyện & Công thức thời lượng</span>
                             </div>
                             <div className="tpl-workflow-customizer-grid">
-                              <label className="tpl-quick-field">
-                                <span>Nhân vật</span>
+                              <div className="tpl-quick-field">
+                                <div className="tpl-slot-head-row">
+                                  <span>Nhân vật</span>
+                                  <button
+                                    type="button"
+                                    className="tpl-slot-lock-btn"
+                                    aria-pressed={Boolean(lockedSlots['nhân_vật'])}
+                                    onClick={() => toggleSlotLock('nhân_vật')}
+                                    title={lockedSlots['nhân_vật'] ? 'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi' : 'Bấm để khóa giữ nguyên nhân vật mẫu'}
+                                  >
+                                    {lockedSlots['nhân_vật'] ? <><Lock size={10} aria-hidden="true" /> Giữ nguyên</> : <><Unlock size={10} aria-hidden="true" /> Đổi</>}
+                                  </button>
+                                </div>
                                 <input
                                   type="text"
                                   className="tpl-quick-field-input"
                                   aria-label="Nhân vật quy trình"
                                   placeholder="VD: Sora, phi công tàu lượn 22 tuổi..."
+                                  disabled={Boolean(lockedSlots['nhân_vật'])}
                                   value={varValues['nhân_vật'] ?? ''}
                                   onChange={(e) =>
                                     setVarValues((prev) => ({ ...prev, 'nhân_vật': e.target.value }))
                                   }
                                 />
-                              </label>
-                              <label className="tpl-quick-field">
-                                <span>Bối cảnh</span>
+                              </div>
+                              <div className="tpl-quick-field">
+                                <div className="tpl-slot-head-row">
+                                  <span>Bối cảnh</span>
+                                  <button
+                                    type="button"
+                                    className="tpl-slot-lock-btn"
+                                    aria-pressed={Boolean(lockedSlots['bối_cảnh'])}
+                                    onClick={() => toggleSlotLock('bối_cảnh')}
+                                    title={lockedSlots['bối_cảnh'] ? 'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi' : 'Bấm để khóa giữ nguyên bối cảnh mẫu'}
+                                  >
+                                    {lockedSlots['bối_cảnh'] ? <><Lock size={10} aria-hidden="true" /> Giữ nguyên</> : <><Unlock size={10} aria-hidden="true" /> Đổi</>}
+                                  </button>
+                                </div>
                                 <input
                                   type="text"
                                   className="tpl-quick-field-input"
                                   aria-label="Bối cảnh quy trình"
                                   placeholder="VD: Thành phố nổi trên mây, bến cảng đêm mưa..."
+                                  disabled={Boolean(lockedSlots['bối_cảnh'])}
                                   value={varValues['bối_cảnh'] ?? ''}
                                   onChange={(e) =>
                                     setVarValues((prev) => ({ ...prev, 'bối_cảnh': e.target.value }))
                                   }
                                 />
-                              </label>
-                              <label className="tpl-quick-field is-full">
-                                <span>Câu chuyện</span>
+                              </div>
+                              <div className="tpl-quick-field is-full">
+                                <div className="tpl-slot-head-row">
+                                  <span>Câu chuyện</span>
+                                  <button
+                                    type="button"
+                                    className="tpl-slot-lock-btn"
+                                    aria-pressed={Boolean(lockedSlots['câu_chuyện'])}
+                                    onClick={() => toggleSlotLock('câu_chuyện')}
+                                    title={lockedSlots['câu_chuyện'] ? 'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi' : 'Bấm để khóa giữ nguyên cốt truyện mẫu'}
+                                  >
+                                    {lockedSlots['câu_chuyện'] ? <><Lock size={10} aria-hidden="true" /> Giữ nguyên</> : <><Unlock size={10} aria-hidden="true" /> Đổi</>}
+                                  </button>
+                                </div>
                                 <textarea
                                   className="tpl-quick-field-textarea"
                                   aria-label="Câu chuyện quy trình"
                                   rows={2}
                                   placeholder="VD: Hành trình giải cứu, xung đột cao trào và cái kết..."
+                                  disabled={Boolean(lockedSlots['câu_chuyện'])}
                                   value={varValues['câu_chuyện'] ?? ''}
                                   onChange={(e) =>
                                     setVarValues((prev) => ({ ...prev, 'câu_chuyện': e.target.value }))
                                   }
                                 />
-                              </label>
+                              </div>
                             </div>
                             <div className="tpl-workflow-formula-bar">
                               <div className="tpl-workflow-formula-head">
@@ -1497,7 +1548,85 @@ export function TemplatesModal({
                           >
                             <SlidersHorizontal size={13} aria-hidden="true" /> Chỉnh tay từng biến ({VIDEO_TEMPLATE_VARIABLES.length})
                           </button>
+                          <button
+                            type="button"
+                            className="tpl-inspector-tab"
+                            aria-expanded={showFlowSlots}
+                            onClick={() => setShowFlowSlots((prev) => !prev)}
+                          >
+                            <Sparkles size={13} aria-hidden="true" /> Thành phần Google Flow ({GOOGLE_FLOW_EXTENDED_SLOTS.length})
+                          </button>
                         </div>
+
+                        {showFlowSlots && (
+                          <div className="tpl-collapsible-section" aria-label="Tùy chỉnh thủ công thành phần Google Flow">
+                            <div className="tpl-var-toolbar">
+                              <span className="tpl-quick-label">
+                                Đổi riêng 1 vài thành phần (món ăn, đạo cụ, ánh sáng, thoại, âm thanh) — bấm Khóa để giữ nguyên
+                              </span>
+                              <button
+                                type="button"
+                                className="fg-btn tpl-btn-compact"
+                                onClick={() => setExtendedValues({})}
+                                title="Xóa các tùy chỉnh Google Flow mở rộng"
+                              >
+                                <RotateCcw size={11} aria-hidden="true" /> Đặt lại
+                              </button>
+                            </div>
+                            <div className="tpl-var-list">
+                              {GOOGLE_FLOW_EXTENDED_SLOTS.map((slot) => {
+                                const inputId = `tpl-flow-slot-${slot.key}`;
+                                const isLocked = Boolean(lockedSlots[slot.key]);
+                                const val = extendedValues[slot.key] ?? '';
+                                return (
+                                  <div key={slot.key} className="tpl-var-field is-full">
+                                    <div className="tpl-var-label-row">
+                                      <label className="tpl-var-label" htmlFor={inputId}>
+                                        {slot.label}
+                                      </label>
+                                      <button
+                                        type="button"
+                                        className="tpl-slot-lock-btn"
+                                        aria-pressed={isLocked}
+                                        onClick={() => toggleSlotLock(slot.key)}
+                                      >
+                                        {isLocked ? <><Lock size={10} aria-hidden="true" /> Giữ nguyên</> : <><Unlock size={10} aria-hidden="true" /> Đổi</>}
+                                      </button>
+                                    </div>
+                                    <p className="tpl-flow-slot-rule">{slot.googleFlowRule}</p>
+                                    <input
+                                      id={inputId}
+                                      type="text"
+                                      className="tpl-var-input"
+                                      disabled={isLocked}
+                                      placeholder={slot.meaning}
+                                      value={val}
+                                      onChange={(e) =>
+                                        setExtendedValues((prev) => ({ ...prev, [slot.key]: e.target.value }))
+                                      }
+                                    />
+                                    <div className="tpl-var-presets">
+                                      {slot.presets.map((preset) => (
+                                        <button
+                                          key={preset}
+                                          type="button"
+                                          className="tpl-var-preset-btn"
+                                          disabled={isLocked}
+                                          aria-pressed={val.trim() === preset}
+                                          onClick={() =>
+                                            setExtendedValues((prev) => ({ ...prev, [slot.key]: preset }))
+                                          }
+                                        >
+                                          {preset}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
                         {showManualVars && (
                           <div className="tpl-collapsible-section">

@@ -22,6 +22,11 @@ export function createRunReceipt(signature: string, outputs: RuntimeOutputs): Ru
   return { signature, outputs: safeOutputs };
 }
 
+const PROVIDER_TIER_SENSITIVE_KINDS = new Set([
+  't2i', 't2v', 'i2v', 'reference', 'interpolation', 'extend',
+  'imageUpscale', 'videoUpscale', 'i2i', 'inpaint', 'outpaint', 'camera',
+]);
+
 // URL refreshes and canvas presentation are not execution changes. Edge order is
 // retained: multi-input executors (notably concat) consume that order.
 export function runNodeSignatures(nodes: FlowNode[], edges: FlowEdge[], projectId: string): Map<string, string> {
@@ -30,7 +35,7 @@ export function runNodeSignatures(nodes: FlowNode[], edges: FlowEdge[], projectI
     kind: node.data.kind,
     config: Object.fromEntries(Object.entries(node.data.config)
       .filter(([key]) => !['signedPreviewUrl', 'transientUrl', 'flowMode'].includes(key)
-        && !(node.data.kind === 'prompt' && key === 'serviceTier'))
+        && !(key === 'serviceTier' && !PROVIDER_TIER_SENSITIVE_KINDS.has(node.data.kind)))
       .sort(([a], [b]) => a.localeCompare(b))),
     incoming: edges.filter((edge) => edge.target === node.id).map((edge) => [
       edge.source, edge.sourceHandle ?? '', edge.targetHandle ?? '',
@@ -38,19 +43,37 @@ export function runNodeSignatures(nodes: FlowNode[], edges: FlowEdge[], projectI
   })]));
 }
 
-// Reverse-sync writes flowMode on successful nodes as a UI control hint.
- // A past receipt can include this UI-only field even when the generation
- // model/prompt/inputs did not change. Ignore that one legacy field when
- // comparing signatures; all execution fields, handles and project remain strict.
+function normalizeLegacyExecutionSignature(sig: string): string {
+  try {
+    const parsed = JSON.parse(sig) as { kind?: string; config?: Record<string, unknown> };
+    if (!parsed?.config) return sig;
+    let changed = false;
+    if (Object.prototype.hasOwnProperty.call(parsed.config, 'flowMode')) {
+      delete parsed.config.flowMode;
+      changed = true;
+    }
+    if (
+      parsed.kind
+      && !PROVIDER_TIER_SENSITIVE_KINDS.has(parsed.kind)
+      && Object.prototype.hasOwnProperty.call(parsed.config, 'serviceTier')
+    ) {
+      delete parsed.config.serviceTier;
+      changed = true;
+    }
+    return changed ? JSON.stringify(parsed) : sig;
+  } catch {
+    return sig;
+  }
+}
+
+// Reverse-sync writes flowMode on successful nodes and entitlement sync writes
+// serviceTier across canvas nodes as UI hints. Ignore those non-execution fields
+// on non-tier-sensitive/local nodes (prompt, videoLastFrame, videoConcat, etc.)
+// when comparing signatures; all execution fields, handles and project remain strict.
 function sameExecutionSignature(a: string, b: string | undefined): boolean {
   if (!b) return false;
   if (a === b) return true;
-  try {
-    const parsed = JSON.parse(a) as { config?: Record<string, unknown> };
-    if (!parsed?.config || !Object.prototype.hasOwnProperty.call(parsed.config, 'flowMode')) return false;
-    delete parsed.config.flowMode;
-    return JSON.stringify(parsed) === b;
-  } catch { return false; }
+  return normalizeLegacyExecutionSignature(a) === normalizeLegacyExecutionSignature(b);
 }
 
 function validValue(

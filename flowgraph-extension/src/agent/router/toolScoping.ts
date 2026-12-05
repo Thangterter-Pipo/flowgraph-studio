@@ -1,13 +1,13 @@
 import type { AgentTool } from '../types';
 import type { DirectorRoute } from './IntentRouter';
-const READ_ONLY_CORE=['get_current_graph','get_available_nodes','get_film_bible','get_production_state','get_run_status','load_director_skills','list_custom_skills','import_github_skill','analyze_youtube_video'] as const;
+const READ_ONLY_CORE=['get_current_graph','get_available_nodes','get_film_bible','get_production_state','get_run_status','load_director_skills','list_custom_skills','list_workflow_templates','inspect_workflow_template','import_github_skill','analyze_youtube_video'] as const;
 const QC_READ_TOOLS=['get_visual_qc_report','get_quality_action_plan','get_qc_repair_plan'] as const;
 const QC_INSPECT_TOOLS=[...QC_READ_TOOLS,'run_autonomous_qc','plan_selective_repair'] as const;
 const QC_ACTIVE_TOOLS=[...QC_INSPECT_TOOLS,'apply_selective_repair'] as const;
 const MASTER_TOOLS=['get_master_sources','prepare_master','verify_master','download_master'] as const;
-const GRAPH_EDIT_TOOLS=['validate_graph','add_node','import_chat_image','update_node_config','connect_nodes','disconnect_edge','remove_node','auto_layout'] as const;
+const GRAPH_EDIT_TOOLS=['validate_graph','add_node','import_chat_image','generate_reference_image','update_node_config','connect_nodes','disconnect_edge','remove_node','auto_layout'] as const;
 const RENDER_TOOLS=['request_render_approval','trigger_render','cancel_render'] as const;
-const BUILD_TOOLS=['update_film_bible','save_custom_skill','save_story_dna','clone_story_variation','plan_video_workflow','build_planned_video','build_workflow','clear_canvas'] as const;
+const BUILD_TOOLS=['update_film_bible','save_custom_skill','save_workflow_template','update_workflow_template','delete_workflow_template','save_story_dna','clone_story_variation','plan_video_workflow','build_planned_video','build_workflow','clear_canvas'] as const;
 export const ROUTE_TOOL_NAMES:Record<DirectorRoute,readonly string[]>={
  chat:[...READ_ONLY_CORE],
  inspect:[...READ_ONLY_CORE,'validate_graph',...QC_INSPECT_TOOLS,'get_master_sources'],

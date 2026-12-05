@@ -13,6 +13,9 @@ export interface FlowGraphSettings {
   aiApiKey: string;
   aiModel: string;
   aiEnhanceStyle: string;
+  aiRefImageSource?: 'google_flow' | 'ai_gateway';
+  aiImageModel?: string;
+  autoImportRefImages?: boolean;
   // 2. Google Flow Defaults
   defaultAspectRatio: string;
   defaultImageModel: string;
@@ -39,6 +42,9 @@ export const DEFAULT_SETTINGS: FlowGraphSettings = {
   aiApiKey: '',
   aiModel: 'cx/gpt-5.6-luna',
   aiEnhanceStyle: 'AUTO',
+  aiRefImageSource: 'google_flow',
+  aiImageModel: '',
+  autoImportRefImages: true,
   defaultAspectRatio: '16:9',
   defaultImageModel: 'IMAGE_MODEL_NANO_BANANA_2',
   defaultVideoModel: 'VIDEO_MODEL_VEO_2',

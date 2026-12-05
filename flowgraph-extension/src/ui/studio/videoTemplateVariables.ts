@@ -29,7 +29,18 @@ export type VideoTemplateVarKey =
   | 'thời_lượng'
   | 'tỷ_lệ';
 
+export type GoogleFlowExtendedSlotKey =
+  | 'sản_phẩm_món_ăn'
+  | 'đạo_cụ'
+  | 'ánh_sáng_màu_sắc'
+  | 'góc_máy_nhịp_dựng'
+  | 'giọng_nói_thoại'
+  | 'âm_thanh_hiện_trường'
+  | 'chế_độ_chân_thực';
+
 export type VideoTemplateValues = Partial<Record<VideoTemplateVarKey, string>>;
+export type GoogleFlowExtendedValues = Partial<Record<GoogleFlowExtendedSlotKey, string>>;
+export type TemplateSlotLocks = Partial<Record<string, boolean>>;
 
 export type VideoTemplateVarGroup = 'format' | 'character' | 'world' | 'story';
 
@@ -226,6 +237,74 @@ export const VIDEO_TEMPLATE_VARIABLES: readonly VideoTemplateVariableDef[] = [
     meaning: 'Cách câu chuyện kết thúc',
     placeholder: 'VD: Trốn thoát thành công khi bình minh lên trên đỉnh tháp',
     group: 'story',
+  },
+];
+
+export interface GoogleFlowExtendedSlotDef {
+  key: GoogleFlowExtendedSlotKey;
+  label: string;
+  group: 'props' | 'cinematography_audio';
+  meaning: string;
+  googleFlowRule: string;
+  presets: readonly string[];
+}
+
+export const GOOGLE_FLOW_EXTENDED_SLOTS: readonly GoogleFlowExtendedSlotDef[] = [
+  {
+    key: 'sản_phẩm_món_ăn',
+    label: 'Sản phẩm / Món ăn chính',
+    group: 'props',
+    meaning: 'Đối tượng trung tâm trong video ẩm thực, thương mại hoặc review',
+    googleFlowRule: 'Với món ăn biến đổi qua từng bước, tránh khóa 1 ảnh tĩnh thành phẩm cho mọi cảnh; dùng chuỗi continuous (videoLastFrame->i2v).',
+    presets: ['Món ăn chế biến từng bước', 'Sản phẩm tĩnh khóa Reference', 'Đạo cụ biến hình (Start->End morph)'],
+  },
+  {
+    key: 'đạo_cụ',
+    label: 'Đạo cụ khóa liên tục (Prop Continuity)',
+    group: 'props',
+    meaning: 'Vật chứa, dụng cụ và trạng thái đầu/cuối (đầy -> trống, hướng cán chảo)',
+    googleFlowRule: 'Nêu rõ vật chứa/vị trí cố định trong prompt từng cảnh để tránh Veo 3 tự biến tô thành nồi hoặc nhân bản vật thể.',
+    presets: ['1 vật chứa cố định xuyên suốt', 'Khóa vị trí tay cầm/bếp cố định', 'Khóa trạng thái đầy -> trống'],
+  },
+  {
+    key: 'ánh_sáng_màu_sắc',
+    label: 'Ánh sáng & Tông màu',
+    group: 'cinematography_audio',
+    meaning: 'Nguồn sáng và bảng màu thống nhất, tránh xung đột vật lý thời tiết',
+    googleFlowRule: 'Không ghép ánh sáng và thời tiết mâu thuẫn (VD: golden hour + heavy downpour) và không nhồi từ sáo rỗng 8K/epic/masterpiece.',
+    presets: ['Tungsten ấm áp', 'Nắng chiều tự nhiên', 'Neon phố đêm phản chiếu ướt', 'Ánh sáng studio sạch'],
+  },
+  {
+    key: 'góc_máy_nhịp_dựng',
+    label: 'Góc máy & Chuyển động (1 Move / Clip)',
+    group: 'cinematography_audio',
+    meaning: 'Chọn cỡ cảnh và tối đa 1 chuyển động camera mượt mỗi clip 5-8s',
+    googleFlowRule: 'Mỗi clip Veo 3 chỉ 1 chuyển động camera và 1 hành động chính; muốn nhiều nhịp hãy tách clip hoặc nối videoLastFrame/extend.',
+    presets: ['Máy tĩnh + cận cảnh phản ứng', 'Slow dolly-in điện ảnh', 'Handheld đời thường nhẹ', 'Top-down ẩm thực/sản phẩm'],
+  },
+  {
+    key: 'giọng_nói_thoại',
+    label: 'Giọng nói & Lời thoại (Veo Native Audio)',
+    group: 'cinematography_audio',
+    meaning: 'Ngôn ngữ, chất giọng nhất quán xuyên cảnh hoặc chế độ không thoại',
+    googleFlowRule: 'Mỗi clip 8s tối đa 1 người nói, câu thoại ngắn gọn dưới 20 từ, giữ nguyên mô tả chất giọng ở mọi cảnh.',
+    presets: ['Không lời thoại (ASMR)', 'Tiếng Việt giọng ấm tự nhiên', 'Tiếng Việt năng động', 'English natural narration'],
+  },
+  {
+    key: 'âm_thanh_hiện_trường',
+    label: 'Âm thanh hiện trường (Diegetic SFX)',
+    group: 'cinematography_audio',
+    meaning: 'Tiếng thực trong cảnh (dầu sôi, bước chân, mưa rơi)',
+    googleFlowRule: 'Ưu tiên tiếng hiện trường đồng bộ của Veo 3; KHÔNG yêu cầu nhạc nền BGM trong từng clip đơn để tránh đứt nhạc khi Stitch.',
+    presets: ['Tiếng bếp ASMR tự nhiên, không nhạc nền', 'Tiếng phố đêm & mưa rơi, không nhạc nền', 'Âm thanh studio sạch'],
+  },
+  {
+    key: 'chế_độ_chân_thực',
+    label: 'Chế độ ghi hình (Điện ảnh / Thực tế TRACE)',
+    group: 'cinematography_audio',
+    meaning: 'Định nghĩa thiết bị/lý do quay để giảm cảm giác bóng bẩy AI khi cần chân thực',
+    googleFlowRule: 'Mô tả như sự kiện ghi hình thật (thiết bị, ánh sáng phòng thực, chuyển động tự nhiên) thay vì tính từ quảng cáo.',
+    presets: ['Điện ảnh tự nhiên (Google Flow)', 'Quay đời thường cầm tay (TRACE)', 'Tài liệu quan sát tự nhiên', 'Thương mại sạch (TVC)'],
   },
 ];
 
@@ -535,14 +614,45 @@ function buildWorkflowOverrideBlock(
   return parts.length ? `\n[Tùy chỉnh quy trình] ${parts.join(' | ')}` : '';
 }
 
+function buildGoogleFlowExtendedBlock(
+  extendedValues?: GoogleFlowExtendedValues,
+  lockedSlots?: TemplateSlotLocks,
+): string {
+  if (!extendedValues) return '';
+  const parts: string[] = [];
+  for (const def of GOOGLE_FLOW_EXTENDED_SLOTS) {
+    if (lockedSlots?.[def.key]) continue;
+    const val = extendedValues[def.key]?.trim();
+    if (val) parts.push(`${def.label}: ${val}`);
+  }
+  return parts.length ? `\n[Google Flow] ${parts.join(' | ')}` : '';
+}
+
 export function resolveTemplateWithVariables(
   template: WorkflowTemplate,
   userValues: VideoTemplateValues = {},
   quickBrief = '',
+  extendedValues?: GoogleFlowExtendedValues,
+  lockedSlots?: TemplateSlotLocks,
 ): WorkflowTemplate {
   const cloned: WorkflowTemplate = JSON.parse(JSON.stringify(template));
-  const briefApplication = applyQuickBriefToValues(template, userValues, quickBrief);
-  const resolvedUserValues = briefApplication.values;
+  const unlockedUserValues: VideoTemplateValues = {};
+  for (const [k, v] of Object.entries(userValues) as Array<[VideoTemplateVarKey, string | undefined]>) {
+    if (lockedSlots?.[k]) {
+      const defVal = template.defaultValues?.[k];
+      if (defVal !== undefined) unlockedUserValues[k] = defVal;
+    } else if (v !== undefined) {
+      unlockedUserValues[k] = v;
+    }
+  }
+  const briefApplication = applyQuickBriefToValues(template, unlockedUserValues, quickBrief);
+  const resolvedUserValues: VideoTemplateValues = { ...briefApplication.values };
+  if (briefApplication.appliedToKey && lockedSlots?.[briefApplication.appliedToKey]) {
+    const defVal = template.defaultValues?.[briefApplication.appliedToKey];
+    if (defVal !== undefined) resolvedUserValues[briefApplication.appliedToKey] = defVal;
+    else delete resolvedUserValues[briefApplication.appliedToKey];
+  }
+  const googleFlowSuffix = buildGoogleFlowExtendedBlock(extendedValues, lockedSlots);
   const fallbackBriefSuffix = briefApplication.fallbackBrief
     ? `\n[Mô tả ngắn] ${briefApplication.fallbackBrief}`
     : '';
@@ -568,7 +678,7 @@ export function resolveTemplateWithVariables(
     };
   };
 
-  if (templateVars.length === 0 && !hasExplicitUserValues && !fallbackBriefSuffix) {
+  if (templateVars.length === 0 && !hasExplicitUserValues && !fallbackBriefSuffix && !googleFlowSuffix) {
     return finalizeSampleCharacter(cloned);
   }
 
@@ -578,7 +688,7 @@ export function resolveTemplateWithVariables(
 
   if (typeof cloned.promptTemplate === 'string') {
     const substituted = substituteTemplateString(cloned.promptTemplate, resolvedUserValues, defaults);
-    cloned.promptTemplate = `${substituted}${workflowOverrideSuffix}${fallbackBriefSuffix}`.trim();
+    cloned.promptTemplate = `${substituted}${workflowOverrideSuffix}${googleFlowSuffix}${fallbackBriefSuffix}`.trim();
   }
   if (typeof cloned.title === 'string' && cloned.title.includes('{')) {
     cloned.title = substituteTemplateString(cloned.title, resolvedUserValues, defaults) || template.title;
@@ -635,7 +745,7 @@ export function resolveTemplateWithVariables(
     }
 
     if (kind === 'prompt' && typeof nextConfig.prompt === 'string') {
-      const combinedSuffix = `${legacyPromptSuffix || workflowOverrideSuffix}${fallbackBriefSuffix}`;
+      const combinedSuffix = `${legacyPromptSuffix || workflowOverrideSuffix}${googleFlowSuffix}${fallbackBriefSuffix}`;
       if (combinedSuffix) {
         nextConfig.prompt = `${nextConfig.prompt}${combinedSuffix}`.trim();
       }
@@ -704,9 +814,23 @@ export function buildDirectorPromptFromTemplate(
   template: WorkflowTemplate,
   userValues: VideoTemplateValues = {},
   userBrief = '',
+  extendedValues?: GoogleFlowExtendedValues,
+  lockedSlots?: TemplateSlotLocks,
 ): string {
   const effective = mergeTemplateValues(template.defaultValues, userValues);
   const trimmedBrief = userBrief.trim();
+  const lockedKeys = Object.entries(lockedSlots ?? {})
+    .filter(([, isLocked]) => Boolean(isLocked))
+    .map(([k]) => k);
+  const lockedNote = lockedKeys.length
+    ? `\nThành phần người dùng ĐÃ KHÓA (giữ nguyên theo mẫu gốc): ${lockedKeys.join(', ')}.`
+    : '';
+  const extendedLines = GOOGLE_FLOW_EXTENDED_SLOTS
+    .filter((def) => !lockedSlots?.[def.key] && Boolean(extendedValues?.[def.key]?.trim()))
+    .map((def) => `- ${def.label}: ${extendedValues![def.key]!.trim()}`);
+  const extendedBlock = extendedLines.length
+    ? `\nThành phần Google Flow tùy chỉnh thêm:\n${extendedLines.join('\n')}`
+    : '';
   const explicitLines = VIDEO_TEMPLATE_VARIABLES.map((def) => {
     const val = effective[def.key]?.trim();
     return val ? `- ${def.token} (${def.meaning}): ${val}` : null;
@@ -763,11 +887,175 @@ export function buildDirectorPromptFromTemplate(
 
   const briefPart = trimmedBrief ? `Yêu cầu bổ sung: "${trimmedBrief}"\n\n` : '';
   const formulaSummary = formatDynamicWorkflowFormula(template, effective['thời_lượng']);
-  const header = `Dựng quy trình phim ngắn hoàn chỉnh dựa trên mẫu “${template.title}” (Công thức thời lượng: ${formulaSummary}) với các tham số tùy chỉnh sau:`;
+  const header = `Dựng quy trình phim ngắn hoàn chỉnh dựa trên mẫu “${template.title}” [templateId: ${template.id}] (Công thức thời lượng: ${formulaSummary}) với các tham số tùy chỉnh sau (hãy gọi inspect_workflow_template("${template.id}") để giữ đúng khung Google Flow của mẫu và chỉ thay các thành phần được yêu cầu):`;
   const varsBlock = explicitLines.length ? explicitLines.join('\n') : '- Dùng cấu hình mặc định của mẫu.';
   const outline = template.promptTemplate
     ? `\n\nKhung kịch bản mẫu:\n${substituteTemplateString(template.promptTemplate, userValues, template.defaultValues)}`
     : '';
 
-  return `${briefPart}${header}\n${varsBlock}${outline}`;
+  return `${briefPart}${header}\n${varsBlock}${extendedBlock}${lockedNote}${outline}`;
+}
+
+export interface EditableTemplateSlot {
+  key: string;
+  label: string;
+  group: string;
+  changeMode: 'direct_config' | 'direct_token' | 'ai_remix';
+  currentValue?: string;
+  googleFlowHint?: string;
+}
+
+export interface EditableTemplateAnalysis {
+  templateId: string;
+  title: string;
+  category: WorkflowTemplate['category'];
+  templateKind: NonNullable<WorkflowTemplate['templateKind']>;
+  flowProfile: {
+    nodeCount: number;
+    edgeCount: number;
+    videoClipCount: number;
+    imageAnchorCount: number;
+    hasStitch: boolean;
+    hasContinuousChain: boolean;
+    hasExtend: boolean;
+    hasInterpolation: boolean;
+    aspectRatios: string[];
+    durations: string[];
+    models: string[];
+    formula: string;
+  };
+  directConfigSlots: EditableTemplateSlot[];
+  contentSlots: EditableTemplateSlot[];
+  googleFlowCompatibilityNotes: string[];
+}
+
+export function extractEditableTemplateSlots(template: WorkflowTemplate): EditableTemplateAnalysis {
+  const tokenVars = extractTemplateVariables(template);
+  const tokenSet = new Set<string>(tokenVars);
+  const defaults = template.defaultValues ?? {};
+
+  const videoNodes = template.nodes.filter((n) => VIDEO_GEN_KINDS.has(n.data.kind));
+  const imageAnchors = template.nodes.filter((n) => n.data.kind === 't2i' || n.data.kind === 'uploadImage' || n.data.kind === 'imageInput');
+  const hasStitch = template.nodes.some((n) => n.data.kind === 'videoConcat');
+  const hasContinuousChain = template.nodes.some((n) => n.data.kind === 'videoLastFrame');
+  const hasExtend = template.nodes.some((n) => n.data.kind === 'extend');
+  const hasInterpolation = template.nodes.some((n) => n.data.kind === 'interpolation');
+
+  const aspectRatios = Array.from(new Set(
+    template.nodes
+      .map((n) => n.data.config?.aspectRatio)
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0),
+  ));
+  const durations = Array.from(new Set(
+    videoNodes
+      .map((n) => n.data.config?.duration)
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0),
+  ));
+  const models = Array.from(new Set(
+    template.nodes
+      .filter((n) => MEDIA_GEN_KINDS.has(n.data.kind))
+      .map((n) => n.data.config?.model)
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0),
+  ));
+  const stitchNode = template.nodes.find((n) => n.data.kind === 'videoConcat');
+
+  const directConfigSlots: EditableTemplateSlot[] = [
+    {
+      key: 'tỷ_lệ',
+      label: 'Tỷ lệ khung hình (Aspect Ratio)',
+      group: 'format',
+      changeMode: 'direct_config',
+      currentValue: defaults['tỷ_lệ'] || aspectRatios[0] || '16:9',
+      googleFlowHint: 'Google Flow video hỗ trợ chuẩn 16:9 và 9:16.',
+    },
+    ...(videoNodes.length > 0
+      ? [{
+          key: 'thời_lượng',
+          label: 'Thời lượng clip / tổng phim',
+          group: 'format',
+          changeMode: 'direct_config' as const,
+          currentValue: defaults['thời_lượng'] || durations[0] || '8s',
+          googleFlowHint: 'Mỗi clip Veo 3 chuẩn 5s–8s (khuyên dùng 8s); phim dài dùng Stitch hoặc Extend.',
+        }]
+      : []),
+    ...(models.length > 0
+      ? [{
+          key: 'model',
+          label: 'Model tạo ảnh / video Google Flow',
+          group: 'format',
+          changeMode: 'direct_config' as const,
+          currentValue: models.join(', '),
+          googleFlowHint: 'Tự đồng bộ theo gói tài khoản Google Flow hiện tại.',
+        }]
+      : []),
+    ...(stitchNode
+      ? [{
+          key: 'chuyển_cảnh',
+          label: 'Kiểu chuyển cảnh (Stitch Transition)',
+          group: 'format',
+          changeMode: 'direct_config' as const,
+          currentValue: stitchNode.data.config?.transition || 'cut',
+          googleFlowHint: 'cut hoặc crossfade mượt tại node videoConcat.',
+        }]
+      : []),
+  ];
+
+  const contentSlots: EditableTemplateSlot[] = [];
+  for (const def of VIDEO_TEMPLATE_VARIABLES) {
+    if (def.key === 'tỷ_lệ' || def.key === 'thời_lượng') continue;
+    const isToken = tokenSet.has(def.key);
+    const currentValue = defaults[def.key]?.trim();
+    if (isToken || currentValue || template.variables === undefined) {
+      contentSlots.push({
+        key: def.key,
+        label: def.label,
+        group: def.group,
+        changeMode: isToken ? 'direct_token' : 'ai_remix',
+        ...(currentValue ? { currentValue } : {}),
+      });
+    }
+  }
+
+  for (const ext of GOOGLE_FLOW_EXTENDED_SLOTS) {
+    contentSlots.push({
+      key: ext.key,
+      label: ext.label,
+      group: ext.group,
+      changeMode: 'ai_remix',
+      googleFlowHint: ext.googleFlowRule,
+    });
+  }
+
+  const googleFlowCompatibilityNotes = [
+    'Mỗi clip Google Flow (Veo 3) chỉ nên có 1 hành động chính và tối đa 1 chuyển động camera mượt.',
+    'Ảnh tham chiếu (Reference / Keyframe) phải sạch, không chữ, không nhãn, không watermark.',
+    'Ưu tiên âm thanh hiện trường (Diegetic SFX) và giọng thoại nhất quán của Veo Native Audio; không yêu cầu nhạc nền BGM trong từng clip đơn để tránh đứt nhạc khi Stitch.',
+    ...(tokenVars.length === 0
+      ? ['Mẫu này chưa gắn biến {token} cứng — nên dùng AI Director remix để thay đổi đồng bộ các thành phần mà không bị xung đột với prompt gốc.']
+      : []),
+  ];
+
+  return {
+    templateId: template.id,
+    title: template.title,
+    category: template.category,
+    templateKind: template.templateKind ?? 'workflow',
+    flowProfile: {
+      nodeCount: template.nodes.length,
+      edgeCount: template.edges.length,
+      videoClipCount: videoNodes.length,
+      imageAnchorCount: imageAnchors.length,
+      hasStitch,
+      hasContinuousChain,
+      hasExtend,
+      hasInterpolation,
+      aspectRatios,
+      durations,
+      models,
+      formula: formatDynamicWorkflowFormula(template, defaults['thời_lượng']),
+    },
+    directConfigSlots,
+    contentSlots,
+    googleFlowCompatibilityNotes,
+  };
 }

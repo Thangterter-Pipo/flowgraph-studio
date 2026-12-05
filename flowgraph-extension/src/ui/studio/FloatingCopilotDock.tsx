@@ -17,6 +17,14 @@ import {
   listSlashSkillOptions,
   type SlashSkillOption,
 } from '../../agent/skills/slashSkills';
+import {
+  applyTemplateMentionSelection,
+  expandTemplateMentionsForDirector,
+  filterTemplateMentionOptions,
+  findActiveTemplateQuery,
+  listTemplateMentionOptions,
+  type TemplateMentionOption,
+} from '../../agent/templates/templateMentions';
 import { classifyDirectorMedia, prepareDirectorMedia, DIRECTOR_MEDIA_LIMITS } from '../../agent/directorMedia';
 import { extractDocxContent, MAX_DOCX_FILE_BYTES } from '../../agent/docxText';
 import { extractClipboardImages } from '../../agent/clipboardImages';
@@ -616,6 +624,50 @@ function FloatingCopilotDockImpl({
     [prompt, slashMatch],
   );
 
+  const [tplNavState, setTplNavState] = useState<{ key: string | null; index: number }>({ key: null, index: 0 });
+  const [tplDismissedKey, setTplDismissedKey] = useState<string | null>(null);
+  const [tplOptions, setTplOptions] = useState<TemplateMentionOption[]>(() => listTemplateMentionOptions());
+  useEffect(() => {
+    const onCustomTemplates = () => setTplOptions(listTemplateMentionOptions());
+    window.addEventListener('flowgraph:custom-templates-updated', onCustomTemplates);
+    return () => window.removeEventListener('flowgraph:custom-templates-updated', onCustomTemplates);
+  }, []);
+
+  const tplMatch = useMemo(() => findActiveTemplateQuery(prompt, caretPos), [prompt, caretPos]);
+  const tplKey = tplMatch ? `${tplMatch.start}:${tplMatch.query}` : null;
+  const filteredTplOptions = useMemo(
+    () => (tplMatch ? filterTemplateMentionOptions(tplOptions, tplMatch.query) : []),
+    [tplMatch, tplOptions],
+  );
+  const tplPopupOpen = Boolean(
+    !slashPopupOpen &&
+    tplMatch &&
+    tplDismissedKey !== tplKey &&
+    !isCanvasLocked &&
+    agentStatus !== 'running' &&
+    agentStatus !== 'awaiting_approval',
+  );
+  const tplActiveIndex = tplNavState.key === tplKey ? tplNavState.index : 0;
+  const safeTplIndex = filteredTplOptions.length ? Math.min(tplActiveIndex, filteredTplOptions.length - 1) : 0;
+
+  const selectTplOption = useCallback(
+    (option: TemplateMentionOption) => {
+      if (!tplMatch) return;
+      const { nextText, nextCaret } = applyTemplateMentionSelection(prompt, tplMatch, option);
+      setPrompt(nextText);
+      setCaretPos(nextCaret);
+      setTplNavState({ key: null, index: 0 });
+      setTplDismissedKey(null);
+      window.requestAnimationFrame(() => {
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      });
+    },
+    [prompt, tplMatch],
+  );
+
   const handleSelectModel = (modelId: string) => {
     setCurrentModel(modelId);
     setShowModelDropdown(false);
@@ -879,6 +931,20 @@ function FloatingCopilotDockImpl({
       nextText = prompt;
     } else {
       nextText = `${prompt} /`;
+    }
+    applyPromptAndFocus(nextText);
+  };
+
+  const handleInsertAt = () => {
+    if (isCanvasLocked || isAiBusy) return;
+    setTplOptions(listTemplateMentionOptions());
+    let nextText: string;
+    if (!prompt || /\s$/.test(prompt)) {
+      nextText = `${prompt}@`;
+    } else if (prompt === '@' || /\s@$/.test(prompt)) {
+      nextText = prompt;
+    } else {
+      nextText = `${prompt} @`;
     }
     applyPromptAndFocus(nextText);
   };
@@ -1153,7 +1219,8 @@ function FloatingCopilotDockImpl({
 
     agentRef.current = agent;
     try {
-      const res = await agent.runPrompt(fullPrompt, mediaParts, routingUserRequest || currentTurnRequest);
+      const directorPrompt = expandTemplateMentionsForDirector(fullPrompt, rawPrompt);
+      const res = await agent.runPrompt(directorPrompt, mediaParts, routingUserRequest || currentTurnRequest);
       if (!owns()) return;
       streamClear();
       setAgentStatus(res.success ? 'success' : 'error');
@@ -1328,6 +1395,37 @@ function FloatingCopilotDockImpl({
       if ((e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) && filteredSlashOptions.length > 0) {
         e.preventDefault();
         selectSlashOption(filteredSlashOptions[safeSlashIndex]);
+        return;
+      }
+    }
+    if (tplPopupOpen) {
+      if (e.key === 'ArrowDown') {
+        if (filteredTplOptions.length > 0) {
+          e.preventDefault();
+          const nextIdx = (safeTplIndex + 1) % filteredTplOptions.length;
+          setTplNavState({ key: tplKey, index: nextIdx });
+          document.getElementById('director-tpl-opt-' + filteredTplOptions[nextIdx].id)?.scrollIntoView?.({ block: 'nearest' });
+        }
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        if (filteredTplOptions.length > 0) {
+          e.preventDefault();
+          const nextIdx = (safeTplIndex - 1 + filteredTplOptions.length) % filteredTplOptions.length;
+          setTplNavState({ key: tplKey, index: nextIdx });
+          document.getElementById('director-tpl-opt-' + filteredTplOptions[nextIdx].id)?.scrollIntoView?.({ block: 'nearest' });
+        }
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setTplDismissedKey(tplKey);
+        return;
+      }
+      if ((e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) && filteredTplOptions.length > 0) {
+        e.preventDefault();
+        selectTplOption(filteredTplOptions[safeTplIndex]);
         return;
       }
     }
@@ -1967,6 +2065,51 @@ function FloatingCopilotDockImpl({
             </div>
           )}
 
+          {tplPopupOpen && tplMatch && (
+            <div
+              id="director-template-mention-listbox"
+              role="listbox"
+              aria-label="Chọn mẫu quy trình"
+              className="composer-slash-popup"
+            >
+              <div className="composer-slash-header">
+                <span>Mẫu quy trình (@)</span>
+                <span>↑↓ chọn · Enter/Tab chèn · Esc đóng</span>
+              </div>
+              <div className="composer-slash-list">
+                {filteredTplOptions.length === 0 ? (
+                  <div className="composer-slash-empty">Không tìm thấy mẫu khớp "@{tplMatch.query}".</div>
+                ) : (
+                  filteredTplOptions.map((opt, idx) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="option"
+                      id={'director-tpl-opt-' + opt.id}
+                      aria-selected={idx === safeTplIndex}
+                      className={'composer-slash-item' + (idx === safeTplIndex ? ' is-active' : '')}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        selectTplOption(opt);
+                      }}
+                      onMouseEnter={() => setTplNavState({ key: tplKey, index: idx })}
+                    >
+                      <span className="composer-slash-row">
+                        <span className="composer-slash-cmd">@{opt.id}</span>
+                        <span className={'composer-slash-badge' + (opt.isCustom ? ' is-custom' : '')}>
+                          {opt.badge}
+                        </span>
+                      </span>
+                      <span className="composer-slash-desc">
+                        {opt.title} · {opt.formula}
+                      </span>
+                    </button>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
           {isCanvasLocked && (
             <div className="copilot-locked-banner" role="status">
               <AlertCircle size={13} aria-hidden="true" />
@@ -1980,12 +2123,20 @@ function FloatingCopilotDockImpl({
               ref={textareaRef}
               className="copilot-pure-textarea"
               aria-label="Nhập yêu cầu cho AI Director"
-              aria-expanded={slashPopupOpen}
-              aria-controls={slashPopupOpen ? 'director-slash-skill-listbox' : undefined}
+              aria-expanded={slashPopupOpen || tplPopupOpen}
+              aria-controls={
+                slashPopupOpen
+                  ? 'director-slash-skill-listbox'
+                  : tplPopupOpen
+                    ? 'director-template-mention-listbox'
+                    : undefined
+              }
               aria-activedescendant={
                 slashPopupOpen && filteredSlashOptions[safeSlashIndex]
                   ? 'director-slash-opt-' + filteredSlashOptions[safeSlashIndex].command
-                  : undefined
+                  : tplPopupOpen && filteredTplOptions[safeTplIndex]
+                    ? 'director-tpl-opt-' + filteredTplOptions[safeTplIndex].id
+                    : undefined
               }
               aria-autocomplete="list"
               rows={1}
@@ -2000,6 +2151,14 @@ function FloatingCopilotDockImpl({
                   const nextMatch = findActiveSlashQuery(nextVal, nextCaret);
                   const nextKey = nextMatch ? `${nextMatch.start}:${nextMatch.query}` : null;
                   if (nextKey !== slashDismissedKey) setSlashDismissedKey(null);
+                }
+                const nextTplMatch = findActiveTemplateQuery(nextVal, nextCaret);
+                if (nextTplMatch && !tplMatch) {
+                  setTplOptions(listTemplateMentionOptions());
+                }
+                if (tplDismissedKey !== null) {
+                  const nextTplKey = nextTplMatch ? `${nextTplMatch.start}:${nextTplMatch.query}` : null;
+                  if (nextTplKey !== tplDismissedKey) setTplDismissedKey(null);
                 }
               }}
               onClick={(e) => setCaretPos(e.currentTarget.selectionStart ?? e.currentTarget.value.length)}
@@ -2024,7 +2183,7 @@ function FloatingCopilotDockImpl({
                   setFeedback('Word chỉ dán đường dẫn ảnh cục bộ (trình duyệt chặn đọc file://). Hãy bấm nút + để chọn thẳng file .docx — hệ thống sẽ tự tách cả chữ lẫn toàn bộ ảnh trong file Word.');
                 }
               }}
-              placeholder={runStatus === 'running' ? 'Hỏi AI Director (workflow đang chạy — vẫn chat và kiểm tra tiến độ được)...' : 'Hỏi AI Director... (gõ / để chọn skill)'}
+              placeholder={runStatus === 'running' ? 'Hỏi AI Director (workflow đang chạy — vẫn chat và kiểm tra tiến độ được)...' : 'Hỏi AI Director... (gõ / chọn skill, @ chọn mẫu quy trình)'}
               disabled={isCanvasLocked || isAiBusy}
             />
           </div>
@@ -2058,6 +2217,17 @@ function FloatingCopilotDockImpl({
                 aria-label="Mở danh sách kỹ năng AI"
               >
                 /
+              </button>
+
+              <button
+                type="button"
+                className="composer-ghost-btn composer-slash-btn"
+                disabled={isCanvasLocked || isAiBusy}
+                onClick={handleInsertAt}
+                title="Chọn mẫu quy trình có sẵn (@)"
+                aria-label="Mở danh sách mẫu quy trình"
+              >
+                @
               </button>
 
               <div className="composer-model-selector" ref={modelDropdownRef}>
