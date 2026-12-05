@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stitchWait } from '../../src/runtime/stitch/StitchAsync';
 import { createStitchOutputCollector, renderOfflineStitch } from '../../src/runtime/stitch/OfflineStitchEngine';
 
-const state = vi.hoisted(() => ({ disposed: false, cancelled: false, frames: [] as number[][], close: vi.fn(), phase: '', controller: undefined as AbortController | undefined, videoOptions: undefined as any, audioOptions: undefined as any, target: undefined as any,canvas:undefined as any,contextListener:undefined as undefined|(()=>void) }));
+const state = vi.hoisted(() => ({ disposed: false, cancelled: false, cancelMode: 'ok' as 'ok' | 'reject' | 'hang', finalizeDelayMs: 0, onCancel: undefined as undefined | (() => void), onFinalize: undefined as undefined | (() => void), frames: [] as number[][], close: vi.fn(), phase: '', controller: undefined as AbortController | undefined, videoOptions: undefined as any, audioOptions: undefined as any, target: undefined as any,canvas:undefined as any,contextListener:undefined as undefined|(()=>void) }));
 const media = vi.hoisted(() => ({ videoEnd: 1, audioEnd: 1, videoStart: 0, audioStart: 0, decodedStart: 0, rate: 48000, codec: 'opus', missing: '', cleanupAbort: false, chunks: undefined as { timestamp: number; samples: number }[] | undefined, mixed: undefined as AudioBuffer | undefined }));
 vi.mock('mediabunny', () => {
   const track = { canDecode: async () => true, computeDuration: async () => 1, getFirstTimestamp: async () => 0, getDisplayWidth: async () => 64, getDisplayHeight: async () => 32, getCodedWidth: async () => 64, getCodedHeight: async () => 32, getSampleRate: async () => media.rate, getNumberOfChannels: async () => 1 };
@@ -12,7 +12,7 @@ vi.mock('mediabunny', () => {
     MP4: {}, WEBM: {}, BlobSource: class {}, Quality: class {}, WebMOutputFormat: class {}, Mp4OutputFormat, canEncodeVideo:async()=>true, canEncodeAudio:async()=>true,
     Input: class { getPrimaryVideoTrack = async () => media.missing === 'video' ? null : { ...track, computeDuration: async () => media.videoEnd, getFirstTimestamp: async () => media.videoStart }; getPrimaryAudioTrack = async () => media.missing === 'audio' ? null : { ...track, computeDuration: async () => media.audioEnd, getFirstTimestamp: async () => media.audioStart, getCodec: async () => media.codec }; dispose() { state.disposed = true; if (media.cleanupAbort) state.controller?.abort(); } },
     StreamTarget: class { writer: WritableStreamDefaultWriter; listener = (_range: { start: number; end: number }) => {}; constructor(stream: WritableStream) { this.writer = stream.getWriter(); state.target = this; } on(_event: string, listener: typeof this.listener) { this.listener = listener; } },
-    Output: class { format: unknown; constructor(opts: { format?: unknown } = {}) { this.format = opts.format; } addVideoTrack() {} addAudioTrack() {} async start() {} async cancel() { state.cancelled = true; } async finalize() { phase('finalize'); expect(state.disposed).toBe(false); const bytes = this.format instanceof Mp4OutputFormat ? Uint8Array.of(0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70) : Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3); state.target.listener({ start: 0, end: bytes.length }); await state.target.writer.write({ type: 'write', position: 0, data: bytes }); await state.target.writer.close(); } },
+    Output: class { format: unknown; constructor(opts: { format?: unknown } = {}) { this.format = opts.format; } addVideoTrack() {} addAudioTrack() {} async start() {} async cancel() { state.cancelled = true; state.onCancel?.(); if (state.cancelMode === 'reject') throw new DOMException('already errored', 'InvalidStateError'); if (state.cancelMode === 'hang') await new Promise<void>(() => {}); } async finalize() { phase('finalize'); state.onFinalize?.(); if (state.finalizeDelayMs > 0) await new Promise<void>(r => setTimeout(r, state.finalizeDelayMs)); expect(state.disposed).toBe(false); const bytes = this.format instanceof Mp4OutputFormat ? Uint8Array.of(0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70) : Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3); state.target.listener({ start: 0, end: bytes.length }); await state.target.writer.write({ type: 'write', position: 0, data: bytes }); await state.target.writer.close(); } },
     AudioBufferSink: class { async *buffers() {
       if (media.chunks) {
         for (const chunk of media.chunks) {
@@ -29,7 +29,7 @@ vi.mock('mediabunny', () => {
 });
 beforeEach(() => {
   Object.assign(media, { videoEnd: 1, audioEnd: 1, videoStart: 0, audioStart: 0, decodedStart: 0, rate: 48000, codec: 'opus', missing: '', cleanupAbort: false, chunks: undefined, mixed: undefined });
-  state.disposed = false; state.cancelled = false; state.frames = []; state.close.mockClear(); state.phase = ''; state.controller = undefined;
+  state.disposed = false; state.cancelled = false; state.cancelMode = 'ok'; state.finalizeDelayMs = 0; state.onCancel = undefined; state.onFinalize = undefined; state.frames = []; state.close.mockClear(); state.phase = ''; state.controller = undefined;
   vi.stubGlobal('AudioBuffer', class { sampleRate: number; length: number; numberOfChannels: number; data: Float32Array[]; constructor(o: any) { this.sampleRate = o.sampleRate; this.length = o.length; this.numberOfChannels = o.numberOfChannels; this.data = Array.from({ length: o.numberOfChannels }, () => new Float32Array(o.length)); } getChannelData(i: number) { return this.data[i]; } });
   vi.stubGlobal('OffscreenCanvas', class { width:number;height:number;constructor(w:number,h:number){this.width=w;this.height=h;state.canvas=this;}addEventListener(_event:string,listener:()=>void){state.contextListener=listener;}removeEventListener(){state.contextListener=undefined;}getContext() { return { fillRect() {} }; } });
   for (const name of ['VideoEncoder', 'AudioEncoder', 'VideoDecoder', 'AudioDecoder']) vi.stubGlobal(name, class {});
@@ -160,6 +160,42 @@ describe('offline engine mocked browser boundaries (not encoded fixture evidence
     state.phase=phase;
     await expect(renderOfflineStitch(['test'],{fps:24})).rejects.toMatchObject({code:'MEDIA_FAILED',reason:'RENDER_CONTEXT_OR_CODEC_LOST'});
     expect(state.close).toHaveBeenCalledOnce();expect(state.cancelled).toBe(true);expect(state.disposed).toBe(true);expect(state.canvas.width).toBe(0);expect(state.canvas.height).toBe(0);expect(state.contextListener).toBeUndefined();
+  });
+  it('preserves RENDER_CONTEXT_OR_CODEC_LOST when output.cancel rejects on an already-errored encoder so software recovery can run', async () => {
+    state.phase = 'codecerror';
+    state.cancelMode = 'reject';
+    await expect(renderOfflineStitch(['test'], { fps: 24 })).rejects.toMatchObject({
+      code: 'MEDIA_FAILED',
+      reason: 'RENDER_CONTEXT_OR_CODEC_LOST',
+    });
+    expect(state.cancelled).toBe(true);
+    expect(state.disposed).toBe(true);
+  });
+  it('still fails closed with RENDER_CLEANUP_UNCONFIRMED (with stage) when teardown genuinely hangs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    state.phase = 'codecerror';
+    state.cancelMode = 'hang';
+    const cancelEntered = new Promise<void>(resolve => { state.onCancel = resolve; });
+    const pending = renderOfflineStitch(['test'], { fps: 24 });
+    const assertion = expect(pending).rejects.toMatchObject({
+      code: 'MEDIA_FAILED',
+      reason: 'RENDER_CLEANUP_UNCONFIRMED',
+      message: expect.stringContaining('VIDEO_DECODE_ENCODE'),
+    });
+    await cancelEntered;
+    await vi.advanceTimersByTimeAsync(5_000);
+    await assertion;
+  });
+  it('allows multi-clip output.finalize() past the old 15s cap without premature timeout', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    state.finalizeDelayMs = 20_000;
+    const finalizeEntered = new Promise<void>(resolve => { state.onFinalize = resolve; });
+    const pending = renderOfflineStitch(['test'], { fps: 24 });
+    await finalizeEntered;
+    await vi.advanceTimersByTimeAsync(25_000);
+    const artifact = await pending;
+    expect(artifact.duration).toBe(1);
+    expect(artifact.blob.type).toBe('video/mp4');
   });
   it('preabort never fetches', async () => {
     const c = new AbortController(); c.abort();
