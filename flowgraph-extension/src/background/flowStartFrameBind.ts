@@ -253,7 +253,7 @@ export const FLOW_FIND_ANIMATE_MENU_ITEM_SRC = `function (forceDomClick) {
  * locating Flow's `<flow-add-menu-popover-content>` / `.mobile-overlay` asset picker
  * and its virtualized `<flow-add-menu-asset-item>` rows.
  */
-export const FLOW_ASSET_PICKER_ROOT_SELECTOR = '.cdk-overlay-pane flow-add-menu-popover-content, .mobile-overlay[aria-label="Add assets to the project"]';
+export const FLOW_ASSET_PICKER_ROOT_SELECTOR = '.cdk-overlay-pane flow-add-menu-popover-content, .mobile-overlay[aria-label="Add assets to the project"], .mobile-overlay[aria-label*="Add assets" i], .mobile-overlay[aria-label*="Thêm thành phần" i]';
 export const FLOW_ASSET_PICKER_SEARCH_SELECTOR = 'input.search-input,input[aria-label*="Search" i],input[placeholder*="Search" i],input[placeholder*="assets" i],input[placeholder*="Tìm kiếm" i],input[type="search"],input[role="searchbox"],.search-input input';
 
 export const FLOW_FRAME_PICKER_RESOLVER_JS = `
@@ -264,14 +264,16 @@ export const FLOW_FRAME_PICKER_RESOLVER_JS = `
   const findPickerRoot = () => {
     const primary = [...document.querySelectorAll(${JSON.stringify(FLOW_ASSET_PICKER_ROOT_SELECTOR)})].filter(visible);
     if (primary.length) return primary.find((p) => !primary.some((other) => other !== p && p.contains(other))) || primary[0];
-    const panes = [...document.querySelectorAll('.cdk-overlay-pane,[role="dialog"],[role="menu"],[popover],mat-dialog-container')].filter((p) => visible(p) && p.getBoundingClientRect().width >= 240);
-    const byPane = panes.find((p) =>
+    const panes = [...document.querySelectorAll('.mobile-overlay,.cdk-overlay-pane,[role="dialog"],[role="menu"],[popover],mat-dialog-container')].filter((p) => visible(p) && p.getBoundingClientRect().width >= 240);
+    const matchingPanes = panes.filter((p) =>
       p.querySelector('flow-add-menu-asset-item')
       || [...p.querySelectorAll(${JSON.stringify(FLOW_ASSET_PICKER_SEARCH_SELECTOR)})].some(visible)
-      || [...p.querySelectorAll('button')].some((b) => visible(b) && /^(Thêm vào câu lệnh|Add to prompt|Chọn|Select|Xác nhận|Confirm)$/i.test((b.innerText || '').trim()))
+      || [...p.querySelectorAll('button')].some((b) => visible(b) && (b.classList.contains('detail-add-to-prompt-btn') || /^(Thêm vào câu lệnh|Add to prompt|Chọn|Select|Xác nhận|Confirm)$/i.test((b.innerText || '').trim())))
     );
-    if (byPane) return byPane;
-    const confirmBtn = [...document.querySelectorAll('button')].find((b) => visible(b) && /^(Thêm vào câu lệnh|Add to prompt|Chọn|Select|Xác nhận|Confirm)$/i.test((b.innerText || '').trim()));
+    if (matchingPanes.length) {
+      return matchingPanes.find((p) => !matchingPanes.some((other) => other !== p && p.contains(other))) || matchingPanes[0];
+    }
+    const confirmBtn = [...document.querySelectorAll('button')].find((b) => visible(b) && (b.classList.contains('detail-add-to-prompt-btn') || /^(Thêm vào câu lệnh|Add to prompt|Chọn|Select|Xác nhận|Confirm)$/i.test((b.innerText || '').trim())));
     const pickerInput = [...document.querySelectorAll('input')].find((i) => visible(i) && /tìm kiếm thành phần|tìm kiếm|search ingredients|search assets/i.test((i.placeholder || '') + ' ' + (i.getAttribute('aria-label') || '')));
     const anchor = confirmBtn || pickerInput;
     if (!anchor) return null;
@@ -340,6 +342,96 @@ export const FLOW_FRAME_PICKER_SELECT_EXACT_SRC = `function (id, fp, projectId) 
   const clickTarget = row.closest?.('button') || row;
   clickTarget.click();
   return { state: 'selected', search };
+}`;
+
+/**
+ * Page-side function source: `(${FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC})(mediaId, expectedFp, expectedProjectId, forceDomClick)`.
+ * Fail-closed confirm helper for Flow's frame picker (`<flow-add-menu-popover-content>`).
+ * Flow opens the picker with row 0 already `.asset-item-active` (`aria-selected="true"`)
+ * and `button.detail-add-to-prompt-btn` already enabled. Never click confirm until
+ * Angular commits selection to the exact requested `mediaId`/`expectedFp` (preventing
+ * 0ms race commits of stale row 0), and return `{ x, y }` so callers can also fall
+ * back to a real CDP pointer click if a synthetic `.click()` does not dismiss the picker.
+ */
+export const FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC = `function (id, fp, projectId, forceDomClick) {
+  if (!location.pathname.includes('/project/' + projectId) || location.pathname.includes('/edit/')) {
+    return { state: 'closed' };
+  }
+  ${FLOW_FRAME_PICKER_RESOLVER_JS}
+  const root = findPickerRoot();
+  if (!root) return { state: 'closed' };
+  const buttons = [...root.querySelectorAll('button')].filter((b) =>
+    visible(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+    && (
+      b.classList.contains('detail-add-to-prompt-btn')
+      || /^(Thêm vào câu lệnh|Add to prompt|Xác nhận|Confirm|Chọn|Select)$/i.test((b.innerText || '').trim())
+    ),
+  );
+  if (buttons.length !== 1) return { state: 'no-confirm-button' };
+
+  const fingerprint = (u) => u?.match(/\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/)?.[1];
+  const uuid = (u) => (
+    u?.match(/\\/(?:image|media)\\/([0-9a-f-]{36})(?:[/?#]|$)/i)?.[1]
+    || u?.match(/getMediaUrlRedirect\\?name=([0-9a-f-]{36})/i)?.[1]
+  )?.toLowerCase();
+  const targetId = String(id || '').toLowerCase();
+  const extractUrls = (el) => {
+    const imgs = el.tagName === 'IMG' ? [el] : [...el.querySelectorAll('img')];
+    const bgUrls = [el, ...el.querySelectorAll('.asset-thumbnail,[style*="background"]')]
+      .map((e) => getComputedStyle(e).backgroundImage || '')
+      .filter((v) => v && v !== 'none');
+    return [...imgs.flatMap((i) => [i.currentSrc, i.src, i.getAttribute('src'), i.getAttribute('data-src')]), ...bgUrls].filter(Boolean);
+  };
+  const matchesTarget = (el) => {
+    if (!el) return false;
+    const imgs = el.tagName === 'IMG' ? [el] : [...el.querySelectorAll('img')];
+    const idEls = [el, el.closest?.('button'), ...el.querySelectorAll('[data-media-id],[data-asset-id],[data-id]'), ...imgs].filter(Boolean);
+    const ids = idEls
+      .flatMap((e) => ['data-media-id', 'data-asset-id', 'data-id'].map((k) => e.getAttribute?.(k)?.toLowerCase()))
+      .filter(Boolean);
+    const urls = extractUrls(el);
+    return ids.includes(targetId) || urls.some((u) => uuid(u) === targetId || (fp && fingerprint(u) === fp));
+  };
+
+  const activeRows = [...root.querySelectorAll('button.asset-item.asset-item-active, button.asset-item[aria-selected="true"], [role="option"][aria-selected="true"]')];
+  const detailImgs = [...root.querySelectorAll('img.detail-preview-image, img')].filter((img) =>
+    !img.closest('flow-add-menu-asset-item') && visible(img),
+  );
+  const activeMatched = activeRows.length === 1 && matchesTarget(activeRows[0]);
+  const detailMatched = detailImgs.length > 0 && detailImgs.some((img) => matchesTarget(img));
+
+  let verified = false;
+  if (fp) {
+    verified = detailImgs.length > 0
+      ? detailMatched && (activeRows.length === 0 || activeMatched)
+      : activeMatched;
+  } else if (activeMatched) {
+    // When expectedAsbFp is unavailable, accept activeMatched unless the visible detail
+    // preview image matches a DIFFERENT unselected row's /asb/ token (stale row-0 preview).
+    const detailFps = detailImgs.flatMap((img) => extractUrls(img)).map(fingerprint).filter(Boolean);
+    const staleDetailConflict = detailFps.length > 0 && !detailMatched && findPickerRows(root).some((row) => {
+      const btn = row.closest?.('button') || row;
+      if (activeRows.includes(btn) || matchesTarget(row)) return false;
+      return extractUrls(row).some((u) => {
+        const rowFp = fingerprint(u);
+        return Boolean(rowFp && detailFps.includes(rowFp));
+      });
+    });
+    verified = !staleDetailConflict;
+  }
+  if (!verified) {
+    return { state: 'selection-pending' };
+  }
+
+  const btn = buttons[0];
+  const rect = btn.getBoundingClientRect();
+  const x = rect.left + rect.width / 2;
+  const y = rect.top + rect.height / 2;
+  if (forceDomClick) {
+    btn.click();
+    return { state: 'confirmed', x, y };
+  }
+  return { state: 'ready', x, y };
 }`;
 
 export interface PollOptions {

@@ -6,6 +6,7 @@ import { FLOW_FRAME_BINDING_SRC } from '../../src/background/flowFrameBinding';
 import {
   FLOW_FIND_ANIMATE_MENU_ITEM_SRC,
   FLOW_FIND_TILE_MORE_BUTTON_SRC,
+  FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC,
   FLOW_FRAME_PICKER_SELECT_EXACT_SRC,
   FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC,
 } from '../../src/background/flowStartFrameBind';
@@ -42,6 +43,13 @@ const selectExactInPicker = new Function(`return (${FLOW_FRAME_PICKER_SELECT_EXA
   fp: string,
   projectId: string,
 ) => { state: 'selected' | 'missing' | 'ambiguous'; search: boolean };
+
+const confirmExactInPicker = new Function(`return (${FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC});`)() as (
+  id: string,
+  fp: string,
+  projectId: string,
+  forceDomClick?: boolean,
+) => { state: 'closed' | 'no-confirm-button' | 'selection-pending' | 'ready' | 'confirmed'; x?: number; y?: number };
 
 function mockRect(el: Element, rect: { x: number; y: number; w: number; h: number }) {
   el.getBoundingClientRect = () => ({
@@ -305,6 +313,128 @@ describe('FLOW_FRAME_PICKER_SELECT_EXACT_SRC fail-closed exact frame selection',
     );
     expect(selectExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID)).toEqual({ state: 'missing', search: false });
   });
+
+  it('matches localized Vietnamese .mobile-overlay picker on narrow 521px viewport', () => {
+    Object.defineProperty(window, 'innerWidth', { value: 521, configurable: true });
+    document.body.innerHTML = `
+      <div class="cdk-overlay-connected-position-bounding-box">
+        <div class="mobile-overlay" id="mobilePicker" aria-label="Thêm thành phần vào dự án">
+          <input class="search-input" placeholder="Tìm kiếm thành phần" />
+          <cdk-virtual-scroll-viewport>
+            <button type="button" role="option" id="mRow0" class="asset-item asset-item-active" aria-selected="true">
+              <flow-add-menu-asset-item>
+                <div class="asset-thumbnail"><img class="asset-thumbnail-image" src="https://flow.google.com/asb/${OTHER_FP}=s512-rw" /></div>
+              </flow-add-menu-asset-item>
+            </button>
+            <button type="button" role="option" id="mRow1" class="asset-item" aria-selected="false">
+              <flow-add-menu-asset-item>
+                <div class="asset-thumbnail"><img class="asset-thumbnail-image" src="https://flow-content.google/image/${TARGET_ID}" /></div>
+              </flow-add-menu-asset-item>
+            </button>
+          </cdk-virtual-scroll-viewport>
+        </div>
+      </div>`;
+    mockRect(document.getElementById('mobilePicker')!, { x: 0, y: 0, w: 521, h: 900 });
+    mockRect(document.querySelector('input.search-input')!, { x: 16, y: 56, w: 480, h: 36 });
+    document.querySelectorAll('.asset-thumbnail').forEach((el, idx) => {
+      mockRect(el, { x: 16, y: 120 + idx * 56, w: 40, h: 40 });
+    });
+
+    const spy0 = vi.fn();
+    const spy1 = vi.fn();
+    document.getElementById('mRow0')!.addEventListener('click', spy0);
+    document.getElementById('mRow1')!.addEventListener('click', spy1);
+
+    expect(selectExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID)).toEqual({ state: 'selected', search: true });
+    expect(spy0).toHaveBeenCalledTimes(0);
+    expect(spy1).toHaveBeenCalledTimes(1);
+    // Mobile overlay has no desktop confirm button -> caller waits/double-click commits without error.
+    expect(confirmExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID, false)).toEqual({ state: 'no-confirm-button' });
+  });
+});
+
+describe('FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC 0ms stale-row-0 confirm race protection', () => {
+  function mountDesktopPicker(opts: { activeIdx: 0 | 1; detailSrc: string; row1Src?: string }) {
+    document.body.innerHTML = `
+      <div class="cdk-overlay-pane">
+        <flow-add-menu-popover-content id="pickerRoot">
+          <input class="search-input" placeholder="Tìm kiếm thành phần" />
+          <cdk-virtual-scroll-viewport>
+            <button type="button" role="option" id="rowBtn-0" class="asset-item ${opts.activeIdx === 0 ? 'asset-item-active' : ''}" aria-selected="${opts.activeIdx === 0}">
+              <flow-add-menu-asset-item>
+                <div class="asset-thumbnail"><img class="asset-thumbnail-image" src="https://flow.google.com/asb/${OTHER_FP}=s512-rw" /></div>
+              </flow-add-menu-asset-item>
+            </button>
+            <button type="button" role="option" id="rowBtn-1" class="asset-item ${opts.activeIdx === 1 ? 'asset-item-active' : ''}" aria-selected="${opts.activeIdx === 1}">
+              <flow-add-menu-asset-item>
+                <div class="asset-thumbnail"><img class="asset-thumbnail-image" src="${opts.row1Src ?? `https://flow-content.google/image/${TARGET_ID}`}" /></div>
+              </flow-add-menu-asset-item>
+            </button>
+          </cdk-virtual-scroll-viewport>
+          <div class="detail-pane">
+            <img class="detail-preview-image" src="${opts.detailSrc}" />
+            <button type="button" id="confirmBtn" class="detail-add-to-prompt-btn">Thêm vào câu lệnh</button>
+          </div>
+        </flow-add-menu-popover-content>
+      </div>`;
+    mockRect(document.getElementById('pickerRoot')!, { x: 177, y: 200, w: 640, h: 520 });
+    mockRect(document.querySelector('input.search-input')!, { x: 185, y: 210, w: 220, h: 36 });
+    mockRect(document.querySelector('img.detail-preview-image')!, { x: 431, y: 260, w: 368, h: 205 });
+    mockRect(document.getElementById('confirmBtn')!, { x: 431, y: 679, w: 368, h: 34 });
+  }
+
+  it('refuses to click confirm while stale row 0 is still active before Angular CD finishes', () => {
+    mountDesktopPicker({
+      activeIdx: 0,
+      detailSrc: `https://flow.google.com/asb/${OTHER_FP}=s512-rw`,
+    });
+    const confirmSpy = vi.fn();
+    document.getElementById('confirmBtn')!.addEventListener('click', confirmSpy);
+
+    expect(confirmExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID, true)).toEqual({ state: 'selection-pending' });
+    expect(confirmSpy).toHaveBeenCalledTimes(0);
+  });
+
+  it('returns ready coords and clicks confirm only after active row and detail preview commit to exact target', () => {
+    mountDesktopPicker({
+      activeIdx: 1,
+      detailSrc: `https://flow.google.com/asb/${EXACT_FP}=s1600-rw`,
+    });
+    const confirmSpy = vi.fn();
+    document.getElementById('confirmBtn')!.addEventListener('click', confirmSpy);
+
+    expect(confirmExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID, false)).toEqual({
+      state: 'ready',
+      x: 615,
+      y: 696,
+    });
+    expect(confirmSpy).toHaveBeenCalledTimes(0);
+
+    expect(confirmExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID, true)).toEqual({
+      state: 'confirmed',
+      x: 615,
+      y: 696,
+    });
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('without expectedAsbFp still blocks confirm if detail preview belongs to stale unselected row 0, and confirms once updated', () => {
+    mountDesktopPicker({
+      activeIdx: 1,
+      detailSrc: `https://flow.google.com/asb/${OTHER_FP}=s512-rw`,
+    });
+    expect(confirmExactInPicker(TARGET_ID, '', PROJECT_ID, true)).toEqual({ state: 'selection-pending' });
+
+    mountDesktopPicker({
+      activeIdx: 1,
+      detailSrc: `https://flow.google.com/asb/${EXACT_FP}=s1600-rw`,
+    });
+    expect(confirmExactInPicker(TARGET_ID, '', PROJECT_ID, true)).toEqual({
+      state: 'confirmed',
+      x: 615,
+      y: 696,
+    });
+  });
 });
 
 describe('service-worker start/end frame binding hardening wiring', () => {
@@ -347,11 +477,24 @@ describe('service-worker start/end frame binding hardening wiring', () => {
     expect(endBinder).toContain("slot: 'end'");
 
     // Shared picker clears promoted chips on VIDEO_REFERENCES -> VIDEO_FRAMES switch,
-    // refreshes /asb/ via Zzl0ze RPC + reload, resets search, scrolls virtual viewport, and always closes overlays
+    // refreshes /asb/ via Zzl0ze RPC + reload, resets search, scrolls virtual viewport
+    // with hidden-tab BeginMainFrame pumping, verifies exact active selection before
+    // confirming, and always closes overlays
     expect(pickerFn).toContain('FLOW_BATCH_RPC.PROJECT_MEDIA');
     expect(pickerFn).toContain('clearFilledSlot');
     expect(pickerFn).toContain('resetPickerSearchAndScroll');
     expect(pickerFn).toContain('FLOW_FRAME_PICKER_SELECT_EXACT_SRC');
+    expect(pickerFn).toContain('FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC');
+    expect(pickerFn).toContain('pumpHiddenVirtualScrollFrame');
+    expect(pickerFn).toContain("dispatchEvent(new Event('scroll'))");
     expect(pickerFn).toMatch(/finally\s*\{\s*await closeOverlays\(\);\s*\}/);
+
+    const pumpFn = sw.slice(
+      sw.indexOf('async function pumpHiddenVirtualScrollFrame('),
+      sw.indexOf('async function clearRealtimeFrameBindings('),
+    );
+    expect(pumpFn).toContain("document.visibilityState === 'hidden'");
+    expect(pumpFn).toContain('Page.captureScreenshot');
+    expect(pumpFn).not.toContain('Page.bringToFront');
   });
 });

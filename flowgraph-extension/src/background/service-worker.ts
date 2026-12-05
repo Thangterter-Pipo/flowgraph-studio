@@ -225,6 +225,7 @@ import {
   FLOW_EXACT_TILE_READY_SRC,
   FLOW_FIND_ANIMATE_MENU_ITEM_SRC,
   FLOW_FIND_TILE_MORE_BUTTON_SRC,
+  FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC,
   FLOW_FRAME_PICKER_RESOLVER_JS,
   FLOW_FRAME_PICKER_SELECT_EXACT_SRC,
   FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC,
@@ -3163,6 +3164,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
             `(${FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC})(${JSON.stringify(startImageId)})`,
           );
           if (mediaCenter?.ok && mediaCenter.x !== undefined && mediaCenter.y !== undefined) {
+            await pumpHiddenVirtualScrollFrame(target);
             await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
               type: 'mouseMoved', x: mediaCenter.x, y: mediaCenter.y,
             });
@@ -3253,6 +3255,13 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           if (pickerResult.asbFp && pickerResult.asbFp !== expectedStartAsbFp) {
             expectedStartAsbFp = pickerResult.asbFp;
             bindCheckExpression = `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startImageId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`;
+          }
+          if (!pickerResult.ok) {
+            console.info('[FlowGraph] I2V Start Frame picker did not verify immediately', JSON.stringify({
+              startImageId,
+              reason: pickerResult.reason ?? null,
+              hasFp: Boolean(expectedStartAsbFp),
+            }));
           }
           await pollUntil(async () => {
             throwIfGenerationAborted(requestId);
@@ -5909,6 +5918,33 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
 // Realtime sync classification: swSyncTypes.ts
 // Focus-steal telemetry: swFocusTelemetry.ts (listener installed at module load)
 
+// Chromium freezes requestAnimationFrame on background/occluded tabs even after
+// Page.setWebLifecycleState('active'). Angular CDK's CdkVirtualScrollViewport
+// schedules virtual row updates on animationFrameScheduler, so mutating
+// scrollTop in a hidden Flow tab leaves the viewport frozen on its initial slice
+// until a compositor frame runs. A tiny 1x1 JPEG capture pumps one BeginMainFrame
+// without foregrounding the tab or stealing window focus.
+async function pumpHiddenVirtualScrollFrame(
+  target: chrome.debugger.Debuggee,
+): Promise<void> {
+  const hidden = await debuggerSendCommand(target, 'Runtime.evaluate', {
+    expression: `document.visibilityState === 'hidden'`,
+    returnByValue: true,
+  })
+    .then((res) => Boolean((res as { result?: { value?: boolean } } | undefined)?.result?.value))
+    .catch(() => false);
+  if (!hidden) return;
+  await timeoutable(
+    debuggerSendCommand(target, 'Page.captureScreenshot', {
+      format: 'jpeg',
+      quality: 1,
+      clip: { x: 0, y: 0, width: 1, height: 1, scale: 1 },
+      optimizeForSpeed: true,
+    }),
+    2_500,
+  ).catch(() => undefined);
+}
+
 async function clearRealtimeFrameBindings(
   tab: chrome.tabs.Tab,
   fields: Array<'startImage' | 'endImage'>,
@@ -6252,6 +6288,7 @@ async function bindRealtimeStartImage(
       }
       throw bridgeError('MEDIA_FAILED', `Exact source media ${mediaId} was not found in Flow (${tile.reason ?? 'unknown'}).`, true);
     }
+    await pumpHiddenVirtualScrollFrame(target);
     await debuggerSendCommand(target, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: tile.x, y: tile.y });
     await new Promise((resolve) => setTimeout(resolve, 450));
 
@@ -6789,10 +6826,10 @@ async function bindFrameSlotViaPicker(options: {
   }
 
   const resetPickerSearchAndScroll = async () => {
-    await evaluate(`(() => {
+    const moved = await evaluate<boolean>(`(() => {
       ${FLOW_FRAME_PICKER_RESOLVER_JS}
       const root = findPickerRoot();
-      if (!root) return;
+      if (!root) return false;
       const inputs = [...root.querySelectorAll(${JSON.stringify(FLOW_ASSET_PICKER_SEARCH_SELECTOR)})].filter((x) => x instanceof HTMLInputElement && visible(x));
       for (const input of inputs) {
         if (input.value) {
@@ -6801,10 +6838,19 @@ async function bindFrameSlotViaPicker(options: {
           input.dispatchEvent(new Event('change', { bubbles: true }));
         }
       }
+      let scrolled = false;
       const scrollers = [...root.querySelectorAll('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]'), root]
         .filter((el) => el && el.scrollHeight > el.clientHeight + 8);
-      for (const scroller of scrollers) scroller.scrollTop = 0;
-    })()`).catch(() => undefined);
+      for (const scroller of scrollers) {
+        if (scroller.scrollTop > 0) {
+          scroller.scrollTop = 0;
+          scroller.dispatchEvent(new Event('scroll'));
+          scrolled = true;
+        }
+      }
+      return scrolled;
+    })()`).catch(() => false);
+    if (moved) await pumpHiddenVirtualScrollFrame(target);
   };
 
   const sanitizeSearchQuery = (rawTitle: string): string => {
@@ -6860,18 +6906,24 @@ async function bindFrameSlotViaPicker(options: {
         clearedAfterSearch = true;
         await resetPickerSearchAndScroll();
       } else if ((!searchQuery || searched) && attempt >= 4 && attempt % 3 === 1) {
-        await evaluate(`(() => {
+        const scrolled = await evaluate<boolean>(`(() => {
           ${FLOW_FRAME_PICKER_RESOLVER_JS}
           const root = findPickerRoot();
-          if (!root) return;
+          if (!root) return false;
           const candidates = [...root.querySelectorAll('cdk-virtual-scroll-viewport,.cdk-virtual-scroll-viewport,[class*="scroll"]'), root];
           const scroller = candidates.find((el) => el && el.scrollHeight > el.clientHeight + 8) || candidates[0];
-          if (!scroller) return;
+          if (!scroller) return false;
           const before = scroller.scrollTop || 0;
           const step = Math.max(260, Math.floor((scroller.clientHeight || 320) * 0.7));
           scroller.scrollTop = before + step;
           if (scroller.scrollTop <= before && before > 0) scroller.scrollTop = 0;
-        })()`).catch(() => undefined);
+          if (scroller.scrollTop !== before) {
+            scroller.dispatchEvent(new Event('scroll'));
+            return true;
+          }
+          return false;
+        })()`).catch(() => false);
+        if (scrolled) await pumpHiddenVirtualScrollFrame(target);
       }
       await sleep(280);
     }
@@ -6884,35 +6936,53 @@ async function bindFrameSlotViaPicker(options: {
       };
     }
 
-    // Commit: either the row click already committed (when it was already active `Kp`),
-    // or click the detail pane's enabled confirm button, or (on narrow/mobile pickers
-    // without a confirm button) re-click the exact same unique row once to trigger
-    // Angular's `assetDoubleClicked` (`pNa.emit`) commit.
-    let confirmClicked = false;
+    // Commit: wait for Angular to update the active row / detail preview to our
+    // exact target before clicking `detail-add-to-prompt-btn` ("Thêm vào câu lệnh"
+    // / "Add to prompt") — Flow opens with row 0 already active and confirm already
+    // enabled, so an unverified 0ms click can submit row 0 or drop silently. If DOM
+    // `.click()` leaves the picker open, fall back to a real CDP pointer click on
+    // the exact verified confirm button; on narrow/mobile pickers without a confirm
+    // button, re-click the exact unique row once if single-click did not commit.
+    let confirmAttempts = 0;
+    let lastConfirmSettle = -10;
+    let pendingReclicks = 0;
     let secondClickSent = false;
-    for (let settle = 0; settle < 24; settle += 1) {
+    for (let settle = 0; settle < 28; settle += 1) {
       throwIfGenerationAborted(requestId);
       if ((await verifyBound())?.ok) break;
-      if (!confirmClicked) {
-        const clickedConfirm = await evaluate<boolean>(`(() => {
-          ${FLOW_FRAME_PICKER_RESOLVER_JS}
-          const root = findPickerRoot();
-          if (!root) return false;
-          const buttons = [...root.querySelectorAll('button')].filter((b) =>
-            visible(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
-            && /^(Thêm vào câu lệnh|Add to prompt|Xác nhận|Confirm|Chọn|Select)$/i.test((b.innerText || '').trim()),
-          );
-          if (buttons.length !== 1) return false;
-          buttons[0].click();
-          return true;
-        })()`).catch(() => false);
-        if (clickedConfirm) {
-          confirmClicked = true;
-          await sleep(250);
-          continue;
+      const confirmState = await evaluate<{
+        state: 'closed' | 'no-confirm-button' | 'selection-pending' | 'ready' | 'confirmed';
+        x?: number;
+        y?: number;
+      }>(
+        `(${FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)}, false)`,
+      ).catch(() => ({ state: 'closed' as const }));
+      if (confirmState.state === 'selection-pending') {
+        if (pendingReclicks < 2 && (settle === 2 || settle === 6)) {
+          pendingReclicks += 1;
+          await evaluate<{ state?: string }>(
+            `(${FLOW_FRAME_PICKER_SELECT_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)})`,
+          ).catch(() => undefined);
+          await pumpHiddenVirtualScrollFrame(target);
         }
+        await sleep(200);
+        continue;
       }
-      if (!confirmClicked && !secondClickSent && settle === 5) {
+      if (confirmState.state === 'ready' && confirmAttempts < 3 && settle - lastConfirmSettle >= 3) {
+        confirmAttempts += 1;
+        lastConfirmSettle = settle;
+        if (confirmAttempts === 2 && confirmState.x !== undefined && confirmState.y !== undefined) {
+          await clickAt(confirmState.x, confirmState.y).catch(() => undefined);
+        } else {
+          await evaluate<{ state?: string }>(
+            `(${FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)}, true)`,
+          ).catch(() => undefined);
+        }
+        if (confirmAttempts >= 2) await pumpHiddenVirtualScrollFrame(target);
+        await sleep(250);
+        continue;
+      }
+      if (confirmState.state === 'no-confirm-button' && !secondClickSent && settle === 5) {
         secondClickSent = true;
         await evaluate<{ state?: string }>(
           `(${FLOW_FRAME_PICKER_SELECT_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)})`,
