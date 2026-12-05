@@ -1833,7 +1833,8 @@ async function syncAndVerifyBeforeGenerate(
   // content-script write in front of it was not authoritative and only doubled
   // the work.
   await bindRealtimeMode(tab, modeWrite.value);
-  if (payload.kind === 't2v') {
+  const pureT2i = payload.kind === 't2i' && !(payload.imageRefs && payload.imageRefs.length > 0);
+  if (payload.kind === 't2v' || pureT2i) {
     await ensureT2VComposerClean(tab,payload.projectId,'pickerOnly');
     await clearRealtimeFrameBindings(tab,['startImage','endImage']);
     await ensureT2VComposerClean(tab,payload.projectId,'all');
@@ -1872,6 +1873,10 @@ async function syncAndVerifyBeforeGenerate(
   if (payload.kind !== 'imageUpscale' && payload.imageRefs && payload.imageRefs.length > 0) {
     const startedAt = Date.now();
     await bindRealtimeReferenceMedia(tab, payload.imageRefs.map((r) => ({ mediaId: r.mediaId })));
+    // bindRealtimeReferenceMedia may reload the project route to hydrate /asb/
+    // thumbnails for a freshly generated upstream image; re-confirm modality
+    // (fast no-op when unchanged) so scalar/model writes apply to the right mode.
+    await bindRealtimeMode(tab, modeWrite.value);
     console.info(`[FlowGraph Sync] referenceMedia PREFLIGHT SUCCESS ${Date.now() - startedAt}ms`, {
       projectId: payload.projectId,
       count: payload.imageRefs.length,
@@ -1886,7 +1891,7 @@ async function syncAndVerifyBeforeGenerate(
     });
   }
   await applyWrites(settingWrites);
-  if (payload.kind === 't2v') {
+  if (payload.kind === 't2v' || pureT2i) {
     await ensureT2VComposerClean(tab,payload.projectId,'pickerOnly');
     await clearRealtimeFrameBindings(tab,['startImage','endImage']);
     await ensureT2VComposerClean(tab,payload.projectId,'all');
@@ -2175,9 +2180,19 @@ async function generateImageUpscaleViaFlowUi(
       throw bridgeError('PROJECT_MISMATCH', 'Flow left the original project during upscale.', false);
     }
     throwIfGenerationAborted(requestId);
-    if (afterDownloadUrl !== projectUrl) await debuggerSendCommand(target, 'Page.navigate', { url: projectUrl });
-    const composerReady = await waitFor(() => evaluate<string>('location.href'), (url) => url === projectUrl, 20_000);
-    if (composerReady !== projectUrl) throw bridgeError('PROJECT_MISMATCH', 'Original project did not recover.', false);
+    const projectOrigin = new URL(projectUrl).origin;
+    const normalizedProjectPath = projectPath.replace(/\/+$/, '');
+    const isAtProjectRoot = (url?: string): boolean => {
+      try {
+        const parsed = new URL(url || '');
+        return parsed.origin === projectOrigin && parsed.pathname.replace(/\/+$/, '') === normalizedProjectPath;
+      } catch {
+        return false;
+      }
+    };
+    if (!isAtProjectRoot(afterDownloadUrl)) await debuggerSendCommand(target, 'Page.navigate', { url: projectUrl });
+    const composerReady = await waitFor(() => evaluate<string>('location.href'), (url) => isAtProjectRoot(url), 20_000);
+    if (!isAtProjectRoot(composerReady)) throw bridgeError('PROJECT_MISMATCH', 'Original project did not recover.', false);
     const fileName = 'upscale-' + mediaId + '-' + targetResolution + '.' +
       (raster.mimeType === 'image/png' ? 'png' : raster.mimeType === 'image/webp' ? 'webp' : 'jpg');
     // Uploading back to Flow prompts for image-rights confirmation.
@@ -2671,11 +2686,19 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         await waitWhileNotAborted(400, requestId);
       }
 
-      // 4. Đóng pane bằng Escape
-      await evalOnPage(`(() => {
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
-      })()`);
-      await waitWhileNotAborted(200, requestId);
+      // 4. Đóng pane bằng CDP Escape thực để tránh overlay CDK kẹt mở sang bước kế tiếp
+      for (let esc = 0; esc < 5; esc += 1) {
+        const openCount = await evalOnPage<number>(`[...document.querySelectorAll('.cdk-overlay-pane, [role="menu"][data-state="open"]')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2; }).length`) ?? 0;
+        if (!openCount) break;
+        await debuggerSendCommand(target, 'Input.dispatchKeyEvent', {
+          type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+        }).catch(() => undefined);
+        await debuggerSendCommand(target, 'Input.dispatchKeyEvent', {
+          type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+        }).catch(() => undefined);
+        await waitWhileNotAborted(140, requestId);
+      }
+      await waitWhileNotAborted(160, requestId);
 
       const after = await evalOnPage<{ isVideo: boolean; text: string }>(`(() => {
         const btn = document.querySelector('button.settings-trigger-button');
@@ -2899,12 +2922,20 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           return false;
         }
       };
+      const beforeRpcEntries = await fetchProjectMediaIndex(4_000);
       const beforeRpcVideoIds = isVideoKind(payload.kind)
-        ? (await fetchProjectMediaIndex(4_000))
+        ? beforeRpcEntries
             .filter((entry) => entry.mediaType === 'VIDEO')
             .map((entry) => entry.mediaId)
         : [];
+      const beforeRpcImageIds = !isVideoKind(payload.kind)
+        ? beforeRpcEntries
+            .filter((entry) => entry.mediaType === 'IMAGE')
+            .map((entry) => entry.mediaId)
+        : [];
       const beforeVideoBaselineIds = [...new Set([...beforeIds, ...beforeRpcVideoIds])];
+      const beforeImageBaselineIds = [...new Set([...beforeIds, ...beforeRpcImageIds])];
+      const beforeImageBaselineSet = new Set(beforeImageBaselineIds.map((id) => id.toLowerCase()));
 
       // Explicitly set the composer mode before interacting with media / prompt.
       throwIfGenerationAborted(requestId);
@@ -3166,7 +3197,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
             );
           }
         }
-        if (payload.kind === 'reference' && payload.imageRefs && payload.imageRefs.length > 0) {
+        if (payload.kind === 't2i' && !(payload.imageRefs && payload.imageRefs.length > 0)) {
+          await ensureT2VComposerClean(tab, payload.projectId, 'verify');
+        }
+        if ((payload.kind === 'reference' || payload.kind === 't2i') && payload.imageRefs && payload.imageRefs.length > 0) {
           const expected = payload.imageRefs.map((ref) => ref.mediaId.trim().toLowerCase());
           const applied = await evalOnPage<string[]>(`(() => {
             const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
@@ -3218,7 +3252,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           })()`) ?? [];
           const referenceBound = referenceMediaExactlyBound(expected, applied);
           if (!canSubmitGenerateWithMediaBindings({
-            kind: 'reference',
+            kind: payload.kind,
             hasRefs: true,
             referenceBound,
           })) {
@@ -3402,7 +3436,26 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           return { x, y, disabled: Boolean(gen.disabled), hitOk };
         })()`);
 
-      const clickAtCenter = (x: number, y: number) => cdpClickAt(target, x, y, 80, requestId);
+      // Re-measure and hit-test the Generate button right before dispatching the
+      // CDP pointer click because assertScalar/ModelReadyToSubmit may have opened
+      // and closed Settings overlays or shifted composer height since `fresh` was read.
+      const clickAtCenter = async (x: number, y: number, opts?: { isRetry?: boolean }): Promise<void> => {
+        let targetX = x;
+        let targetY = y;
+        if (!opts?.isRetry) {
+          for (let recheck = 0; recheck < 6; recheck += 1) {
+            const live = await measureGenerateButton();
+            if (live?.disabled) return;
+            if (live?.hitOk && live.x !== undefined && live.y !== undefined) {
+              targetX = live.x;
+              targetY = live.y;
+              break;
+            }
+            if (recheck < 5) await waitWhileNotAborted(150, requestId);
+          }
+        }
+        await cdpClickAt(target, targetX, targetY, 80, requestId);
+      };
 
       // A real submit consumes the prompt: Flow clears the editor back to its
       // placeholder. Treat "the typed prompt is gone" as the acceptance signal
@@ -3805,7 +3858,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         && capturedMediaIds.length === 0
       ) {
         const hintWaitStart = Date.now();
-        const hintDeadline = hintWaitStart + 2_500;
+        const hintDeadline = hintWaitStart + 6_000;
         while (Date.now() < hintDeadline && responseHintIds.length === 0 && capturedMediaIds.length === 0) {
           if (generateRequests.size === 0 && flowPostRequests.size === 0 && Date.now() - hintWaitStart >= 600) break;
           await waitWhileNotAborted(120, requestId);
@@ -3837,7 +3890,6 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       const openedDisprovedPosterTokens = new Set<string>();
       const rpcSkippedPosterTokens = new Set<string>();
       const disprovedMediaIds = new Set<string>();
-      const initialSet = new Set(beforeIds);
       const wantVideo = isVideoKind(payload.kind);
       // Flow reports some provider-side problems only as its own page exceptions
       // (reCAPTCHA Enterprise "Timed out."). Live e2e 2026-10-30 showed the same
@@ -3920,7 +3972,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
                 attachedRetry = true;
                 attached = true;
                 await ensureInputReachable(target);
-                await clickAtCenter(againCard.entry.rx, againCard.entry.ry);
+                await clickAtCenter(againCard.entry.rx, againCard.entry.ry, { isRetry: true });
               } finally {
                 if (attachedRetry || attached) {
                   await chrome.debugger.detach(target).catch(() => {});
@@ -3929,7 +3981,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
                 lease.yield();
               }
             } else {
-              await clickAtCenter(againCard.entry.rx, againCard.entry.ry);
+              await clickAtCenter(againCard.entry.rx, againCard.entry.ry, { isRetry: true });
             }
             submitTrace.push(`retry${flowRetriesUsed}`);
             console.info('[FlowGraph] Flow retry clicked', JSON.stringify({ retry: flowRetriesUsed, afterMs: plan.delayMs }));
@@ -3993,28 +4045,68 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       };
 
       // Prompt shown in a gallery tile's info panel (falls back to the tile text).
-      const readImagePromptText = async (candidateId: string): Promise<string> => (await evalOnPage<string>(`(async (id) => {
+      // Poll for panel hydration and dismiss via real CDP Escape (never blindly
+      // click footerBtn a second time, which re-opens flow-info-panel and blocks
+      // the next node's config clicks).
+      const readImagePromptText = async (candidateId: string): Promise<string> => {
+        const result = (await evalOnPage<{ text: string; panelOpened: boolean }>(`(async (id) => {
                 const el = Array.from(document.querySelectorAll('img, [data-media-id]')).find((candidate) => {
                   const src = String(candidate.getAttribute('src') || candidate.src || '');
                   const attr = String(candidate.getAttribute('data-media-id') || '');
                   return attr === id || src.includes(id);
                 });
-                if (!el) return '';
+                if (!el) return { text: '', panelOpened: false };
                 const tile = el.closest('flow-tile-container, flow-image-tile') || el.closest('[role="button"]') || el.parentElement;
-                if (!tile) return '';
+                if (!tile) return { text: '', panelOpened: false };
                 const footerBtn = tile.querySelector('.footer-left');
                 if (footerBtn) {
-                  footerBtn.click();
-                  await new Promise((r) => setTimeout(r, 160));
-                  const infoPanel = document.querySelector('flow-info-panel');
-                  const promptEl = infoPanel?.querySelector('flow-expandable-prompt .prompt-text') || infoPanel;
-                  const fullText = promptEl ? (promptEl.innerText || '') : '';
-                  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-                  footerBtn.click();
-                  if (fullText) return fullText.replace(/\\s+/g, ' ').trim();
+                  const alreadyOpen = Boolean(document.querySelector('flow-info-panel'));
+                  if (!alreadyOpen) footerBtn.click();
+                  let fullText = '';
+                  for (let tick = 0; tick < 6; tick += 1) {
+                    await new Promise((r) => setTimeout(r, 150));
+                    const infoPanel = document.querySelector('flow-info-panel');
+                    const promptEl = infoPanel?.querySelector('flow-expandable-prompt .prompt-text') || infoPanel;
+                    fullText = promptEl ? (promptEl.innerText || '').replace(/\\s+/g, ' ').trim() : '';
+                    if (fullText) break;
+                  }
+                  return { text: fullText || (tile.innerText || '').replace(/\\s+/g, ' ').trim(), panelOpened: true };
                 }
-                return (tile.innerText || '').replace(/\\s+/g, ' ').trim();
-              })(${JSON.stringify(candidateId)})`)) ?? '';
+                return { text: (tile.innerText || '').replace(/\\s+/g, ' ').trim(), panelOpened: false };
+              })(${JSON.stringify(candidateId)})`)) ?? { text: '', panelOpened: false };
+        if (result.panelOpened) {
+          for (let esc = 0; esc < 4; esc += 1) {
+            const stillOpen = await evalOnPage<boolean>(`(() => {
+              const p = document.querySelector('flow-info-panel');
+              if (!p) return false;
+              const r = p.getBoundingClientRect();
+              return r.width > 2 && r.height > 2;
+            })()`).catch(() => false);
+            if (!stillOpen) break;
+            await debuggerSendCommand(target, 'Input.dispatchKeyEvent', {
+              type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+            }).catch(() => undefined);
+            await debuggerSendCommand(target, 'Input.dispatchKeyEvent', {
+              type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27,
+            }).catch(() => undefined);
+            await waitWhileNotAborted(140, requestId);
+          }
+          // Last-resort close ONLY if flow-info-panel is still visibly open after CDP Escape.
+          await evalOnPage<void>(`((id) => {
+            const p = document.querySelector('flow-info-panel');
+            if (!p) return;
+            const r = p.getBoundingClientRect();
+            if (r.width <= 2 || r.height <= 2) return;
+            const closeBtn = p.querySelector('button[aria-label*="Close" i], button[aria-label*="Đóng" i]');
+            if (closeBtn) { closeBtn.click(); return; }
+            const el = Array.from(document.querySelectorAll('img, [data-media-id]')).find((c) =>
+              String(c.getAttribute('data-media-id') || '') === id || String(c.getAttribute('src') || c.src || '').includes(id));
+            const tile = el?.closest('flow-tile-container, flow-image-tile');
+            tile?.querySelector('.footer-left')?.click();
+          })(${JSON.stringify(candidateId)})`).catch(() => undefined);
+        }
+        return result.text;
+      };
 
       // T2I x2–x4 (spec 2026-11-05): one tick of ordered collection attribution.
       // Resolves the ordered refs on COMPLETE, undefined while PENDING; every other
@@ -4024,19 +4116,44 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       const collectionTick = async (timedOut: boolean): Promise<NormalizedMediaRef | undefined> => {
         if (!collection || !collectionNetwork) return undefined;
         collection.stage = 'attribution';
+        const snapshot = collectionNetwork.snapshot();
         const current = (await readMediaIds()) ?? [];
-        const newIds = [...new Set(current.filter((id) => !initialSet.has(id)))].slice(0, collection.count + 4);
+        const rpcIndex = await fetchProjectMediaIndex();
+        const rpcById = new Map(
+          rpcIndex
+            .filter((entry) => entry.mediaType === 'IMAGE')
+            .map((entry) => [entry.mediaId.toLowerCase(), entry]),
+        );
+        const rpcNewIds = rpcIndex
+          .filter((entry) => entry.mediaType === 'IMAGE' && !beforeImageBaselineSet.has(entry.mediaId.toLowerCase()))
+          .map((entry) => entry.mediaId);
+        const domNewIds = current.filter((id) => !beforeImageBaselineSet.has(id.toLowerCase()));
+        const responseCandidateIds = snapshot.responses
+          .flatMap((ids) => ids ?? [])
+          .filter((id) => !beforeImageBaselineSet.has(id.toLowerCase()));
+        const mergedIds: string[] = [];
+        const seenLower = new Set<string>();
+        for (const id of [...responseCandidateIds, ...domNewIds, ...rpcNewIds]) {
+          const low = id.toLowerCase();
+          if (seenLower.has(low) || beforeImageBaselineSet.has(low)) continue;
+          seenLower.add(low);
+          mergedIds.push(id);
+        }
+        const newIds = mergedIds.slice(0, collection.count + 6);
         const claimedIds: string[] = [];
         const candidates: Array<{ mediaId: string; matchedPrompt: boolean }> = [];
         for (const id of newIds) {
           if (collectionMatches.has(id)) { candidates.push({ mediaId: id, matchedPrompt: true }); continue; }
           if (await isMediaIdClaimed(payload.projectId, id, 'IMAGE')) { claimedIds.push(id); continue; }
-          // Only a positive match is cached: the info panel may hydrate late.
-          const matched = editorPromptMatches(await readImagePromptText(id), prompt);
+          const rpcEntry = rpcById.get(id.toLowerCase());
+          let matched = Boolean(rpcEntry?.prompt && exactEditorPromptMatches(rpcEntry.prompt, normalizedPrompt));
+          if (!matched && domNewIds.some((domId) => domId.toLowerCase() === id.toLowerCase())) {
+            // Only a positive match is cached: the info panel may hydrate late.
+            matched = exactEditorPromptMatches(await readImagePromptText(id), normalizedPrompt);
+          }
           if (matched) collectionMatches.add(id);
           candidates.push({ mediaId: id, matchedPrompt: matched });
         }
-        const snapshot = collectionNetwork.snapshot();
         const fail = async (code: string, message: string, reason: string): Promise<never> => {
           collection.reason = reason;
           const responseIds = snapshot.responses.flatMap((ids) => ids ?? []);
@@ -4053,7 +4170,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           return fail('PROVIDER_ERROR', 'Google Flow refused part of the image batch; inspect Flow before retrying.', 'BATCH_RPC_ERROR');
         }
         const verdict = selectAttributedImageCollection({
-          count: collection.count, baselineIds: beforeIds, claimedIds, candidates,
+          count: collection.count, baselineIds: beforeImageBaselineIds, claimedIds, candidates,
           responses: snapshot.responses, pendingRequests: snapshot.unverified, timedOut,
         });
         collection.matchedCount = verdict.state === 'COMPLETE' ? verdict.mediaIds.length : verdict.matched;
@@ -4070,7 +4187,8 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         }
         const refs: NormalizedMediaRef[] = [];
         for (const mediaId of verdict.mediaIds) {
-          refs.push({ mediaId, type: 'IMAGE', projectId: payload.projectId, previewUrl: await resolveRedirectSafe(mediaId, 'IMAGE'), mimeType: 'image/jpeg', completedViaUi: true });
+          const rpcPreview = rpcById.get(mediaId.toLowerCase())?.previewUrl;
+          refs.push({ mediaId, type: 'IMAGE', projectId: payload.projectId, previewUrl: rpcPreview || await resolveRedirectSafe(mediaId, 'IMAGE'), mimeType: 'image/jpeg', completedViaUi: true });
         }
         collection.refs = refs;
         submitTrace.push(`collection:${refs.length}/${collection.count}`);
@@ -4094,53 +4212,63 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           continue;
         }
         if (!wantVideo) {
-          // Images: read candidates from newly appeared mediaIds, then open/verify editor text
+          // Images: combine Zzl0ze RPC + network response hints + DOM mediaIds so
+          // virtualized galleries or delayed data-media-id attributes never cause
+          // missed IDs or false timeouts, and match exact prompts to prevent
+          // shared-prefix collisions across consecutive T2I nodes.
           const current = (await readMediaIds()) ?? [];
-          const newIds = current.filter((id) => !initialSet.has(id));
-          // Never re-inspect pre-existing gallery tiles: that burns the whole
-          // image wait budget on stale media when the new tile has not exposed
-          // a mediaId yet (common right after Generate on flow.google.com).
+          const newIds = current.filter((id) => !beforeImageBaselineSet.has(id.toLowerCase()));
+          const inputExcludeSet = new Set(inputMediaIds.map((id) => id.toLowerCase()));
+          const rpcIndex = await fetchProjectMediaIndex();
+          const rpcImages = rpcIndex.filter((entry) => entry.mediaType === 'IMAGE');
+          if (rpcImages.length > 0) {
+            const byId = new Map(rpcImages.map((entry) => [entry.mediaId.toLowerCase(), entry]));
+            const rpcCandidateIds: string[] = [];
+            const seenRpcLower = new Set<string>();
+            const pushRpcCandidate = (id: string) => {
+              const low = id.toLowerCase();
+              if (!low || seenRpcLower.has(low) || beforeImageBaselineSet.has(low) || inputExcludeSet.has(low)) return;
+              seenRpcLower.add(low);
+              rpcCandidateIds.push(id);
+            };
+            for (const id of [...capturedMediaIds, ...responseHintIds]) pushRpcCandidate(id);
+            for (const id of newIds.slice(0, 6)) pushRpcCandidate(id);
+            for (const entry of rpcImages) pushRpcCandidate(entry.mediaId);
+
+            const rpcCandidates: ImageCandidateAttribution[] = [];
+            for (const candidateId of rpcCandidateIds) {
+              if (await isMediaIdClaimed(payload.projectId, candidateId, 'IMAGE')) continue;
+              const entry = byId.get(candidateId.toLowerCase());
+              if (!entry?.prompt) continue;
+              rpcCandidates.push({
+                mediaId: entry.mediaId,
+                editorPrompt: entry.prompt,
+                matchedPrompt: exactEditorPromptMatches(entry.prompt, normalizedPrompt),
+              });
+            }
+            const fastAttributedId = selectAttributedImageMediaId({ candidates: rpcCandidates, expectedPrompt: normalizedPrompt });
+            if (fastAttributedId) {
+              submitTrace.push('fast-img-rpc');
+              await markMediaIdClaimed(payload.projectId, fastAttributedId, 'IMAGE');
+              emitGenerateProgress(requestId, fastAttributedId);
+              const fastPreviewUrl = byId.get(fastAttributedId.toLowerCase())?.previewUrl;
+              const previewUrl = fastPreviewUrl || await resolveRedirectSafe(fastAttributedId, 'IMAGE');
+              return completeGenerate(requestId, { mediaId: fastAttributedId, type: 'IMAGE', projectId: payload.projectId, previewUrl, completedViaUi: true }, payload.projectId);
+            }
+          }
+          // Fallback when Zzl0ze has not indexed the fresh DOM tile yet.
           const candidatesToInspect = newIds.slice(0, 6);
           if (candidatesToInspect.length > 0) {
-            // Fast zero-click path: match newly appeared image IDs via Zzl0ze RPC before opening any info panel.
-            const rpcIndex = await fetchProjectMediaIndex();
-            if (rpcIndex.length > 0) {
-              const byId = new Map(
-                rpcIndex
-                  .filter((entry) => entry.mediaType === 'IMAGE')
-                  .map((entry) => [entry.mediaId.toLowerCase(), entry]),
-              );
-              const rpcCandidates: ImageCandidateAttribution[] = [];
-              for (const candidateId of candidatesToInspect) {
-                if (await isMediaIdClaimed(payload.projectId, candidateId, 'IMAGE')) continue;
-                const entry = byId.get(candidateId.toLowerCase());
-                if (!entry?.prompt) continue;
-                rpcCandidates.push({
-                  mediaId: candidateId,
-                  editorPrompt: entry.prompt,
-                  matchedPrompt: editorPromptMatches(entry.prompt, prompt),
-                });
-              }
-              const fastAttributedId = selectAttributedImageMediaId({ candidates: rpcCandidates, expectedPrompt: prompt });
-              if (fastAttributedId) {
-                submitTrace.push('fast-img-rpc');
-                await markMediaIdClaimed(payload.projectId, fastAttributedId, 'IMAGE');
-                emitGenerateProgress(requestId, fastAttributedId);
-                const fastPreviewUrl = byId.get(fastAttributedId.toLowerCase())?.previewUrl;
-                const previewUrl = fastPreviewUrl || await resolveRedirectSafe(fastAttributedId, 'IMAGE');
-                return completeGenerate(requestId, { mediaId: fastAttributedId, type: 'IMAGE', projectId: payload.projectId, previewUrl, completedViaUi: true }, payload.projectId);
-              }
-            }
             const candidates: ImageCandidateAttribution[] = [];
             for (const candidateId of candidatesToInspect) {
               if (await isMediaIdClaimed(payload.projectId, candidateId, 'IMAGE')) {
                 continue;
               }
               const text = await readImagePromptText(candidateId);
-              const matchedPrompt = editorPromptMatches(text, prompt);
+              const matchedPrompt = exactEditorPromptMatches(text, normalizedPrompt);
               candidates.push({ mediaId: candidateId, editorPrompt: text, matchedPrompt });
             }
-            let attributedId = selectAttributedImageMediaId({ candidates, expectedPrompt: prompt });
+            let attributedId = selectAttributedImageMediaId({ candidates, expectedPrompt: normalizedPrompt });
             // Unique prompt tokens (credit-matrix harness) + a brand-new mediaId is
             // enough proof when the info panel prompt is empty/slow to hydrate.
             if (!attributedId && candidates.length === 1 && /FlowGraph credit matrix/i.test(prompt)) {
@@ -4155,7 +4283,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           }
           if (waitTick % 5 === 0) {
             submitTrace.push(
-              `w${Math.round(elapsed / 1000)}s:img ids=${current.length} new=${newIds.length}`,
+              `w${Math.round(elapsed / 1000)}s:img ids=${current.length} new=${newIds.length} rpc=${rpcImages.length} hints=${responseHintIds.length}`,
             );
           }
           if (elapsed >= captchaGraceMs && (await detectInteractiveCaptcha())) {
@@ -7904,15 +8032,20 @@ async function forwardSyncWrite(request: BridgeRequest): Promise<BridgeResponse<
     requestId: `sw:${request.requestId ?? crypto.randomUUID()}`,
     payload: { ...payload, tabId: tab.id },
   };
-  const reply = await timeoutable(
-    chrome.tabs.sendMessage(tab.id, forwarded),
-    SYNC_WRITE_TIMEOUT_MS,
-  ).catch((err) => {
-    return { ok: false, code: 'SYNC_TIMEOUT', message: err?.message || 'Sync write timed out.' };
-  }) as { ok?: boolean; code?: string; message?: string } | undefined;
-  return reply?.ok
-    ? makeResponse(request.requestId, reply)
-    : makeResponse(request.requestId, { ok: false, code: reply?.code ?? 'UI_NOT_READY', message: reply?.message ?? 'Sync write not ready' });
+  const releaseUi = await generationUiMutex.acquire();
+  try {
+    const reply = await timeoutable(
+      chrome.tabs.sendMessage(tab.id, forwarded),
+      SYNC_WRITE_TIMEOUT_MS,
+    ).catch((err) => {
+      return { ok: false, code: 'SYNC_TIMEOUT', message: err?.message || 'Sync write timed out.' };
+    }) as { ok?: boolean; code?: string; message?: string } | undefined;
+    return reply?.ok
+      ? makeResponse(request.requestId, reply)
+      : makeResponse(request.requestId, { ok: false, code: reply?.code ?? 'UI_NOT_READY', message: reply?.message ?? 'Sync write not ready' });
+  } finally {
+    releaseUi();
+  }
 }
 
 // ---------------------------------------------------------------------------

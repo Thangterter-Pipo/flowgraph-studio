@@ -99,12 +99,14 @@ export function canSubmitGenerateWithMediaBindings(args: {
   startBound?: boolean;
   endBound?: boolean;
   referenceBound?: boolean;
+  hasLingeringMedia?: boolean;
 }): boolean {
   if (args.kind === 'interpolation') {
     if (args.hasStart && !args.startBound) return false;
     if (args.hasEnd && !args.endBound) return false;
   }
-  if (args.kind === 'reference' && args.hasRefs && !args.referenceBound) return false;
+  if ((args.kind === 'reference' || args.kind === 't2i') && args.hasRefs && !args.referenceBound) return false;
+  if (args.kind === 't2i' && !args.hasRefs && args.hasLingeringMedia) return false;
   return true;
 }
 

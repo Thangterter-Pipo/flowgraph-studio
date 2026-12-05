@@ -186,8 +186,9 @@ export function selectAttributedImageMediaId(args: {
   if (!expected) return undefined;
   for (const candidate of args.candidates) {
     if (!candidate.mediaId) continue;
-    if (candidate.matchedPrompt) return candidate.mediaId;
-    if (candidate.editorPrompt && editorPromptMatches(candidate.editorPrompt, expected)) {
+    if (candidate.matchedPrompt === true) return candidate.mediaId;
+    if (candidate.matchedPrompt === false) continue;
+    if (candidate.editorPrompt && exactEditorPromptMatches(candidate.editorPrompt, expected)) {
       return candidate.mediaId;
     }
   }

@@ -1086,16 +1086,25 @@
     const hadOpenMenu = findOpenMenus().length > 0;
     for (let attempt = 0; attempt < 4 && findOpenMenus().length > 0; attempt += 1) {
       const deepest = findOpenMenus().at(-1);
-      deepest?.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true,
-      }));
-      document.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true,
-      }));
+      const escInit = { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true, cancelable: true };
+      deepest?.dispatchEvent(new KeyboardEvent('keydown', escInit));
+      document.activeElement?.dispatchEvent?.(new KeyboardEvent('keydown', escInit));
+      document.dispatchEvent(new KeyboardEvent('keydown', escInit));
       await syncSleep(120);
     }
     if (findOpenMenus().length > 0) {
-      const chip = findSettingsChip();
+      const backdrop = Array.from(document.querySelectorAll('.cdk-overlay-backdrop')).find((el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      });
+      if (backdrop) {
+        clickMenuItemLike(backdrop);
+        await syncSleep(200);
+      }
+    }
+    if (findOpenMenus().length > 0) {
+      const settingsStillOpen = findOpenMenus().some((menu) => isComposerSettingsMenuText(normalizeSettingText(menu.innerText)));
+      const chip = settingsStillOpen ? findSettingsChip() : null;
       if (chip) {
         clickMenuItemLike(chip);
         await syncSleep(250);
@@ -1426,17 +1435,31 @@
       };
     }
 
-    clickMenuItemLike(btn);
-    await syncSleep(400);
-
-    // The collapsed composer/editor chip ("8 giây") does NOT expose the aspect
-    // ratio, so aspectRatioFromChip(findModelChip()) reads null and the commit
-    // looks like it failed even when the correct ratio toggle is selected. Verify
-    // from the selected toggle INSIDE the open Settings menu, which is where the
-    // live ratio actually lives (editor /edit surface and modern composer alike).
-    const appliedInMenu = selectedAspectRatioInMenu(opened.menu);
-    const appliedInChip = aspectRatioFromChip(findModelChip());
-    const applied = appliedInMenu || appliedInChip;
+    let applied = null;
+    for (let clickAttempt = 0; clickAttempt < 2 && applied !== requested; clickAttempt += 1) {
+      if (clickAttempt > 0) {
+        const retryMenu = await openComposerSettings();
+        if (!retryMenu.ok) break;
+        const retryBtn = Array.from(retryMenu.menu.querySelectorAll('button.mat-button-toggle-button, [role="radio"], button')).find((b) => {
+          const text = normalizeSettingText(b.innerText || '').toLowerCase();
+          return text.split(/\s+/).includes(requested.toLowerCase()) || text.includes(requested.toLowerCase());
+        });
+        if (!retryBtn) break;
+        clickMenuItemLike(retryBtn);
+      } else {
+        clickMenuItemLike(btn);
+      }
+      // Poll briefly for Angular/Material to commit the selected toggle instead of
+      // failing on a single fixed 400ms read when the composer is still settling.
+      for (let tick = 0; tick < 6; tick += 1) {
+        await syncSleep(200);
+        const liveMenu = findOpenMenus().find((m) => isComposerSettingsMenuText(normalizeSettingText(m.innerText))) || opened.menu;
+        const appliedInMenu = selectedAspectRatioInMenu(liveMenu);
+        const appliedInChip = aspectRatioFromChip(findModelChip());
+        applied = appliedInMenu || appliedInChip;
+        if (applied === requested) break;
+      }
+    }
     if (applied !== requested) {
       echoSuppression.delete('aspectRatio');
       await closeOpenMenus();
@@ -1507,15 +1530,31 @@
       };
     }
 
-    clickMenuItemLike(btn);
-    await syncSleep(400);
-
-    const applied = batchFromChip(findModelChip());
-    const btnSelected = btn.getAttribute('aria-pressed') === 'true'
-      || btn.getAttribute('aria-checked') === 'true'
-      || btn.classList.contains('mat-button-toggle-checked')
-      || Boolean(btn.closest('.mat-button-toggle-checked'));
-    if (applied !== requested && !(requested === '1' && applied === null && btnSelected)) {
+    let batchCommitted = false;
+    for (let clickAttempt = 0; clickAttempt < 2 && !batchCommitted; clickAttempt += 1) {
+      let targetBtn = btn;
+      if (clickAttempt > 0) {
+        const retryMenu = await openComposerSettings();
+        if (!retryMenu.ok) break;
+        targetBtn = Array.from(retryMenu.menu.querySelectorAll('button.mat-button-toggle-button, [role="radio"], button'))
+          .find((b) => normalizeSettingText(b.innerText || '').toLowerCase() === `x${requested}`);
+        if (!targetBtn) break;
+      }
+      clickMenuItemLike(targetBtn);
+      for (let tick = 0; tick < 6; tick += 1) {
+        await syncSleep(200);
+        const applied = batchFromChip(findModelChip());
+        const btnSelected = targetBtn.getAttribute('aria-pressed') === 'true'
+          || targetBtn.getAttribute('aria-checked') === 'true'
+          || targetBtn.classList.contains('mat-button-toggle-checked')
+          || Boolean(targetBtn.closest('.mat-button-toggle-checked'));
+        if (applied === requested || (requested === '1' && applied === null && btnSelected)) {
+          batchCommitted = true;
+          break;
+        }
+      }
+    }
+    if (!batchCommitted) {
       echoSuppression.delete('batchCount');
       await closeOpenMenus();
       return { ok: false, code: 'UI_NOT_READY', message: 'Flow batch did not commit the value.', originEventId };

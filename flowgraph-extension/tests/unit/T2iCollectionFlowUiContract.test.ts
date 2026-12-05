@@ -53,7 +53,7 @@ describe('T2I collection Flow UI route', () => {
 
   it('never clicks Flow retry inside a collection', () => {
     const failure = slice('const handleFlowFailure = async', 'formatFlowFailureMessage(');
-    expect(failure).toContain("plan.action === 'RETRY' && card.rx >= 0 && !collection");
+    expect(failure).toContain("plan.action === 'RETRY' && matchedCard.entry.rx >= 0 && !collection");
   });
 
   it('attributes collections with the ordered helper and never through the scalar first-match path', () => {

@@ -1130,7 +1130,7 @@ useEffect(() => {
           // the observed value after that queue. This makes the later user
           // action deterministic without oscillation; the resulting DOM echo
           // carries a tracked origin and is suppressed by the guard.
-          if (hadPendingStudioWrites && event.field && event.field !== 'mode' && active) {
+          if (hadPendingStudioWrites && event.field && event.field !== 'mode' && active && !runGenerationRef.current) {
             controller?.handleStudioChange({
               nodeId: active.nodeId,
               field: event.field,
@@ -2082,7 +2082,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     const field = configKeyToField[key];
     const targetNode = nodes.find((n) => n.id === effectiveId) ?? selectedNode;
     const syncTarget = resolveSelectedSyncTarget(targetNode, nodes, edges);
-    if (!field || !syncTarget) return;
+    if (!field || !syncTarget || runGenerationRef.current) return;
 
     // A model selection is mode-scoped. Always enqueue the target node's mode
     // immediately before the model write, even when the controller already
@@ -2198,7 +2198,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     };
     const targetNode = nodes.find((n) => n.id === effectiveId) ?? selectedNode;
     const syncTarget = resolveSelectedSyncTarget(targetNode, nodes, edges);
-    if (!syncTarget) return;
+    if (!syncTarget || runGenerationRef.current) return;
 
     for (const [key, value] of entries) {
       const field = configKeyToField[key];
