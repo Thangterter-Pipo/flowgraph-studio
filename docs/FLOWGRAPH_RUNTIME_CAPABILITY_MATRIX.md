@@ -1,56 +1,64 @@
 # FlowGraph Real Runtime — Capability Matrix
 
-> **Last reconciled:** `2026-12-02` against [`flowgraph-extension/src/ui/studio/capabilities.ts`](../flowgraph-extension/src/ui/studio/capabilities.ts), [`flowgraph-extension/src/runtime/executors/index.ts`](../flowgraph-extension/src/runtime/executors/index.ts), [`flowgraph-extension/src/ui/studio/model.ts`](../flowgraph-extension/src/ui/studio/model.ts), and [`flowgraph-extension/src/ui/studio/NodeLibrary.tsx`](../flowgraph-extension/src/ui/studio/NodeLibrary.tsx).
+> **Last reconciled:** `2026-12-05` (commit `63071b85`, `v0.1.4`) against [`flowgraph-extension/src/ui/studio/capabilities.ts`](../flowgraph-extension/src/ui/studio/capabilities.ts), [`flowgraph-extension/src/runtime/executors/index.ts`](../flowgraph-extension/src/runtime/executors/index.ts), [`flowgraph-extension/src/ui/studio/model.ts`](../flowgraph-extension/src/ui/studio/model.ts), [`flowgraph-extension/src/ui/studio/NodeLibrary.tsx`](../flowgraph-extension/src/ui/studio/NodeLibrary.tsx), [`flowgraph-extension/src/ui/studio/ports.ts`](../flowgraph-extension/src/ui/studio/ports.ts), [`flowgraph-extension/src/background/flowImageUpscaleUi.ts`](../flowgraph-extension/src/background/flowImageUpscaleUi.ts), and [`flowgraph-extension/src/background/flowExtendMode.ts`](../flowgraph-extension/src/background/flowExtendMode.ts).
 >
-> **Historical baseline (2026-09-05 / FG-1603):** Initial live sync and core V1 pipeline verification used project `00000000-0000-4000-8000-000000000000` (sanitized) with evidence under `flowgraph-extension/evidence/`. Later November–December 2026 updates expanded runtime nodes to **21 registered executors** (**19 visible in Palette**), added local WebCodecs/watermark tools, removed `preview` and `sceneGroup`, and kept `imageUpscale` fail-closed.
+> **Historical baseline (2026-09-05 / FG-1603):** Initial live sync and core V1 pipeline verification used project `00000000-0000-4000-8000-000000000000` (sanitized). Current HEAD registers **21 runtime executors** (`RUNTIME_SUPPORTED_KINDS`), exposes **19 runnable specs** in `model.ts` (`palette`, hiding `uploadImage` and `mediaInput`), and renders **16 primary nodes** in the `NodeLibrary.tsx` sidebar (`reference`, `imageWatermarkRemove`, and `videoWatermarkRemove` remain registered and runnable in workflows/templates/Director while `i2v` unifies Start-frame and 1–3 Ref-image conditioning without a legacy `Char` port).
 
-## 1. Current Capability Matrix (v0.1.4)
+## 1. Current Capability Matrix (`v0.1.4`)
 
-| Kind | Category / Visibility | Maturity (`capabilities.ts`) | Executor | Adapter / Route | Notes |
+| Kind | Visibility (`NodeLibrary` / `palette`) | Maturity (`capabilities.ts`) | Executor | Adapter / Route | Verified Runtime Behavior & Constraints |
 |---|---|---|---|---|---|
-| `prompt` | Palette · Đầu vào | `LOCAL_UTILITY` | ✅ | – | Local text prompt output |
-| `imageInput` | Palette · Đầu vào | `RUNTIME_VERIFIED` | ✅ | – | Injects project image / uploaded local image ID into graph |
-| `videoInput` | Palette · Đầu vào | `RUNTIME_VERIFIED` | ✅ | – | Injects project video / local `stitch-idb:` artifact into graph |
-| `gemini` | Palette · AI & Tăng cường | `LOCAL_UTILITY` / `RUNTIME_VERIFIED` | ✅ | ✅ | Rewrites/enhances prompt via configured Gemini / AI Gateway (`GatewayGeminiAdapter`) |
-| `t2i` | Palette · Ảnh | `RUNTIME_VERIFIED` | ✅ | ✅ | Real Google Flow image generation (batch RPC & Flow UI fallback); supports x1 and x2–x4 `IMAGE_LIST` with strict `as29s` membership validation |
-| `imageSelect` | Palette · Ảnh | `RUNTIME_LOCAL` | ✅ | – | Zero-based image selector from T2I `IMAGE_LIST` batch output |
-| `imageWatermarkRemove` | Palette · Ảnh | `RUNTIME_LOCAL` | ✅ | ✅ | Reverse-alpha Gemini watermark restoration → `image-idb:` PNG (0 credits) |
-| `imageUpscale` | Palette · Ảnh (`Thử nghiệm`) | `RUNTIME_PARTIAL` (`BLOCKED`) | ✅ | ✅ | Intentionally fail-closed in `selectUpscaleDownload` pending exact action-to-download attribution |
-| `storyboardSplit` | Palette · Ảnh | `RUNTIME_LOCAL` | ✅ | – | Splits 3x3 / 2x2 storyboard grid images into individual shot outputs |
-| `t2v` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Google Flow Batch RPC & Flow UI VIDEO generation (`Veo 3.1` / `Omni 1.2 Flash`) |
-| `i2v` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Exact upstream `IMAGE` `mediaId` binding (`startImage`) |
-| `interpolation` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Exact Start + End image frame interpolation |
-| `reference` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Ordered `referenceImages[].mediaId` conditioning |
-| `extend` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Extend Forward / Edit Video via `videoInput.mediaId` |
-| `videoWatermarkRemove` | Palette · Video | `RUNTIME_LOCAL` | ✅ | ✅ | Local FDnCNN/ONNX visible watermark removal → `stitch-idb:` MP4 (0 credits) |
-| `videoUpscale` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Live 1080p upscale verified (`stitch-idb:` + playback); 4K gated by Flow account entitlement |
-| `videoLastFrame` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Decodes last video frame, uploads JPEG to Flow project, and renders inline preview (`isMediaHolder: true`) |
-| `videoConcat` | Palette · Video | `RUNTIME_VERIFIED` | ✅ | – | Client-side offline WebCodecs + `mediabunny` 1.65.0 stitcher (`cut` / `crossfade`) |
-| `download` | Palette · Đầu ra | `RUNTIME_VERIFIED` | ✅ | ✅ | Exact media resolution & `chrome.downloads` delivery |
-| `uploadImage` | Hidden (`HIDDEN_NEW_WORKFLOW_KINDS`) | `RUNTIME_VERIFIED` | ✅ | ✅ | Internal/legacy upload executor (hidden from new-node palette) |
-| `mediaInput` | Hidden (`HIDDEN_NEW_WORKFLOW_KINDS`) | `RUNTIME_VERIFIED` | ✅ | – | Internal/legacy project media injector (hidden from new-node palette) |
-| `imageTransform` | Schema-only (filtered from Palette) | `RUNTIME_PARTIAL` | – | – | Shape partially explored; no registered executor |
-| `cancelGeneration` | Schema-only (filtered from Palette) | `RUNTIME_PARTIAL` | – | ✅ | Provider returns `FAILED_PRECONDITION` on terminal jobs |
-| `creationAgent` | Schema-only (filtered from Palette) | `RUNTIME_PARTIAL` | – | – | Documented SSE surface; not part of Studio DAG runtime |
-| `likenessCheck`, `likenessList`, `characterAssign` | Schema-only (filtered from Palette) | `RUNTIME_VERIFIED` / `UI_ONLY` | – | – | Adapter/doc definitions exist; no standalone Studio DAG executor |
-| `condition`, `delay`, `note` | Schema-only (filtered from Palette) | `LOCAL_UTILITY` / `UI_ONLY` | – | – | Unregistered local logic/annotation types (blocked cleanly if submitted without executor) |
-| `audioInput` | Ports-only placeholder | `COMING_SOON` | – | – | Disabled placeholder port; no Flow audio ingest executor |
+| `prompt` | Sidebar · Đầu vào | `LOCAL_UTILITY` (`RUNTIME_VERIFIED`) | ✅ | – | Local text prompt output; audited advisories via `promptRules.ts` (`PROMPT_*` warnings, non-blocking). |
+| `imageInput` | Sidebar · Đầu vào | `RUNTIME_VERIFIED` | ✅ | ✅ | Injects project image or local uploaded image into graph; validates explicit project provenance (`mediaProvenance.ts`). |
+| `videoInput` | Sidebar · Đầu vào | `RUNTIME_VERIFIED` | ✅ | – | Injects project video or local `stitch-idb:` artifact into graph. |
+| `gemini` | Sidebar · AI & Tăng cường | `LOCAL_UTILITY` (`RUNTIME_VERIFIED`) | ✅ | ✅ | Enhances prompts via configured AI Gateway (`GatewayGeminiAdapter`). |
+| `t2i` | Sidebar · Ảnh | `RUNTIME_VERIFIED` | ✅ | ✅ | Google Flow image generation (batch RPC & Flow UI fallback); supports `x1` (`image`) and `x2–x4` (`images` `IMAGE_LIST`) with `t2iProviderMembership` / `t2iCollectionAttribution` validation and `BATCH_OUTPUT_PORT_MISMATCH` port guard. |
+| `imageSelect` | Sidebar · Ảnh | `RUNTIME_LOCAL` | ✅ | – | Zero-based image selector from T2I `IMAGE_LIST` batch output. |
+| `imageUpscale` | Sidebar · Ảnh | `RUNTIME_VERIFIED` | ✅ | ✅ | `1K` preserves incoming `mediaId`. `2K`/`4K` uses exact source-scoped Flow editor Blob capture (`generateImageUpscaleViaFlowUi` + `selectImageUpscaleFromEditor`) + calibrated `verifyUpscaleRaster` (`2K`: long edge ≥ `1920`, scale ≥ `1.35×`, max 16×16 mean RGB delta `32`; `4K`: long edge ≥ `3600`, scale ≥ `2.4×`, max delta `45`; aspect delta ≤ `0.03`) → durable `image-idb:` artifact (`4K` gated by account entitlement). Legacy browser-download helper `selectUpscaleDownload` stays intentionally fail-closed. Rejects local/non-Flow image sources for 2K/4K (`IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE`). |
+| `storyboardSplit` | Sidebar · Ảnh | `RUNTIME_LOCAL` | ✅ | ✅ | Splits `3x3` (9 shots: `shot1..shot9`) or `2x2` (4 shots: `shot1..shot4`) storyboard grid into individual JPEGs (`0.92` quality), trims 1% inset + uniform dark/light gutters (`detectUniformGutterTrim`, up to 8%/48px), uses `captureImageBytes` CORS fallback, uploads in parallel (concurrency `3`) to active Flow project, and stores 3×3 `shotPreviews`. **Mandatory 4K upscale guard**: `checkNodeConnectionSemantics()` (`STORYBOARD_REQUIRES_UPSCALE`) blocks direct `t2i`/`imageSelect` → `storyboardSplit` and requires `T2I → Image Upscale (4K) → Storyboard Split → I2V → Stitch`. |
+| `t2v` | Sidebar · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Google Flow Batch RPC & Flow UI VIDEO generation (`Veo 3.1` / `Omni 1.2 Flash`). Direct `lastFrame` output port is disabled (`UNVERIFIED_LAST_FRAME`); use `videoLastFrame`. |
+| `i2v` | Sidebar · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | **Unified Start-frame & Reference-image video node** (no legacy `Char` port). Accepts mutually exclusive `Start` (`image`) **OR** `1–3` `Ref` images (`references`, max 3, deduplicated; enforces `CONFLICTING_IMAGE_INPUTS` / `REFERENCE_LIMIT_EXCEEDED`). In Ref mode, auto-maps `abra_i2v_*` → `abra_r2v_*` (or `veo_3_1_reference`). Lazily uploads local `image-idb:` upscale inputs via `resolveFlowUpscaleInput` (WebP→PNG transcode, 25 MB cap, verified Flow UUID). |
+| `interpolation` | Sidebar · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Exact `Start` (`startImage`) + `End` (`endImage`) frame interpolation using verified Flow `mediaId` references. |
+| `extend` | Sidebar · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | `Extend Forward` / `Edit Video` via Flow editor (`flowExtendMode.ts`): engages `Mở rộng (Veo 3.1 - Lite)` chip (`EXTEND_ENGAGE_EXPRESSION`), enforces prompt-only composer writes (`extendModeAllowsWrite`) & `fZytfe` RPC check (`FLOW_EXTEND_RPC`), and supports SceneBuilder toast handoff (`SCENE_BUILDER_TOAST_BUTTON_EXPRESSION`). Carries `segments` lineage on `Extend Forward` so downstream `videoConcat` stitches source + continuation. Rejects local video IDs fail-closed (`EXTEND_REQUIRES_FLOW_CLIP`). |
+| `videoUpscale` | Sidebar · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Flow editor `1080p`/`4K` (or `720p` download capture) with `mediabunny`/`<video>` metadata verification (128 MiB cap; long edge ≥ `1920` for 1080p, ≥ `3840` for 4K) → durable `stitch-idb:` MP4 (`4K` gated by account entitlement). Rejects `270p` (GIF) with `INVALID_RESOLUTION` and blocks local video inputs fail-closed (`VIDEO_UPSCALE_REQUIRES_FLOW_CLIP`). |
+| `videoLastFrame` | Sidebar · Video | `RUNTIME_VERIFIED` | ✅ | ✅ | Decodes actual ending video frame via `mediabunny` WebCodecs `VideoSampleSink` (fallback HTML `<video>` seek to `duration - 0.001`), with `waitForMedia({ playbackRecovery: true })` and exact `captureStitchVideo` fallback (2 attempts, 600 ms backoff on transient blob revocation). Uploads real JPEG (`0.93`) to active Flow project and renders inline (`isMediaHolder: true`). |
+| `videoConcat` | Sidebar · Video | `RUNTIME_VERIFIED` | ✅ | – | Offline WebCodecs + `mediabunny 1.65.0` stitcher (`OfflineStitchEngine.ts` + `BrowserStitchEngine.ts`, `cut`/`crossfade`, software WebM recovery on codec loss) with optional cut-only MP4 FFmpeg `NativeStitchBridge` fallback (`com.flowgraph.stitch`). Expands `Extend Forward` `segments`, captures exact Flow MP4s via `captureStitchVideo`, and persists durable `stitch-idb:` output. See [`PROFESSIONAL_FILM_DELIVERY.md`](../flowgraph-extension/docs/PROFESSIONAL_FILM_DELIVERY.md). |
+| `download` | Sidebar · Đầu ra | `RUNTIME_VERIFIED` | ✅ | ✅ | Exact media resolution (provider or local `image-idb:` / `stitch-idb:`) & verified `chrome.downloads` export (`Tải xuống` / `Mở`). |
+| `reference` | `palette` only (runnable; omitted from `NodeLibrary` sidebar) | `RUNTIME_VERIFIED` | ✅ | ✅ | Ordered `referenceImages[].mediaId` conditioning (max 3). Kept runnable for templates/legacy graphs; new workflows use unified `i2v` (`Ref` port). |
+| `imageWatermarkRemove` | `palette` only (runnable; omitted from `NodeLibrary` sidebar) | `RUNTIME_LOCAL` | ✅ | ✅ | Local reverse-alpha Gemini watermark restoration (`@pilio/gemini-watermark-remover`, max 45 MB / 36 MP) → new `image-idb:` PNG (`0` credits). Preserves original `mediaId` unchanged (`watermarkStatus: 'unchanged'`) when no compatible watermark is validated. See [`GEMINI_WATERMARK_INTEGRATION.md`](../flowgraph-extension/docs/GEMINI_WATERMARK_INTEGRATION.md). |
+| `videoWatermarkRemove` | `palette` only (runnable; omitted from `NodeLibrary` sidebar) | `RUNTIME_LOCAL` | ✅ | ✅ | Local FDnCNN/ONNX visible watermark removal inside a disposable same-origin iframe with realm-isolated `File`/`DataTransfer` (max 250 MB, 360 s timeout) → new `stitch-idb:` MP4 (`0` credits). Preserves original video identity unchanged on low detection confidence. See [`GEMINI_WATERMARK_INTEGRATION.md`](../flowgraph-extension/docs/GEMINI_WATERMARK_INTEGRATION.md). |
+| `uploadImage` | Hidden (`HIDDEN_NEW_WORKFLOW_KINDS`) | `RUNTIME_VERIFIED` | ✅ | ✅ | Internal/legacy upload executor (hidden from new-node palette; superseded by `imageInput`). |
+| `mediaInput` | Hidden (`HIDDEN_NEW_WORKFLOW_KINDS`) | `RUNTIME_VERIFIED` | ✅ | – | Internal/legacy project media injector (hidden from new-node palette; superseded by `imageInput` / `videoInput`). |
+| `imageTransform` | Schema-only (filtered from `palette`) | `RUNTIME_PARTIAL` | – | – | Provider shape partially explored; no registered executor. |
+| `cancelGeneration` | Schema-only (filtered from `palette`) | `RUNTIME_PARTIAL` | – | ✅ | Provider returns `FAILED_PRECONDITION` on terminal jobs; no DAG executor. |
+| `creationAgent` | Schema-only (filtered from `palette`) | `RUNTIME_PARTIAL` (`UI_ONLY`) | – | – | Documented SSE surface; not part of Studio DAG runtime. |
+| `likenessCheck`, `likenessList`, `characterAssign` | Schema-only (filtered from `palette`) | `RUNTIME_VERIFIED` / `UI_ONLY` | – | – | Adapter/doc definitions exist; no standalone Studio DAG executor. |
+| `condition`, `delay`, `note` | Schema-only (filtered from `palette`) | `LOCAL_UTILITY` / `UI_ONLY` | – | – | Unregistered local logic/annotation types (fail closed with `UNSUPPORTED_NODE` if submitted). |
+| `audioInput` | Ports-only placeholder | `COMING_SOON` | – | – | Disabled placeholder port (`connectable: false`); no Flow audio ingest executor. |
 
-### Removed Legacy Node Kinds
-- **`preview` (`Xem trước`)**: Removed (`2026-12-01`). Extracted previews render directly inside `videoLastFrame` and generating nodes; `workflowPersistence.ts` (`WORKFLOW_SCHEMA_VERSION = 5`) automatically splices legacy `preview` nodes on load.
-- **`sceneGroup`**: Removed (`2026-11-27`, commit `1d07446b`) to simplify storyboard templates and node wiring.
+### Removed Legacy Node Kinds & Ports
+
+- **`preview` (`Xem trước`)**: Removed (`2026-12-01`). Previews render inline inside `videoLastFrame` and generating/transform nodes (`isMediaHolder: true`); `workflowPersistence.ts` (`WORKFLOW_SCHEMA_VERSION = 5`) automatically splices legacy `preview` nodes on load and migrates their `runtimeResults` upstream.
+- **`sceneGroup`**: Removed (`2026-11-27`) to simplify storyboard templates and node wiring.
+- **Legacy `Char` port on generation nodes**: Dropped from `t2i`, `i2v`, and `reference` in `ports.ts` (commits `425dfd88` / `20c16e34`); character continuity is driven via unified `i2v` `Ref` images (`1–3`) and Director Film Bible / prompt compilation.
 
 ---
 
-## 2. Classification Definitions & Invariants
+## 2. Classification Definitions & Runtime Invariants
 
-- **`RUNTIME_VERIFIED`**: Executor + adapter/local engine implemented and backed by real observed execution artifacts (while remembering live Flow calls still depend on active account session, quota, and provider UI stability).
-- **`RUNTIME_LOCAL`**: Implemented and verified locally inside Chrome/IndexedDB (`0` Flow credits used).
-- **`LOCAL_UTILITY`**: Utility/prompt transform with no direct Google Flow media generation call.
-- **`RUNTIME_PARTIAL`**: Endpoint or executor is partially wired, blocked fail-closed (like `imageUpscale`), or constrained by provider rules.
-- **`UI_ONLY` / `COMING_SOON`**: Schema/port definition only without an enabled `NodeExecutor`. Run validation fails closed with `UNSUPPORTED_NODE` before any provider request is issued.
+- **`RUNTIME_VERIFIED`**: Executor + real adapter/UI route implemented, contract-tested, and backed by observed execution artifacts (live Flow runs still depend on active account session, quota, entitlement, and provider UI stability).
+- **`RUNTIME_LOCAL`**: Implemented and verified locally inside Chrome / IndexedDB (`0` Flow credits used).
+- **`LOCAL_UTILITY`**: Utility/prompt node with no direct Google Flow media generation call.
+- **`RUNTIME_PARTIAL`**: Endpoint or contract is partially explored or constrained by provider preconditions.
+- **`UI_ONLY` / `COMING_SOON`**: Schema/port definition only without a registered `NodeExecutor`. `GraphValidator` fails closed with `UNSUPPORTED_NODE` before any provider request is issued.
 
-**Core runtime invariants:**
-1. **Honest failure over fake success**: Every missing executor, cross-project mismatch, missing upstream `mediaId`, or unattributed download fails closed.
-2. **All active leaf branches execute (`GraphPlanner.executionScope`)**: Only unconnected `PASSIVE_LEAF_KINDS` (`note`, `prompt`, `imageInput`, `videoInput`, `mediaInput`, `imageSelect`) are excluded as `disconnected`. Any active branch leaf (e.g., `videoUpscale`, `videoLastFrame`, `download`) runs automatically.
-3. **Fail-closed Project Gate**: Canvas actions lock within ~1s whenever the Google Flow tab leaves the bound project, logs out, or switches project.
+### Core Runtime & Provenance Invariants
+
+1. **Honest failure over fake success**: Missing executors (`UNSUPPORTED_NODE`), dangling/unknown handles (`DANGLING_EDGE`, `INVALID_EDGE_HANDLE`), disabled ports (`UNVERIFIED_LAST_FRAME`), cross-project mismatches (`PROJECT_ISOLATION`), untrusted `"current"` project IDs (`mediaProvenance.ts`), missing upstream `mediaId`s, and unattributed downloads fail closed.
+2. **Unified semantic connection guards (`ports.ts` → `checkNodeConnectionSemantics`)**:
+   - `VIDEO_UPSCALE_REQUIRES_FLOW_CLIP`: Flow `videoUpscale` accepts only genuine Flow video clips (blocks `videoConcat`, `videoWatermarkRemove`, `videoUpscale`, and local `videoInput` IDs).
+   - `EXTEND_REQUIRES_FLOW_CLIP`: Flow `extend` accepts only genuine Flow video clips (blocks local stitched/upscaled/watermark-cleaned outputs).
+   - `IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE`: Flow `imageUpscale` (`2K`/`4K`) accepts only Flow-generated images (blocks `uploadImage`, `imageWatermarkRemove`, `imageUpscale`, `videoLastFrame`, `storyboardSplit`, and local `imageInput` IDs).
+   - `STORYBOARD_REQUIRES_UPSCALE`: `storyboardSplit` rejects direct `t2i` / `imageSelect` connections and requires a `4K` `imageUpscale` stage first.
+3. **All active leaf branches execute (`GraphPlanner.executionScope`)**: Only unconnected `PASSIVE_LEAF_KINDS` (`note`, `prompt`, `imageInput`, `videoInput`, `mediaInput`, `imageSelect`) are excluded as `disconnected`. Any active branch leaf (e.g., `videoUpscale`, `videoLastFrame`, `download`) runs automatically.
+4. **Fail-closed Project Gate**: Canvas actions lock whenever the Google Flow tab leaves the bound project, logs out, or switches project.

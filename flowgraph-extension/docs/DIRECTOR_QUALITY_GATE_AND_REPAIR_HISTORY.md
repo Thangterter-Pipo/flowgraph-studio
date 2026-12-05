@@ -1,28 +1,48 @@
-# Director OS — Quality Gate and bounded repair history
-Date: 2026-11-14
+# Director OS — Quality Gate & Bounded Repair History
 
-## Implemented
-- `src/agent/evaluation/ProductionQualityGate.ts`: project-wide read-only action plan for rendered shot nodes and Stitch. Classifies unverified/stale/partial reviews, inconsistent verdict/findings, reference gaps, compact-prompt requirements, safe selective repair candidates, and sampled visual acceptance. Prioritizes evidence gaps before edits. Does not claim full motion, cross-shot continuity, audio, or delivery acceptance.
-- `src/agent/evaluation/RepairLedger.ts`: local project-scoped bounded history (100 records, no silent eviction); at most two authorized repair edits per shot per Film Bible revision. Stores media ID, source/proposed prompt fingerprints, counts of earlier findings, time, and intent/applied status. No raw prompt, attachment, token or signed URL. A same-media or repeated-prompt edit is blocked; the next attempt needs new media and a newer source-bound review of the expected prompt. No payment or provider action here.
-- `src/agent/FlowGraphAgentTools.ts`: new get_quality_action_plan tool, fresh option for run_autonomous_qc; apply_selective_repair verifies the current evidence, complete brief, attempt history, and approval; reserves the attempt before mutation (a conservative fail-closed reservation can consume an attempt even if the edit does not commit). Confirms history after an actual edit; failed confirmation does not falsely report the graph unchanged. Render requires its existing separate approval.
-- `src/agent/visionQcReview.ts` / `visionQcEvidence.ts`: briefCoverage metadata (complete_input, truncated_input, absent). Legacy reviews without coverage can still be inspected; applying selective repair requires fresh complete-input evidence. Complete input means the brief was included in the model request, not proof that the model understood all instructions.
-- Core and self-healing skill instruct the agent to inspect project-wide quality, resolve evidence gaps, propose one scoped repair, separately authorize render, and recheck new media before the next repair.
+> **Status (`2026-12-05`, commit `63071b85`):** Active project-wide Visual QC gate, bounded repair ledger, and Master Delivery authorization boundary in `flowgraph-extension` (`v0.1.4`).
 
-## Acceptance boundary
-- Read-only action planning does not dispatch a generation. This is not automatic full production/paid render orchestration.
-- Three sampled video frames are still used; no full-motion/audio/cross-shot quality certification. A sample-pass is not movie acceptance.
-- The ledger governs apply_selective_repair, not all ordinary user-directed graph editing routes; the core prohibits bypassing the gate. localStorage is not a cross-tab transactional database.
-- Per-shot limit is scoped to the current Film Bible revision; no automatic revision bump or journal reset. If the ledger reaches capacity or becomes corrupt, fail closed rather than discard history.
-- MyPC source accessible; Chrome remote debugging port 9222 refused the connection during this turn. No live UI workflow, provider generation or fresh review performed. No planned graph changes, no commit/push/reset.
+---
 
-## Validation
-- npx tsc --noEmit and npm run typecheck: PASS.
-- Focused six test files / 54 tests: PASS, including 5 additional cases in DirectorAutonomousQc.test.ts.
-- git diff --check: exit 0; existing generated SW LF/CRLF warning.
-- Full regression log: evidence/DIRECTOR_QUALITY_GATE_FULL_REGRESSION_20261114.log.
-- Build log: evidence/DIRECTOR_QUALITY_GATE_BUILD_20261114.log.
-- Initial integration backup: evidence/director_quality_gate_backup_20261114_155321.
+## Modules & Verified Contracts
 
-## Next implementation
-P0: exact source capture with bounded worker-side cancellation, unique provider operation ownership and no stale media attribution; live full-brief rescan and approved one-shot repair -> render -> fresh re-evaluation.
-P1: pairwise end/start frame continuity, sampled temporal action analysis, general guarded prompt compression, and measured audio/content QA. Separate verified capability from proposed feature.
+### 1. [`src/agent/evaluation/ProductionQualityGate.ts`](../src/agent/evaluation/ProductionQualityGate.ts)
+- **Read-only project-wide assessment (`inspectProductionQuality`)**: Evaluates all rendered shot nodes (`SHOT_KINDS`: `t2v`, `i2v`, `reference`, `interpolation`, `extend`) and final `videoConcat` (Stitch) nodes against saved Vision reviews, `RepairLedger` history, and `evaluateContinueSafety()`. Never dispatches renders (`renderDispatched: false`).
+- **Action classification & priority order** (evidence gaps prioritized ahead of edits):
+  1. `CHECK_RENDER` (priority `0`): shot/final has no current successful project-scoped video `mediaId`.
+  2. `SCAN` / `RESCAN_FULL_BRIEF` (priority `1`): missing/stale source-bound Vision review, or shot review lacks `briefCoverage === 'complete_input'` / reports truncated brief limitations.
+  3. `HUMAN_REVIEW` (priority `2`): contradictory `acceptable` verdict with high/medium findings, blocked repair history (attempt limit or recheck required), missing connected reference still comparison, or non-actionable defects.
+  4. `PROPOSE_REPAIR` / `COMPACT_PROMPT` (priority `3`): safe selective repair candidate from `planSelectiveRepair()` (ordered by fewest `regenerateNodeIds`, then highest count of high-severity findings); classifies as `COMPACT_PROMPT` when the proposed prompt exceeds `FLOW_PROMPT_SAFE_LIMIT = 1150` chars.
+  5. `SAMPLES_ACCEPTABLE` (priority `4`): current sampled frames acceptable with all connected references checked.
+- **Film-level gate outputs**:
+  - `sampleGate`: `'SAMPLED_ACCEPTABLE'` only when `shots.length > 0`, `finals.length > 0`, and every shot and final is `SAMPLES_ACCEPTABLE`; otherwise `'NOT_CLEARED'`.
+  - `nextAction`: `'WAIT_RUNTIME'` while nodes are running/queued, the highest-priority actionable shot/final item, or `'MANUAL_FINAL_QC'` once sampled checks clear.
+  - Explicit `UNVERIFIED` flags for `fullMotion`, `audio`, `crossShotContinuity`, and `delivery` — sampled visual acceptance is never presented as full-film acceptance.
+
+### 2. [`src/agent/evaluation/RepairLedger.ts`](../src/agent/evaluation/RepairLedger.ts)
+- **Project-scoped bounded ledger**: Stored in `localStorage` under `flowgraph.repairLedger.v1.<projectId>` (`MAX_RECORDS = 100`, `100,000`-char raw limit, fail-closed `REPAIR_LEDGER_INVALID` on corruption or capacity — no silent eviction).
+- **Attempt cap**: `MAX_ATTEMPTS = 2` authorized repair edits per shot per Film Bible revision (`bibleRevision`).
+- **Sanitized metadata only**: Each attempt records `{ nodeId, mediaId, bibleRevision, sourceFingerprint, proposedFingerprint, beforeHigh, beforeMedium, createdAt, state: 'authorized_edit' | 'applied' }`. Zero raw prompts, attachments, OAuth tokens, or signed URLs are stored.
+- **Anti-loop state machine (`assessRepairHistory`)**:
+  - Outcomes: `NOT_ATTEMPTED`, `WAIT_NEW_MEDIA`, `PROMPT_CHANGED`, `RECHECK_REQUIRED`, `SAMPLES_IMPROVED`, `REVIEW_STILL_REQUIRED`.
+  - Blocks duplicate same-media or identical-prompt edits (`REPAIR_ATTEMPT_LIMIT_OR_DUPLICATE`). A second attempt requires newly rendered media (`mediaId !== last.mediaId`), a prompt matching `last.proposedFingerprint`, and a newer source-bound Vision review (`review.checkedAt > last.createdAt`).
+- **Fail-closed reservation (`reserveRepairAttempt` → `confirmRepairAttempt`)**: `apply_selective_repair` in [`src/agent/tools/qcRepairTools.ts`](../src/agent/tools/qcRepairTools.ts) writes `'authorized_edit'` before calling `updateNodeConfig` and upgrades to `'applied'` after the edit succeeds. A failed/interrupted edit conservatively consumes the reserved attempt rather than allowing blind retries.
+
+### 3. Brief Coverage & Master Delivery Signoff Gate
+- [`src/agent/visionQcReview.ts`](../src/agent/visionQcReview.ts) & [`src/agent/visionQcEvidence.ts`](../src/agent/visionQcEvidence.ts): Track `briefCoverage` (`complete_input` | `truncated_input` | `absent`). Legacy reviews remain inspectable, while `apply_selective_repair` enforces `briefCoverage === 'complete_input'` (requiring `run_autonomous_qc({ fresh: true })` if a prior review had truncated input).
+- [`src/agent/MasterSignoff.ts`](../src/agent/MasterSignoff.ts) & [`src/agent/tools/masterTools.ts`](../src/agent/tools/masterTools.ts): Connect the Quality Gate to Master Delivery (`prepare_master`, `verify_master`, `download_master`). Export requires `masterQualityAuthorized(quality, signed)`:
+  - `hasCompleteReviewEvidence(quality)` must pass (every shot and the single final Stitch node have current, full-brief, complete-reference reviews and `renderSafety.allowed === true`).
+  - Either `quality.sampleGate === 'SAMPLED_ACCEPTABLE'` OR an explicit deterministic user sign-off (`explicitMasterSignoff` → `SIGN_OFF_OVERRIDE` executed in [`FlowGraphAgent.ts`](../src/agent/FlowGraphAgent.ts)).
+  - Re-verifies `currentMasterQuality().identity` after tool execution (`MASTER_QUALITY_EVIDENCE_CHANGED`).
+
+---
+
+## Acceptance Boundaries
+
+- **Read-only planning vs paid execution**: `get_quality_action_plan` never dispatches renders or edits. Applying a repair and running `Continue` remain separate steps with explicit approval boundaries.
+- **Sampled frame boundary**: Vision QC inspects 3 sampled frames per video clip and at most 1 connected reference still; full motion, audio sync, and cross-shot continuity remain unverified until human review.
+- **Ledger scope & storage**: `RepairLedger` governs `apply_selective_repair` (`CORE_RULES` prohibits bypassing via generic `update_node_config`); `localStorage` is project-scoped but not a cross-tab transactional database. Per-shot attempt counts are scoped to the active `FilmBible.revision` with no automatic revision bump or silent reset.
+
+## Historical Baseline Evidence
+
+- Initial Quality Gate milestone (`2026-11-14`) regression log preserved at [`evidence/DIRECTOR_QUALITY_GATE_FULL_REGRESSION_20261114.log`](../evidence/DIRECTOR_QUALITY_GATE_FULL_REGRESSION_20261114.log). Ongoing automated regression tests live in [`tests/unit/DirectorAutonomousQc.test.ts`](../tests/unit/DirectorAutonomousQc.test.ts) and [`tests/unit/DirectorMasterSignoff.test.ts`](../tests/unit/DirectorMasterSignoff.test.ts) (see [`tests/README.md`](../tests/README.md)).

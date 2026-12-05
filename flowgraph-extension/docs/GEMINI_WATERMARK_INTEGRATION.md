@@ -1,89 +1,93 @@
-# FlowGraph — Gemini watermark post-processing
+# FlowGraph — Gemini Watermark Integration
 
-This optional feature integrates **@pilio/gemini-watermark-remover** (MIT), sourced from
-https://github.com/GargantuaX/gemini-watermark-remover.
+**Last reconciled:** `2026-12-05` (commit `63071b85`, `v0.1.4`) against [`ImageWatermarkRemoveExecutor.ts`](../src/runtime/executors/ImageWatermarkRemoveExecutor.ts), [`VideoWatermarkRemoveExecutor.ts`](../src/runtime/executors/VideoWatermarkRemoveExecutor.ts), [`src/ui/watermark/main.ts`](../src/ui/watermark/main.ts), [`watermark.html`](../watermark.html), [`copy-watermark-assets.mjs`](../scripts/copy-watermark-assets.mjs), [`watermark-postprocess.mjs`](../scripts/watermark-postprocess.mjs), [`ports.ts`](../src/ui/studio/ports.ts), and [`WorkflowNode.tsx`](../src/ui/studio/WorkflowNode.tsx).
 
-## In Studio
+This optional, local-only feature integrates **`@pilio/gemini-watermark-remover`** (`^1.0.46`, MIT), sourced from `https://github.com/GargantuaX/gemini-watermark-remover`. All processing runs on-device with **0 Flow credits** and zero external API calls.
 
-1. Generate/download media using the normal FlowGraph workflow.
-2. On the **Download** node select **Xóa watermark**. A separate local-processing page opens.
-3. **Ảnh Gemini:** choose an image; select **Xử lý ảnh**; compare source and result; download PNG.
-4. **Video Gemini / Veo:** choose **Mở trình xử lý video cục bộ**, select the downloaded
-   MP4/WebM file, process and download the result. The video page uses locally packaged
-   WebCodecs/Mediabunny/ONNX resources. No provider API calls or Flow credits are used.
+---
 
-The video page is a separate post-export step: Chrome extensions cannot automatically read
-the local downloaded file path, and the UI does not pretend it can. Source files remain unchanged.
+## 1. Local Engine Packaging (`public/watermark-engine/`)
 
-## Workflow nodes (direct canvas execution)
+During `npm run build`, [`scripts/copy-watermark-assets.mjs`](../scripts/copy-watermark-assets.mjs) populates the gitignored `public/watermark-engine/` directory from `node_modules/@pilio/gemini-watermark-remover/dist/` and localizes presentation copy in `video-preview.html` into Vietnamese without altering the underlying algorithm or controls:
 
-Two local post-processing executors are registered in the Studio palette:
+- `public/watermark-engine/video-preview.html` — localized WebCodecs/Mediabunny video processing document (used both standalone and inside the disposable iframe)
+- `public/watermark-engine/video-app.js` — bundled upstream video processor & ONNX Web runner
+- `public/watermark-engine/LICENSE` — upstream MIT license
+- `public/watermark-engine/models/allenk-fdncnn/` — FDnCNN FP32 ONNX models (`model_core_fp32_86x74.onnx`, `model_core_fp32_104.onnx`, `model_core_fp32_200.onnx`, `onnx-manifest.json`)
+- `public/watermark-engine/onnxruntime/` — ONNX Runtime Web WASM SIMD-threaded binaries (`ort-wasm-simd-threaded.{js,wasm}`, `ort-wasm-simd-threaded.asyncify.{mjs,wasm}`) plus `LICENSE`, `README.md`, and `ThirdPartyNotices.txt`
 
-- **Xóa watermark ảnh** (`imageWatermarkRemove`): IMAGE input → IMAGE output.
-  Applies Gemini reverse-alpha restoration and saves a **new `image-idb:`** PNG in
-  the active project's IndexedDB. The image passes to Output Preview and
-  Download; original pixels/ID remain unchanged. When no supported watermark
-  is detected, the node fails without inventing a cleaned result.
-- **Xóa watermark video** (`videoWatermarkRemove`): VIDEO input → VIDEO output.
-  Uses the bundled upstream video engine in a same-origin, temporary iframe,
-  performing FDnCNN processing on actual video bytes; a **new `stitch-idb:`**
-  MP4 is stored per project, passed downstream to Preview and Download.
-  The original MP4 is preserved, including its separate artifact identity.
+The MV3 manifest (`public/manifest.json`) includes `'wasm-unsafe-eval'` in `content_security_policy.extension_pages` so local ONNX WASM inference runs offline inside extension pages.
 
-Both nodes are **LOCAL** after end-to-end on-canvas verification on 2026-11-11:
-`image-idb:c9f9ad66-c845-436f-88cf-5b688d35c7dc` →
-`image-idb:27007cc5-0b5e-4dbb-a749-ae88175fd550` (Downloaded PNG), and
-`stitch-idb:718b521a-5062-45c9-bff7-f3a873b32303` →
-`stitch-idb:c5944568-4ccc-4994-aea4-1f851332a148` (Downloaded MP4).
-The sources were real local copies of Flow media or a Gemini-marked source image;
-no synthetic provider-generated media IDs or paid generation calls were used.
+---
 
-**Source boundary:** Reading older Google Flow media by `mediaId` may fail when
-Google Flow's signed media URL has expired or a tile is no longer accessible.
-Import/attach an authorized local source, or use a fresh playable media URL;
-do not claim that a failed provider re-fetch is successfully handled. The
-processed `image-idb:` / `stitch-idb:` output is a local Studio artifact,
-**not a newly uploaded Google Flow provider media ID**. Provider generation nodes
-such as I2V require a separate verified Flow image upload and should not treat
-local artifact IDs as provider-uploaded media.
+## 2. Workflow Executors (Direct Canvas Execution)
 
-## Command line (local files only)
+Two `RUNTIME_LOCAL` executors are registered in `src/runtime/executors/index.ts` (`RUNTIME_SUPPORTED_KINDS`) and `src/ui/studio/model.ts` (`palette`), runnable directly inside Studio workflows, templates, and AI Director graphs (note: `NodeLibrary.tsx`'s current 16-card sidebar omits them in favor of primary generation/post nodes, while graphs containing them execute normally):
+
+### 2.1 Image Watermark Removal (`imageWatermarkRemove` — [`ImageWatermarkRemoveExecutor.ts`](../src/runtime/executors/ImageWatermarkRemoveExecutor.ts))
+
+- **Ports & budgets:** `IMAGE` input → `IMAGE` output; max source size **`45 MB`** (`45_000_000` bytes), max resolution **`36 MP`** (`36_000_000` pixels).
+- **Source acquisition:** Reads local `image-idb:` artifacts directly from `ImageArtifactStore`, fetches verified `https://` / `blob:` / `data:image/` URLs, or falls back to Flow-tab `adapter.captureImageBytes()` when cross-origin `/asb/` or authenticated CDN headers block direct fetch.
+- **Processing:** Draws decoded `ImageBitmap` to Canvas 2D and calls `removeWatermarkFromImageData(original, { adaptiveMode: 'auto' })` (reverse-alpha blending restoration).
+- **Confidence / non-detection fallback (preserving unchanged media):** When `!cleaned.meta.applied` (no compatible Gemini watermark validated), the executor does **not** fail the graph and does **not** fabricate a cleaned copy. Instead, it passes through the **original `mediaId` unchanged** with `watermarkStatus: 'unchanged'`, `fileName: 'original-unchanged.<ext>'`, and `watermarkReason` (surfaced on the canvas card as badge `Giữ ảnh gốc` in [`WorkflowNode.tsx`](../src/ui/studio/WorkflowNode.tsx)).
+- **Cleaned output:** When `cleaned.meta.applied === true`, encodes PNG, saves a **new `image-idb:`** artifact in the active project's IndexedDB (`saveImageArtifact`), and sets `watermarkStatus: 'cleaned'`; the original asset remains untouched.
+
+### 2.2 Video Watermark Removal (`videoWatermarkRemove` — [`VideoWatermarkRemoveExecutor.ts`](../src/runtime/executors/VideoWatermarkRemoveExecutor.ts))
+
+- **Ports & budgets:** `VIDEO` input → `VIDEO` output; max source size **`250 MB`** (`MAX_SOURCE_BYTES = 250_000_000`), overall processing timeout **`360 s`** (`TIMEOUT_MS = 360_000`), iframe load timeout **`20 s`**, post-process metadata probe timeout **`15 s`** (`mediabunny` `Input` with HTML `<video>` fallback).
+- **Source acquisition:** Loads `stitch-idb:` directly from `StitchArtifactStore`, fetches a verified playback URL (via `previewUrl` or `waitForMedia({ playbackRecovery: true })`), or falls back to Flow-editor `adapter.captureStitchVideo()` when CORS blocks direct fetch.
+- **Same-origin disposable iframe & realm isolation (`processVideoWatermarkLocally`):**
+  1. Mounts a hidden `1×1` same-origin `<iframe>` (`opacity: 0`, `pointer-events: none`, `aria-hidden="true"`, always removed in `finally`) pointing to `chrome.runtime.getURL('watermark-engine/video-preview.html')`.
+  2. Shims `frameWin.requestAnimationFrame` / `cancelAnimationFrame` via `16 ms` `setTimeout` / `clearTimeout` so background tabs or `1px` iframes never throttle `video-app.js` frame yields.
+  3. **Realm isolation:** Constructs `Blob`, `File`, `DataTransfer`, and `Event('change')` **inside the iframe's own `contentWindow` realm** (`new frame.Blob`, `new frame.File`, `new frame.DataTransfer`, `new frame.Event`) before assigning `fileInput.files` and clicking `#processBtn`. This is required because upstream Mediabunny performs realm-sensitive `instanceof File` / `instanceof Blob` checks.
+  4. Polls `#downloadBtn` (`aria-disabled="false"` + `blob:` href) or `#status[data-tone="error"]`, reads the processed MP4 bytes, validates `video/mp4` and metadata, and persists a **new `stitch-idb:`** MP4 via `saveStitchArtifact()`.
+- **Confidence fallback (preserving unchanged media):** When the video engine rejects due to low detection confidence or absent watermark (`/检测置信度偏低|confidence.*low|no.*watermark/i`), the executor does **not** invent a cleaned MP4 or abort the workflow — it passes through the **original input video `mediaId` unchanged** (`fileName: input.fileName || 'original-unchanged.mp4'`).
+
+---
+
+## 3. Standalone Extension Page (`watermark.html` + `src/ui/watermark/main.ts`)
+
+[`watermark.html`](../watermark.html) is built as a dedicated Vite entry point (`vite.config.ts`) powered by [`src/ui/watermark/main.ts`](../src/ui/watermark/main.ts):
+
+- **Ảnh Gemini tab:** Accepts local `PNG / JPEG / WebP / AVIF` files up to **`40 MB`** and **`36 MP`**, runs `removeWatermarkFromImageData(input, { adaptiveMode: 'auto' })`, displays Before/After comparison, reports `decisionTier` or `skipReason` without modifying unvalidated images, and downloads `*-watermark-clean.png`.
+- **Video Gemini / Veo tab:** Links to `./watermark-engine/video-preview.html` so users can drop downloaded MP4/WebM files for local FDnCNN/ONNX processing and export without uploading media to any external service.
+- **Studio integration note:** The Download node toolbar in [`WorkflowNode.tsx`](../src/ui/studio/WorkflowNode.tsx) exposes **Tải xuống** and **Mở**; local post-export cleanup runs either via the standalone `watermark.html` extension page (Chrome extensions cannot automatically read arbitrary local download paths) or directly inside a workflow graph using `imageWatermarkRemove` / `videoWatermarkRemove`. Source files remain unchanged.
+
+---
+
+## 4. Source & Media-Provenance Boundaries
+
+- **Expired Flow URLs:** Reading older Google Flow media by `mediaId` may fail if Flow's signed URL expired or the tile is no longer accessible. Import an authorized local copy or refresh playable media; failed provider re-fetches never claim success.
+- **Local artifact vs. Flow provider media:** Outputs (`image-idb:` / `stitch-idb:`) are durable project-scoped Studio artifacts, **not** Google Flow provider media IDs.
+- **Unified connection guards ([`ports.ts`](../src/ui/studio/ports.ts) → `checkNodeConnectionSemantics`):**
+  - `imageWatermarkRemove` cannot feed into Flow `imageUpscale` (`2K`/`4K`) — upscale **before** removing the watermark (`IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE`).
+  - `videoWatermarkRemove` cannot feed into Flow `videoUpscale` or `extend` — run Flow upscale/extend **before** local watermark removal (`VIDEO_UPSCALE_REQUIRES_FLOW_CLIP`, `EXTEND_REQUIRES_FLOW_CLIP`).
+  - Provider generation nodes such as `i2v` require a verified Flow image upload (handled explicitly via `resolveFlowUpscaleInput` when consuming an `image-idb:` artifact).
+
+---
+
+## 5. Command Line (Local Files Only)
+
+Implemented in [`scripts/watermark-postprocess.mjs`](../scripts/watermark-postprocess.mjs):
 
 ```bash
-npm run watermark:remove -- --input "C:\\path\\to\\image.webp" --json
-npm run watermark:remove -- --input "C:\\path\\to\\video.mp4" --json
-npm run watermark:remove -- --input "C:\\path\\to\\video.mp4" --output "C:\\path\\to\\clean.mp4"
+npm run watermark:remove -- --input "C:\path\to\image.webp" --json
+npm run watermark:remove -- --input "C:\path\to\video.mp4" --json
+npm run watermark:remove -- --input "C:\path\to\video.mp4" --output "C:\path\to\clean.mp4"
 ```
 
-- Output defaults to `*-watermark-clean.png` or `*-watermark-clean.mp4`.
-- Existing files and the original input **cannot be overwritten**.
-- Images report `applied`, `decisionTier` or a `skipReason`; if no compatible watermark
-  is validated, they are not falsely reported as cleaned.
-- Video tracks are re-encoded by the upstream tool; source audio is retained only when
-  supported. Inspect output quality and metadata before use.
-- Video CLI uses an optional Playwright headless Chromium runtime. Install it with
-  `npx playwright install chromium-headless-shell` if the executable is missing.
-- No automatic provider download or watermark removal occurs during normal generation.
+- Supported inputs: images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.avif`) and videos (`.mp4`, `.webm`, `.mov`, `.m4v`).
+- Output defaults to `*-watermark-clean.png` or `*-watermark-clean.mp4`; existing files and the original input **cannot be overwritten** (`flag: 'wx'`).
+- Images report `applied`, `decisionTier`, or `reason` (`skipReason`) and exit with code **`2`** when skipped (`applied: false`).
+- Video CLI runs with `allowLowConfidence: false`, re-encodes video tracks (retaining compatible source audio), and requires Playwright headless Chromium (`npx playwright install chromium-headless-shell` if missing).
+- No automatic provider download or watermark removal occurs during normal Flow generation.
 
-## Scope & limitations
+---
 
-The algorithm targets **visible Gemini/Veo-style overlays** on authorized media, not invisible
-provenance marks such as SynthID or arbitrary watermarks. Detection is not guaranteed;
-high-frequency detail and typography may change in the affected corner. Only process
-media that you own or have permission to modify and observe applicable provider terms.
-Maintain provenance metadata separately; altering pixels does not change AI origin.
+## 6. Scope, Limitations & Local Acceptance Evidence
 
-## Local acceptance evidence (2026-11-11)
-
-- Gemini image fixture: `applied=true`, `decisionTier=validated-match`; local browser
-  image UI displayed both versions.
-- Flow-generated MP4: source and cleaned output both 1280×720 H.264, 72 frames,
-  3.029333 seconds, with 142 AAC audio packets. The bundled browser video interface
-  displayed completion at 100% and downloaded a separate file.
-- Build: Vite + TypeScript + extension service worker compile.
-
-## License and source
-
-The upstream engine is licensed under **MIT**. Its `LICENSE` and ONNX runtime
-notices are copied into `public/watermark-engine/` by `scripts/copy-watermark-assets.mjs`
-during the build. Do not remove upstream copyright notices.
+- **Scope:** Targets **visible Gemini/Veo-style corner overlays** on authorized media — not invisible provenance marks such as SynthID or arbitrary third-party watermarks. Detection is not guaranteed, and high-frequency detail or corner typography may shift. Only process media you own or have permission to modify, observe applicable provider terms, and retain provenance metadata separately.
+- **Historical local acceptance evidence (2026-11-11):**
+  - On-canvas `imageWatermarkRemove`: `image-idb:c9f9ad66-c845-436f-88cf-5b688d35c7dc` → `image-idb:27007cc5-0b5e-4dbb-a749-ae88175fd550` (`applied=true`, `decisionTier=validated-match`, PNG downloaded).
+  - On-canvas `videoWatermarkRemove`: `stitch-idb:718b521a-5062-45c9-bff7-f3a873b32303` → `stitch-idb:c5944568-4ccc-4994-aea4-1f851332a148` (1280×720 H.264, 72 frames, 3.029333 s, 142 AAC packets preserved, 1,770,416 bytes downloaded).
+- **License & notices:** Upstream `@pilio/gemini-watermark-remover` is MIT-licensed. Its `LICENSE` and ONNX Runtime notices (`LICENSE`, `ThirdPartyNotices.txt`) are copied into `public/watermark-engine/` by `scripts/copy-watermark-assets.mjs` during build. Do not strip upstream copyright notices.

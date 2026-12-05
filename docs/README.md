@@ -4,7 +4,7 @@ Bộ tài liệu của **FlowGraph Studio** (`Thangterter-Pipo/flowgraph-studio`
 
 ---
 
-## 1. Tài liệu sống (cập nhật theo `v0.1.4`, `2026-12-02`)
+## 1. Tài liệu sống (cập nhật theo `v0.1.4`, `2026-12-05`, commit `63071b85`)
 
 | Tài liệu | Nội dung |
 |---|---|
@@ -13,11 +13,11 @@ Bộ tài liệu của **FlowGraph Studio** (`Thangterter-Pipo/flowgraph-studio`
 | [AGENTS.md](../AGENTS.md) | Hướng dẫn vận hành & ranh giới an toàn cho AI sessions |
 | [flowgraph-extension/README.md](../flowgraph-extension/README.md) | Tài liệu kỹ thuật tiếng Anh của gói extension (`v0.1.4`) |
 | [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) | Cấu trúc thư mục thực tế, luồng phụ thuộc & quy tắc kiến trúc |
-| [FLOWGRAPH_RUNTIME_CAPABILITY_MATRIX.md](FLOWGRAPH_RUNTIME_CAPABILITY_MATRIX.md) | Ma trận 19 node palette / 21 executor runtime & trạng thái kiểm chứng |
+| [FLOWGRAPH_RUNTIME_CAPABILITY_MATRIX.md](FLOWGRAPH_RUNTIME_CAPABILITY_MATRIX.md) | Ma trận 16 node hiển thị Palette / 19 spec / 21 executor runtime & trạng thái kiểm chứng |
 | [CHANGELOG.md](CHANGELOG.md) | Lịch sử các mốc nâng cấp theo ngày (append-only) |
 | [PROJECT_GOALS_AND_TIMELINE.md](PROJECT_GOALS_AND_TIMELINE.md) | Mục tiêu sản phẩm, hạng mục hoàn thành & giới hạn hiện tại |
-| [PROJECT_CONTEXT_MASTER.md](PROJECT_CONTEXT_MASTER.md) | Bối cảnh tổng hợp liên phiên (kèm phụ lục cập nhật `2026-12-02`) |
-| [.ai/PROJECT_CONTEXT.md](../.ai/PROJECT_CONTEXT.md) · [.ai/DECISIONS.md](../.ai/DECISIONS.md) | Context bootstrap & chuỗi quyết định kiến trúc (`DEC-0001`..`DEC-0009`) |
+| [PROJECT_CONTEXT_MASTER.md](PROJECT_CONTEXT_MASTER.md) | Bối cảnh tổng hợp liên phiên (kèm phụ lục cập nhật `2026-12-05`) |
+| [.ai/PROJECT_CONTEXT.md](../.ai/PROJECT_CONTEXT.md) · [.ai/DECISIONS.md](../.ai/DECISIONS.md) · [.ai/QUALITY_GATES.md](../.ai/QUALITY_GATES.md) · [.ai/HANDOFF.md](../.ai/HANDOFF.md) | Context bootstrap, chuỗi quyết định kiến trúc (`DEC-0001+`), quality gates & handoff snapshot |
 
 ---
 

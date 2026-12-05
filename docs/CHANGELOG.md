@@ -1,5 +1,52 @@
 # CHANGELOG
 
+## 2026-12-05 — Unified I2V/Ref, Mandatory 4K Storyboard 9-Grid, Pro Templates, AI Director OS Upgrades, Offline Stitch & Flow UI Hardening (`63071b85`)
+
+### Added / Changed / Fixed
+- **Unified I2V/Ref Node & Unified Media-Provenance Validation (`20c16e34`, `aea3f140`, `d8a81515`)**:
+  - Unified `Image to Video` (`i2v`) to accept either a `Start` frame (`image`, 1 frame) **or** 1–3 `Ref` (`references`) images (strictly mutually exclusive / XOR, never both at once) with `Prompt`, consolidating I2V and Reference Video into one primary Studio node while retaining the `reference` runtime executor for backward compatibility; dropped the legacy `Char` port from `reference` (`src/ui/studio/ports.ts`).
+  - Centralized `checkNodeConnectionSemantics()` across `GraphValidator`, Studio canvas connection guards, `CompatibleNodesMenu`, `spawnAndConnect`, and AI Director tools (`VIDEO_UPSCALE_REQUIRES_FLOW_CLIP`, `EXTEND_REQUIRES_FLOW_CLIP`, `IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE`, `STORYBOARD_REQUIRES_UPSCALE`).
+- **Storyboard 9-Grid & Calibrated 2K/4K Upscale Verification (`1a6bee3a`, `65655b84`)**:
+  - Restored `storyboardSplit` to the Studio palette with mandatory **4K `imageUpscale`** upstream enforcement (`T2I → Image Upscale 4K → Storyboard Split → I2V → Stitch`), inline **3×3 shot preview grid** (`shotPreviews`), automatic uniform gutter border trimming (`detectUniformGutterTrim`, scanning up to 8% / 48px inward per edge when `cleanBorders` is enabled), parallel shot upload (`UPLOAD_CONCURRENCY = 3`), and port CSS polish.
+  - Calibrated `verifyUpscaleRaster()` (`src/background/flowImageUpscaleUi.ts`) for generative 2K/4K upsampling: 2K (`minLongEdge = 1920`, `minScale = 1.35`, `maxMeanDelta = 32`) and 4K (`minLongEdge = 3600`, `minScale = 2.4`, `maxMeanDelta = 45`, `aspectDelta <= 0.03`).
+- **Pro Built-in Templates & Real Canvas Previews (`91785fec`, `e47e1124`)**:
+  - Cleared legacy stock-art default templates and shipped **11 Built-in Templates** (`BUILTIN_TEMPLATES` in `src/ui/studio/builtinTemplates/`: `5` in `characterAndShortTemplates.ts` + `6` in `productionWorkflowTemplates.ts` = **8** new Pro `tpl-pro-*` workflows + **3** reused film/cooking builders: 60s film + 2 cooking shorts, all aligned with mandatory 4K upscale).
+  - Added automatic real canvas preview capture (`captureAndPersistCanvasPreview` / `extractSafeCanvasPreview`), inferred `durationFormula`, and `sanitizeTemplateNodes()` stripping transient signed URLs and cross-project `mediaId`/`projectId` fields.
+- **AI Director OS Upgrades (`20c16e34`, `7d848b66`, `a86b55a9`, `73326a29`, `31377471`, `eb6530e2`)**:
+  - **Self-Review Loop**: preserves interleaved director commentary across multi-turn tool executions (`mergeInterleavedText` in `FlowGraphAgent.ts`) and enforces self-review/validation before concluding.
+  - **Template `@` Mentions & CRUD**: added `@templateId` autocomplete in the composer (`src/agent/templates/templateMentions.ts`) and full template CRUD tools (`list_workflow_templates`, `inspect_workflow_template`, `save_workflow_template`, `update_workflow_template`, `delete_workflow_template`), bringing `AGENT_TOOLS` to **44 tools** alongside **18 core skills**.
+  - **9Router & Codex SSE Image Generation (`src/agent/gatewayImageClient.ts`)**: discovers image models via `/v1/models/image` (fallback `/v1/models`), supports Codex (`cx/*` / `codex/*`) SSE `text/event-stream` and OpenAI-compatible JSON `/v1/images/generations` payloads via `generate_reference_image`.
+  - **4-Way Image Ingestion & Cross-Turn `import_chat_image`**: supports clipboard paste, Word `.docx` embedded image extraction, file picker, and drag-and-drop with clipboard/DOCX deduplication, inline sent thumbnails, immediate composer chip clearing on send, raised media cap to **16 images/files** (`DIRECTOR_MEDIA_LIMITS`: `maxImages = 16`, `maxFiles = 16`, `maxFrames = 20`), and cross-turn `import_chat_image`.
+  - **Autopilot Auto-Approval & Continuity Rules**: auto-approves canvas destructive/repair edits in Autopilot mode (preserving explicit no-render guards), routes short Vietnamese confirmations (`ok`, `chốt`, `duyệt`, `triển khai`, etc.), and adds cross-episode Stitch/continuity rules.
+  - **SSE Idle Activity Timeout (`src/agent/directorStreaming.ts`)**: resets idle timer on every stream chunk (**180s** `DIRECTOR_STREAM_IDLE_TIMEOUT_MS` / **600s** `DIRECTOR_STREAM_MAX_TOTAL_MS` hard cap) and surfaces `AI_STREAM_TIMEOUT` distinctly from user abort.
+- **Offline Stitch Hardening (`ad4b9ce8`, `e73749b2`)**:
+  - Widened per-stage timeouts in `OfflineStitchEngine.ts` (`FETCH_WAIT_MS = 45s`, `CODEC_STEP_WAIT_MS = 30s`, `AUDIO_ENCODE_WAIT_MS = 60s`, `FINALIZE_WAIT_MS = 90s`, `CLEANUP_SETTLE_WAIT_MS = 4s`) and settled teardown + `pendingOperations` via `Promise.allSettled` so errored/aborted codec teardowns do not falsely fail with `RENDER_CLEANUP_UNCONFIRMED`.
+  - Enabled local WebCodecs software WebM recovery in `BrowserStitchEngine.ts` (retries once with `{ outputFormat: 'webm', preferSoftware: true }` on `RENDER_CONTEXT_OR_CODEC_LOST`).
+  - Hardened `SOURCE_PROBE` tolerances (`SOURCE_END_TAIL_ALLOWANCE = 250ms` A/V end tail clamped to `Math.min(videoEnd, audioEnd)` without padding, `VIDEO_START_TOLERANCE = 1ms`, DCI 4K up to `4096×2304`), raised input caps (`SINGLE_INPUT_CAP = 128 MiB`, `TOTAL_INPUT_CAP = 512 MiB`, `OUTPUT_CAP = 256 MiB`), added chunked direct base64 `data:` URL decoding (`decodeBase64DataUrl`), and emitted safe static reason codes.
+- **Flow UI, Studio UX & Persistence Hardening (`1a0a2f5e`, `c4ab9b32`, `245588d9`, `7c2f49e4`, `63071b85`)**:
+  - Serialized consecutive T2I config switches under `generationUiMutex`, cleared lingering media bindings on pure T2I, dismissed CDK overlays/info panels via real CDP `Escape`, polled aspect-ratio/batch toggle commits, and hardened RPC/DOM image ID attribution (`service-worker.ts`, `flow-content-script.js`, `generationPreflight.ts`).
+  - Hardened Reference Media picker with `/asb/` fingerprint refresh via `Zzl0ze` RPC, search reset, and virtualized scroll wrap.
+  - Accepted both Image chips and collapsed Video duration/resolution chips in `clearRealtimeFrameBindings`.
+  - Bounded credit rerun confirm modal height in `src/ui/studio/main.tsx` and summarized nodes as chips (first 20 visible + `+N bước khác`).
+  - Guarded `workflowPersistence.ts` against inlining IndexedDB-backed media or oversized `data:` URLs (`MAX_INLINE_LOCAL_DATA_URL_CHARS = 120_000`) into `localStorage`.
+- **Vitest Suite Scope**: Expanded to **300 Vitest test files** (`296` under `tests/unit/`, `1` under `src/qa/`, `3` under `src/engine/__tests__/`).
+
+---
+
+## 2026-12-03 .. 2026-12-04 — Verified `imageUpscale`, Unified I2V/Ref Foundation, Director Profile/DOCX/YouTube Bridge & Flow Worker Hardening (`71f2d676`..`85430b79`)
+
+### Added / Changed / Fixed
+- **Auth Identity & `imageUpscale` Verification (`71f2d676`, `f8e0efc0`)**:
+  - Broadened Google Flow account identity DOM probe with WIZ fallback (`src/background/handlers/accountAndProjects.ts`).
+  - Promoted `imageUpscale` to `RUNTIME_VERIFIED` (2K live verified via Flow editor exact Blob capture + `verifyUpscaleRaster`; 4K depends on account entitlement), hid watermark removal nodes from the default `NodeLibrary` palette while preserving executors, disabled the `Utility` palette filter pill, and fixed log drawer CSS.
+- **AI Director Creative, Profile & Document Bridges (`9857280e`, `3031bfe8`, `ee009b1e`, `425dfd88`)**:
+  - Added Character DNA look-dev, Lip-Sync Voice Bible, episodic workflow planning, persistent Director Profile (`DirectorProfileStore.ts`), `.docx` text & embedded image extraction with context budget (`docxText.ts`), YouTube Remake Bridge (`YoutubeRemakeBridge.ts` + `scripts/native_remake_host.py`), `import_chat_image` tool, QC budget deadlock fix, upgraded auto-layout, cooking shorts workflow, and settings/dock UI upgrades.
+- **Runtime & Flow Worker Hardening (`b2dd4898`, `d2f3d1b2`, `5b7308f1`, `dcc2b2cb`, `85430b79`)**:
+  - Hardened Flow Extend SceneBuilder handoff, `VideoLastFrame` capture fallback, and Veo Stitch nominal duration clamping; prevented duplicate media re-downloads; laid unified I2V/Ref node foundation and failed fast on Flow policy/pipelined errors.
+  - Resolved off-screen/uploaded Reference Media via `Zzl0ze` (`PROJECT_MEDIA`) RPC with `existing:<id>` target alias, matched `flow-content.google` thumbnails, and anchored the Flow Components picker root with trusted click fallback.
+
+---
+
 ## 2026-12-02 — Public Release (`Thangterter-Pipo/flowgraph-studio`), Onboarding Auto-Dismiss & Studio Dock Simplification
 
 ### Added / Changed

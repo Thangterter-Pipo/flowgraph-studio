@@ -7,31 +7,35 @@
 
 **FlowGraph Studio** là Chrome Extension (Manifest V3) mã nguồn mở cung cấp không gian làm việc **Node-based Visual Workflow Builder** và **AI Director** dành riêng cho **Google Flow & Veo AI** ([`flow.google.com`](https://flow.google.com/)).
 
-Dự án cho phép nhà sáng tạo nội dung và nhà làm phim AI thiết kế, tự động hóa và kiểm soát chặt chẽ toàn bộ quy trình sản xuất ảnh & video nhiều phân cảnh: từ ý tưởng, mở rộng prompt qua Gemini, tạo ảnh phác thảo (T2I, hỗ trợ batch x2–x4), tạo video có tính liên tục khung hình (I2V, Start–End Interpolation, Reference Images, Extend/Edit, Video Last Frame), xử lý hậu kỳ cục bộ 0 credit (tách lưới Storyboard 9-Grid, xóa watermark ảnh/video, ghép timeline WebCodecs/Mediabunny) cho đến Video Upscale và tải xuống thành phẩm.
+Dự án cho phép nhà sáng tạo nội dung và nhà làm phim AI thiết kế, tự động hóa và kiểm soát chặt chẽ toàn bộ quy trình sản xuất ảnh & video nhiều phân cảnh: từ ý tưởng, mở rộng prompt qua Gemini, tạo ảnh phác thảo (T2I, hỗ trợ batch x2–x4), nâng độ phân giải ảnh 2K/4K (`Image Upscale`), tách lưới Storyboard 9-Grid (bắt buộc Upscale 4K), tạo video có tính liên tục khung hình (`Image to Video` hợp nhất Start Frame & 1–3 Reference Images, Start–End Interpolation, Extend/Edit, Video Last Frame), xử lý hậu kỳ cục bộ 0 credit (ghép timeline WebCodecs/Mediabunny, xóa watermark ảnh/video) cho đến Video Upscale và tải xuống thành phẩm.
 
 ---
 
-## 🌟 Tính Năng Nổi Bật (v0.1.4)
+## 🌟 Tính Năng Nổi Bật (`v0.1.4` · cập nhật `2026-12-05`, commit `63071b85`)
 
-- 🎨 **Studio Canvas trực quan & tinh gọn**:
-  - **19 loại Node khả dụng trong Palette** (**21 executor runtime** trong `src/runtime/executors/index.ts`), chia theo các nhóm rõ ràng: *Đầu vào*, *AI & Tăng cường*, *Ảnh*, *Video*, *Đầu ra*.
-  - Thanh điều hướng trái tối giản 5 mục (**Node**, **Media**, **Mẫu**, **Nhật ký**, **Cài đặt**); hỗ trợ giao diện Tối/Sáng, Ctrl/Cmd+K tìm node nhanh, Undo/Redo, Auto Layout và **16 mẫu quy trình (Templates)** có sẵn kèm Custom Templates.
-- 🤖 **AI Director Neo Đáy (Bottom-Only Full-Height Dock)**:
-  - Khung chat AI Director neo đáy toàn chiều rộng, kéo giãn chiều cao linh hoạt tới tối đa và tự thu gọn khi thao tác canvas.
-  - Trang bị **37 tool-calling** và **18 core skills** theo phòng ban (hỗ trợ gọi nhanh bằng `/skill`, tạo Custom Skills, tự kiểm tra & cài skill làm video từ GitHub repo, phân tích cấu trúc video/Shorts YouTube).
-  - Tích hợp **Universal Story Engine** (mô hình hóa 20 thành phần Story DNA + sinh biến thể hàng loạt), **Film Bible**, **Autonomous Visual QC** & **Selective Repair** ở tầng agent nội bộ với cơ chế duyệt chi phí riêng biệt trước khi render.
-- 🔗 **Liên Mạch Khung Hình & Thực Thi Song Song**:
-  - **Video Last Frame**: Trích xuất frame cuối của video, hiển thị ảnh xem trước trực tiếp trên node và truyền chính xác sang cảnh nối tiếp.
-  - **GraphPlanner (`PASSIVE_LEAF_KINDS`)**: Tự động nhận diện và chạy song song mọi nhánh xử lý đầu cuối (`videoUpscale`, `videoLastFrame`, `extend`, `t2v`, `i2v`, `download`, v.v.) mà không bỏ qua oan các nhánh chưa nối tới `Download`.
-  - **Auto-migrate Schema `v5`**: Tự động nâng cấp workflow đã lưu từ các phiên bản trước (bao gồm loại bỏ node `preview`/`sceneGroup` cũ, bảo toàn kết quả media và đặt lại trạng thái `'skipped'` cũ).
-- 🧩 **Xử Lý Hậu Kỳ Cục Bộ 0 Credit**:
-  - **Stitch / Timeline (`videoConcat`)**: Ghép nhiều clip kèm hiệu ứng cut/crossfade và audio mixing cục bộ ngay trong trình duyệt bằng **WebCodecs + Mediabunny 1.65.0** (không cần server FFmpeg ngoài).
-  - **Xóa Watermark Ảnh & Video**: Khôi phục ảnh Gemini (`@pilio/gemini-watermark-remover`) và xử lý video bằng FDnCNN/ONNX cục bộ trong IndexedDB.
-  - **Storyboard 9-Grid (`storyboardSplit`)**: Tự động cắt lưới cửu cung thành các shot độc lập.
-- 🛡️ **Bảo Mật & Cầu Nối Google Flow An Toàn (Fail-Closed)**:
-  - **Project Gate**: Khóa canvas fail-closed nếu chưa kết nối đúng tài khoản, tab Google Flow hoặc đúng `projectId`.
-  - **Auto-Dismiss Onboarding (`flowOnboardingDismiss.ts`)**: Tự động xử lý và đóng hộp thoại changelog `"Tính năng mới"` đa trang (`gstatic.com`) khi đăng nhập tài khoản Google Flow lần đầu để tránh che khuất composer.
-  - **Không vượt CAPTCHA & không lưu secret**: Toàn bộ cookie, OAuth bearer token, reCAPTCHA token và signed CDN URL không bao giờ bị ghi vào `localStorage`, workflow JSON hay hiển thị ra React UI.
+- 🎨 **Studio Canvas trực quan, Pro Templates & Bảo vệ Credit**:
+  - **16 loại Node hiển thị trong Palette** (trên **19 spec palette khả dụng** và **21 executor runtime** trong `src/runtime/executors/index.ts`; `reference` đã hợp nhất vào `i2v`, còn các node xóa watermark và `uploadImage`/`mediaInput` ẩn khỏi bảng tạo mới nhưng vẫn thực thi đầy đủ cho workflow đã lưu hoặc do AI Director tạo), chia theo 5 nhóm: *Đầu vào*, *AI & Tăng cường*, *Ảnh*, *Video*, *Đầu ra*.
+  - Thanh điều hướng trái tối giản 5 mục (**Node**, **Media**, **Mẫu**, **Nhật ký**, **Cài đặt**); hỗ trợ giao diện Tối/Sáng, Ctrl/Cmd+K tìm node nhanh, Undo/Redo, Auto Layout và **11 mẫu quy trình có sẵn** (`BUILTIN_TEMPLATES`: **8 Pro Built-in Templates** `tpl-pro-*` + **3 mẫu dựng sẵn phim 60s / Cooking Shorts** đồng bộ chuẩn Upscale 4K) cùng Custom Templates tự chụp **real canvas preview** và tự suy diễn **công thức thời lượng**.
+  - Hộp thoại xác nhận chạy lại tiêu tốn credit được giới hạn chiều cao an toàn, hiển thị tổng số bước và tóm tắt danh sách node dạng chip (tối đa 20 chip + `+N bước khác`).
+- 🤖 **AI Director OS Neo Đáy (Bottom-Only Full-Height Dock)**:
+  - Khung chat AI Director neo đáy toàn chiều rộng, kéo giãn linh hoạt tới tối đa và tự thu gọn khi thao tác canvas; giữ mạch phân tích liên tục giữa các lượt gọi tool kèm **Self-Review Loop** tự rà soát/kiểm định graph trước khi kết thúc.
+  - Trang bị **44 tool-calling** và **18 core skills** theo 5 phòng ban (`/skill`), hỗ trợ **Template `@` mentions & CRUD** trực tiếp trong khung chat, Custom Skills, cài skill từ GitHub repo, **YouTube Remake Bridge**, Director Profile (`SOUL/IDENTITY/USER`), Character DNA Look-Dev, Lip-Sync Voice Bible, **Universal Story Engine** (20 thành phần Story DNA), Film Bible, Autonomous Visual QC & Selective Repair nội bộ.
+  - **Nhập ảnh đa kênh (4-way) & sinh ảnh tham chiếu qua Gateway**: hỗ trợ dán clipboard, trích xuất ảnh nhúng & văn bản từ `.docx`, chọn tệp và kéo-thả (tự chống trùng lặp ảnh clipboard/DOCX, hiển thị thumbnail inline, xóa chip đính kèm ngay khi gửi, nâng giới hạn lên **16 ảnh/tệp**, mở khóa `import_chat_image` xuyên lượt); tích hợp sinh ảnh tham chiếu qua **9Router** (`/v1/models/image`) & **Codex SSE** (`/v1/images/generations`).
+  - **Autopilot & SSE Idle Activity Timeout**: tự động duyệt các chỉnh sửa/sửa lỗi canvas trong chế độ Autopilot và nhận diện các câu chốt ngắn (`ok`, `chốt`, `duyệt`, `triển khai`...) trong khi vẫn giữ khóa render riêng khi người dùng cấm render; áp dụng timeout theo hoạt động SSE (**180s** idle / trần tổng **600s**) và tách riêng lỗi `AI_STREAM_TIMEOUT` khỏi thao tác hủy thủ công.
+- 🔗 **Node I2V/Ref Hợp Nhất, Storyboard 9-Grid 4K & Luật Nguồn Media (Fail-Closed)**:
+  - **Unified I2V/Ref (`i2v`)**: nhận khung đầu (`Start`) **hoặc** 1–3 ảnh tham chiếu (`Ref`) theo cơ chế loại trừ lẫn nhau (XOR, không dùng đồng thời cả hai) ngay trên một node video chính, bỏ cổng `Char` cũ trên `reference`.
+  - **Storyboard 9-Grid (`storyboardSplit`) & Image Upscale (`RUNTIME_VERIFIED`)**: khôi phục node Storyboard 9-Grid trên Palette với quy tắc bắt buộc `Image Upscale (4K)` trước khi tách (`T2I → Image Upscale 4K → Storyboard Split → I2V → Stitch`), hiển thị xem trước lưới **3×3** ngay trên node, tự động cắt viền gutter đồng màu (`cleanBorders`, quét tối đa 8% / 48px mỗi cạnh), và hiệu chuẩn kiểm định raster 2K/4K (`verifyUpscaleRaster`: 2K `≥1920px`/`≥1.35×`/`delta≤32`, 4K `≥3600px`/`≥2.4×`/`delta≤45`).
+  - **Unified Media-Provenance Validation (`checkNodeConnectionSemantics`)**: chia sẻ một nguồn sự thật duy nhất giữa `GraphValidator`, Studio Canvas, menu nối nhanh và AI Director để chặn nối media cục bộ vào `videoUpscale`/`extend`/`imageUpscale` và ép chuẩn 4K cho Storyboard.
+  - **Video Last Frame & GraphPlanner (`PASSIVE_LEAF_KINDS`)**: trích xuất frame cuối kèm fallback hiển thị inline trực tiếp trên node; chạy song song mọi nhánh đầu cuối mà không bỏ qua oan các nhánh chưa nối `Download`.
+  - **Schema `v5` & Persistence Guard**: tự động di trú workflow cũ (loại `preview`/`sceneGroup`, đặt lại `'skipped'`) và chặn inline dữ liệu đã lưu IndexedDB hoặc `data:` URL vượt quá `120_000` ký tự vào `localStorage`.
+- 🧩 **Xử Lý Hậu Kỳ Cục Bộ 0 Credit (Offline Stitch & Watermark)**:
+  - **Offline Stitch / Timeline (`videoConcat`)**: ghép tối đa 32 clip (tổng thời lượng tới 180s) kèm cut/crossfade và hòa âm/chuẩn hóa loudness cục bộ bằng **WebCodecs + Mediabunny 1.65.0** (xuất MP4 hoặc WebM, không cần server FFmpeg ngoài). Đã gia cố timeout từng chặng (Fetch **45s**, Codec step **30s**, Audio encode **60s**, Finalize **90s**, Cleanup **4s**), giới hạn **128 MiB/clip** · **512 MiB tổng đầu vào** · **256 MiB đầu ra**, dung sai `SOURCE_PROBE` (**250ms** lệch đuôi A/V, **1ms** `videoStart`, hỗ trợ tới **DCI 4K `4096×2304`**), giải mã trực tiếp base64 `data:` URL theo khối, mã lỗi tĩnh an toàn, và tự động phục hồi bằng **software WebM** khi codec/context bị lỗi.
+  - **Xóa Watermark Ảnh & Video (cục bộ)**: khôi phục ảnh Gemini (`@pilio/gemini-watermark-remover`) và xử lý video FDnCNN/ONNX cục bộ trong IndexedDB (vẫn duy trì executor chạy thực cho workflow hiện có).
+- 🛡️ **Bảo Mật & Cầu Nối Google Flow Gia Cố (Fail-Closed)**:
+  - **Project Gate & Auth Probe**: khóa canvas fail-closed khi chưa khớp tài khoản/tab Flow/`projectId`; mở rộng nhận diện tài khoản Flow kèm WIZ fallback.
+  - **Auto-Dismiss Onboarding (`flowOnboardingDismiss.ts`)**: tự động lướt và đóng hộp thoại changelog `"Tính năng mới"` đa trang (`gstatic.com`) khi đăng nhập lần đầu mà không bao giờ chạm hộp thoại xác nhận quyền/xóa dự án.
+  - **Flow UI Hardening (`service-worker.ts`, `flow-content-script.js`)**: tuần tự hóa chuyển cấu hình T2I liên tiếp qua `generationUiMutex` và gán chính xác image ID; gia cố Reference Media picker (làm mới fingerprint `/asb/` qua RPC `Zzl0ze`, reset tìm kiếm, cuộn vòng ảo hóa); chấp nhận cả chip ảnh lẫn chip video thu gọn trong `clearRealtimeFrameBindings`.
+  - **Không vượt CAPTCHA & không lưu secret**: toàn bộ cookie, OAuth bearer token, reCAPTCHA token và signed CDN URL không bao giờ bị ghi vào `localStorage`, workflow JSON hay hiển thị ra React UI.
 
 ---
 
@@ -39,27 +43,27 @@ Dự án cho phép nhà sáng tạo nội dung và nhà làm phim AI thiết k�
 
 ```text
 flowgraph-studio/
-├─ .ai/                        # Hồ sơ bối cảnh, quyết định kiến trúc & quality gates cho AI sessions
+├─ .ai/                        # Hồ sơ bối cảnh, quyết định kiến trúc (ADR), handoff & quality gates cho AI sessions
 ├─ .github/                    # GitHub Actions (ci.yml, release.yml) & Issue templates
 ├─ docs/                       # Tài liệu tổng quan, kiến trúc, capability matrix, API Google Flow & changelog
 ├─ AGENTS.md                   # Hướng dẫn vận hành & ranh giới an toàn dành cho AI agent
 ├─ CONTRIBUTING.md             # Quy trình đóng góp mã nguồn
 ├─ README.md                   # Tài liệu giới thiệu dự án
 └─ flowgraph-extension/        # Gói Chrome Extension Manifest V3 chính
-   ├─ public/                  # manifest.json, icons, background/service-worker.js, content/flow-content-script.js
-   ├─ scripts/                 # Build bridge, watermark assets copy, packaging & UI audit scripts
+   ├─ public/                  # manifest.json, icons, watermark-engine/, background/service-worker.js, content/flow-content-script.js
+   ├─ scripts/                 # Build bridge, watermark assets copy, packaging, film/remake host & UI audit scripts
    ├─ src/
    │  ├─ adapters/             # Adapter chuẩn hóa tới Google Flow & Gemini AI Gateway
-   │  ├─ agent/                # AI Director OS: tools, 18 core skills, planner, Universal Story Engine, QC & Master
-   │  ├─ background/           # MV3 Service Worker, CDP composer automation, onboarding dismiss & downloads
+   │  ├─ agent/                # AI Director OS: 44 tools, 18 core skills, planner, template @ mentions, 9Router/Codex image client, Universal Story Engine, QC & Master
+   │  ├─ background/           # MV3 Service Worker, CDP composer automation, FlowUiMutex, onboarding dismiss & downloads
    │  ├─ engine/               # NodeExecutor contract, WorkflowPreflightEngine, WorkflowReconciler
    │  ├─ qa/                   # AI Quality Harness & kiểm định chất lượng
-   │  ├─ runtime/              # GraphPlanner, GraphValidator, CacheStore, PollManager, 21 executors, IDB stores
+   │  ├─ runtime/              # GraphPlanner, GraphValidator, CacheStore, PollManager, 21 executors, OfflineStitchEngine, IDB stores
    │  ├─ shared/               # Bridge types, flow payloads, graph rules, secretStore, security & sync protocol
    │  ├─ types/                # Khai báo type dùng chung
-   │  └─ ui/                   # Sidepanel, Studio React Flow Canvas, shared components, styles & watermark page
+   │  └─ ui/                   # Sidepanel, Studio React Flow Canvas, 11 built-in templates (8 Pro + 3 film/cooking), modular styles & watermark page
    ├─ tests/
-   │  ├─ unit/                 # Bộ test unit Vitest (Node & happy-dom)
+   │  ├─ unit/                 # Bộ test unit Vitest (Node & happy-dom; tổng 300 file kiểm thử Vitest toàn gói)
    │  ├─ browser/              # Kịch bản kiểm thử trình duyệt (opt-in)
    │  └─ ...                   # Integration, mocks, fixtures & UI audits
    ├─ package.json
@@ -116,7 +120,7 @@ Dự án tiếp nhận phản hồi và báo lỗi qua **[GitHub Issues](https:/
 
 ## 🔒 Bảo Mật & Quyền Hạn Extension
 
-- **Host permissions trong `public/manifest.json`**: Extension khai báo quyền tương tác trực tiếp với `https://flow.google.com/*`, `https://labs.google/*`, `https://aisandbox-pa.googleapis.com/*`, `https://lh3.googleusercontent.com/*`, `https://storage.googleapis.com/*`, `https://www.gstatic.com/*` (để xử lý changelog iframe chính chủ của Flow), cùng các AI/YouTube/GitHub/local gateway endpoints phục vụ Gemini Enhance, nhập skill và phân tích tham khảo khi người dùng chủ động sử dụng.
+- **Host permissions trong `public/manifest.json`**: Extension khai báo quyền tương tác trực tiếp với `https://flow.google.com/*`, `https://labs.google/*`, `https://flow-content.google/*`, `https://aisandbox-pa.googleapis.com/*`, `https://lh3.googleusercontent.com/*`, `https://storage.googleapis.com/*`, `https://www.gstatic.com/*` (để xử lý changelog iframe chính chủ của Flow), cùng các AI Gateway/OpenAI/Gemini, YouTube, GitHub và local gateway endpoints phục vụ Gemini Enhance, sinh ảnh tham chiếu, nhập skill và phân tích tham khảo khi người dùng chủ động sử dụng.
 - **Tôn trọng ranh giới xác thực của Google Flow**: Đăng nhập Google, giải reCAPTCHA (khi Google yêu cầu) và mọi thao tác tiêu tốn credit đều gắn với phiên trình duyệt hợp lệ của người dùng; không tự động vượt CAPTCHA hoặc xuất bí mật phiên ra bên ngoài.
 - **Miễn trừ trách nhiệm**: FlowGraph Studio là dự án độc lập, không phải sản phẩm chính thức của Google. Giao diện và endpoint nội bộ của Google Flow có thể thay đổi độc lập theo thời gian.
 
