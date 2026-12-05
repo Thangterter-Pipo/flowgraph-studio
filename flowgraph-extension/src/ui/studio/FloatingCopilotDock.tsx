@@ -1104,6 +1104,9 @@ function FloatingCopilotDockImpl({
         ...(rawPrompt.trim() ? { rawPrompt: rawPrompt.trim() } : {}),
         ...(sentImages.length > 0 ? { images: sentImages } : {}),
       }].slice(-40));
+    const turnAudioAttachments = attachedFiles
+      .filter(f => f.supported && f.type === 'audio' && f.file)
+      .map(f => ({ id: f.id, file: f.file! }));
     openChatAtMaxHeight();
     setApprovalRequest(null);
     setSubmittedApprovalId(null);
@@ -1111,6 +1114,8 @@ function FloatingCopilotDockImpl({
     streamClear();
     setPrompt('');
     setIsMultiline(false);
+    releaseFilePreviews(attachedFiles);
+    setAttachedFiles([]);
 
     setAgentStatus('running');
     setFeedback('Đang xử lý yêu cầu…');
@@ -1121,10 +1126,7 @@ function FloatingCopilotDockImpl({
 
     const agent = new FlowGraphAgent(
       {
-        getAudioAttachments: () =>
-          attachedFiles
-            .filter(f => f.supported && f.type === 'audio' && f.file)
-            .map(f => ({ id: f.id, file: f.file! })),
+        getAudioAttachments: () => turnAudioAttachments,
         getImageAttachments: () => availableImageAttachments,
         getNodes: () => nodesRef.current,
         setNodes: (updater) => {
@@ -1265,8 +1267,6 @@ function FloatingCopilotDockImpl({
         if (newDocs.length) {
           void saveDirectorDocs(historyProjectRef.current, nextDocs);
         }
-        releaseFilePreviews(attachedFiles);
-        setAttachedFiles([]);
       }
     } catch (err: unknown) {
       if (!owns()) return;
