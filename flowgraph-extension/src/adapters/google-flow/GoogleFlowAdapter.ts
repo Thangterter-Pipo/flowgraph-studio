@@ -55,7 +55,7 @@ export interface GoogleFlowAdapter {
   generateBatch?(payload: GeneratePayload, abortOrOptions?: GenerateAbort): Promise<NormalizedMediaRef[]>;
   waitForMedia(payload: MediaStatusPayload): Promise<MediaStatusData>;
   resolvePreviewUrl(mediaId: string, projectId: string, mediaType?: 'IMAGE' | 'VIDEO'): Promise<string | undefined>;
-  captureStitchVideo?(mediaId: string, projectId: string): Promise<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>;
+  captureStitchVideo?(mediaId: string, projectId: string, options?: { keepOnEditor?: boolean }): Promise<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>;
   captureImageBytes?(mediaId: string, projectId: string, url?: string): Promise<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>;
   captureUpscaledVideo?(mediaId: string, projectId: string, resolution: '270p' | '720p' | '1080p' | '4K'):
     Promise<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>;
@@ -294,14 +294,14 @@ export class RealGoogleFlowAdapter implements GoogleFlowAdapter {
     return this.call<MediaStatusData>('FLOWGRAPH_MEDIA_STATUS', payload);
   }
 
-  async captureStitchVideo(mediaId: string, projectId: string) {
+  async captureStitchVideo(mediaId: string, projectId: string, options?: { keepOnEditor?: boolean }) {
     const cachedDataUrl = await readCachedProviderVideoDataUrl(projectId, mediaId);
     if (cachedDataUrl) {
       return { mediaId, projectId, mimeType: 'video/mp4', dataUrl: cachedDataUrl };
     }
     const captured = await this.call<{ mediaId: string; projectId: string; mimeType: string; dataUrl: string }>(
       'FLOWGRAPH_STITCH_CAPTURE',
-      { mediaId, projectId },
+      options?.keepOnEditor ? { mediaId, projectId, keepOnEditor: true } : { mediaId, projectId },
       this.downloadTimeoutMs,
     );
     if (captured.mediaId === mediaId

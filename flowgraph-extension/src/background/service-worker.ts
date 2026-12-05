@@ -12,6 +12,7 @@ import {
   type EditorDownloadControlPoint,
   type ResolutionMenuProbe,
 } from './flowVideoDownloadUi';
+import { VideoResolveQueue } from './videoResolveQueue';
 import { saveImageArtifact } from '../runtime/image/ImageArtifactStore';
 import {
   // isDebuggerSessionError available in ./handlers/cdpDebugger
@@ -1123,7 +1124,45 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
 // preview recovery and Stitch source reads must not navigate the same tab or
 // detach its debugger during another active source read. Serialize only media
 // URL/capture resolutions; generation remains on its own existing gate.
-let flowVideoResolveTail: Promise<void> = Promise.resolve();
+const flowVideoResolveQueue = new VideoResolveQueue();
+let deferredGalleryReturnTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearDeferredGalleryReturn(): void {
+  if (deferredGalleryReturnTimer !== undefined) {
+    clearTimeout(deferredGalleryReturnTimer);
+    deferredGalleryReturnTimer = undefined;
+  }
+}
+
+function scheduleDeferredGalleryReturn(tabId: number, projectUrl: string): void {
+  clearDeferredGalleryReturn();
+  deferredGalleryReturnTimer = setTimeout(() => {
+    deferredGalleryReturnTimer = undefined;
+    if (flowVideoResolveQueue.pendingCount() > 0) return;
+    void flowVideoResolveQueue.enqueue(async () => {
+      const releaseUi = await generationUiMutex.acquire();
+      try {
+        const current = await chrome.tabs.get(tabId).catch(() => undefined);
+        if (!current || !(current.url || '').includes('/edit/')) return;
+        const pid = projectIdFromUrl(projectUrl);
+        if (pid) {
+          await ensureFlowProjectComposerReady(current, pid, 20_000).catch(() => undefined);
+        } else {
+          await chrome.tabs.update(tabId, { url: projectUrl }).catch(() => undefined);
+        }
+      } finally {
+        releaseUi();
+      }
+    }, { priority: 2, deadlineMs: Date.now() + 20_000 }).catch(() => undefined);
+  }, 15_000);
+}
+
+interface ResolveVideoOptions {
+  priority?: number;
+  deadlineMs?: number;
+  keepOnEditor?: boolean;
+}
+
 async function resolveVideoUrlViaDebugger(
   tabId: number,
   galleryUrl: string | undefined,
@@ -1131,22 +1170,18 @@ async function resolveVideoUrlViaDebugger(
   downloadToDisk = false,
   captureForStitch = false,
   upscaleResolution?: '270p' | '720p' | '1080p' | '4K',
+  options?: ResolveVideoOptions,
 ): Promise<string> {
-  const previous = flowVideoResolveTail;
-  let release!: () => void;
-  const next = new Promise<void>(resolve => { release = resolve; });
-  flowVideoResolveTail = previous.then(() => next, () => next);
-  await previous.catch(() => undefined);
-  try {
+  return flowVideoResolveQueue.enqueue(async () => {
     const releaseUi = await generationUiMutex.acquire();
     try {
-      return await resolveVideoUrlViaDebuggerExclusive(tabId, galleryUrl, mediaId, downloadToDisk, captureForStitch, upscaleResolution);
+      return await resolveVideoUrlViaDebuggerExclusive(
+        tabId, galleryUrl, mediaId, downloadToDisk, captureForStitch, upscaleResolution, options?.keepOnEditor === true,
+      );
     } finally {
       releaseUi();
     }
-  } finally {
-    release();
-  }
+  }, { priority: options?.priority ?? 0, deadlineMs: options?.deadlineMs });
 }
 
 async function resolveVideoUrlViaDebuggerExclusive(
@@ -1156,11 +1191,14 @@ async function resolveVideoUrlViaDebuggerExclusive(
   downloadToDisk = false,
   captureForStitch = false,
   upscaleResolution?: '270p' | '720p' | '1080p' | '4K',
+  keepOnEditor = false,
 ): Promise<string> {
+  clearDeferredGalleryReturn();
   const target: chrome.debugger.Debuggee = { tabId };
   let attachedHere = false;
   // Resolve video URL: KHÔNG giật active: true sang tab Flow để người dùng giữ nguyên màn hình Studio
   let projectUrl = '';
+  let resolvedCleanly = false;
   try {
     await chrome.debugger.attach(target, '1.3');
     attachedHere = true;
@@ -1215,7 +1253,10 @@ async function resolveVideoUrlViaDebuggerExclusive(
         }
         return undefined;
       });
-      if (galleryResolved) return galleryResolved;
+      if (galleryResolved) {
+        resolvedCleanly = true;
+        return galleryResolved;
+      }
     }
     // The download button only exists once Angular has rendered the clip tile in
     // this editor, so wait for the real element instead of a fixed sleep.
@@ -1629,7 +1670,10 @@ async function resolveVideoUrlViaDebuggerExclusive(
       await debuggerSendCommand(target, 'Fetch.disable').catch(() => {});
       await debuggerSendCommand(target, 'Network.disable').catch(() => {});
     }
-    if (signedUrl) return signedUrl;
+    if (signedUrl) {
+      resolvedCleanly = true;
+      return signedUrl;
+    }
     const recentDownloads = captureForStitch
       ? (await chrome.downloads.search({ limit: 6, orderBy: ['-startTime'] }))
         .map((item) => ({
@@ -1678,17 +1722,21 @@ async function resolveVideoUrlViaDebuggerExclusive(
     // reports uiVerified=false and preflight blocks Generate with
     // NO_UI_COUNTERPART (observed live after the download unit test).
     if (projectUrl) {
-      try {
-        const current = await chrome.tabs.get(tabId);
-        const projectId = projectIdFromUrl(projectUrl);
-        if (projectId) {
-          await ensureFlowProjectComposerReady(current, projectId, 20_000);
-        } else if ((current.url || '').includes('/edit/')) {
-          await chrome.tabs.update(tabId, { url: projectUrl });
+      if (keepOnEditor && resolvedCleanly) {
+        scheduleDeferredGalleryReturn(tabId, projectUrl);
+      } else {
+        try {
+          const current = await chrome.tabs.get(tabId);
+          const projectId = projectIdFromUrl(projectUrl);
+          if (projectId) {
+            await ensureFlowProjectComposerReady(current, projectId, 20_000);
+          } else if ((current.url || '').includes('/edit/')) {
+            await chrome.tabs.update(tabId, { url: projectUrl });
+          }
+        } catch {
+          // best-effort: never fail media resolution because of provider cleanup;
+          // the next UI-driven generation performs the same readiness check again.
         }
-      } catch {
-        // best-effort: never fail media resolution because of provider cleanup;
-        // the next UI-driven generation performs the same readiness check again.
       }
     }
   }
@@ -4920,7 +4968,10 @@ async function handleMediaStatus(payload: MediaStatusPayload): Promise<MediaStat
     if (payload.playbackRefresh === true) {
       try {
         const refreshedUrl = await timeoutable(
-          resolveVideoUrlViaDebugger(tab.id, tab.url, payload.mediaId, false, true),
+          resolveVideoUrlViaDebugger(tab.id, tab.url, payload.mediaId, false, true, undefined, {
+            priority: 1,
+            deadlineMs: Date.now() + DOWNLOAD_RESOLVE_BUDGET_MS,
+          }),
           DOWNLOAD_RESOLVE_BUDGET_MS,
         );
         if (refreshedUrl) {
@@ -5456,9 +5507,11 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
         if (targetResolution !== undefined && !['270p', '720p', '1080p', '4K'].includes(targetResolution)) {
           throw bridgeError('INVALID_INPUT', 'Video resolution must be 270p, 720p, 1080p or 4K.', false);
         }
+        const keepOnEditor = (payload as { keepOnEditor?: boolean }).keepOnEditor === true;
         const dataUrl = await resolveVideoUrlViaDebugger(
-          tab.id, tab.url, payload.mediaId!, true, true,
+          tab.id, tab.url, payload.mediaId!, false, true,
           targetResolution as '270p' | '720p' | '1080p' | '4K' | undefined,
+          { priority: 0, keepOnEditor },
         );
         if (!dataUrl.startsWith('data:video/mp4;base64,')) {
           throw bridgeError('MEDIA_FAILED', 'Provider returned no verified video bytes.', false);

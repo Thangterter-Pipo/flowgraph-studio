@@ -503,18 +503,12 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         return;
       }
       const adapter = new RealGoogleFlowAdapter();
-      // Passive lookup can expire before Google's media-status bridge resolves a
-      // newly generated clip. On initial mount, refresh this exact provider
-      // media once, without submitting another generation job.
+      // Mount-time recovery stays strictly passive (IDB cache / read-only DOM /
+      // batch status) so mounting many completed video cards cannot flood the
+      // Flow tab's serial editor queue or starve Stitch. Explicit user clicks
+      // ("Xem video") pass refresh=true to drive Flow's exact-video download UI.
       const requestStatus = (payload: Parameters<typeof adapter.waitForMedia>[0]) => adapter.waitForMedia(payload);
-      let url: string;
-      try {
-        url = await recoverExactVideoShared(result.mediaId, result.projectId, requestStatus, refresh);
-      } catch (initialError) {
-        if (refresh || recoveryGeneration.current !== gen
-          || currentPlaybackIdentity.current !== identity) throw initialError;
-        url = await recoverExactVideoShared(result.mediaId, result.projectId, requestStatus, true);
-      }
+      const url = await recoverExactVideoShared(result.mediaId, result.projectId, requestStatus, refresh);
       if (recoveryGeneration.current !== gen || currentPlaybackIdentity.current !== identity) return;
       if (!refresh && url === currentSource) throw new Error('Unchanged source');
       if (url.startsWith('data:video/mp4;base64,')) {
@@ -555,8 +549,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     ) return;
     // A provider generation may return a verified Media ID but no playable URL,
     // or a handed-off local stitch-idb videoInput may need its IndexedDB blob URL
-    // rehydrated after reload.
-    void recoverPlayback(!result.previewUrl);
+    // rehydrated after reload. Keep mount-time recovery strictly passive.
+    void recoverPlayback(false);
   }, [playbackIdentity, recoveredVideoUrl, data.kind, result?.type, result?.mediaId, result?.projectId, result?.previewUrl]);
 
   // Committed clock handler: only verifies the currently mounted source after

@@ -66,14 +66,17 @@ export class VideoConcatExecutor implements NodeExecutor {
         sources.push(url);
         sourceIds.push(mediaId);
       };
-      const captureExactWithRetry = async (mediaId: string) => {
+      const captureExactWithRetry = async (mediaId: string, keepOnEditor = false) => {
         if (!this.options.adapter?.captureStitchVideo) {
           throw new RuntimeError('MEDIA_FAILED', 'Stitch adapter cannot capture the exact provider clip.', { nodeId: context.nodeId });
         }
         for (let attempt = 0; attempt < 2; attempt++) {
           if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
           try {
-            return await stitchWait(this.options.adapter.captureStitchVideo(mediaId, projectId), signal, 330_000);
+            const captureCall = keepOnEditor
+              ? this.options.adapter.captureStitchVideo(mediaId, projectId, { keepOnEditor: true })
+              : this.options.adapter.captureStitchVideo(mediaId, projectId);
+            return await stitchWait(captureCall, signal, 330_000);
           } catch (error) {
             if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
             const text = error instanceof Error ? error.message : '';
@@ -98,7 +101,9 @@ export class VideoConcatExecutor implements NodeExecutor {
           // Provider preview/status can alias another completed clip. Capture
           // original MP4 bytes from this exact /edit/<mediaId> Flow UI, without
           // requesting a new generation or trusting the shared CDN URL.
-          const captured = await captureExactWithRetry(video.mediaId);
+          // Stay on the editor between consecutive clips (index < length - 1) so
+          // multi-clip Stitch avoids redundant full-page gallery reloads.
+          const captured = await captureExactWithRetry(video.mediaId, index < videos.length - 1);
           if (captured.mediaId !== video.mediaId || captured.projectId !== projectId
             || captured.mimeType !== 'video/mp4'
             || !captured.dataUrl.startsWith('data:video/mp4;base64,')) {
