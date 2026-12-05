@@ -2,6 +2,16 @@
 import { installDiagnostics } from '../shared/devDiagnostics';
 import { FlowUiLease, FlowUiMutex, GenerationAdmissionGate } from './FlowUiLease';
 import { dismissFlowOnboardingPopup } from './flowOnboardingDismiss';
+import {
+  clickEditorDownloadControl,
+  clickEditorDownloadSubmenuItem,
+  clickEditorResolutionMenuItem,
+  findEditorDownloadControl,
+  findEditorDownloadSubmenuItem,
+  findEditorResolutionMenuItem,
+  type EditorDownloadControlPoint,
+  type ResolutionMenuProbe,
+} from './flowVideoDownloadUi';
 import { saveImageArtifact } from '../runtime/image/ImageArtifactStore';
 import {
   // isDebuggerSessionError available in ./handlers/cdpDebugger
@@ -1209,11 +1219,17 @@ async function resolveVideoUrlViaDebuggerExclusive(
     }
     // The download button only exists once Angular has rendered the clip tile in
     // this editor, so wait for the real element instead of a fixed sleep.
-    // Lưu ý: Nút download nằm ở thanh action bar của trang /edit/, không nằm trong 'flow-video-tile button'
-    const downloadBtnXY = () =>
-      evalOnPage<{ x: number; y: number } | null>(
-        `(()=>{if(!location.pathname.endsWith(${JSON.stringify('/edit/' + mediaId)}))return null;const visible=[...document.querySelectorAll('button')].filter(b=>{const r=b.getBoundingClientRect();return r.width>2&&r.height>2&&!b.disabled});const icon=b=>(b.querySelector('mat-icon,i,.google-symbols')?.textContent||'').trim();const isDlAria=a=>a==='Download media'||a==='Tải nội dung nghe nhìn xuống';const exact=visible.find(b=>b.closest('flow-editor-header')&&isDlAria(b.getAttribute('aria-label')))||visible.find(b=>isDlAria(b.getAttribute('aria-label')));const b=${captureForStitch}?exact:(exact||visible.find(b=>b.getAttribute('aria-label')==='Download')||visible.find(b=>icon(b)==='download')||visible.find(b=>icon(b)==='more_vert'));if(!b)return null;const r=b.getBoundingClientRect();return{x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`,
-      );
+    // Lưu ý: Nút download nằm ở thanh action bar của trang /edit/ (hoặc trong menu
+    // overflow `more_vert` của flow-editor-header khi cửa sổ Flow hẹp).
+    const downloadBtnXY = async (): Promise<EditorDownloadControlPoint | null> => {
+      const res = await chrome.scripting.executeScript({
+        target: { tabId },
+        world: 'MAIN',
+        args: [mediaId, captureForStitch],
+        func: findEditorDownloadControl,
+      }).catch(() => undefined);
+      return res?.[0]?.result ?? null;
+    };
     const waitForButton = async (ms: number) => {
       const deadline = Date.now() + ms;
       for (;;) {
@@ -1470,57 +1486,103 @@ async function resolveVideoUrlViaDebuggerExclusive(
         }
         const btn = await downloadBtnXY();
         if (!btn) { captureTrace.push('download-button-missing'); return false; }
+        captureTrace.push('header-btn:' + btn.mode);
         await clickAt(btn.x, btn.y);
-        await new Promise((r) => setTimeout(r, 1200));
+        await new Promise((r) => setTimeout(r, 900));
         if (captureForStitch) {
           // A background pointer dispatch may not open the menu. Check for
           // actual visible menu items, then use one route-bound DOM click.
-          const opened=await evalOnPage<boolean>("Array.from(document.querySelectorAll('[role=menuitem]')).some(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2})");
-          if(!opened){
-            const fallback=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[mediaId],func:(id:string)=>{
-              if(!location.pathname.endsWith('/edit/'+id))return false;
-              if(Array.from(document.querySelectorAll('[role=menuitem]')).some(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2}))return true;
-              const bs=Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-label="Download media"],button[aria-label="Tải nội dung nghe nhìn xuống"]')).filter(b=>!b.disabled&&b.getBoundingClientRect().width>2&&b.getBoundingClientRect().height>2);
-              const scoped=bs.filter(b=>Boolean(b.closest('flow-editor-header')));
-              const pick=scoped.length===1?scoped[0]:bs.length===1?bs[0]:null;
-              if(!pick)return false;pick.click();return true;
-            }});
-            captureTrace.push('open-dom:'+String(fallback?.[0]?.result===true));
+          const opened = await evalOnPage<boolean>("Array.from(document.querySelectorAll('[role=menuitem]')).some(x=>{const r=x.getBoundingClientRect();return r.width>2&&r.height>2})");
+          if (!opened) {
+            const fallback = await chrome.scripting.executeScript({
+              target: { tabId },
+              world: 'MAIN',
+              args: [mediaId],
+              func: clickEditorDownloadControl,
+            }).catch(() => undefined);
+            captureTrace.push('open-dom:' + String(fallback?.[0]?.result ?? 'null'));
+            await new Promise((r) => setTimeout(r, 600));
           }
-          // This provider version exposes a specific 720p Original size option.
-          // A generic Download/More fallback may trigger a different action.
+          // This provider version exposes a specific 720p Original size option
+          // either directly under flow-editor-header Download media or nested
+          // under flow-editor-header More options -> Download media on narrow
+          // side-by-side windows. Never pick an unrelated menu action.
           const label = upscaleResolution ?? '720p';
           const expectUpscale = upscaleResolution === '1080p' || upscaleResolution === '4K';
-          const expression = "(()=>{const label=" + JSON.stringify(label)
-            + ";const upscale=" + JSON.stringify(expectUpscale)
-            + ";const items=[...document.querySelectorAll('[role=menuitem]')];"
-            + "const matching=items.filter(x=>{const r=x.getBoundingClientRect();const txt=(x.innerText||'').normalize('NFC').trim();"
-            + "return r.width>2&&r.height>2&&txt.toLowerCase().startsWith(label.toLowerCase())"
-            + "&&(upscale?/Upscaled|Nâng cấp|Đã tăng độ phân giải/i:/Original size|Kích thước gốc/i).test(txt)});"
-            + "if(matching.length!==1)return null;const x=matching[0];"
-            + "if(x.hasAttribute('disabled')||x.getAttribute('aria-disabled')==='true')return {disabled:true};"
-            + "const r=x.getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()";
-          let item: { x?:number; y?:number; disabled?:boolean } | null | undefined;
-          for(let tries=0;tries<12;tries++){
-            item=await evalOnPage<{x?:number;y?:number;disabled?:boolean}|null>(expression);
-            if(item)break;
-            await new Promise(resolve=>setTimeout(resolve,250));
+          const probeResolution = async (): Promise<ResolutionMenuProbe> => {
+            const res = await chrome.scripting.executeScript({
+              target: { tabId },
+              world: 'MAIN',
+              args: [mediaId, label, expectUpscale],
+              func: findEditorResolutionMenuItem,
+            }).catch(() => undefined);
+            return res?.[0]?.result ?? null;
+          };
+          const probeSubmenu = async () => {
+            const res = await chrome.scripting.executeScript({
+              target: { tabId },
+              world: 'MAIN',
+              args: [mediaId],
+              func: findEditorDownloadSubmenuItem,
+            }).catch(() => undefined);
+            return res?.[0]?.result ?? null;
+          };
+          let item: ResolutionMenuProbe = await probeResolution();
+          if (!item) {
+            // If the header overflow menu opened (narrow viewport), expand its
+            // exact Download media submenu via pointer hover, falling back to
+            // a single route-bound DOM click if hover did not mount level 2.
+            let submenu: { x: number; y: number } | null = null;
+            for (let tries = 0; tries < 6 && !item && !submenu; tries += 1) {
+              submenu = await probeSubmenu();
+              if (submenu) break;
+              item = await probeResolution();
+              if (item) break;
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+            if (!item && submenu) {
+              captureTrace.push('submenu-hover');
+              await debuggerSendCommand(target, 'Input.dispatchMouseEvent', {
+                type: 'mouseMoved',
+                x: submenu.x,
+                y: submenu.y,
+              }).catch(() => undefined);
+              for (let tries = 0; tries < 6 && !item; tries += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 250));
+                item = await probeResolution();
+              }
+              if (!item) {
+                const subClicked = await chrome.scripting.executeScript({
+                  target: { tabId },
+                  world: 'MAIN',
+                  args: [mediaId],
+                  func: clickEditorDownloadSubmenuItem,
+                }).catch(() => undefined);
+                captureTrace.push('submenu-click:' + String(subClicked?.[0]?.result === true));
+              }
+            }
           }
-          if (item?.disabled) {
+          for (let tries = 0; tries < 10 && !item; tries += 1) {
+            item = await probeResolution();
+            if (item) break;
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          if (item && 'disabled' in item && item.disabled) {
             throw bridgeError('USER_ACTION_REQUIRED', 'Flow video upscale resolution is unavailable for this account.', false);
           }
-          if (item?.x === undefined || item?.y === undefined) {
+          if (!item || !('x' in item)) {
             captureTrace.push(label + '-download-option-missing');
             return false;
           }
           // Select the single exact action in MAIN, rather than using potentially
           // stale coordinates after a React menu reflow. No Generate action.
-          const chosen=await chrome.scripting.executeScript({target:{tabId},world:'MAIN',args:[mediaId,label,expectUpscale],func:(id:string,label:string,upscale:boolean)=>{
-            if(!location.pathname.endsWith('/edit/'+id))return false;
-            const matches=Array.from(document.querySelectorAll<HTMLElement>('[role=menuitem]')).filter(x=>{const r=x.getBoundingClientRect();const txt=(x.innerText||'').normalize('NFC').trim();return r.width>2&&r.height>2&&txt.toLowerCase().startsWith(label.toLowerCase())&&(upscale?/Upscaled|Nâng cấp|Đã tăng độ phân giải/i:/Original size|Kích thước gốc/i).test(txt)&&!x.hasAttribute('disabled')&&x.getAttribute('aria-disabled')!=='true';});
-            if(matches.length!==1)return false;matches[0].click();return true;
-          }});
-          if(chosen?.[0]?.result!==true){captureTrace.push('exact-menu-selection-failed');return false;}
+          const chosen = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: 'MAIN',
+            args: [mediaId, label, expectUpscale],
+            func: clickEditorResolutionMenuItem,
+          }).catch(() => undefined);
+          if (chosen?.[0]?.result !== true) { captureTrace.push('exact-menu-selection-failed'); return false; }
           captureTrace.push(label + '-download-dom-clicked');
           await new Promise((resolve) => setTimeout(resolve, 1200));
           // Never click twice after an accepted action; observe the receipt only.
