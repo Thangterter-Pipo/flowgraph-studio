@@ -50,9 +50,9 @@ def spec(lang):
             ('table', [[n, pick(r, lang), pick(d_, lang)] for n, r, d_ in [
                 ('Thang, Luong Le Viet', t('Trưởng nhóm, Quản lý dự án, Phân tích hệ thống', 'Leader, Project Manager, System Analyst'), t('Lập kế hoạch, thiết kế kiến trúc, tích hợp runtime, quản lý tiến độ, làm việc với giảng viên', 'Planning, architecture design, runtime integration, schedule management, mentor liaison')),
                 ('Trung, Luong Quoc', t('Phát triển Frontend, Thiết kế UI/UX', 'Frontend Developer, UI/UX Designer'), t('Giao diện Workflow Studio, component React, thiết kế trải nghiệm', 'Workflow Studio UI, React components, UX design')),
-                ('Phong, Le Tan Quoc', t('Phát triển Runtime & Provider', 'Runtime & Provider Developer'), t('Bộ máy thực thi runtime, executor, service worker, tích hợp Google Flow', 'Runtime execution engine, executors, service worker, Google Flow integration')),
+                ('Phong, Le Tan Quoc', t('Tài liệu & hỗ trợ QA', 'Documentation & QA Support'), t('Quản lý bộ tài liệu dự án, hỗ trợ kiểm thử', 'Project documentation management, testing support')),
                 ('Nhan, Le Van Thanh', t('Kỹ sư QA', 'QA Engineer'), t('Chiến lược kiểm thử, test case, đảm bảo chất lượng, bằng chứng', 'Test strategy, test cases, quality assurance, evidence')),
-                ('The, Le Van', t('Tài liệu & hỗ trợ QA', 'Documentation & QA Support'), t('Quản lý bộ tài liệu dự án, hỗ trợ kiểm thử', 'Project documentation management, testing support')),
+                ('The, Le Van', t('Phát triển Runtime & Provider', 'Runtime & Provider Developer'), t('Bộ máy thực thi runtime, executor, service worker, tích hợp Google Flow', 'Runtime execution engine, executors, service worker, Google Flow integration')),
             ]], {'header': [t('Họ tên', 'Name'), t('Vai trò', 'Role'), t('Trách nhiệm', 'Responsibilities')]}),
             ('p', t('Các bên liên quan của dự án:', 'Project stakeholders:')),
             ('table', [[pick(c, lang) for c in r] for r in [
