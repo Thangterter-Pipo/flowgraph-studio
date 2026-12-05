@@ -3052,25 +3052,40 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         </section>
       </main>
 
-      {confirmRerun.length > 0 && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-rerun-title">
-          <div ref={runtimeGateModalRef} className="experimental-modal" tabIndex={-1}>
-            <div className="experimental-modal-icon" aria-hidden="true">⚡</div>
-            <div className="experimental-modal-copy">
-              <span className="capability-badge credit-warning">CẢNH BÁO CREDIT</span>
-              <h3 id="confirm-rerun-title">Chạy lại từ đầu?</h3>
-              <p>Các bước trong phạm vi đầu ra sẽ chạy lại, không dùng cache và có thể tiêu tốn credit:
-                {confirmRerun.map((id) => nodes.find((node) => node.id === id)?.data.title ?? id).join(', ')}
-              </p>
-              <p className="experimental-policy">Giữ nguyên lịch sử, dữ liệu đầu vào và cấu hình. Không bỏ qua giới hạn quota, thanh toán hoặc bảo mật của nhà cung cấp.</p>
-            </div>
-            <div className="experimental-modal-actions">
-              <button type="button" className="fg-btn" onClick={() => setConfirmRerun([])}>Hủy</button>
-              <button type="button" className="fg-btn fg-btn-primary" disabled={runStatus === 'running'} onClick={() => { setConfirmRerun([]); void runWorkflow(false, true, true, pendingRunModeRef.current); }}><Play size={13} aria-hidden="true" /> Xác nhận chạy lại</button>
+      {confirmRerun.length > 0 && (() => {
+        const rerunTitles = confirmRerun.map((id) => nodes.find((node) => node.id === id)?.data.title ?? id);
+        const visibleTitles = rerunTitles.slice(0, 20);
+        const hiddenCount = rerunTitles.length - visibleTitles.length;
+        return (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-rerun-title">
+            <div ref={runtimeGateModalRef} className="experimental-modal" tabIndex={-1}>
+              <div className="experimental-modal-icon" aria-hidden="true">⚡</div>
+              <div className="experimental-modal-copy">
+                <span className="capability-badge credit-warning">CẢNH BÁO CREDIT</span>
+                <h3 id="confirm-rerun-title">Chạy lại từ đầu?</h3>
+                <p>
+                  Có <strong>{rerunTitles.length}</strong> bước trong phạm vi đầu ra sẽ chạy lại, không dùng cache và có thể tiêu tốn credit:
+                </p>
+                <div className="experimental-rerun-list" aria-label="Danh sách bước sẽ chạy lại">
+                  {visibleTitles.map((title, idx) => (
+                    <span key={`${confirmRerun[idx]}-${idx}`} className="experimental-rerun-chip" title={title}>
+                      {title}
+                    </span>
+                  ))}
+                  {hiddenCount > 0 && (
+                    <span className="experimental-rerun-chip is-more">+{hiddenCount} bước khác</span>
+                  )}
+                </div>
+                <p className="experimental-policy">Giữ nguyên lịch sử, dữ liệu đầu vào và cấu hình. Không bỏ qua giới hạn quota, thanh toán hoặc bảo mật của nhà cung cấp.</p>
+              </div>
+              <div className="experimental-modal-actions">
+                <button type="button" className="fg-btn" onClick={() => setConfirmRerun([])}>Hủy</button>
+                <button type="button" className="fg-btn fg-btn-primary" disabled={runStatus === 'running'} onClick={() => { setConfirmRerun([]); void runWorkflow(false, true, true, pendingRunModeRef.current); }}><Play size={13} aria-hidden="true" /> Xác nhận chạy lại</button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {experimentalGate.open && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="experimental-gate-title">
