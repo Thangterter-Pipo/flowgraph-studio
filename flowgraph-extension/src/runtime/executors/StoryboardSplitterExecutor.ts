@@ -173,6 +173,25 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
   }
 }
 
+export interface BorderTrimInsets {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+export interface StoryboardCellRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+const ZERO_TRIM: BorderTrimInsets = { top: 0, bottom: 0, left: 0, right: 0 };
+const MAX_OUTER_TRIM_RATIO = 0.1;
+const MAX_CELL_GUTTER_RATIO = 0.08;
+const OUTER_PROBE_MAX_SIDE = 1600;
+
 async function sliceStoryboardImage(
   url: string, format: '3x3' | '2x2', cleanBorders: boolean, signal?: AbortSignal,
 ): Promise<string[]> {
@@ -201,46 +220,47 @@ async function sliceStoryboardImage(
     image.onload = () => {
       try {
         if (!image.naturalWidth || !image.naturalHeight) throw new Error('Storyboard image has invalid dimensions.');
-        const dim = format === '2x2' ? 2 : 3;
+        const outerTrim = cleanBorders
+          ? detectOuterStoryboardBorderTrimFromImage(image)
+          : ZERO_TRIM;
+        const rects = computeStoryboardCellRects(
+          image.naturalWidth,
+          image.naturalHeight,
+          format,
+          cleanBorders,
+          outerTrim,
+        );
         const result: string[] = [];
-        for (let row = 0; row < dim; row += 1) {
-          for (let col = 0; col < dim; col += 1) {
-            const x0 = Math.floor(image.naturalWidth * col / dim);
-            const x1 = Math.floor(image.naturalWidth * (col + 1) / dim);
-            const y0 = Math.floor(image.naturalHeight * row / dim);
-            const y1 = Math.floor(image.naturalHeight * (row + 1) / dim);
-            const marginX = cleanBorders ? Math.floor((x1 - x0) * 0.01) : 0;
-            const marginY = cleanBorders ? Math.floor((y1 - y0) * 0.01) : 0;
-            const rawWidth = x1 - x0 - 2 * marginX;
-            const rawHeight = y1 - y0 - 2 * marginY;
-            if (rawWidth < 1 || rawHeight < 1) throw new Error('Storyboard panel has no pixels.');
-            const canvas = document.createElement('canvas');
-            canvas.width = rawWidth;
-            canvas.height = rawHeight;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) throw new Error('Storyboard 2D canvas is unavailable.');
-            ctx.imageSmoothingQuality = 'high';
-            ctx.drawImage(image, x0 + marginX, y0 + marginY, rawWidth, rawHeight, 0, 0, rawWidth, rawHeight);
+        for (const rect of rects) {
+          const rawWidth = rect.width;
+          const rawHeight = rect.height;
+          if (rawWidth < 1 || rawHeight < 1) throw new Error('Storyboard panel has no pixels.');
+          const canvas = document.createElement('canvas');
+          canvas.width = rawWidth;
+          canvas.height = rawHeight;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('Storyboard 2D canvas is unavailable.');
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(image, rect.x, rect.y, rawWidth, rawHeight, 0, 0, rawWidth, rawHeight);
 
-            let outCanvas = canvas;
-            if (cleanBorders && rawWidth >= 48 && rawHeight >= 48) {
-              const trim = detectUniformGutterTrim(ctx, rawWidth, rawHeight);
-              const trimmedW = rawWidth - trim.left - trim.right;
-              const trimmedH = rawHeight - trim.top - trim.bottom;
-              if ((trim.top || trim.bottom || trim.left || trim.right) && trimmedW >= 32 && trimmedH >= 32) {
-                const trimmedCanvas = document.createElement('canvas');
-                trimmedCanvas.width = trimmedW;
-                trimmedCanvas.height = trimmedH;
-                const tctx = trimmedCanvas.getContext('2d');
-                if (tctx) {
-                  tctx.imageSmoothingQuality = 'high';
-                  tctx.drawImage(canvas, trim.left, trim.top, trimmedW, trimmedH, 0, 0, trimmedW, trimmedH);
-                  outCanvas = trimmedCanvas;
-                }
+          let outCanvas = canvas;
+          if (cleanBorders && rawWidth >= 48 && rawHeight >= 48) {
+            const trim = detectUniformGutterTrim(ctx, rawWidth, rawHeight);
+            const trimmedW = rawWidth - trim.left - trim.right;
+            const trimmedH = rawHeight - trim.top - trim.bottom;
+            if ((trim.top || trim.bottom || trim.left || trim.right) && trimmedW >= 32 && trimmedH >= 32) {
+              const trimmedCanvas = document.createElement('canvas');
+              trimmedCanvas.width = trimmedW;
+              trimmedCanvas.height = trimmedH;
+              const tctx = trimmedCanvas.getContext('2d');
+              if (tctx) {
+                tctx.imageSmoothingQuality = 'high';
+                tctx.drawImage(canvas, trim.left, trim.top, trimmedW, trimmedH, 0, 0, trimmedW, trimmedH);
+                outCanvas = trimmedCanvas;
               }
             }
-            result.push(outCanvas.toDataURL('image/jpeg', 0.92));
           }
+          result.push(outCanvas.toDataURL('image/jpeg', 0.92));
         }
         finish(undefined, result);
       } catch (error) {
@@ -252,51 +272,371 @@ async function sliceStoryboardImage(
 }
 
 /**
- * Scan inward up to 8% from each edge to detect uniform dark/light AI storyboard
- * gutter lines (borders between 3x3/2x2 panels) without clipping real scene content.
+ * Compute per-cell crop rectangles inside the trimmed storyboard content box.
+ * When `cleanBorders` is enabled, outer margins/film-strips are stripped first so
+ * every panel aligns cleanly, and only interior panel seams receive the 1% bleed inset
+ * (leaving already full-bleed outer edges untouched).
  */
+export function computeStoryboardCellRects(
+  naturalWidth: number,
+  naturalHeight: number,
+  format: '3x3' | '2x2',
+  cleanBorders: boolean,
+  outerTrim: BorderTrimInsets = ZERO_TRIM,
+): StoryboardCellRect[] {
+  const dim = format === '2x2' ? 2 : 3;
+  const maxOuterX = Math.floor(naturalWidth * MAX_OUTER_TRIM_RATIO);
+  const maxOuterY = Math.floor(naturalHeight * MAX_OUTER_TRIM_RATIO);
+  const left = cleanBorders ? Math.max(0, Math.min(Math.floor(outerTrim.left), maxOuterX)) : 0;
+  const right = cleanBorders ? Math.max(0, Math.min(Math.floor(outerTrim.right), maxOuterX)) : 0;
+  const top = cleanBorders ? Math.max(0, Math.min(Math.floor(outerTrim.top), maxOuterY)) : 0;
+  const bottom = cleanBorders ? Math.max(0, Math.min(Math.floor(outerTrim.bottom), maxOuterY)) : 0;
+
+  const contentX = left;
+  const contentY = top;
+  const contentW = Math.max(dim, naturalWidth - left - right);
+  const contentH = Math.max(dim, naturalHeight - top - bottom);
+
+  const rects: StoryboardCellRect[] = [];
+  for (let row = 0; row < dim; row += 1) {
+    for (let col = 0; col < dim; col += 1) {
+      const x0 = contentX + Math.floor((contentW * col) / dim);
+      const x1 = contentX + Math.floor((contentW * (col + 1)) / dim);
+      const y0 = contentY + Math.floor((contentH * row) / dim);
+      const y1 = contentY + Math.floor((contentH * (row + 1)) / dim);
+      const seamX = cleanBorders ? Math.floor((x1 - x0) * 0.01) : 0;
+      const seamY = cleanBorders ? Math.floor((y1 - y0) * 0.01) : 0;
+      const insetLeft = col > 0 ? seamX : 0;
+      const insetRight = col < dim - 1 ? seamX : 0;
+      const insetTop = row > 0 ? seamY : 0;
+      const insetBottom = row < dim - 1 ? seamY : 0;
+      rects.push({
+        x: x0 + insetLeft,
+        y: y0 + insetTop,
+        width: x1 - x0 - insetLeft - insetRight,
+        height: y1 - y0 - insetTop - insetBottom,
+      });
+    }
+  }
+  return rects;
+}
+
+function detectOuterStoryboardBorderTrimFromImage(image: HTMLImageElement): BorderTrimInsets {
+  const natW = image.naturalWidth;
+  const natH = image.naturalHeight;
+  if (natW < 48 || natH < 48) return ZERO_TRIM;
+  const maxSide = Math.max(natW, natH);
+  const scale = maxSide > OUTER_PROBE_MAX_SIDE ? OUTER_PROBE_MAX_SIDE / maxSide : 1;
+  const probeW = Math.max(48, Math.round(natW * scale));
+  const probeH = Math.max(48, Math.round(natH * scale));
+
+  const probeCanvas = document.createElement('canvas');
+  probeCanvas.width = probeW;
+  probeCanvas.height = probeH;
+  const probeCtx = probeCanvas.getContext('2d');
+  if (!probeCtx) return ZERO_TRIM;
+  probeCtx.imageSmoothingQuality = 'high';
+  probeCtx.drawImage(image, 0, 0, natW, natH, 0, 0, probeW, probeH);
+
+  let data: Uint8ClampedArray;
+  try {
+    data = probeCtx.getImageData(0, 0, probeW, probeH).data;
+  } catch {
+    return ZERO_TRIM;
+  }
+
+  const probeTrim = detectOuterStoryboardBorderTrimFromPixels(data, probeW, probeH);
+  if (scale >= 1) return probeTrim;
+
+  const maxOuterX = Math.floor(natW * MAX_OUTER_TRIM_RATIO);
+  const maxOuterY = Math.floor(natH * MAX_OUTER_TRIM_RATIO);
+  return {
+    top: Math.min(maxOuterY, Math.floor(probeTrim.top / scale)),
+    bottom: Math.min(maxOuterY, Math.floor(probeTrim.bottom / scale)),
+    left: Math.min(maxOuterX, Math.floor(probeTrim.left / scale)),
+    right: Math.min(maxOuterX, Math.floor(probeTrim.right / scale)),
+  };
+}
+
+type BorderLineKind =
+  | 'uniform_light'
+  | 'uniform_dark'
+  | 'sprocket'
+  | 'neutral_seam'
+  | 'dark_marked_seam'
+  | 'content';
+
+interface ScanlineClassification {
+  kind: BorderLineKind;
+  stdDev: number;
+  isNeutral: boolean;
+}
+
+function isConfirmedBorderKind(kind: BorderLineKind): boolean {
+  return kind === 'uniform_light' || kind === 'uniform_dark' || kind === 'sprocket';
+}
+
+function classifyBorderScanline(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  isRow: boolean,
+  index: number,
+  cornerInsetRatio: number,
+  minSprocketTransitions: number,
+): ScanlineClassification {
+  const length = isRow ? width : height;
+  const inset = cornerInsetRatio > 0 ? Math.floor(length * cornerInsetRatio) : 0;
+  const start = length - 2 * inset >= 24 ? inset : 0;
+  const end = length - start;
+  const span = end - start;
+  const step = Math.max(1, Math.floor(span / 240));
+
+  let count = 0;
+  let sumLum = 0;
+  let sumLumSq = 0;
+  let achromaticLight = 0;
+  let achromaticDark = 0;
+  let achromaticSprocket = 0;
+  let lightCount = 0;
+  let darkCount = 0;
+  let sprocketDarkCount = 0;
+  let sprocketBrightCount = 0;
+  let lastPolarity: -1 | 0 | 1 = 0;
+  let transitions = 0;
+  const thirdDark: [number, number, number] = [0, 0, 0];
+  const thirdBright: [number, number, number] = [0, 0, 0];
+
+  for (let pos = start; pos < end; pos += step) {
+    const px = isRow ? (index * width + pos) * 4 : (pos * width + index) * 4;
+    const r = data[px];
+    const g = data[px + 1];
+    const b = data[px + 2];
+    const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const chroma = maxC - minC;
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+    sumLum += lum;
+    sumLumSq += lum * lum;
+    count += 1;
+
+    if (chroma <= 26) {
+      achromaticLight += 1;
+      if (lum >= 210) lightCount += 1;
+    }
+    if (chroma <= 24) {
+      achromaticDark += 1;
+      if (lum <= 48) darkCount += 1;
+    }
+    if (chroma <= 34) {
+      achromaticSprocket += 1;
+      if (lum <= 68) sprocketDarkCount += 1;
+      else if (lum >= 176) sprocketBrightCount += 1;
+
+      const polarity: -1 | 0 | 1 = lum <= 72 ? -1 : lum >= 172 ? 1 : 0;
+      if (polarity !== 0) {
+        const third = Math.min(2, Math.floor(((pos - start) * 3) / span));
+        if (polarity === -1) thirdDark[third] += 1;
+        else thirdBright[third] += 1;
+        if (lastPolarity !== 0 && polarity !== lastPolarity) transitions += 1;
+        lastPolarity = polarity;
+      }
+    }
+  }
+
+  if (count === 0) return { kind: 'content', stdDev: 255, isNeutral: false };
+  const mean = sumLum / count;
+  const variance = Math.max(0, sumLumSq / count - mean * mean);
+  const stdDev = Math.sqrt(variance);
+  const lightFrac = lightCount / count;
+  const darkFrac = darkCount / count;
+  const achLightFrac = achromaticLight / count;
+  const achDarkFrac = achromaticDark / count;
+  const achSprocketFrac = achromaticSprocket / count;
+  const sDarkFrac = sprocketDarkCount / count;
+  const sBrightFrac = sprocketBrightCount / count;
+  const isNeutral = achSprocketFrac >= 0.88;
+
+  if (mean >= 226 && stdDev <= 16 && lightFrac >= 0.94 && achLightFrac >= 0.94) {
+    return { kind: 'uniform_light', stdDev, isNeutral };
+  }
+  if (mean <= 30 && stdDev <= 16 && darkFrac >= 0.94 && achDarkFrac >= 0.94) {
+    return { kind: 'uniform_dark', stdDev, isNeutral };
+  }
+  const allThirdsHaveSprockets =
+    thirdDark[0] > 0 && thirdBright[0] > 0
+    && thirdDark[1] > 0 && thirdBright[1] > 0
+    && thirdDark[2] > 0 && thirdBright[2] > 0;
+  if (
+    isNeutral
+    && sDarkFrac >= 0.22
+    && sBrightFrac >= 0.06
+    && sDarkFrac + sBrightFrac >= 0.66
+    && transitions >= minSprocketTransitions
+    && allThirdsHaveSprockets
+  ) {
+    return { kind: 'sprocket', stdDev, isNeutral };
+  }
+  if (darkFrac >= 0.72) {
+    return { kind: 'dark_marked_seam', stdDev, isNeutral };
+  }
+  if (isNeutral) {
+    return { kind: 'neutral_seam', stdDev, isNeutral };
+  }
+  return { kind: 'content', stdDev, isNeutral: false };
+}
+
+function scanEdgeBorderDepth(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  isRow: boolean,
+  fromEnd: boolean,
+  maxTrim: number,
+  cornerInsetRatio: number,
+  minSprocketTransitions: number,
+): number {
+  const dim = isRow ? height : width;
+  const lineAt = (offset: number): number => (fromEnd ? dim - 1 - offset : offset);
+  const cache = new Map<number, ScanlineClassification>();
+  const getLine = (offset: number): ScanlineClassification => {
+    const cached = cache.get(offset);
+    if (cached) return cached;
+    const stats = classifyBorderScanline(
+      data, width, height, isRow, lineAt(offset), cornerInsetRatio, minSprocketTransitions,
+    );
+    cache.set(offset, stats);
+    return stats;
+  };
+
+  const neutralBridgeMax = Math.min(5, Math.max(2, Math.round(dim * 0.005)));
+  const darkMarkedBridgeMax = Math.min(12, Math.max(4, Math.round(dim * 0.018)));
+
+  let trimmed = 0;
+  while (trimmed < maxTrim) {
+    const cur = getLine(trimmed);
+    if (isConfirmedBorderKind(cur.kind)) {
+      trimmed += 1;
+      continue;
+    }
+
+    // Tolerate a 1px resampling blur line right on the outer canvas boundary
+    // only when immediately followed by at least 3 confirmed border lines.
+    if (trimmed === 0 && cur.isNeutral && cur.stdDev <= 20) {
+      if (
+        3 < maxTrim
+        && isConfirmedBorderKind(getLine(1).kind)
+        && isConfirmedBorderKind(getLine(2).kind)
+        && isConfirmedBorderKind(getLine(3).kind)
+      ) {
+        trimmed += 1;
+        continue;
+      }
+      break;
+    }
+
+    // Bridge thin dark film-edge markings (e.g., frame codes on black film stock)
+    // only when already inside a border and followed closely by a sprocket band.
+    if (trimmed > 0 && cur.kind === 'dark_marked_seam') {
+      let bridgedTo = -1;
+      const limit = Math.min(maxTrim - 1, trimmed + darkMarkedBridgeMax);
+      for (let probe = trimmed + 1; probe <= limit; probe += 1) {
+        const pk = getLine(probe).kind;
+        if (pk === 'sprocket') {
+          if (probe + 1 < maxTrim && getLine(probe + 1).kind === 'sprocket') {
+            bridgedTo = probe;
+          }
+          break;
+        }
+        if (pk !== 'dark_marked_seam' && pk !== 'neutral_seam' && pk !== 'uniform_dark') break;
+      }
+      if (bridgedTo > trimmed) {
+        trimmed = bridgedTo;
+        continue;
+      }
+    }
+
+    // Bridge thin anti-aliased neutral seams between adjacent border bands
+    // (e.g., white paper margin -> gray AA seam -> black film-strip sprocket band).
+    if (trimmed > 0 && cur.isNeutral) {
+      let bridgedTo = -1;
+      const limit = Math.min(maxTrim - 1, trimmed + neutralBridgeMax);
+      for (let probe = trimmed + 1; probe <= limit; probe += 1) {
+        const probeLine = getLine(probe);
+        if (isConfirmedBorderKind(probeLine.kind)) {
+          if (probe + 1 < maxTrim && isConfirmedBorderKind(getLine(probe + 1).kind)) {
+            bridgedTo = probe;
+          }
+          break;
+        }
+        if (!probeLine.isNeutral) break;
+      }
+      if (bridgedTo > trimmed) {
+        trimmed = bridgedTo;
+        continue;
+      }
+    }
+
+    break;
+  }
+
+  return trimmed;
+}
+
+/**
+ * Scan inward up to 10% from each edge of the full storyboard image BEFORE
+ * dividing into 3x3/2x2 cells. Safely strips outer white/near-white margins,
+ * black outer frames, and black-with-white-perforation film-strip sprocket bands
+ * while leaving already full-bleed images untouched.
+ */
+export function detectOuterStoryboardBorderTrimFromPixels(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+): BorderTrimInsets {
+  if (width < 48 || height < 48 || data.length < width * height * 4) return ZERO_TRIM;
+  const maxY = Math.floor(height * MAX_OUTER_TRIM_RATIO);
+  const maxX = Math.floor(width * MAX_OUTER_TRIM_RATIO);
+  return {
+    top: scanEdgeBorderDepth(data, width, height, true, false, maxY, MAX_OUTER_TRIM_RATIO, 6),
+    bottom: scanEdgeBorderDepth(data, width, height, true, true, maxY, MAX_OUTER_TRIM_RATIO, 6),
+    left: scanEdgeBorderDepth(data, width, height, false, false, maxX, MAX_OUTER_TRIM_RATIO, 6),
+    right: scanEdgeBorderDepth(data, width, height, false, true, maxX, MAX_OUTER_TRIM_RATIO, 6),
+  };
+}
+
+/**
+ * Scan inward up to 8% from each edge of a sliced panel to remove uniform
+ * dark/light AI gutter lines and internal film-strip dividers without clipping
+ * real scene content.
+ */
+export function detectUniformGutterTrimFromPixels(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+): BorderTrimInsets {
+  if (width < 48 || height < 48 || data.length < width * height * 4) return ZERO_TRIM;
+  const maxY = Math.floor(height * MAX_CELL_GUTTER_RATIO);
+  const maxX = Math.floor(width * MAX_CELL_GUTTER_RATIO);
+  return {
+    top: scanEdgeBorderDepth(data, width, height, true, false, maxY, MAX_CELL_GUTTER_RATIO, 4),
+    bottom: scanEdgeBorderDepth(data, width, height, true, true, maxY, MAX_CELL_GUTTER_RATIO, 4),
+    left: scanEdgeBorderDepth(data, width, height, false, false, maxX, MAX_CELL_GUTTER_RATIO, 4),
+    right: scanEdgeBorderDepth(data, width, height, false, true, maxX, MAX_CELL_GUTTER_RATIO, 4),
+  };
+}
+
 function detectUniformGutterTrim(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-): { top: number; bottom: number; left: number; right: number } {
-  const maxY = Math.min(Math.floor(height * 0.08), 48);
-  const maxX = Math.min(Math.floor(width * 0.08), 48);
+): BorderTrimInsets {
   let data: Uint8ClampedArray;
   try {
     data = ctx.getImageData(0, 0, width, height).data;
   } catch {
-    return { top: 0, bottom: 0, left: 0, right: 0 };
+    return ZERO_TRIM;
   }
-
-  const isUniformGutterLine = (isRow: boolean, index: number): boolean => {
-    const length = isRow ? width : height;
-    const step = Math.max(1, Math.floor(length / 48));
-    let count = 0;
-    let sum = 0;
-    let sumSq = 0;
-    for (let pos = 0; pos < length; pos += step) {
-      const px = isRow ? (index * width + pos) * 4 : (pos * width + index) * 4;
-      const lum = 0.299 * data[px] + 0.587 * data[px + 1] + 0.114 * data[px + 2];
-      sum += lum;
-      sumSq += lum * lum;
-      count += 1;
-    }
-    if (count === 0) return false;
-    const mean = sum / count;
-    const variance = Math.max(0, sumSq / count - mean * mean);
-    const stdDev = Math.sqrt(variance);
-    return stdDev < 14 && (mean < 24 || mean > 234);
-  };
-
-  let top = 0;
-  while (top < maxY && isUniformGutterLine(true, top)) top += 1;
-  let bottom = 0;
-  while (bottom < maxY && isUniformGutterLine(true, height - 1 - bottom)) bottom += 1;
-  let left = 0;
-  while (left < maxX && isUniformGutterLine(false, left)) left += 1;
-  let right = 0;
-  while (right < maxX && isUniformGutterLine(false, width - 1 - right)) right += 1;
-
-  return { top, bottom, left, right };
+  return detectUniformGutterTrimFromPixels(data, width, height);
 }

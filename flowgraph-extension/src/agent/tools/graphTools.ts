@@ -132,7 +132,7 @@ export const GRAPH_TOOL_DEFS: AgentTool[] = [
         properties: {
           prompt: {
             type: 'string',
-            description: 'Mô tả hình ảnh chi tiết bằng tiếng Anh (không chữ, không watermark, nền/ánh sáng rõ ràng để làm ảnh tham chiếu cho Google Flow).',
+            description: 'Mô tả hình ảnh chi tiết bằng tiếng Anh (tràn viền full-bleed edge-to-edge, không viền trắng, không khung trang trí, không chữ, không watermark, nền/ánh sáng rõ ràng để làm ảnh tham chiếu cho Google Flow).',
           },
           title: {
             type: 'string',

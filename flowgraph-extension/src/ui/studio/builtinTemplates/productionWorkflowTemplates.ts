@@ -136,8 +136,8 @@ function buildStoryboard9GridFilm(): WorkflowTemplate {
       60,
       midY,
       '01 · Prompt lưới Storyboard 3×3',
-      'Một ảnh lưới 9 ô liền mạch',
-      'One single 3x3 cinematic storyboard contact sheet with nine equal sequential panels separated by thin even black gutters, no numbers, no captions, no text. Same subject in every panel: {nhân_vật}, {ngoại_hình}. Location: {bối_cảnh}. Panels left to right, top to bottom: 1 wide establishing shot, 2 medium shot looking around, 3 close-up of the face, 4 macro insert of the hands on a key object, 5 over-the-shoulder turn, 6 low-angle shot with resolve, 7 medium side view in motion, 8 emotional close-up peak, 9 wide closing shot walking away. Story across the panels: {câu_chuyện}. Identical wardrobe, props and lighting in all nine panels. {phong_cách_hình_ảnh}.',
+      'Ảnh lưới 9 ô tràn viền, không viền trắng',
+      'Full-bleed edge-to-edge 3x3 seamless grid of nine equal rectangular cinematic frames filling 100% of the canvas corner-to-corner, with all outer panels touching the image edges directly and flush seams between cells. Strictly no white borders, no outer margins, no padding, no film-strip sprocket holes, no black outer frame, no paper background, no rounded corners, no text, no numbers, no captions, no watermarks. Same subject in every frame: {nhân_vật}, {ngoại_hình}. Location: {bối_cảnh}. Left to right, top to bottom: wide establishing shot, medium look-around, face close-up, hands macro on key object, over-the-shoulder turn, low-angle resolve, side motion, emotional close-up peak, wide closing walk-away. Story: {câu_chuyện}. Identical wardrobe, props and lighting in all nine frames. {phong_cách_hình_ảnh}.',
     ),
   );
   nodes.push(

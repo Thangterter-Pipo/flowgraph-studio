@@ -61,6 +61,7 @@ PROMPT DISCIPLINE (mechanical rules — follow in every scene prompt you write):
 - Use canonical @PascalCase handles for any recurring character or location (e.g. @Kwame, @SidewalkCafe), no spaces or hyphens.
 - Do not use em dashes. Do not embed colour-temperature values (3500K), hex codes (#1A2B3C) or bracketed set names — they bleed into the frame as text.
 - Begin image/video prompts with a text policy: "NO TEXT IN THE IMAGE" unless text is intentional.
+- Require full-bleed edge-to-edge framing filling 100% of the canvas corner-to-corner with NO white borders, NO outer margins, NO padding, NO letterbox bars, NO decorative frames, and NO film-strip sprocket holes (unless the user explicitly requests a frame). Never use border-triggering terms like "contact sheet", "film strip", "storyboard page", or "framed panels".
 
 The user provides a filmmaking request, script, or story in ANY format (Vietnamese or English, natural language paragraph, numbered scenes, bullet points, single-sentence idea, etc.).
 
@@ -218,7 +219,7 @@ export function parseCopilotPromptFallback(raw: string): ParsedStory {
     return {
       rawPrompt: text,
       title: 'Phim Điện Ảnh Cửu Cung 9 Ô',
-      style: 'Cinematic Storyboard',
+      style: 'Cinematic',
       strategy: 'STORYBOARD_9GRID',
       scenes,
       directorNotes: 'Áp dụng chuẩn LibTV Cửu Cung 9 Ô khóa nhân vật và ánh sáng toàn cảnh.',
@@ -281,8 +282,9 @@ export async function generateWorkflowFromPrompt(rawPrompt: string): Promise<{
   if (story.strategy === 'STORYBOARD_9GRID') {
     const promptMaster = [
       story.rawPrompt,
-      'Cinematic animated movie illustration, 3x3 storyboard grid, 9 numbered panels, read left to right top to bottom.',
-      'Maintain character identity and lighting consistency across all 9 panels.',
+      'Full-bleed edge-to-edge 3x3 seamless grid of nine equal rectangular cinematic frames filling 100% of the canvas corner-to-corner, read left to right, top to bottom, with all outer panels touching the image edges directly and flush seams between cells.',
+      'Strictly no white borders, no outer margins, no padding, no film-strip sprocket holes, no black outer frame, no paper background, no rounded corners, no text, no numbers, no captions, no watermarks.',
+      'Maintain identical character identity, wardrobe, props, and lighting across all nine frames.',
     ].join('\n');
 
     nodes.push(

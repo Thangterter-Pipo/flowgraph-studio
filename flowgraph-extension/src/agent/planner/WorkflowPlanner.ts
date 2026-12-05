@@ -305,8 +305,9 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
   if(s.boundary==='morph'){
    method='interpolation';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);
    requireOk(c,'INTERPOLATION_DURATION_UNSUPPORTED');
-   const startRes=compileShotPrompt({camera:s.camera,core:[s.startFrame],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:visibleEntities,continuity:squareSafeCue,isStillKeyframe:true});
-   const endRes=compileShotPrompt({camera:s.camera,core:[s.endFrame],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:visibleEntities,continuity:squareSafeCue,isStillKeyframe:true});
+   const morphCue=[squareSafeCue,'Full-bleed edge-to-edge frame with no white borders, letterbox bars, decorative frames, or text.'].filter(Boolean).join(' ');
+   const startRes=compileShotPrompt({camera:s.camera,core:[s.startFrame],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:visibleEntities,continuity:morphCue,isStillKeyframe:true});
+   const endRes=compileShotPrompt({camera:s.camera,core:[s.endFrame],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:visibleEntities,continuity:morphCue,isStillKeyframe:true});
    start=image(a+'start',startRes.text,x-330,y,keyframeAnchors);
    end=image(a+'end',endRes.text,x-330,y+165,keyframeAnchors.length?keyframeAnchors:[start]);
   }else if(s.boundary==='extend'){
@@ -338,8 +339,8 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
     entities:visibleEntities,
     continuity:[
      visibleEntities.some(isCharacterEntity)
-      ?'Composed starting keyframe locking exact subject placement, wardrobe and environment before motion, no text.'
-      :'Composed starting keyframe locking exact subject placement, physical surface details and environment before motion, no text.',
+      ?'Composed starting keyframe locking exact subject placement, wardrobe and environment before motion, full-bleed edge-to-edge with no white borders, letterbox bars, decorative frames, or text.'
+      :'Composed starting keyframe locking exact subject placement, physical surface details and environment before motion, full-bleed edge-to-edge with no white borders, letterbox bars, decorative frames, or text.',
      squareSafeCue,
     ].filter(Boolean).join(' '),
     isStillKeyframe:true,
@@ -358,7 +359,7 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
      lighting:s.lighting,
      style:intent.style,
      entities:visibleEntities,
-     continuity:['Single still keyframe before the motion, no text.',squareSafeCue].filter(Boolean).join(' '),
+     continuity:['Single still keyframe before the motion, full-bleed edge-to-edge with no white borders, letterbox bars, decorative frames, or text.',squareSafeCue].filter(Boolean).join(' '),
      isStillKeyframe:true,
     });
     start=image(a+'key',keyPrompt.text,x-330,y,keyframeAnchors);

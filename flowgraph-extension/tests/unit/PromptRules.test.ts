@@ -44,6 +44,22 @@ describe('auditPrompt — em dash and ratio specs', () => {
   });
 });
 
+describe('auditPrompt — border-triggering wording', () => {
+  it('flags un-negated contact sheet, film strip, storyboard page, and framed panels', () => {
+    expect(codes('One single 3x3 cinematic storyboard contact sheet with nine panels')).toContain('BORDER_TRIGGER');
+    expect(codes('A 35mm film strip showing nine sequential frames')).toContain('BORDER_TRIGGER');
+    expect(codes('Detailed anime storyboard page with action beats')).toContain('BORDER_TRIGGER');
+    expect(codes('Nine framed panels arranged in a 3x3 grid')).toContain('BORDER_TRIGGER');
+  });
+
+  it('allows explicitly negated border-triggering terms', () => {
+    expect(codes('Hero tiger portrait in forest. No contact sheets or text.')).not.toContain('BORDER_TRIGGER');
+    expect(
+      codes('Full-bleed edge-to-edge 3x3 grid. Strictly no white borders, no film-strip sprocket holes, no framed panels.'),
+    ).not.toContain('BORDER_TRIGGER');
+  });
+});
+
 describe('auditPrompt — canonical @PascalCase handles', () => {
   it('accepts a clean handle', () => {
     expect(codes('@Kwame enters @SidewalkCafe at dusk')).toEqual([]);

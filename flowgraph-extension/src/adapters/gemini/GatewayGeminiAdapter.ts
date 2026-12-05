@@ -77,6 +77,7 @@ export class GatewayGeminiAdapter implements GeminiAdapter {
 
     const systemPrompt = `You are a world-class prompt engineer for cinematic AI image and video generation (Google Flow / Veo / Imagen).
 Your task is to take the user's base idea/prompt and expand it into a visually stunning, highly descriptive, photorealistic, cinematic prompt with lighting, atmosphere, camera lens, depth of field, and compositional details.
+FRAMING RULE: Unless the user explicitly requests a border or decorative frame, specify full-bleed edge-to-edge imagery filling 100% of the canvas corner-to-corner with no white borders, outer margins, letterbox bars, film-strip sprocket holes, or decorative frames. Never introduce border-triggering wording such as "contact sheet", "film strip", "storyboard page", or "framed panels".
 ${styleClause}${custom}
 OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any preamble, explanation, notes, or markdown backticks.`;
 

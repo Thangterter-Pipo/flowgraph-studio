@@ -59,6 +59,30 @@ const SPEC_VIOLATIONS: Pattern[] = [
 // Em dash is prohibited: it is frequently mis-rendered and reads as a caption glyph.
 const EM_DASH_RE = /[\u2014]/;
 
+// Border-triggering wording that makes Imagen / Nano Banana render white paper margins,
+// decorative outer frames, or 35mm film-strip sprocket borders around images/grids.
+const BORDER_TRIGGER_RE = /\b(?:contact\s+sheets?|film[- ]?strips?|storyboard\s+pages?|framed\s+panels?)\b/gi;
+
+function findUnnegatedBorderTrigger(text: string): string | null {
+  BORDER_TRIGGER_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = BORDER_TRIGGER_RE.exec(text)) !== null) {
+    const start = match.index;
+    const boundary = Math.max(
+      text.lastIndexOf('.', start),
+      text.lastIndexOf(';', start),
+      text.lastIndexOf('!', start),
+      text.lastIndexOf('?', start),
+      text.lastIndexOf('\n', start),
+    );
+    const clause = text.slice(boundary + 1, start);
+    const negated = /\b(?:no|without|avoid|never|zero)\s+[^.;!?\n]*$/i.test(clause)
+      && !/\b(?:with|using|featuring|showing|in\s+a)\s+[^.;,!?\n]*$/i.test(clause);
+    if (!negated) return match[0];
+  }
+  return null;
+}
+
 // The first semantic line of an image/video prompt should declare a text policy.
 const TEXT_POLICY_RE = /^(?:NO TEXT IN THE IMAGE\b|INTENTIONAL TEXT(?: IN THE IMAGE)?\s*:)/i;
 
@@ -102,6 +126,16 @@ export function auditPrompt(prompt: string, opts: AuditPromptOptions = {}): Prom
 
   if (EM_DASH_RE.test(text)) {
     issues.push({ code: 'EM_DASH', severity: 'WARNING', message: 'Có dấu gạch ngang dài (—); Flow hay render sai. Dùng dấu phẩy, hai chấm hoặc gạch nối có cách.', match: '—' });
+  }
+
+  const borderTrigger = findUnnegatedBorderTrigger(text);
+  if (borderTrigger) {
+    issues.push({
+      code: 'BORDER_TRIGGER',
+      severity: 'WARNING',
+      message: `Cụm từ "${borderTrigger}" dễ khiến AI sinh viền trắng hoặc viền đục lỗ phim; hãy đổi sang mô tả tràn viền full-bleed edge-to-edge và cấm rõ viền trắng/khung viền.`,
+      match: borderTrigger,
+    });
   }
 
   // Malformed @handles: an @token that is not a clean PascalCase handle
