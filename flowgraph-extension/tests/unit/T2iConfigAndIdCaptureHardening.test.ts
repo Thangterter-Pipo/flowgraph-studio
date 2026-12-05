@@ -130,4 +130,15 @@ describe('T2I consecutive config-switch and ID capture hardening', () => {
     expect(imgLoop).toContain('exactEditorPromptMatches(entry.prompt, normalizedPrompt)');
     expect(imgLoop).toContain('exactEditorPromptMatches(text, normalizedPrompt)');
   });
+
+  it('clearRealtimeFrameBindings recognizes Image mode settings-trigger-button and collapsed Video chips when no swap slots exist', () => {
+    const sw = workerSource();
+    const clearFn = sw.slice(
+      sw.indexOf('async function clearRealtimeFrameBindings('),
+      sw.indexOf('async function bindRealtimeStartImage('),
+    );
+    expect(clearFn).toContain("if (button.classList.contains('settings-trigger-button')) return true;");
+    expect(clearFn).toContain("button.classList.contains('generate-icon-button')");
+    expect(clearFn).not.toContain('const videoChip =');
+  });
 });

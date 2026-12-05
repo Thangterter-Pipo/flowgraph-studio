@@ -5673,18 +5673,27 @@ async function clearRealtimeFrameBindings(
             const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
               || document.querySelector('.ProseMirror[contenteditable="true"]')
               || document.querySelector('[role="textbox"][contenteditable="true"]');
-            const videoChip = [...document.querySelectorAll('button')]
-              .some((button) => /^(?:video|veo|omni)\\b|video\\s*·/i.test((button.innerText || '').trim())
-                && (button.getAttribute('aria-haspopup') === 'menu' || button.classList.contains('settings-trigger-button')));
+            // Accept both Image chips (Nano Banana / Imagen / settings-trigger-button)
+            // and Video chips (including collapsed duration-only labels like "8 giây" / "720p · 8s").
+            const composerChip = [...document.querySelectorAll('button')]
+              .some((button) => {
+                const rect = button.getBoundingClientRect();
+                if (rect.width <= 0 || rect.height <= 0) return false;
+                if (button.classList.contains('settings-trigger-button')) return true;
+                if (button.getAttribute('aria-haspopup') !== 'menu') return false;
+                const text = (button.innerText || '').replace(/\\s+/g, ' ').trim();
+                return /^(?:video|veo|omni|nano\\s*banana|imagen)\\b|video\\s*·|\\d+\\s*(?:giây|s\\b|secs?|seconds?)|\\b(?:720p|1080p|4k)\\b|crop_/i.test(text);
+              });
             const generate = [...document.querySelectorAll('button')].some((button) =>
-              (button.classList.contains('prompt-warning-button') && button.getBoundingClientRect().width > 0)
+              button.classList.contains('generate-icon-button')
+              || (button.classList.contains('prompt-warning-button') && button.getBoundingClientRect().width > 0)
               || /không đủ tín dụng|insufficient credits?|not enough credits?/i.test(button.getAttribute('aria-label') || '')
-              || [...button.querySelectorAll('i.google-symbols, .google-symbols')]
+              || [...button.querySelectorAll('i.google-symbols, .google-symbols, .material-icons, .material-symbols-outlined')]
                 .some((icon) => (icon.textContent || '').trim() === 'arrow_forward'));
-            // Plain Video composer: frame slots are introduced only after the
+            // Plain Image or Video composer: frame slots are introduced only after the
             // user chooses Animate. A stable editor/chip/Generate (or credit-warning) trio proves
             // that absent slot controls mean there is no stale frame to clear.
-            return { onProject: true, uiReady: Boolean(editor && videoChip && generate), hasMedia: false };
+            return { onProject: true, uiReady: Boolean(editor && composerChip && generate), hasMedia: false };
           }
           const root = field === 'startImage' ? swap.previousElementSibling : swap.nextElementSibling;
           const hasMedia = Boolean(root?.querySelector('img, video, [data-media-id]'));
@@ -5779,17 +5788,24 @@ async function clearRealtimeFrameBindings(
           const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
             || document.querySelector('.ProseMirror[contenteditable="true"]')
             || document.querySelector('[role="textbox"][contenteditable="true"]');
-          const videoChip = [...document.querySelectorAll('button')]
-            .some((button) => /^(?:video|veo|omni)\\b|video\\s*·/i.test((button.innerText || '').trim())
-              && (button.getAttribute('aria-haspopup') === 'menu' || button.classList.contains('settings-trigger-button')));
+          const composerChip = [...document.querySelectorAll('button')]
+            .some((button) => {
+              const rect = button.getBoundingClientRect();
+              if (rect.width <= 0 || rect.height <= 0) return false;
+              if (button.classList.contains('settings-trigger-button')) return true;
+              if (button.getAttribute('aria-haspopup') !== 'menu') return false;
+              const text = (button.innerText || '').replace(/\\s+/g, ' ').trim();
+              return /^(?:video|veo|omni|nano\\s*banana|imagen)\\b|video\\s*·|\\d+\\s*(?:giây|s\\b|secs?|seconds?)|\\b(?:720p|1080p|4k)\\b|crop_/i.test(text);
+            });
           const generate = [...document.querySelectorAll('button')].some((button) =>
-            (button.classList.contains('prompt-warning-button') && button.getBoundingClientRect().width > 0)
+            button.classList.contains('generate-icon-button')
+            || (button.classList.contains('prompt-warning-button') && button.getBoundingClientRect().width > 0)
             || /không đủ tín dụng|insufficient credits?|not enough credits?/i.test(button.getAttribute('aria-label') || '')
-            || [...button.querySelectorAll('i.google-symbols, .google-symbols')]
+            || [...button.querySelectorAll('i.google-symbols, .google-symbols, .material-icons, .material-symbols-outlined')]
               .some((icon) => (icon.textContent || '').trim() === 'arrow_forward'));
           return {
             onProject: true,
-            uiReady: Boolean(editor && videoChip && generate),
+            uiReady: Boolean(editor && composerChip && generate),
             remaining: [],
           };
         }
