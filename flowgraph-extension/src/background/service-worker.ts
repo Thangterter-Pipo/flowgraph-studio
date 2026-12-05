@@ -461,6 +461,9 @@ async function ensureInputReachable(
   await chrome.debugger
     .sendCommand(target, 'Emulation.setFocusEmulationEnabled', { enabled: true })
     .catch(() => undefined);
+  await chrome.debugger
+    .sendCommand(target, 'Page.setWebLifecycleState', { state: 'active' })
+    .catch(() => undefined);
 }
 
 async function ensureFlowProjectComposerReady(
@@ -2318,9 +2321,41 @@ async function generateImageUpscaleViaFlowUi(
         return false;
       }
     };
-    if (!isAtProjectRoot(afterDownloadUrl)) await debuggerSendCommand(target, 'Page.navigate', { url: projectUrl });
+    if (!isAtProjectRoot(afterDownloadUrl)) {
+      // Prefer in-app Angular SPA back navigation inside flow-editor-header so
+      // leaving /edit/<mediaId> preserves the hydrated project shell instead of
+      // triggering a cold reload that can stall on <flow-loading-page> in a
+      // background tab.
+      const clickedBack = await evaluate<boolean>(`(()=>{
+        const btns=[...document.querySelectorAll('flow-editor-header button')].filter((b)=>{
+          const r=b.getBoundingClientRect();
+          return r.width>0&&r.height>0&&!b.disabled&&b.getAttribute('aria-disabled')!=='true';
+        });
+        const back=btns.filter((b)=>{
+          const ic=(b.querySelector('mat-icon,i,.google-symbols,.material-icons,.material-symbols-outlined')?.textContent||'').trim();
+          const aria=(b.getAttribute('aria-label')||'').toLowerCase();
+          return ic==='arrow_back'||/back|quay lại/i.test(aria);
+        });
+        if(back.length!==1)return false;
+        back[0].click();
+        return true;
+      })()`).catch(() => false);
+      const spaReturned = clickedBack
+        ? await waitFor(() => evaluate<string>('location.href'), (url) => isAtProjectRoot(url), 4_000)
+        : undefined;
+      if (!isAtProjectRoot(spaReturned)) {
+        await debuggerSendCommand(target, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined);
+        await debuggerSendCommand(target, 'Page.navigate', { url: projectUrl });
+      }
+    }
     const composerReady = await waitFor(() => evaluate<string>('location.href'), (url) => isAtProjectRoot(url), 20_000);
     if (!isAtProjectRoot(composerReady)) throw bridgeError('PROJECT_MISMATCH', 'Original project did not recover.', false);
+    await debuggerSendCommand(target, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined);
+    await waitFor(
+      () => evaluate<boolean>(`Boolean(!document.querySelector('flow-loading-page') && document.querySelector('button.add-menu-trigger, button[aria-label*="add media" i], button[aria-label*="trình đơn thêm nội dung nghe nhìn" i], [data-slate-editor="true"][contenteditable="true"]'))`),
+      Boolean,
+      25_000,
+    );
     const fileName = 'upscale-' + mediaId + '-' + targetResolution + '.' +
       (raster.mimeType === 'image/png' ? 'png' : raster.mimeType === 'image/webp' ? 'webp' : 'jpg');
     // Uploading back to Flow prompts for image-rights confirmation.
@@ -5125,6 +5160,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     // Keep Flow's renderer active even when its window is minimized; do not
     // activate the provider tab or steal focus from Studio.
     await debuggerSendCommand(target, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+    await debuggerSendCommand(target, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined);
     await debuggerSendCommand(target, 'Page.enable');
     await debuggerSendCommand(target, 'Page.setInterceptFileChooserDialog', { enabled: true });
     interceptEnabled = true;
@@ -5167,12 +5203,39 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     if (!ownedTarget) {
       const currentUrl = await evaluate<string>('location.href');
       if (currentUrl && currentUrl.includes('/edit/')) {
-        await debuggerSendCommand(target, 'Page.navigate', { url: flowProjectUrlForTab(currentUrl, payload.projectId) });
-        const navDeadline = Date.now() + 20_000;
+        const clickedBack = await evaluate<boolean>(`(()=>{
+          const btns=[...document.querySelectorAll('flow-editor-header button')].filter((b)=>{
+            const r=b.getBoundingClientRect();
+            return r.width>0&&r.height>0&&!b.disabled&&b.getAttribute('aria-disabled')!=='true';
+          });
+          const back=btns.filter((b)=>{
+            const ic=(b.querySelector('mat-icon,i,.google-symbols,.material-icons,.material-symbols-outlined')?.textContent||'').trim();
+            const aria=(b.getAttribute('aria-label')||'').toLowerCase();
+            return ic==='arrow_back'||/back|quay lại/i.test(aria);
+          });
+          if(back.length!==1)return false;
+          back[0].click();
+          return true;
+        })()`).catch(() => false);
+        let leftEditor = false;
+        if (clickedBack) {
+          const spaDeadline = Date.now() + 4_000;
+          while (Date.now() < spaDeadline) {
+            check();
+            const u = await evaluate<string>('location.href').catch(() => '');
+            if (u && !u.includes('/edit/')) { leftEditor = true; break; }
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+        }
+        if (!leftEditor) {
+          await debuggerSendCommand(target, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined);
+          await debuggerSendCommand(target, 'Page.navigate', { url: flowProjectUrlForTab(currentUrl, payload.projectId) });
+        }
+        const navDeadline = Date.now() + 45_000;
         while (Date.now() < navDeadline) {
           check();
           const u = await evaluate<string>('location.href').catch(() => '');
-          const hasMenu = await evaluate<boolean>(`Boolean(document.querySelector('button.add-menu-trigger, button[aria-label*="add media" i], button[aria-label*="trình đơn thêm nội dung nghe nhìn" i]'))`).catch(() => false);
+          const hasMenu = await evaluate<boolean>(`Boolean(!document.querySelector('flow-loading-page') && document.querySelector('button.add-menu-trigger, button[aria-label*="add media" i], button[aria-label*="trình đơn thêm nội dung nghe nhìn" i]'))`).catch(() => false);
           if (u && !u.includes('/edit/') && hasMenu) break;
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
@@ -5201,7 +5264,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     };
 
     const beforeIds = await evaluate<string[]>(`[...document.querySelectorAll('img[src*="/image/"], img[data-media-id]')].map((img)=>((img.currentSrc||img.src||'').match(/\\/image\\/([0-9a-f-]{36})/i)||[])[1]||img.getAttribute('data-media-id')||'').filter((id)=>/^[0-9a-f-]{36}$/i.test(id))`);
-    const opened = await waitForUpload(() => evaluate<boolean>(`(()=>{const ready=(x)=>x.getBoundingClientRect().width>0&&!x.disabled&&x.getAttribute('aria-disabled')!=='true';const all=[...document.querySelectorAll('button')];const mediaMenus=all.filter((x)=>/add media|trình đơn thêm nội dung nghe nhìn/i.test(x.getAttribute('aria-label')||'')&&ready(x));const buttons=mediaMenus.length>0?mediaMenus:all.filter((x)=>x.matches('.add-menu-trigger')&&ready(x));if(buttons.length!==1)return false;buttons[0].click();return true})()`), Boolean, 20_000);
+    const opened = await waitForUpload(() => evaluate<boolean>(`(()=>{const ready=(x)=>x.getBoundingClientRect().width>0&&!x.disabled&&x.getAttribute('aria-disabled')!=='true';const all=[...document.querySelectorAll('button')];const mediaMenus=all.filter((x)=>/add media|trình đơn thêm nội dung nghe nhìn/i.test(x.getAttribute('aria-label')||'')&&ready(x));const buttons=mediaMenus.length>0?mediaMenus:all.filter((x)=>x.matches('.add-menu-trigger')&&ready(x));if(buttons.length!==1)return false;buttons[0].click();return true})()`), Boolean, 45_000);
     if (!opened) throw bridgeError('UI_NOT_READY', 'Could not open Flow add-media menu.', true);
 
     const uploadPointExpression = `(()=>{
