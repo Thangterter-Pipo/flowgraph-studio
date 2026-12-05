@@ -1,6 +1,20 @@
 import type { RecentProjectUpload } from './projectMediaUploadUi';
 
 const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VIDEO_MODEL_RE = /(?:^|\/)(?:veo|omni|abra|macaron)_|(?:_t2v_|_r2v_|_i2v_|_extend_|_extension_|_upsampler_|video)/i;
+
+function isProviderVideoRecord(record: unknown[]): boolean {
+  const details = Array.isArray(record[5]) ? record[5] : [];
+  const spec = Array.isArray(details[6]) ? details[6] : [];
+  const variants = Array.isArray(spec[1]) ? spec[1] : [];
+  const firstVariant = Array.isArray(variants[0]) ? variants[0] : [];
+  const primaryModel = firstVariant[0];
+  if (typeof primaryModel === 'string' && VIDEO_MODEL_RE.test(primaryModel)) return true;
+  const metadata = Array.isArray(record[7]) ? record[7] : [];
+  const metaPrimary = Array.isArray(metadata[0]) ? metadata[0] : [];
+  const secondaryModel = metaPrimary[12];
+  return typeof secondaryModel === 'string' && VIDEO_MODEL_RE.test(secondaryModel);
+}
 
 function imageThumbnail(record: unknown): string | undefined {
   const found: string[] = [];
@@ -83,13 +97,7 @@ export function extractProviderProjectMediaIndex(
     const normalizedId = mediaId.toLowerCase();
     if (seen.has(normalizedId)) continue;
     seen.add(normalizedId);
-    const details = Array.isArray(record[5]) ? record[5] : [];
-    const spec = Array.isArray(details[6]) ? details[6] : [];
-    const variants = Array.isArray(spec[1]) ? spec[1] : [];
-    const firstVariant = Array.isArray(variants[0]) ? variants[0] : [];
-    const model = firstVariant[0];
-    const isVideo = typeof model === 'string'
-      && /(?:_t2v_|_r2v_|_i2v_|_upsampler_|^veo_|^omni_|^abra_|^macaron_|video)/i.test(model);
+    const isVideo = isProviderVideoRecord(record);
     const opPrompt = operationPrompts.get(normalizedId) ?? '';
     const rawPrompt = extractRawImagePrompt(record) ?? '';
     const prompt = rawPrompt.length > opPrompt.length ? rawPrompt : opPrompt;
@@ -147,13 +155,7 @@ export function parseProviderProjectMediaListing(payload: unknown, projectId: st
       || !(ID_RE.test(mediaId) || (mediaId.endsWith('_upsampled') && ID_RE.test(mediaId.slice(0, -10))))
       || seen.has(mediaId)) continue;
     seen.add(mediaId);
-    const details = Array.isArray(record[5]) ? record[5] : [];
-    const spec = Array.isArray(details[6]) ? details[6] : [];
-    const variants = Array.isArray(spec[1]) ? spec[1] : [];
-    const firstVariant = Array.isArray(variants[0]) ? variants[0] : [];
-    const model = firstVariant[0];
-    const isVideo = typeof model === 'string'
-      && /(?:_t2v_|_r2v_|_i2v_|_upsampler_|^veo_|^omni_|^abra_|^macaron_|video)/i.test(model);
+    const isVideo = isProviderVideoRecord(record);
     const title = operationTitles.get(mediaId)
       || (isVideo
         ? mediaId.endsWith('_upsampled') ? 'Video Upscaled' : 'Flow video · ' + mediaId.slice(0, 8)

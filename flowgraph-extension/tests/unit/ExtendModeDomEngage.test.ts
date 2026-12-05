@@ -8,6 +8,7 @@ import {
   extendModeAllowsWrite,
   extendSubmitUsedWrongRpc,
   isExtendForwardPayload,
+  isExtendRpcSubmitConfirmed,
 } from '../../src/background/flowExtendMode';
 
 // Mirrors Flow's live editor DOM (2026-10-31 09:40 UTC+7).
@@ -155,5 +156,34 @@ describe('extend mode policy helpers', () => {
     expect(extendSubmitUsedWrongRpc('fZytfe')).toBe(false);
     expect(extendSubmitUsedWrongRpc('YhhmEf')).toBe(true);
     expect(extendSubmitUsedWrongRpc('')).toBe(false);
+  });
+  it('confirms SceneBuilder extend submission only on a non-error fZytfe reply with hint UUIDs', () => {
+    expect(isExtendRpcSubmitConfirmed({
+      extendForward: true,
+      extendRpcResponseCount: 1,
+      extendRpcHintCount: 4,
+      flowNetworkErrorCode: undefined,
+    })).toBe(true);
+    expect(isExtendRpcSubmitConfirmed({
+      extendForward: false,
+      extendRpcResponseCount: 1,
+      extendRpcHintCount: 4,
+    })).toBe(false);
+    expect(isExtendRpcSubmitConfirmed({
+      extendForward: true,
+      extendRpcResponseCount: 0,
+      extendRpcHintCount: 4,
+    })).toBe(false);
+    expect(isExtendRpcSubmitConfirmed({
+      extendForward: true,
+      extendRpcResponseCount: 1,
+      extendRpcHintCount: 0,
+    })).toBe(false);
+    expect(isExtendRpcSubmitConfirmed({
+      extendForward: true,
+      extendRpcResponseCount: 1,
+      extendRpcHintCount: 4,
+      flowNetworkErrorCode: 'http429',
+    })).toBe(false);
   });
 });

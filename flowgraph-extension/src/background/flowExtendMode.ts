@@ -121,3 +121,21 @@ export function extendSubmitUsedWrongRpc(rpc: string): boolean {
   const id = String(rpc ?? '').trim();
   return Boolean(id) && id !== FLOW_EXTEND_RPC;
 }
+
+/**
+ * In Flow's SceneBuilder (/scene/<sceneId>) Extend mode, Generate sends the real
+ * fZytfe batchexecute RPC and starts rendering without clearing the ProseMirror
+ * composer text. Confirming submit from a non-error fZytfe reply carrying hint
+ * UUIDs avoids duplicate clicks/Enter retries while rejecting wrong RPCs or errors.
+ */
+export function isExtendRpcSubmitConfirmed(params: {
+  extendForward: boolean;
+  extendRpcResponseCount: number;
+  extendRpcHintCount: number;
+  flowNetworkErrorCode?: string;
+}): boolean {
+  return params.extendForward
+    && params.extendRpcResponseCount > 0
+    && params.extendRpcHintCount > 0
+    && !params.flowNetworkErrorCode;
+}

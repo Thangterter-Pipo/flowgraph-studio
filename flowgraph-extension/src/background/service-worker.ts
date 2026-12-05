@@ -212,11 +212,13 @@ import { resolveExtendModelCommit } from '../shared/extendModelPolicy';
 import {
   EXTEND_CHIP_TEXT_EXPRESSION,
   EXTEND_ENGAGE_EXPRESSION,
+  FLOW_EXTEND_RPC,
   SCENE_BUILDER_TOAST_BUTTON_EXPRESSION,
   extendChipModelLabel,
   extendModeAllowsWrite,
   extendSubmitUsedWrongRpc,
   isExtendForwardPayload,
+  isExtendRpcSubmitConfirmed,
 } from './flowExtendMode';
 import {
   FLOW_EXACT_TILE_READY_SRC,
@@ -3600,6 +3602,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       // unkeyed protobuf-JSON), recorded in the trace when a candidate matches.
       const responseHintIds: string[] = [];
       const generateRequests = new Map<string, string>();
+      const extendRpcRequestIds = new Set<string>();
+      let extendRpcPending = 0;
+      let extendRpcResponseCount = 0;
+      let extendRpcHintCount = 0;
       const inputMediaIds = [payload.projectId, payload.startImage?.mediaId, payload.endImage?.mediaId, payload.videoInput?.mediaId,
         ...(payload.imageRefs ?? []).map((ref) => ref.mediaId)].filter((id): id is string => Boolean(id));
       let submitPostsLogged = 0;
@@ -3646,6 +3652,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
             let rpc = '';
             try { rpc = new URL(p.request.url).searchParams.get('rpcids') ?? ''; } catch { rpc = ''; }
             generateRequests.set(p.requestId, `${path}?rpcids=${rpc}#be`);
+            if (extendForwardRun && rpc === FLOW_EXTEND_RPC && !extendRpcRequestIds.has(p.requestId)) {
+              extendRpcRequestIds.add(p.requestId);
+              extendRpcPending += 1;
+            }
             console.info('[FlowGraph] generate RPC detected', JSON.stringify({ path, rpc }));
             submitTrace.push(`rpc:${rpc}`);
             if (isExtendForwardPayload(payload) && extendSubmitUsedWrongRpc(rpc)) {
@@ -3665,6 +3675,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
                 try { rpc = new URL(reqUrl).searchParams.get('rpcids') ?? ''; } catch { rpc = ''; }
                 generateRequests.set(reqId, `${path}?rpcids=${rpc}#be`);
                 flowPostRequests.delete(reqId);
+                if (extendForwardRun && rpc === FLOW_EXTEND_RPC && !extendRpcRequestIds.has(reqId)) {
+                  extendRpcRequestIds.add(reqId);
+                  extendRpcPending += 1;
+                }
                 console.info('[FlowGraph] generate RPC detected', JSON.stringify({ path, rpc, lazy: true }));
                 submitTrace.push(`rpc:${rpc}`);
               })
@@ -3672,6 +3686,12 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
             flowPostRequests.set(p.requestId, path);
           }
           else if ((p.request.method ?? '').toUpperCase() === 'POST' && /googleapis|flow\.google/.test(path)) flowPostRequests.set(p.requestId, path);
+        } else if (method === 'Network.loadingFailed' && p.requestId) {
+          if (extendRpcRequestIds.delete(p.requestId)) {
+            extendRpcPending = Math.max(0, extendRpcPending - 1);
+          }
+          generateRequests.delete(p.requestId);
+          flowPostRequests.delete(p.requestId);
         } else if (method === 'Network.responseReceived' && p.requestId) {
           const status = Number((params as { response?: { status?: number } }).response?.status ?? 0);
           if (status >= 400 && (generateRequests.has(p.requestId) || flowPostRequests.has(p.requestId))) {
@@ -3702,6 +3722,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         } else if (method === 'Network.loadingFinished' && p.requestId && generateRequests.has(p.requestId)) {
           const path = generateRequests.get(p.requestId);
           generateRequests.delete(p.requestId);
+          const wasExtendRpc = extendRpcRequestIds.delete(p.requestId);
           void chrome.debugger.sendCommand(target, 'Network.getResponseBody', { requestId: p.requestId })
             .then((reply) => {
               if (!networkCaptureOpen) return;
@@ -3713,6 +3734,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
               if (path?.endsWith('#be')) {
                 const hints = extractBatchexecuteUuids(body, inputMediaIds).slice(0, 8);
                 for (const id of hints) if (!responseHintIds.includes(id)) responseHintIds.push(id);
+                if (wasExtendRpc && !code && hints.length > 0) {
+                  extendRpcResponseCount += 1;
+                  extendRpcHintCount += hints.length;
+                }
                 console.info('[FlowGraph] generate response captured', JSON.stringify({ path, ids: hints, hint: true, code, bytes: body.length }));
                 submitTrace.push(`resphint${hints.length}`);
                 return;
@@ -3722,7 +3747,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
               console.info('[FlowGraph] generate response captured', JSON.stringify({ path, ids }));
               submitTrace.push(`resp${ids.length}`);
             })
-            .catch(() => undefined);
+            .catch(() => undefined)
+            .finally(() => {
+              if (wasExtendRpc) extendRpcPending = Math.max(0, extendRpcPending - 1);
+            });
         }
       };
       if (activeGenerateNetworkListener) chrome.debugger.onEvent.removeListener(activeGenerateNetworkListener);
@@ -3908,15 +3936,24 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         await assertMediaReadyToSubmit();
         throwIfGenerationAborted(requestId);
         await clickAtCenter(fresh.x, fresh.y);
-        for (let settle = 0; settle < 12 && !submitAccepted; settle += 1) {
+        for (let settle = 0; settle < (extendForwardRun && extendRpcPending > 0 ? 24 : 12) && !submitAccepted; settle += 1) {
           throwIfGenerationAborted(requestId);
           await waitWhileNotAborted(500, requestId);
           const consumed = await promptConsumed();
+          const extendRpcConfirmed = isExtendRpcSubmitConfirmed({
+            extendForward: extendForwardRun,
+            extendRpcResponseCount,
+            extendRpcHintCount,
+            flowNetworkErrorCode,
+          });
           if (settle === 2 || settle === 11) {
             const snap = await composerSnapshot();
             submitTrace.push(`a${attempt}s${settle}:${consumed === undefined ? 'EVAL_UNDEF' : consumed ? 'CONSUMED' : 'TYPED'}{${snap ?? 'noeval'}}`);
           }
-          if (consumed) submitAccepted = true;
+          if (consumed || extendRpcConfirmed) {
+            submitAccepted = true;
+            if (!consumed && extendRpcConfirmed) submitTrace.push('extend-rpc-confirmed');
+          }
         }
         // A collection gets exactly one Generate gesture: a second click or Enter
         // after an unconfirmed first one could start a second N-image batch.
@@ -3944,10 +3981,20 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           await debuggerSendCommand(target, 'Input.dispatchKeyEvent', {
             type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13,
           });
-          for (let settle = 0; settle < 12 && !submitAccepted; settle += 1) {
+          for (let settle = 0; settle < (extendForwardRun && extendRpcPending > 0 ? 24 : 12) && !submitAccepted; settle += 1) {
             throwIfGenerationAborted(requestId);
             await waitWhileNotAborted(500, requestId);
-            if (await promptConsumed()) submitAccepted = true;
+            const consumed = await promptConsumed();
+            const extendRpcConfirmed = isExtendRpcSubmitConfirmed({
+              extendForward: extendForwardRun,
+              extendRpcResponseCount,
+              extendRpcHintCount,
+              flowNetworkErrorCode,
+            });
+            if (consumed || extendRpcConfirmed) {
+              submitAccepted = true;
+              if (!consumed && extendRpcConfirmed) submitTrace.push('extend-rpc-confirmed');
+            }
           }
           submitTrace.push(`a${attempt}enter:${submitAccepted ? 'CONSUMED' : 'TYPED'}`);
         }
@@ -4414,7 +4461,16 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           const isSceneOrEdit = location.pathname.includes('/scene/') || location.pathname.includes('/edit/');
           if (!isSceneOrEdit) return null;
           const expected = ${JSON.stringify(normalizedPrompt.slice(0, 48).toLowerCase())};
-          if (!expected || !(document.body.innerText || '').toLowerCase().includes(expected)) return null;
+          if (!expected) return null;
+          // SceneBuilder Extend leaves the prompt in the composer after submit;
+          // only count the prompt once Flow renders it in history/timeline UI.
+          const historyText = [...document.querySelectorAll('flow-editor-history-panel, flow-expandable-prompt, .prompt-text')]
+            .filter((el) => !el.closest('flow-edit-video-prompt-box, [contenteditable="true"]'))
+            .map((el) => (el.textContent || ''))
+            .join(' ')
+            .replace(/\\s+/g, ' ')
+            .toLowerCase();
+          if (!historyText.includes(expected)) return null;
           const ids = [];
           for (const entry of performance.getEntriesByType('resource')) {
             const match = String(entry.name).match(/\\/video\\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i);
@@ -4425,7 +4481,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         })()`) : null;
         if (
           sceneClipId
-          && isPostSubmitClipId(sceneClipId, beforeIds)
+          && isPostSubmitClipId(sceneClipId, beforeVideoBaselineIds)
           && !(await isVideoIdClaimed(payload.projectId, sceneClipId))
         ) {
           submitTrace.push('scene-clip');
@@ -4477,6 +4533,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
               if (!isPostSubmitClipId(entry.mediaId, beforeVideoBaselineIds)) continue;
               if (await isVideoIdClaimed(payload.projectId, entry.mediaId)) continue;
               if (disprovedMediaIds.has(entry.mediaId.toLowerCase())) continue;
+              // SceneBuilder Extend (fZytfe) returns both a cloned parent clip
+              // (carrying the original shot's prompt) and the new extended clip;
+              // require prompt alignment so the un-extended parent copy is never claimed.
+              if (extendForwardRun && (!entry.prompt || !exactEditorPromptMatches(entry.prompt, normalizedPrompt))) continue;
               seenWorkflowAssetIds.add(resolved);
               workflowMatches.push(entry);
             }

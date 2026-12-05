@@ -78,4 +78,29 @@ describe('Google Flow project media listing',()=>{
     expect(index[0]).toMatchObject({mediaId:video,mediaType:'VIDEO',prompt:fullPrompt,thumbnailUrl:abraThumb});
     expect(index[0].previewUrl).toBeUndefined();
   });
+  it('classifies SceneBuilder Extend videos (models/omni_1p5_pro_flow and macaron_cookie_extend_4s) as VIDEO',()=>{
+    const extendId='1c597d76-8a60-40d9-a820-e05c82dbe5b7';
+    const extendPrompt='Same medium frontal composition, subtle push-in. Direct Extend Forward continuation from the prior 8s clip.';
+    const thumb='https://lh3.googleusercontent.com/asb/ExtendVideoThumbFingerprint123456';
+    const extendRecord:unknown[]=[
+      extendId,pid,'0a19719c-d3fc-4118-a178-fe319c512832',null,null,
+      [[1796495305,612179000],extendPrompt,null,null,null,thumb,[null,[['models/omni_1p5_pro_flow',5,[4],null,2,1]],[[extendPrompt]]]],
+      null,
+      [[null,526395,null,null,null,null,null,extendPrompt,thumb,null,null,null,'macaron_cookie_extend_4s']],
+    ];
+    const secondaryOnlyRecord:unknown[]=[
+      video,pid,null,null,null,
+      [[1796495305,0],extendPrompt,null,null,null,thumb,[null,[['custom_pipeline_v2']]]],
+      null,
+      [[null,1,null,null,null,null,null,extendPrompt,thumb,null,null,null,'macaron_cookie_extend_4s']],
+    ];
+    const listing=parseProviderProjectMediaListing([null,[],[extendRecord,secondaryOnlyRecord]],pid);
+    expect(listing.videoCount).toBe(2);
+    expect(listing.imageCount).toBe(0);
+    expect(listing.items.map(x=>x.mediaType)).toEqual(['VIDEO','VIDEO']);
+    const index=extractProviderProjectMediaIndex([null,[],[extendRecord,secondaryOnlyRecord]],pid);
+    expect(index).toHaveLength(2);
+    expect(index[0]).toMatchObject({mediaId:extendId,mediaType:'VIDEO',prompt:extendPrompt,thumbnailUrl:thumb});
+    expect(index[1]).toMatchObject({mediaId:video,mediaType:'VIDEO'});
+  });
 });

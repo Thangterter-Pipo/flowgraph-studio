@@ -48,4 +48,10 @@ describe('Extend Forward engages Flow\'s real Extend mode', () => {
     expect(sw).toContain("diag: 'no-new-scene-item'");
     expect(sw).toContain("button: 'right'");
   });
+  it('confirms SceneBuilder fZytfe extend submissions without composer clearing and guards against parent-clip misattribution', () => {
+    expect(sw).toContain('isExtendRpcSubmitConfirmed({');
+    expect(sw).toContain("submitTrace.push('extend-rpc-confirmed')");
+    expect(sw).toContain("el.closest('flow-edit-video-prompt-box, [contenteditable=\"true\"]')");
+    expect(sw).toContain('if (extendForwardRun && (!entry.prompt || !exactEditorPromptMatches(entry.prompt, normalizedPrompt))) continue;');
+  });
 });
