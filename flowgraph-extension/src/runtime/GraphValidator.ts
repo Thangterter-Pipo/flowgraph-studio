@@ -8,7 +8,7 @@ export interface RuntimePlanEdge extends Omit<PlanEdge, 'sourceHandle' | 'target
   sourceHandle?: string | null;
   targetHandle?: string | null;
 }
-import { portTypesCompatible, type PortDataType } from '../ui/studio/ports';
+import { checkNodeConnectionSemantics, portTypesCompatible, type PortDataType } from '../ui/studio/ports';
 import { auditPrompt } from '../ui/studio/promptSkills/promptRules';
 
 export { portTypesCompatible };
@@ -250,6 +250,17 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
             nodeIds: [nodeId, connection.source],
           });
         }
+        if (sourceNode) {
+          const semantic = checkNodeConnectionSemantics(sourceNode, node);
+          if (!semantic.compatible) {
+            errors.push({
+              severity: 'ERROR',
+              code: semantic.code ?? 'INCOMPATIBLE_NODE_CONNECTION',
+              message: semantic.reason ?? `Cannot connect "${sourceNode.kind}" to "${node.kind}".`,
+              nodeIds: [nodeId, connection.source],
+            });
+          }
+        }
       }
     }
 
@@ -285,6 +296,14 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
           severity: 'ERROR',
           code: 'INVALID_MODEL',
           message: `Node is missing its model/resolution config.`,
+          nodeIds: [nodeId],
+        });
+      }
+      if (node.kind === 'videoUpscale' && String(configNode.targetResolution ?? configNode.resolution ?? '') === '270p') {
+        errors.push({
+          severity: 'ERROR',
+          code: 'INVALID_RESOLUTION',
+          message: 'Google Flow 270p là định dạng GIF động, không phải video MP4. Hãy chọn 720p, 1080p hoặc 4K.',
           nodeIds: [nodeId],
         });
       }

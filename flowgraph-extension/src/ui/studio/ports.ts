@@ -245,6 +245,98 @@ export function portTypesCompatible(source: PortDataType, target: PortDataType):
   return false;
 }
 
+export interface NodeConnectionSemanticResult {
+  compatible: boolean;
+  code?: string;
+  reason?: string;
+}
+
+const LOCAL_VIDEO_MEDIA_RE = /^(?:stitch-idb:|local-|dropped-|local-vid-|stitched-|concat-)/i;
+const LOCAL_IMAGE_MEDIA_RE = /^(?:image-idb:|local-|dropped-)/i;
+const LOCAL_VIDEO_OUTPUT_KINDS = new Set(['videoConcat', 'videoWatermarkRemove', 'videoUpscale']);
+const NON_FLOW_GENERATED_IMAGE_KINDS = new Set([
+  'uploadImage',
+  'imageWatermarkRemove',
+  'imageUpscale',
+  'videoLastFrame',
+  'storyboardSplit',
+]);
+
+/**
+ * Semantic & media-provenance compatibility between two nodes beyond raw PortDataType.
+ * Single source of truth shared by GraphValidator, Studio canvas connection guards,
+ * CompatibleNodesMenu, spawnAndConnect, and AI Director tools.
+ */
+export function checkNodeConnectionSemantics(
+  source: { kind: string; config?: Record<string, string | undefined> },
+  target: { kind: string; config?: Record<string, string | undefined> },
+): NodeConnectionSemanticResult {
+  if (target.kind === 'videoUpscale') {
+    if (LOCAL_VIDEO_OUTPUT_KINDS.has(source.kind)) {
+      const reason = source.kind === 'videoUpscale'
+        ? 'Không thể nối Video Upscale → Video Upscale vì bản xuất là file cục bộ; hãy chọn thẳng 1080p hoặc 4K ở một node Video Upscale duy nhất.'
+        : 'Google Flow Video Upscale chỉ nhận clip video gốc từ Google Flow (t2v/i2v/interpolation/reference/extend), không nhận file cục bộ từ Stitch hoặc Xóa Watermark. Hãy đặt Video Upscale TRƯỚC Stitch / Xóa Watermark.';
+      return { compatible: false, code: 'VIDEO_UPSCALE_REQUIRES_FLOW_CLIP', reason };
+    }
+    if (source.kind === 'videoInput') {
+      const mediaId = String(source.config?.mediaId ?? '').trim();
+      if (mediaId && LOCAL_VIDEO_MEDIA_RE.test(mediaId)) {
+        return {
+          compatible: false,
+          code: 'VIDEO_UPSCALE_REQUIRES_FLOW_CLIP',
+          reason: 'Google Flow Video Upscale chỉ nhận video đã có trên dự án Google Flow, không nhận video cục bộ hoặc video đã ghép.',
+        };
+      }
+    }
+  }
+
+  if (target.kind === 'extend') {
+    if (LOCAL_VIDEO_OUTPUT_KINDS.has(source.kind)) {
+      return {
+        compatible: false,
+        code: 'EXTEND_REQUIRES_FLOW_CLIP',
+        reason: 'Google Flow Extend / Edit Video chỉ nhận clip video gốc từ Google Flow (t2v/i2v/interpolation/reference/extend), không nhận file cục bộ từ Stitch, Video Upscale hoặc Xóa Watermark. Hãy đặt Extend TRƯỚC các bước hậu xử lý cục bộ.',
+      };
+    }
+    if (source.kind === 'videoInput') {
+      const mediaId = String(source.config?.mediaId ?? '').trim();
+      if (mediaId && LOCAL_VIDEO_MEDIA_RE.test(mediaId)) {
+        return {
+          compatible: false,
+          code: 'EXTEND_REQUIRES_FLOW_CLIP',
+          reason: 'Google Flow Extend / Edit Video chỉ nhận video đã có trên dự án Google Flow, không nhận video cục bộ hoặc video đã ghép.',
+        };
+      }
+    }
+  }
+
+  if (target.kind === 'imageUpscale') {
+    const targetRes = String(target.config?.targetResolution ?? target.config?.resolution ?? '2K');
+    if (targetRes !== '1K') {
+      if (NON_FLOW_GENERATED_IMAGE_KINDS.has(source.kind)) {
+        const reason = source.kind === 'imageUpscale'
+          ? 'Không thể nối Image Upscale → Image Upscale; hãy chọn thẳng 2K hoặc 4K ở một node Image Upscale duy nhất.'
+          : source.kind === 'imageWatermarkRemove'
+            ? 'Không thể nối Xóa Watermark Ảnh → Image Upscale; hãy Upscale 2K/4K TRƯỚC rồi mới Xóa Watermark.'
+            : 'Google Flow Image Upscale 2K/4K chỉ hỗ trợ ảnh do Google Flow (T2I / Chọn ảnh) sinh ra, không hỗ trợ ảnh tải lên cục bộ, khung cuối cắt từ video hoặc ô cắt từ Storyboard. Hãy nối qua T2I (cổng Ref) để tái tạo bản nét trước.';
+        return { compatible: false, code: 'IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE', reason };
+      }
+      if (source.kind === 'imageInput') {
+        const mediaId = String(source.config?.mediaId ?? '').trim();
+        if (mediaId && LOCAL_IMAGE_MEDIA_RE.test(mediaId)) {
+          return {
+            compatible: false,
+            code: 'IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE',
+            reason: 'Google Flow Image Upscale 2K/4K chỉ hỗ trợ ảnh đã sinh trên Google Flow, không hỗ trợ ảnh tải lên cục bộ. Hãy nối ảnh qua T2I (cổng Ref) để tái tạo bản nét trước.',
+          };
+        }
+      }
+    }
+  }
+
+  return { compatible: true };
+}
+
 export function portTypeClass(type: PortDataType): string {
   return `port-type-${type.toLowerCase().replace('_', '-')}`;
 }

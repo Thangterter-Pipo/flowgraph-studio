@@ -160,7 +160,7 @@ import {
   deriveRegistryConfig,
   modelFamilyOptions,
 } from './flowModelRegistry';
-import { inputPort, outputPort, portTypesCompatible } from './ports';
+import { checkNodeConnectionSemantics, inputPort, outputPort, portTypesCompatible } from './ports';
 import { useStudioConnection } from './useStudioConnection';
 import { ConnectionPill, CreditsPill, ProjectGateOverlay, accountPillLabel } from './ProjectGate';
 import {
@@ -1424,6 +1424,7 @@ const canConnectEdgePorts = (
   const source = outputPort(sourceNode.data.kind, connection.sourceHandle);
   const target = inputPort(targetNode.data.kind, connection.targetHandle);
   if (!source || !target || !portTypesCompatible(source.type, target.type)) return false;
+  if (!checkNodeConnectionSemantics(sourceNode.data, targetNode.data).compatible) return false;
 
   if (sourceNode.data.kind === 't2i') {
     const count = Number(String(sourceNode.data.config.batchCount ?? '1').trim().replace(/^x/i, ''));

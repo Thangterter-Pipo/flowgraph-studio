@@ -12,7 +12,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { portsForKind, portTypesCompatible, type PortDataType } from '../../ports';
+import { checkNodeConnectionSemantics, portsForKind, portTypesCompatible, type PortDataType } from '../../ports';
 import { NodeIcon } from '../../WorkflowNode';
 import type { FlowNode, FlowEdge } from '../../model';
 import { resolveSpawnConnection } from '../../spawnAndConnect';
@@ -168,6 +168,7 @@ export function CompatibleNodesMenu({
   };
   const canConnectAdditional = (srcNode: FlowNode, outPortId: string, dstNode: FlowNode, inPort: { id: string; multiple?: boolean }): boolean => {
     if (createsCycle(srcNode.id, dstNode.id)) return false;
+    if (!checkNodeConnectionSemantics(srcNode.data, dstNode.data).compatible) return false;
     if (dstNode.data.kind === 'i2v') {
       if (inPort.id === 'image' && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === 'references')) return false;
       if (inPort.id === 'references' && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === 'image')) return false;

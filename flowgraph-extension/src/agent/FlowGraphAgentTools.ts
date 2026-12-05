@@ -1,7 +1,7 @@
 import type { FlowEdge, FlowNode, FlowNodeData } from '../ui/studio/model';
 import { node, palette, paletteSpecForKind } from '../ui/studio/model';
 import { WorkflowReconciler, type WorkflowSnapshot } from '../engine/WorkflowReconciler';
-import { nodePortCatalog, portTypesCompatible } from '../ui/studio/ports';
+import { checkNodeConnectionSemantics, nodePortCatalog, portTypesCompatible } from '../ui/studio/ports';
 import { validateGraph, type NodeSpecForValidation, type ValidationReport } from '../runtime/GraphValidator';
 import { deriveRegistryConfig } from '../ui/studio/flowModelRegistry';
 import { calculateAutoLayout, calculateAutoLayoutResult } from '../ui/studio/autoLayout';
@@ -453,6 +453,42 @@ function classifyActionablePlanWarnings(warnings: readonly string[]): string[] {
   return warnings.filter((w) => ACTIONABLE_PLAN_WARNING_RE.test(w));
 }
 
+function readImageDimensionsFromDataUrl(dataUrl?: string): { width: number; height: number; isLowRes: boolean } | undefined {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return undefined;
+  const comma = dataUrl.indexOf(',');
+  if (comma < 0) return undefined;
+  try {
+    const b64 = dataUrl.slice(comma + 1, comma + 1 + 8192);
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    // PNG: 89 50 4E 47 ... IHDR width@16, height@20
+    if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      const width = (bytes[16] << 24) | (bytes[17] << 16) | (bytes[18] << 8) | bytes[19];
+      const height = (bytes[20] << 24) | (bytes[21] << 16) | (bytes[22] << 8) | bytes[23];
+      if (width > 0 && height > 0) return { width, height, isLowRes: width < 512 || height < 512 };
+    }
+    // JPEG: FF D8 ... SOF0/SOF1/SOF2 (FF C0..C2) height@+5, width@+7
+    if (bytes.length >= 12 && bytes[0] === 0xff && bytes[1] === 0xd8) {
+      let i = 2;
+      while (i + 9 < bytes.length) {
+        if (bytes[i] !== 0xff) { i++; continue; }
+        const marker = bytes[i + 1];
+        if (marker === 0xc0 || marker === 0xc1 || marker === 0xc2) {
+          const height = (bytes[i + 5] << 8) | bytes[i + 6];
+          const width = (bytes[i + 7] << 8) | bytes[i + 8];
+          if (width > 0 && height > 0) return { width, height, isLowRes: width < 512 || height < 512 };
+          break;
+        }
+        const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+        if (segLen < 2) break;
+        i += 2 + segLen;
+      }
+    }
+  } catch { /* ignore malformed base64 */ }
+  return undefined;
+}
+
 export class FlowGraphAgentToolRunner {
   private ctx: ToolExecutionContext;
   private nextNodeIdCounter = 1;
@@ -877,12 +913,18 @@ export class FlowGraphAgentToolRunner {
       const src = aliases.get(edge.source) ?? existingSource?.id;
       const dst = aliases.get(edge.target) ?? existingTarget?.id;
       if (!src || !dst) return { success: false, error: 'UNKNOWN_EDGE_ALIAS', message: 'Dây nối tham chiếu alias không tồn tại: ' + edge.source + ' → ' + edge.target };
-      const sourceKind = (existingSource ?? planned.find(n => n.id === src))!.data.kind;
-      const targetKind = (existingTarget ?? planned.find(n => n.id === dst))!.data.kind;
+      const sourceNodeObj = (existingSource ?? planned.find(n => n.id === src))!;
+      const targetNodeObj = (existingTarget ?? planned.find(n => n.id === dst))!;
+      const sourceKind = sourceNodeObj.data.kind;
+      const targetKind = targetNodeObj.data.kind;
       const output = nodePortCatalog[sourceKind]?.outputs.find(p => p.id === edge.sourceHandle && p.connectable !== false);
       const input = nodePortCatalog[targetKind]?.inputs.find(p => p.id === edge.targetHandle && p.connectable !== false);
       if (!output || !input || !portTypesCompatible(output.type, input.type)) {
         return { success: false, error: 'INVALID_EDGE_PORT', message: 'Cổng nối không hợp lệ: ' + edge.source + '.' + edge.sourceHandle + ' → ' + edge.target + '.' + edge.targetHandle };
+      }
+      const semantic = checkNodeConnectionSemantics(sourceNodeObj.data, targetNodeObj.data);
+      if (!semantic.compatible) {
+        return { success: false, error: semantic.code ?? 'INCOMPATIBLE_NODE_CONNECTION', message: semantic.reason ?? ('Không thể nối ' + sourceKind + ' → ' + targetKind) };
       }
       const key = src + ':' + edge.sourceHandle + '>' + dst + ':' + edge.targetHandle;
       if (edgeKeys.has(key)) return { success: false, error: 'DUPLICATE_EDGE', message: 'Dây nối trùng: ' + key };
@@ -904,6 +946,17 @@ export class FlowGraphAgentToolRunner {
     let candidateEdges = mode === 'replace' ? newEdges : [...previousEdges, ...newEdges];
     let reconciliation: { added: number; removed: string[]; reused: string[]; updated: string[]; edgeAdds: number; edgeRemoves: string[] } | undefined;
     if (mode === 'reconcile') {
+      const VIDEO_PIPELINE_KINDS = new Set(['t2v', 'i2v', 'reference', 'interpolation', 'extend', 'videoConcat']);
+      const prevHasVideoBranch = previousNodes.length >= 4 && previousNodes.some((n) => VIDEO_PIPELINE_KINDS.has(n.data.kind));
+      const plannedHasVideoBranch = planned.some((n) => VIDEO_PIPELINE_KINDS.has(n.data.kind));
+      if (prevHasVideoBranch && !plannedHasVideoBranch) {
+        return {
+          success: false,
+          validated: false,
+          error: 'SURGICAL_EDIT_REQUIRED_PRESERVE_VIDEO_BRANCH',
+          message: 'Canvas đang có sẵn các cảnh video/stitch; không dùng build_workflow(mode="reconcile") chỉ với node ảnh/upscale vì sẽ xóa mất các cảnh video hiện có. Hãy dùng add_node -> disconnect_edge -> connect_nodes -> auto_layout -> validate_graph để chèn/điều chỉnh trực tiếp trên workflow hiện tại.',
+        };
+      }
       const projectId = this.getActiveProjectId() ?? 'preview-project';
       const snapshot: WorkflowSnapshot = { projectId, revision: 0, nodes: previousNodes, edges: previousEdges };
       // Only explicitly AI-owned nodes can be removed automatically. Legacy nodes may
@@ -1028,14 +1081,18 @@ export class FlowGraphAgentToolRunner {
   }
 
   private toolGetCurrentGraph(): CurrentGraphResult {
-    const nodes = this.ctx.getNodes().map((n) => ({
-      id: n.id,
-      kind: n.data.kind,
-      title: n.data.title,
-      position: n.position,
-      config: n.data.config,
-      status: n.data.status,
-    }));
+    const nodes = this.ctx.getNodes().map((n) => {
+      const imageMeta = readImageDimensionsFromDataUrl(n.data.result?.previewUrl);
+      return {
+        id: n.id,
+        kind: n.data.kind,
+        title: n.data.title,
+        position: n.position,
+        config: n.data.config,
+        status: n.data.status,
+        ...(imageMeta ? { imageMeta } : {}),
+      };
+    });
     const edges = this.ctx.getEdges().map((e) => ({
       id: e.id,
       source: e.source,
@@ -1547,6 +1604,10 @@ export class FlowGraphAgentToolRunner {
 
     if (!portTypesCompatible(sourcePort.type, targetPort.type)) {
       throw new Error(`Không tương thích kiểu dữ liệu: Cổng ra "${sourceHandle}" (${sourcePort.type}) không thể nối vào cổng vào "${targetHandle}" (${targetPort.type}).`);
+    }
+    const semantic = checkNodeConnectionSemantics(sourceNode.data, targetNode.data);
+    if (!semantic.compatible) {
+      throw new Error(semantic.reason ?? `Không thể nối "${sourceNode.data.kind}" → "${targetNode.data.kind}".`);
     }
 
     const strokeColor =

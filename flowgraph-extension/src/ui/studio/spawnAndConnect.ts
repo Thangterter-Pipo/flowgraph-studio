@@ -1,5 +1,5 @@
 import type { FlowEdge, FlowNode } from './model';
-import { portsForKind, portTypesCompatible } from './ports';
+import { checkNodeConnectionSemantics, portsForKind, portTypesCompatible } from './ports';
 
 /** Choose a *real* compatible port pair before creating a node.
  * Direction is explicit and never inferred from the first port on a node.
@@ -18,6 +18,7 @@ export function resolveSpawnConnection(args: {
   const { kind, newId, sourceNode, targetNode, sourceHandle, targetHandle, edges } = args;
   if (Boolean(sourceNode) === Boolean(targetNode)) return null;
   if (sourceNode) {
+    if (!checkNodeConnectionSemantics(sourceNode.data, { kind }).compatible) return null;
     const outputs = portsForKind(sourceNode.data.kind).outputs
       .filter(p => p.connectable !== false)
       .sort((a, b) => Number(b.id === sourceHandle) - Number(a.id === sourceHandle));
@@ -31,6 +32,7 @@ export function resolveSpawnConnection(args: {
     }
     return null;
   }
+  if (!checkNodeConnectionSemantics({ kind }, targetNode!.data).compatible) return null;
   const sourceOutputs = portsForKind(kind).outputs.filter(p => p.connectable !== false);
   const inputs = portsForKind(targetNode!.data.kind).inputs
     .filter(p => p.connectable !== false)
