@@ -136,37 +136,40 @@ export class AgentClient {
       if (!m) continue;
       const frame = m[1].trim();
       if (!frame || frame === '[DONE]') continue;
+      let chunk: unknown;
       try {
-        const chunk: unknown = JSON.parse(frame);
-        if (!isPlainRecord(chunk)) continue;
-        if (chunk.error) {
-          const msg = isPlainRecord(chunk.error) && typeof chunk.error.message === 'string'
-            ? redactSensitiveText(chunk.error.message).slice(0, 400)
-            : 'SSE_UPSTREAM_ERROR';
-          throw new Error(`AI Gateway SSE error: ${msg}`);
+        chunk = JSON.parse(frame);
+      } catch {
+        continue; // ignore malformed SSE event
+      }
+      if (!isPlainRecord(chunk)) continue;
+      if (chunk.error) {
+        const msg = isPlainRecord(chunk.error) && typeof chunk.error.message === 'string'
+          ? redactSensitiveText(chunk.error.message).slice(0, 400)
+          : 'SSE_UPSTREAM_ERROR';
+        throw new Error(`AI Gateway SSE error: ${msg}`);
+      }
+      parsedAny = true;
+      if (isPlainRecord(chunk.usage)) usage = chunk.usage as RawUsage;
+      const choices = Array.isArray(chunk.choices) ? chunk.choices : undefined;
+      const ch = choices && isPlainRecord(choices[0]) ? choices[0] : undefined;
+      if (!ch) continue;
+      if (typeof ch.finish_reason === 'string') finishReason = ch.finish_reason;
+      const delta = isPlainRecord(ch.delta) ? ch.delta : isPlainRecord(ch.message) ? ch.message : {};
+      if (typeof delta.content === 'string') content += delta.content;
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          if (!isPlainRecord(tc)) continue;
+          const idx = Number.isInteger(tc.index) ? Number(tc.index) : 0;
+          const tcId = typeof tc.id === 'string' ? tc.id : '';
+          const fn = isPlainRecord(tc.function) ? tc.function : undefined;
+          const entry = calls.get(idx) ?? { id: tcId, type: 'function' as const, function: { name: '', arguments: '' } };
+          if (tcId) entry.id = tcId;
+          if (typeof fn?.name === 'string') entry.function.name += fn.name;
+          if (typeof fn?.arguments === 'string') entry.function.arguments += fn.arguments;
+          calls.set(idx, entry);
         }
-        parsedAny = true;
-        if (isPlainRecord(chunk.usage)) usage = chunk.usage as RawUsage;
-        const choices = Array.isArray(chunk.choices) ? chunk.choices : undefined;
-        const ch = choices && isPlainRecord(choices[0]) ? choices[0] : undefined;
-        if (!ch) continue;
-        if (typeof ch.finish_reason === 'string') finishReason = ch.finish_reason;
-        const delta = isPlainRecord(ch.delta) ? ch.delta : isPlainRecord(ch.message) ? ch.message : {};
-        if (typeof delta.content === 'string') content += delta.content;
-        if (Array.isArray(delta.tool_calls)) {
-          for (const tc of delta.tool_calls) {
-            if (!isPlainRecord(tc)) continue;
-            const idx = Number.isInteger(tc.index) ? Number(tc.index) : 0;
-            const tcId = typeof tc.id === 'string' ? tc.id : '';
-            const fn = isPlainRecord(tc.function) ? tc.function : undefined;
-            const entry = calls.get(idx) ?? { id: tcId, type: 'function' as const, function: { name: '', arguments: '' } };
-            if (tcId) entry.id = tcId;
-            if (typeof fn?.name === 'string') entry.function.name += fn.name;
-            if (typeof fn?.arguments === 'string') entry.function.arguments += fn.arguments;
-            calls.set(idx, entry);
-          }
-        }
-      } catch { /* ignore malformed SSE event */ }
+      }
     }
     if (!parsedAny) return null;
     const orderedCalls = [...calls.entries()].sort(([a], [b]) => a - b).map(([, v]) => v);

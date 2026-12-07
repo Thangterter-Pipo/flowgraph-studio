@@ -3,6 +3,8 @@ import { node, palette, paletteSpecForKind } from '../ui/studio/model';
 import { WorkflowReconciler, type WorkflowSnapshot } from '../engine/WorkflowReconciler';
 import { checkNodeConnectionSemantics, nodePortCatalog, portTypesCompatible } from '../ui/studio/ports';
 import { validateGraph, type NodeSpecForValidation, type ValidationReport } from '../runtime/GraphValidator';
+import { estimateCreditConsumption } from '../engine/WorkflowPreflightEngine';
+import { APPROVAL_TTL_MS } from '../runtime/approval/ApprovalGate';
 import { deriveRegistryConfig } from '../ui/studio/flowModelRegistry';
 import { calculateAutoLayout, calculateAutoLayoutResult } from '../ui/studio/autoLayout';
 import { registryModelResolver } from '../runtime/registryModelResolver';
@@ -492,8 +494,13 @@ function readImageDimensionsFromDataUrl(dataUrl?: string): { width: number; heig
 export class FlowGraphAgentToolRunner {
   private ctx: ToolExecutionContext;
   private nextNodeIdCounter = 1;
-  /** Single-use render approval, tied to graph/project and run mode. */
-  private approvedRender: { graph: string; mode: 'continue' | 'restart' } | null = null;
+  /** Single-use render approval, tied to graph/project, run mode, and expiry TTL. */
+  private approvedRender: {
+    graph: string;
+    mode: 'continue' | 'restart';
+    approvedAt: number;
+    expiresAt: number;
+  } | null = null;
   private renderDispatchInFlight = false;
   private directorSkills = new Set<SkillId>();
   private directorSkillChars = 0;
@@ -1755,12 +1762,8 @@ export class FlowGraphAgentToolRunner {
     };
   }
 
-  private toolValidateGraph(): ValidationReport {
-    const nodes = this.ctx.getNodes();
-    const edges = this.ctx.getEdges();
-    const activeProject = this.ctx.getActiveProject();
-
-    const nodeSpecs: NodeSpecForValidation[] = nodes.map((n) => {
+  private buildNodeSpecsForValidation(nodes: FlowNode[]): NodeSpecForValidation[] {
+    return nodes.map((n) => {
       const portSpec = nodePortCatalog[n.data.kind] || { inputs: [], outputs: [] };
       const canonicalConfig = deriveRegistryConfig(n.data.kind, n.data.config || {});
       return {
@@ -1771,11 +1774,30 @@ export class FlowGraphAgentToolRunner {
         config: canonicalConfig,
       };
     });
+  }
+
+  private toolValidateGraph(): ValidationReport {
+    const nodes = this.ctx.getNodes();
+    const edges = this.ctx.getEdges();
+    const activeProject = this.ctx.getActiveProject();
+    const nodeSpecs = this.buildNodeSpecsForValidation(nodes);
 
     return validateGraph(nodeSpecs, edges, {
       activeProject: activeProject || { projectId: 'preview-project' },
       modelResolver: registryModelResolver,
     });
+  }
+
+  private computeEstimatedCreditsLabel(nodes: FlowNode[], genNodeCount: number): string {
+    if (genNodeCount === 0) return 'Chưa xác định';
+    const credit = estimateCreditConsumption(this.buildNodeSpecsForValidation(nodes));
+    if (credit.estimatedCredits !== null) {
+      return `${credit.estimatedCredits} credits`;
+    }
+    if (credit.knownCredits > 0) {
+      return `>= ${credit.knownCredits} credits (một số bước chưa xác định)`;
+    }
+    return 'Chưa xác định';
   }
 
   private renderPreflight(mode: 'continue' | 'restart'): { success: false; error: string; message: string; nodeIds?: string[] } | undefined {
@@ -1836,13 +1858,21 @@ export class FlowGraphAgentToolRunner {
       scenes: enrichedScenes,
       nodeCount: nodes.length,
       edgeCount: edges.length,
-      estimatedCredits: (typeof args.estimatedCredits === 'string' ? args.estimatedCredits.trim() : '') || 'Chưa xác định',
+      estimatedCredits: this.computeEstimatedCreditsLabel(nodes, genNodes.length),
       graphSnapshot: { nodes, edges },
     };
 
     const isApproved = await this.ctx.onRequestApproval(approvalRequest);
     const graphUnchanged = graphAtRequest === this.planEvidenceIdentity() && !this.renderPreflight(mode);
-    if (isApproved && graphUnchanged) this.approvedRender = { graph: graphAtRequest, mode };
+    if (isApproved && graphUnchanged) {
+      const now = Date.now();
+      this.approvedRender = {
+        graph: graphAtRequest,
+        mode,
+        approvedAt: now,
+        expiresAt: now + APPROVAL_TTL_MS,
+      };
+    }
     return {
       approvalCompleted: true,
       approved: isApproved && graphUnchanged,
@@ -1865,6 +1895,13 @@ export class FlowGraphAgentToolRunner {
       return {
         success: false, requiresApproval: true,
         message: 'Render cần được phê duyệt riêng cho đúng project, workflow và chế độ chạy.'
+      };
+    }
+    if (Date.now() >= this.approvedRender.expiresAt) {
+      this.approvedRender = null;
+      return {
+        success: false, requiresApproval: true,
+        message: 'Phê duyệt render đã hết hạn (quá 5 phút). Vui lòng gọi request_render_approval lại trước khi chạy.'
       };
     }
     // Consume BEFORE dispatch so retries or repeated tool calls cannot reuse approval.

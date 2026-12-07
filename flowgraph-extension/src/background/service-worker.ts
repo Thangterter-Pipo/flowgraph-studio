@@ -24,6 +24,11 @@ import {
   configureMediaDownloadDeps,
   downloadMedia,
 } from './handlers/mediaDownload';
+import { handleProxyFetch } from './handlers/proxyFetch';
+import {
+  cleanupStitchBlobCaptureHook,
+  installStitchBlobCaptureHook,
+} from './flowMainWorldBlobCapture';
 import {
   configureAccountAndProjectDeps,
   // unwrapTrpc moved to accountAndProjects
@@ -140,7 +145,7 @@ import {
   REQUEST_TIMEOUT_MS,
   SYNC_WRITE_TIMEOUT_MS,
   DOWNLOAD_TIMEOUT_MS,
-  PROXY_FETCH_ALLOWED_HOSTS,
+  // PROXY_FETCH_ALLOWED_HOSTS handled via handlers/proxyFetch
   // VIDEO_KINDS queried via isVideoKind
   isVideoKind,
 } from './swConstants';
@@ -671,88 +676,8 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
   }
 
   if (captureForStitch) {
-    const installed = await chrome.scripting.executeScript({
-      target: { tabId }, world: 'MAIN', args: [projectId],
-      func: (pid: string) => {
-        if (!location.pathname.includes('/project/' + pid) || location.pathname.includes('/edit/')) return false;
-        type CaptureState = {
-          pid: string;
-          original: typeof URL.createObjectURL;
-          originalRevoke: typeof URL.revokeObjectURL;
-          originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
-          onAnchorClick: (ev: MouseEvent) => void;
-          blobs: Blob[];
-          pending: Promise<void>[];
-          urls: Set<string>;
-        };
-        const host = window as typeof window & { __fgGalleryStitchCapture?: CaptureState };
-        const prior = host.__fgGalleryStitchCapture;
-        if (prior) {
-          URL.createObjectURL = prior.original;
-          URL.revokeObjectURL = prior.originalRevoke;
-          HTMLAnchorElement.prototype.click = prior.originalAnchorClick;
-          document.removeEventListener('click', prior.onAnchorClick, true);
-          delete host.__fgGalleryStitchCapture;
-        }
-        const state: CaptureState = {
-          pid,
-          original: URL.createObjectURL,
-          originalRevoke: URL.revokeObjectURL,
-          originalAnchorClick: HTMLAnchorElement.prototype.click,
-          onAnchorClick: () => undefined,
-          blobs: [],
-          pending: [],
-          urls: new Set(),
-        };
-        const capture = (blob: Blob) => {
-          if (blob.size >= 1_000 && blob.size <= 128 * 1024 * 1024 && !state.blobs.includes(blob)) {
-            state.blobs.push(blob);
-          }
-        };
-        const captureUrl = (href: string) => {
-          if (!href.startsWith('blob:https://flow.google.com/') || state.urls.has(href)) return;
-          state.urls.add(href);
-          const pending = fetch(href)
-            .then((res) => { if (!res.ok) throw new Error('blob response'); return res.blob(); })
-            .then(capture)
-            .catch(() => undefined);
-          state.pending.push(pending);
-        };
-        const onAnchorClick = (ev: MouseEvent) => {
-          const anchor = (ev.target as Element | null)?.closest?.('a[download]');
-          if (anchor instanceof HTMLAnchorElement && anchor.href.startsWith('blob:https://flow.google.com/')) {
-            captureUrl(anchor.href);
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-          }
-        };
-        state.onAnchorClick = onAnchorClick;
-        URL.createObjectURL = function(object: Blob | MediaSource): string {
-          const url = state.original.call(URL, object);
-          if (object instanceof Blob) {
-            capture(object);
-            state.urls.add(url);
-          }
-          return url;
-        };
-        URL.revokeObjectURL = function(url: string): void {
-          captureUrl(url);
-          return state.originalRevoke.call(URL, url);
-        };
-        HTMLAnchorElement.prototype.click = function(): void {
-          if (this.download && this.href.startsWith('blob:')) {
-            captureUrl(this.href);
-            // Internal byte capture only (captureForStitch=true): never write duplicate MP4s to Downloads.
-            return;
-          }
-          return state.originalAnchorClick.call(this);
-        };
-        document.addEventListener('click', onAnchorClick, true);
-        host.__fgGalleryStitchCapture = state;
-        return true;
-      },
-    }).catch(() => undefined);
-    if (installed?.[0]?.result !== true) {
+    const installed = await installStitchBlobCaptureHook(tabId, '__fgGalleryStitchCapture', 'gallery', projectId);
+    if (!installed) {
       console.info('[FlowGraph][GALLERY_RESOLVE]', JSON.stringify({ mediaId, captureForStitch, stage: 'capture-hook-failed' }));
       return undefined;
     }
@@ -1103,28 +1028,7 @@ async function tryResolveVideoOnGalleryViaDebugger(params: {
       await debuggerSendCommand(target, 'Network.disable').catch(() => {});
     }
     if (captureForStitch) {
-      await chrome.scripting.executeScript({
-        target: { tabId }, world: 'MAIN',
-        func: () => {
-          type CaptureState = {
-            original: typeof URL.createObjectURL;
-            originalRevoke: typeof URL.revokeObjectURL;
-            originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
-            onAnchorClick?: (ev: MouseEvent) => void;
-          };
-          const host = window as typeof window & { __fgGalleryStitchCapture?: CaptureState };
-          if (host.__fgGalleryStitchCapture) {
-            URL.createObjectURL = host.__fgGalleryStitchCapture.original;
-            URL.revokeObjectURL = host.__fgGalleryStitchCapture.originalRevoke;
-            HTMLAnchorElement.prototype.click = host.__fgGalleryStitchCapture.originalAnchorClick;
-            if (host.__fgGalleryStitchCapture.onAnchorClick) {
-              document.removeEventListener('click', host.__fgGalleryStitchCapture.onAnchorClick, true);
-            }
-            delete host.__fgGalleryStitchCapture;
-          }
-          return true;
-        },
-      }).catch(() => undefined);
+      await cleanupStitchBlobCaptureHook(tabId, '__fgGalleryStitchCapture');
     }
   }
 }
@@ -1312,92 +1216,8 @@ async function resolveVideoUrlViaDebuggerExclusive(
     // immediately after download. This temporary hook is scoped to /edit/<id>
     // and is always restored in finally (including errors/abort).
     if (captureForStitch) {
-      const installed = await chrome.scripting.executeScript({
-        target: { tabId }, world: 'MAIN', args: [mediaId],
-        func: (id: string) => {
-          if (!location.pathname.endsWith('/edit/' + id)) return false;
-          type CaptureState = {
-            id: string;
-            original: typeof URL.createObjectURL;
-            originalRevoke: typeof URL.revokeObjectURL;
-            originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
-            onAnchorClick: (ev: MouseEvent) => void;
-            blobs: Blob[];
-            pending: Promise<void>[];
-            urls: Set<string>;
-          };
-          const host = window as typeof window & { __fgStitchCapture?: CaptureState };
-          const prior = host.__fgStitchCapture;
-          if (prior) {
-            URL.createObjectURL = prior.original;
-            URL.revokeObjectURL = prior.originalRevoke;
-            HTMLAnchorElement.prototype.click = prior.originalAnchorClick;
-            document.removeEventListener('click', prior.onAnchorClick, true);
-            delete host.__fgStitchCapture;
-          }
-          const state: CaptureState = {
-            id,
-            original: URL.createObjectURL,
-            originalRevoke: URL.revokeObjectURL,
-            originalAnchorClick: HTMLAnchorElement.prototype.click,
-            onAnchorClick: () => undefined,
-            blobs: [],
-            pending: [],
-            urls: new Set(),
-          };
-          const capture = (blob: Blob) => {
-            // MIME may be empty / octet-stream on Flow's streamed download.
-            // Prove the MP4 ftyp header on readback instead of discarding it here.
-            if (blob.size >= 1_000 && blob.size <= 128 * 1024 * 1024
-              && !state.blobs.includes(blob)) state.blobs.push(blob);
-          };
-          const captureUrl = (href: string) => {
-            if (!href.startsWith('blob:https://flow.google.com/') || state.urls.has(href)) return;
-            state.urls.add(href);
-            // Start the blob fetch synchronously before a temporary anchor is
-            // clicked or its object URL revoked by Flow.
-            const pending = fetch(href)
-              .then((res) => { if (!res.ok) throw new Error('blob response'); return res.blob(); })
-              .then(capture)
-              .catch(() => undefined);
-            state.pending.push(pending);
-          };
-          const onAnchorClick = (ev: MouseEvent) => {
-            const anchor = (ev.target as Element | null)?.closest?.('a[download]');
-            if (anchor instanceof HTMLAnchorElement && anchor.href.startsWith('blob:https://flow.google.com/')) {
-              captureUrl(anchor.href);
-              ev.preventDefault();
-              ev.stopImmediatePropagation();
-            }
-          };
-          state.onAnchorClick = onAnchorClick;
-          URL.createObjectURL = function(object: Blob | MediaSource): string {
-            const url = state.original.call(URL, object);
-            if (object instanceof Blob) {
-              capture(object);
-              state.urls.add(url);
-            }
-            return url;
-          };
-          URL.revokeObjectURL = function(url: string): void {
-            captureUrl(url);
-            // Preserve Flow's revocation behavior; the fetch was started above.
-            return state.originalRevoke.call(URL, url);
-          };
-          HTMLAnchorElement.prototype.click = function(): void {
-            if (this.download && this.href.startsWith('blob:')) {
-              captureUrl(this.href);
-              // Internal byte capture only (captureForStitch=true): never write duplicate MP4s to Downloads.
-              return;
-            }
-            return state.originalAnchorClick.call(this);
-          };
-          document.addEventListener('click', onAnchorClick, true);
-          host.__fgStitchCapture = state;
-          return true;
-        },
-      });
-      if (installed?.[0]?.result !== true) {
+      const installed = await installStitchBlobCaptureHook(tabId, '__fgStitchCapture', 'editor', mediaId);
+      if (!installed) {
         throw bridgeError('MEDIA_FAILED', 'Cannot install exact-video capture in the requested Flow editor.', false);
       }
     }
@@ -1701,26 +1521,7 @@ async function resolveVideoUrlViaDebuggerExclusive(
         : 'Could not resolve a signed video URL for this media on the Flow page.', false);
   } finally {
     if (captureForStitch) {
-      await chrome.scripting.executeScript({
-        target: { tabId }, world: 'MAIN',
-        func: () => {
-          type CaptureState = { original: typeof URL.createObjectURL;
-            originalRevoke: typeof URL.revokeObjectURL;
-            originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
-            onAnchorClick?: (ev: MouseEvent) => void };
-          const host = window as typeof window & { __fgStitchCapture?: CaptureState };
-          if (host.__fgStitchCapture) {
-            URL.createObjectURL = host.__fgStitchCapture.original;
-            URL.revokeObjectURL = host.__fgStitchCapture.originalRevoke;
-            HTMLAnchorElement.prototype.click = host.__fgStitchCapture.originalAnchorClick;
-            if (host.__fgStitchCapture.onAnchorClick) {
-              document.removeEventListener('click', host.__fgStitchCapture.onAnchorClick, true);
-            }
-            delete host.__fgStitchCapture;
-          }
-          return true;
-        },
-      }).catch(() => undefined);
+      await cleanupStitchBlobCaptureHook(tabId, '__fgStitchCapture');
     }
     if (attachedHere) {
       try {
@@ -5763,146 +5564,8 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
       }
       case 'FLOWGRAPH_CANCEL':
         return makeResponse(request.requestId, await handleCancel(request.payload as { projectId: string; mediaId: string }));
-      case 'FLOWGRAPH_PROXY_FETCH': {
-        const payload = request.payload as { url?: string; method?: string; headers?: Record<string, string>; body?: string } | undefined;
-        if (!payload || typeof payload.url !== 'string' || !payload.url.trim()) {
-          return makeError(request.requestId, 'INVALID_INPUT', 'Proxy fetch URL is required.', false);
-        }
-        const validateProxyTarget = (rawUrl: string, base?: URL): { ok: true; url: URL } | { ok: false; code: 'INVALID_INPUT' | 'FORBIDDEN'; message: string } => {
-          let parsed: URL;
-          try {
-            parsed = base ? new URL(rawUrl, base) : new URL(rawUrl);
-          } catch {
-            return { ok: false, code: 'INVALID_INPUT', message: 'Proxy fetch URL is invalid.' };
-          }
-          if (parsed.username || parsed.password) {
-            return { ok: false, code: 'FORBIDDEN', message: 'Proxy fetch blocked: embedded URL credentials are not allowed.' };
-          }
-          const host = parsed.hostname.toLowerCase();
-          const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.localhost');
-          if (isLocal) {
-            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-              return { ok: false, code: 'FORBIDDEN', message: `Proxy fetch blocked for unsupported scheme: ${parsed.protocol}` };
-            }
-          } else {
-            if (parsed.protocol !== 'https:') {
-              return { ok: false, code: 'FORBIDDEN', message: `Proxy fetch blocked for insecure remote scheme: ${parsed.protocol}` };
-            }
-            if (!PROXY_FETCH_ALLOWED_HOSTS.has(host)) {
-              return { ok: false, code: 'FORBIDDEN', message: `Proxy fetch blocked for non-allowlisted host: ${parsed.hostname}` };
-            }
-          }
-          return { ok: true, url: parsed };
-        };
-
-        const initialCheck = validateProxyTarget(payload.url.trim());
-        if (!initialCheck.ok) {
-          return makeError(request.requestId, initialCheck.code, initialCheck.message, false);
-        }
-        const method = typeof payload.method === 'string' && payload.method.trim() ? payload.method.trim().toUpperCase() : 'GET';
-        if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(method)) {
-          return makeError(request.requestId, 'INVALID_INPUT', `Unsupported HTTP method: ${method}`, false);
-        }
-        const cleanHeaders: Record<string, string> = {};
-        if (payload.headers && typeof payload.headers === 'object') {
-          for (const [k, v] of Object.entries(payload.headers)) {
-            const lower = k.toLowerCase();
-            if (lower === 'cookie' || lower === 'host' || lower === 'origin' || lower === 'referer') continue;
-            if (typeof v === 'string') cleanHeaders[k] = v;
-          }
-        }
-
-        const MAX_PROXY_RESPONSE_BYTES = 8 * 1024 * 1024;
-        const PROXY_TIMEOUT_MS = 180_000;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
-        try {
-          let currentUrl = initialCheck.url;
-          let currentMethod = method;
-          let currentHeaders = cleanHeaders;
-          let currentBody = currentMethod === 'GET' || currentMethod === 'HEAD' ? undefined : payload.body;
-          let response: Response | undefined;
-          for (let hop = 0; hop <= 2; hop += 1) {
-            response = await fetch(currentUrl.toString(), {
-              method: currentMethod,
-              headers: currentHeaders,
-              body: currentBody,
-              credentials: 'omit',
-              redirect: 'manual',
-              signal: controller.signal,
-            });
-            if (response.type === 'opaqueredirect') {
-              return makeError(request.requestId, 'FORBIDDEN', 'Proxy fetch blocked opaque redirect.', false);
-            }
-            if (response.status >= 300 && response.status < 400) {
-              const location = response.headers.get('location');
-              if (!location || hop === 2) {
-                return makeError(request.requestId, 'FORBIDDEN', 'Proxy fetch blocked unsafe or excessive redirect.', false);
-              }
-              const nextCheck = validateProxyTarget(location, currentUrl);
-              if (!nextCheck.ok) {
-                return makeError(request.requestId, nextCheck.code, nextCheck.message, false);
-              }
-              if (nextCheck.url.hostname.toLowerCase() !== currentUrl.hostname.toLowerCase()) {
-                const stripped: Record<string, string> = {};
-                for (const [k, v] of Object.entries(currentHeaders)) {
-                  const lower = k.toLowerCase();
-                  if (lower === 'authorization' || lower === 'x-api-key' || lower === 'x-goog-api-key') continue;
-                  stripped[k] = v;
-                }
-                currentHeaders = stripped;
-              }
-              if ((response.status === 301 || response.status === 302 || response.status === 303)
-                && currentMethod !== 'GET' && currentMethod !== 'HEAD') {
-                currentMethod = 'GET';
-                currentBody = undefined;
-              }
-              currentUrl = nextCheck.url;
-              continue;
-            }
-            break;
-          }
-          if (!response) {
-            return makeError(request.requestId, 'PROXY_FAILED', 'Proxy fetch did not produce a response.', false);
-          }
-
-          let text = '';
-          if (response.body) {
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            let totalBytes = 0;
-            const parts: string[] = [];
-            for (;;) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              if (value) {
-                totalBytes += value.byteLength;
-                if (totalBytes > MAX_PROXY_RESPONSE_BYTES) {
-                  await reader.cancel().catch(() => {});
-                  return makeError(request.requestId, 'RESPONSE_TOO_LARGE', 'Proxy response exceeded 8MB limit.', false);
-                }
-                parts.push(decoder.decode(value, { stream: true }));
-              }
-            }
-            parts.push(decoder.decode());
-            text = parts.join('');
-          } else {
-            text = await response.text();
-            if (text.length > MAX_PROXY_RESPONSE_BYTES) {
-              return makeError(request.requestId, 'RESPONSE_TOO_LARGE', 'Proxy response exceeded 8MB limit.', false);
-            }
-          }
-
-          return makeResponse(request.requestId, {
-            ok: response.ok,
-            status: response.status,
-            statusText: response.statusText,
-            text,
-          });
-        } finally {
-          clearTimeout(timer);
-        }
-      }
+      case 'FLOWGRAPH_PROXY_FETCH':
+        return handleProxyFetch(request.requestId, request.payload);
       case 'FLOWGRAPH_SYNC_SET_BATCH':
       case 'FLOWGRAPH_SYNC_SET_BATCH_COUNT':
         return makeResponse(request.requestId, await forwardSyncWrite(request));

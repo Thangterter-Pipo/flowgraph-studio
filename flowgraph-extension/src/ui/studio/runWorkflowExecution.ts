@@ -602,166 +602,192 @@ export async function retryFailedNodeRun(
   ctx: RunWorkflowExecutionContext,
   nodeId: string,
 ): Promise<void> {
-  const {
-    nodes,
-    edges,
-    setNodes,
-    connection,
-    settings,
-    qualityMode,
-    activeWorkflowId,
-    setRunStatus,
-    setRunError,
-    setRunFeedback,
-    setValidationIssues,
-    runtimeRef,
-    runGenerationRef,
-    runEpochRef,
-  } = ctx;
-
-  const reportRetryFailure = (code: string, message: string, retryable = false) => {
-    setRunError?.({ code, message, retryable });
-    setRunFeedback?.(message);
-    setRunStatus('error');
-  };
-
-  const { unlocked: retryUnlocked, block: retryBlock } = await reconcileLockedGateBeforeRun(connection, ctx.runStatus);
-  if (!retryUnlocked) {
-    const block = retryBlock ?? {
-      code: 'GATE_LOCKED',
-      message: 'Canvas đang bị khóa. Hãy kết nối Google Flow và chọn đúng dự án trước khi thử lại node.',
-    };
-    reportRetryFailure(block.code, block.message, true);
-    return;
-  }
-
-  const projectIdAtStart = connection.activeProject?.projectId;
-  if (!projectIdAtStart) {
-    reportRetryFailure('PROJECT_REQUIRED', 'Chưa chọn dự án Google Flow nên chưa thể thử lại node này.', true);
-    return;
-  }
-
-  const effectiveQualityMode = qualityMode ?? 'MASTER';
-  const flowUiPipeline = settings?.flowUiPipeline === true;
-  const storage = typeof localStorage !== 'undefined' ? localStorage : undefined;
-  const { transport: transportPreference } = storage
-    ? resolveRunTransport(undefined, storage)
-    : { transport: undefined };
-  const sharedRunOptions = {
-    workflowId: activeWorkflowId,
-    activeProject: connection.activeProject!,
-    account: connection.account,
-    flow: connection.flow,
-    concurrency: effectiveQualityMode === 'DRAFT' ? 4 : 1,
-    flowUiPipeline,
-    transportPreference,
-    qualityMode: effectiveQualityMode,
-  };
-
-  setRunError?.(undefined);
-  setRunFeedback?.('');
-  const signatures = runNodeSignatures(nodes, edges, projectIdAtStart);
-  const epochAtStart = ++runEpochRef.current;
-  runGenerationRef.current = { runId: PENDING_RUN_ID, projectId: projectIdAtStart };
-  setRunStatus('running');
-  const specs = buildSpecs(nodes, edges);
-  const handleEvent = (event: RuntimeEvent) => {
-    if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
-    if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
-      runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
-    }
-    if (event.type === 'node') {
-      const signature = signatures.get(event.nodeId);
-      const receipt = event.state === 'success' && event.outputs && signature
-        ? createRunReceipt(signature, event.outputs) : undefined;
-      setNodes((current) => current.map((node) => node.id === event.nodeId
-        ? reconcileRuntimeNodeEvent(node, event, projectIdAtStart, receipt).node
-        : node));
-      if (event.error) {
-        setRunError?.({
-          code: event.error.code,
-          message: event.error.message,
-          retryable: Boolean(event.error.retryable),
-          reason: event.error.reason,
-        });
-      }
-    } else if (event.type === 'run') {
-      if (event.state === 'success') setRunStatus('success');
-      if (event.state === 'failed') setRunStatus('error');
-    }
-  };
+  if (ctx.runStatus === 'running' || ctx.runStartingRef?.current) return;
+  if (ctx.runStartingRef) ctx.runStartingRef.current = true;
   try {
-    await getRuntime(runtimeRef).retryNode(nodeId, specs, edges, sharedRunOptions, handleEvent);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/No run session to retry|has no retryable failure|Workflow graph or config changed/.test(message)) {
-      // A reloaded Studio has no in-memory retry session. Re-run only this
-      // failed node and its upstream dependencies, never the entire graph:
-      // unrelated incomplete I2V/video nodes must not block T2I retry.
-      const scope = retryNodeScope(nodes, edges, nodeId);
-      const projectId = projectIdAtStart;
-      const report = validateWorkflowGraph(scope.nodes, scope.edges, projectId);
-      if (!report.valid) {
-        setValidationIssues?.(report.errors.map((issue) => `${issue.code}: ${issue.message}`));
-        const firstError = report.errors[0];
-        const failingNode = firstError?.nodeIds?.[0] ? scope.nodes.find((n) => n.id === firstError.nodeIds![0]) : undefined;
-        const label = failingNode?.data?.title || failingNode?.data?.kind || 'Node';
-        reportRetryFailure(
-          firstError?.code || 'VALIDATION_FAILED',
-          firstError
-            ? `Không thể thử lại node vì thiếu điều kiện đầu vào: [${label}] ${firstError.message}`
-            : 'Không thể thử lại node vì đồ thị đầu vào còn lỗi kết nối.',
-          false,
-        );
-        return;
-      }
-      const verifiedLocalArtifactIds = await verifyReceiptLocalArtifacts(scope.nodes, projectId);
-      const plan = buildRunModePlan('continue', scope.nodes, scope.edges, projectId, { verifiedLocalArtifactIds });
-      // Do not re-create paid upstream media merely because its saved receipt
-      // was lost. Such a case requires an explicit broader run confirmation.
-      const unavailable = scope.nodes.filter((node) => node.id !== nodeId
-        && node.data.status === 'success'
-        && node.data.kind !== 'prompt'
-        && !plan.reuse.includes(node.id));
-      if (plan.blocked.length || unavailable.length) {
-        reportRetryFailure(
-          'UPSTREAM_RECEIPT_MISSING',
-          'Không thể thử lại riêng node này vì bước phía trước thiếu biên nhận kết quả hợp lệ. Hãy chạy lại từ bước trước hoặc dùng Chạy lại từ đầu.',
-          false,
-        );
-        return;
-      }
-      const required = scope.nodes.filter((node) => plan.run.includes(node.id));
-      if (!required.some((node) => node.id === nodeId)) {
-        reportRetryFailure(
-          'RETRY_NOT_REQUIRED',
-          'Node này hiện đã có kết quả hợp lệ hoặc không nằm trong phạm vi cần chạy lại.',
-          false,
-        );
-        return;
-      }
-      runGenerationRef.current = { runId: PENDING_RUN_ID, projectId };
-      setRunStatus('running');
-      try {
-        await getRuntime(runtimeRef).run(buildSpecs(scope.nodes, scope.edges), scope.edges, {
-          ...sharedRunOptions,
-          initialOutputs: plan.initialOutputs,
-          initialCompleted: plan.initialCompleted,
-          bypassCacheNodeIds: new Set([nodeId]),
-        }, handleEvent);
-      } catch (fallbackError) {
-        const runtimeErr = fallbackError instanceof RuntimeError
-          ? fallbackError
-          : new RuntimeError('PROVIDER_ERROR', fallbackError instanceof Error ? fallbackError.message : String(fallbackError));
-        reportRetryFailure(runtimeErr.code, runtimeErr.message, runtimeErr.retryable);
-      }
+    const {
+      nodes,
+      edges,
+      setNodes,
+      connection,
+      settings,
+      qualityMode,
+      activeWorkflowId,
+      setRunStatus,
+      setRunError,
+      setRunFeedback,
+      setValidationIssues,
+      runtimeRef,
+      runGenerationRef,
+      runEpochRef,
+    } = ctx;
+
+    const reportRetryFailure = (code: string, message: string, retryable = false) => {
+      setRunError?.({ code, message, retryable });
+      setRunFeedback?.(message);
+      setRunStatus('error');
+    };
+
+    const { unlocked: retryUnlocked, block: retryBlock } = await reconcileLockedGateBeforeRun(connection, ctx.runStatus);
+    if (!retryUnlocked) {
+      const block = retryBlock ?? {
+        code: 'GATE_LOCKED',
+        message: 'Canvas đang bị khóa. Hãy kết nối Google Flow và chọn đúng dự án trước khi thử lại node.',
+      };
+      reportRetryFailure(block.code, block.message, true);
       return;
     }
-    if (isLiveRun(epochAtStart, runEpochRef.current, runGenerationRef.current, projectIdAtStart)) {
-      const runtimeErr = error instanceof RuntimeError
-        ? error
-        : new RuntimeError('PROVIDER_ERROR', message);
-      reportRetryFailure(runtimeErr.code, runtimeErr.message, runtimeErr.retryable);
+
+    const projectIdAtStart = connection.activeProject?.projectId;
+    if (!projectIdAtStart) {
+      reportRetryFailure('PROJECT_REQUIRED', 'Chưa chọn dự án Google Flow nên chưa thể thử lại node này.', true);
+      return;
     }
+
+    const effectiveQualityMode = qualityMode ?? 'MASTER';
+    const flowUiPipeline = settings?.flowUiPipeline === true;
+    const storage = typeof localStorage !== 'undefined' ? localStorage : undefined;
+    const { transport: transportPreference } = storage
+      ? resolveRunTransport(undefined, storage)
+      : { transport: undefined };
+    const sharedRunOptions = {
+      workflowId: activeWorkflowId,
+      activeProject: connection.activeProject!,
+      account: connection.account,
+      flow: connection.flow,
+      concurrency: effectiveQualityMode === 'DRAFT' ? 4 : 1,
+      flowUiPipeline,
+      transportPreference,
+      qualityMode: effectiveQualityMode,
+    };
+
+    setRunError?.(undefined);
+    setRunFeedback?.('');
+    const signatures = runNodeSignatures(nodes, edges, projectIdAtStart);
+    const epochAtStart = ++runEpochRef.current;
+    runGenerationRef.current = { runId: PENDING_RUN_ID, projectId: projectIdAtStart };
+    setRunStatus('running');
+    const specs = buildSpecs(nodes, edges);
+    let reconciliationFailed = false;
+    const handleEvent = (event: RuntimeEvent) => {
+      if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
+      if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
+        runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
+      }
+      if (event.type === 'node') {
+        const signature = signatures.get(event.nodeId);
+        const receipt = event.state === 'success' && event.outputs && signature
+          ? createRunReceipt(signature, event.outputs) : undefined;
+        let reconciliationError: { code: string; message: string } | undefined;
+        setNodes((current) => current.map((node) => {
+          if (node.id !== event.nodeId) return node;
+          const outcome = reconcileRuntimeNodeEvent(node, event, projectIdAtStart, receipt);
+          if (outcome.error) reconciliationError = outcome.error;
+          return outcome.node;
+        }));
+        if (!reconciliationError) {
+          const fallbackTarget = nodes.find((node) => node.id === event.nodeId);
+          reconciliationError = fallbackTarget
+            ? reconcileRuntimeNodeEvent(fallbackTarget, event, projectIdAtStart, receipt).error
+            : undefined;
+        }
+        if (reconciliationError) {
+          reconciliationFailed = true;
+          setRunError?.({
+            code: reconciliationError.code,
+            message: reconciliationError.message,
+            retryable: false,
+          });
+          setRunStatus('error');
+        }
+        if (event.error) {
+          setRunError?.({
+            code: event.error.code,
+            message: event.error.message,
+            retryable: Boolean(event.error.retryable),
+            reason: event.error.reason,
+          });
+        }
+      } else if (event.type === 'run') {
+        if (event.state === 'success' && !reconciliationFailed) setRunStatus('success');
+        if (event.state === 'failed') setRunStatus('error');
+      }
+    };
+    try {
+      await getRuntime(runtimeRef).retryNode(nodeId, specs, edges, sharedRunOptions, handleEvent);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/No run session to retry|has no retryable failure|Workflow graph or config changed/.test(message)) {
+        // A reloaded Studio has no in-memory retry session. Re-run only this
+        // failed node and its upstream dependencies, never the entire graph:
+        // unrelated incomplete I2V/video nodes must not block T2I retry.
+        const scope = retryNodeScope(nodes, edges, nodeId);
+        const projectId = projectIdAtStart;
+        const report = validateWorkflowGraph(scope.nodes, scope.edges, projectId);
+        if (!report.valid) {
+          setValidationIssues?.(report.errors.map((issue) => `${issue.code}: ${issue.message}`));
+          const firstError = report.errors[0];
+          const failingNode = firstError?.nodeIds?.[0] ? scope.nodes.find((n) => n.id === firstError.nodeIds![0]) : undefined;
+          const label = failingNode?.data?.title || failingNode?.data?.kind || 'Node';
+          reportRetryFailure(
+            firstError?.code || 'VALIDATION_FAILED',
+            firstError
+              ? `Không thể thử lại node vì thiếu điều kiện đầu vào: [${label}] ${firstError.message}`
+              : 'Không thể thử lại node vì đồ thị đầu vào còn lỗi kết nối.',
+            false,
+          );
+          return;
+        }
+        const verifiedLocalArtifactIds = await verifyReceiptLocalArtifacts(scope.nodes, projectId);
+        const plan = buildRunModePlan('continue', scope.nodes, scope.edges, projectId, { verifiedLocalArtifactIds });
+        // Do not re-create paid upstream media merely because its saved receipt
+        // was lost. Such a case requires an explicit broader run confirmation.
+        const unavailable = scope.nodes.filter((node) => node.id !== nodeId
+          && node.data.status === 'success'
+          && node.data.kind !== 'prompt'
+          && !plan.reuse.includes(node.id));
+        if (plan.blocked.length || unavailable.length) {
+          reportRetryFailure(
+            'UPSTREAM_RECEIPT_MISSING',
+            'Không thể thử lại riêng node này vì bước phía trước thiếu biên nhận kết quả hợp lệ. Hãy chạy lại từ bước trước hoặc dùng Chạy lại từ đầu.',
+            false,
+          );
+          return;
+        }
+        const required = scope.nodes.filter((node) => plan.run.includes(node.id));
+        if (!required.some((node) => node.id === nodeId)) {
+          reportRetryFailure(
+            'RETRY_NOT_REQUIRED',
+            'Node này hiện đã có kết quả hợp lệ hoặc không nằm trong phạm vi cần chạy lại.',
+            false,
+          );
+          return;
+        }
+        runGenerationRef.current = { runId: PENDING_RUN_ID, projectId };
+        setRunStatus('running');
+        try {
+          await getRuntime(runtimeRef).run(buildSpecs(scope.nodes, scope.edges), scope.edges, {
+            ...sharedRunOptions,
+            initialOutputs: plan.initialOutputs,
+            initialCompleted: plan.initialCompleted,
+            bypassCacheNodeIds: new Set([nodeId]),
+          }, handleEvent);
+        } catch (fallbackError) {
+          const runtimeErr = fallbackError instanceof RuntimeError
+            ? fallbackError
+            : new RuntimeError('PROVIDER_ERROR', fallbackError instanceof Error ? fallbackError.message : String(fallbackError));
+          reportRetryFailure(runtimeErr.code, runtimeErr.message, runtimeErr.retryable);
+        }
+        return;
+      }
+      if (isLiveRun(epochAtStart, runEpochRef.current, runGenerationRef.current, projectIdAtStart)) {
+        const runtimeErr = error instanceof RuntimeError
+          ? error
+          : new RuntimeError('PROVIDER_ERROR', message);
+        reportRetryFailure(runtimeErr.code, runtimeErr.message, runtimeErr.retryable);
+      }
+    }
+  } finally {
+    if (ctx.runStartingRef) ctx.runStartingRef.current = false;
   }
 }

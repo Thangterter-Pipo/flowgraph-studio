@@ -43,7 +43,7 @@ describe('T2I collection Flow UI route', () => {
 
   it('gives a collection exactly one Generate gesture: no second click and no Enter fallback', () => {
     const loop = slice('for (let attempt = 0; attempt <', 'if (!submitAccepted) {');
-    const pointerSettle = loop.indexOf('if (consumed) submitAccepted = true;');
+    const pointerSettle = loop.indexOf('if (consumed || extendRpcConfirmed) {');
     const singleGesture = loop.indexOf('if (collection) break;', pointerSettle);
     const enterFallback = loop.indexOf("if (!submitAccepted && payload.kind !== 't2v')");
     expect(pointerSettle).toBeGreaterThan(-1);

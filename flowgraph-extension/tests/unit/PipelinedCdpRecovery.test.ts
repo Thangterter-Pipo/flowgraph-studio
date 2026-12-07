@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const sw = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
+const blobCaptureSrc = readFileSync(resolve(__dirname, '../../src/background/flowMainWorldBlobCapture.ts'), 'utf8');
 
 describe('Pipelined CDP contention and reference modal recovery contracts', () => {
   it('closes network capture cleanly before pipelined debugger detach and uses chrome.debugger.sendCommand without auto-reattach', () => {
@@ -174,13 +175,19 @@ describe('Pipelined CDP contention and reference modal recovery contracts', () =
     const editorEnd = sw.indexOf('async function resolveMediaUrl(', editorStart);
     const editorBody = sw.slice(editorStart, editorEnd);
 
+    expect(galleryBody).toContain("installStitchBlobCaptureHook(tabId, '__fgGalleryStitchCapture', 'gallery',");
+    expect(galleryBody).toContain("cleanupStitchBlobCaptureHook(tabId, '__fgGalleryStitchCapture')");
+    expect(editorBody).toContain("installStitchBlobCaptureHook(tabId, '__fgStitchCapture', 'editor',");
+    expect(editorBody).toContain("cleanupStitchBlobCaptureHook(tabId, '__fgStitchCapture')");
+
     for (const [label, body] of [['gallery', galleryBody], ['editor', editorBody]] as const) {
-      expect(body, label).toMatch(/if\s*\(this\.download\s*&&\s*this\.href\.startsWith\('blob:'\)\)\s*\{\s*captureUrl\(this\.href\);[\s\S]*?return;\s*\}/);
-      expect(body, label).toContain("document.addEventListener('click', onAnchorClick, true)");
-      expect(body, label).toContain("document.removeEventListener('click',");
       expect(body, label).toContain('chrome.downloads.onCreated.addListener(');
       expect(body, label).toContain('chrome.downloads.onCreated.removeListener(');
       expect(body, label).toContain('chrome.downloads.cancel(item.id)');
     }
+
+    expect(blobCaptureSrc).toMatch(/if\s*\(this\.download\s*&&\s*this\.href\.startsWith\('blob:'\)\)\s*\{\s*captureUrl\(this\.href\);[\s\S]*?return;\s*\}/);
+    expect(blobCaptureSrc).toContain("document.addEventListener('click', onAnchorClick, true)");
+    expect(blobCaptureSrc).toContain("document.removeEventListener('click',");
   });
 });

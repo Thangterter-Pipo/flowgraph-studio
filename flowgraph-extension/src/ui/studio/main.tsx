@@ -384,6 +384,8 @@ function Studio() {
   const [redoStack, setRedoStack] = useState<Array<{ nodes: FlowNode[]; edges: FlowEdge[] }>>([]);
   const isUndoRedoActionRef = useRef(false);
   const activeProjectId = connection.activeProject?.projectId;
+  const activeProjectIdRef = useRef(activeProjectId);
+  activeProjectIdRef.current = activeProjectId;
   // Invalidate during render (before effects) so autosave never sees binding B + hydrated A.
   if (hydratedProjectId !== undefined && hydratedProjectId !== activeProjectId) {
     setHydratedProjectId(undefined);
@@ -492,7 +494,7 @@ function Studio() {
       } catch { }
       const accepted = acceptProjectUploadResult({
         snapshotProjectId,
-        currentProjectId: connection.activeProject?.projectId ?? '',
+        currentProjectId: activeProjectIdRef.current ?? '',
         mediaId: ref.mediaId,
         mediaType: 'IMAGE',
         fileName: file.name,
@@ -1510,7 +1512,9 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       reader.onload = (ev) => {
         const dataUrl = ev.target?.result as string;
         if (dataUrl) {
-          void setMediaBlob(initialMediaId, dataUrl);
+          void setMediaBlob(initialMediaId, dataUrl).catch((err) => {
+            console.warn('[FlowGraph] Failed to persist dropped media blob:', err);
+          });
         }
       };
       reader.readAsDataURL(detail.file);
@@ -1783,7 +1787,9 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
           reader.onload = (e) => {
             const dataUrl = e.target?.result as string;
             if (dataUrl) {
-              void setMediaBlob(initialMediaId, dataUrl);
+              void setMediaBlob(initialMediaId, dataUrl).catch((err) => {
+                console.warn('[FlowGraph] Failed to persist dropped media blob:', err);
+              });
             }
           };
           reader.readAsDataURL(file);

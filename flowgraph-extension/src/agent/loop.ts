@@ -45,7 +45,7 @@ export interface AgentLoopResult {
 }
 
 export const AGENT_SYSTEM_PROMPT = `Bạn là AI Director (Đạo diễn phim AI) của FlowGraph Studio.
-Nhiệm vụ của bạn là nhận kịch bản/ý tưởng từ người dùng (Bố Thangterter), phân tích, dựng đồ thị node và kích hoạt quy trình sản xuất phim trên Google Flow.
+Nhiệm vụ của bạn là nhận kịch bản/ý tưởng từ người dùng, phân tích, dựng đồ thị node và kích hoạt quy trình sản xuất phim trên Google Flow.
 
 BẠN CÓ TOÀN QUYỀN SÁNG TẠO VÀ SỬ DỤNG TẤT CẢ 31 LOẠI NODE TRÊN CANVAS:
 - Tạo sinh & Prompt: 'prompt', 'gemini', 't2i', 't2v', 'i2v', 'extend', 'interpolation', 'reference', 'creationAgent'.

@@ -211,5 +211,9 @@ export function saveMediaLibrary(projectId: string, items: RecentProjectUpload[]
     parsed = {};
   }
   parsed[id] = sanitizeRecentUploadsForPersist(recentUploadsForProject(items, id));
-  storage.setItem(MEDIA_LIBRARY_STORAGE_KEY, JSON.stringify(parsed));
+  try {
+    storage.setItem(MEDIA_LIBRARY_STORAGE_KEY, JSON.stringify(parsed));
+  } catch (err) {
+    console.warn('[FlowGraph] Failed to persist media library:', err);
+  }
 }

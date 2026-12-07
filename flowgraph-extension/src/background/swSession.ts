@@ -246,9 +246,13 @@ export class FlowSessionBridge {
       return status.projectId ? { ...status, state: 'READY' } : { ...status, state: 'PROJECT_REQUIRED' };
     } catch {
       const projectId = projectIdFromUrl(tab.url ?? '');
-      return projectId
-        ? { state: 'READY', url: tab.url, title: tab.title, projectId }
-        : { state: 'PROJECT_REQUIRED', url: tab.url, title: tab.title };
+      return {
+        state: 'ERROR',
+        url: tab.url,
+        title: tab.title,
+        ...(projectId ? { projectId } : {}),
+        error: 'Flow content script did not respond to ping. Reload the Google Flow tab and retry.',
+      };
     }
   }
 

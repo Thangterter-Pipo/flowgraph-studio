@@ -195,7 +195,7 @@ export class FlowGraphAgent {
         title: '⚡ Full Autopilot đang bật',
         details: noRenderRequested
           ? 'Mở toàn bộ công cụ (giữ nguyên yêu cầu không render từ prompt).'
-          : 'Mở toàn bộ 37 công cụ, tự duyệt canvas và tự kích hoạt render khi dựng xong workflow.',
+          : `Mở toàn bộ ${AGENT_TOOLS.length} công cụ, tự duyệt canvas và tự kích hoạt render khi dựng xong workflow.`,
       });
     }
 

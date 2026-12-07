@@ -37,8 +37,11 @@ async function createZipBundle() {
     archive.on('error', (err) => reject(err));
     archive.pipe(output);
 
-    // Append everything in dist/ to the root of the ZIP
-    archive.directory(distDir, false);
+    // Append everything in dist/ to the root of the ZIP, excluding manifest.prod.json
+    archive.glob('**/*', {
+      cwd: distDir,
+      ignore: ['manifest.prod.json', '**/manifest.prod.json'],
+    });
     archive.finalize();
   });
 }

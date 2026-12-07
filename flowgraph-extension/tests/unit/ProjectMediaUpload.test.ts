@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
+  MEDIA_LIBRARY_STORAGE_KEY,
   PROJECT_UPLOAD_VIDEO_DISABLED,
   acceptProjectUploadResult,
   beginProjectImageUpload,
@@ -12,6 +13,7 @@ import {
   recentUploadInputKind,
   recentUploadsForProject,
   sanitizeRecentUploadsForPersist,
+  saveMediaLibrary,
 } from '../../src/ui/studio/projectMediaUploadUi';
 
 const PROJECT = '729eaa19-1c85-4cfc-89c3-5f86de2dffc5';
@@ -110,5 +112,21 @@ describe('sidebar project media uploader', () => {
     expect(friendlyUploadError({ code: 'AUTH_EXPIRED', message: 'Request had invalid authentication credentials. Expected OAuth 2 access token' })).toBe('Flow session expired. Refresh the Flow tab and retry.');
     expect(friendlyUploadError(new Error('Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie'))).toBe('Flow session expired. Refresh the Flow tab and retry.');
     expect(friendlyUploadError({ code: 'NO_FLOW_TAB', message: 'No Google Flow tab is open.' })).toBe('Open Google Flow first.');
+  });
+
+  it('catches QuotaExceededError cleanly inside saveMediaLibrary', () => {
+    const quotaStorage: Pick<Storage, 'getItem' | 'setItem'> = {
+      getItem: (key) => (key === MEDIA_LIBRARY_STORAGE_KEY ? '{}' : null),
+      setItem: () => {
+        throw new DOMException('QuotaExceededError', 'QuotaExceededError');
+      },
+    };
+    expect(() =>
+      saveMediaLibrary(
+        PROJECT,
+        [{ id: UUID, mediaId: UUID, projectId: PROJECT, mediaType: 'IMAGE', fileName: 'hero.png' }],
+        quotaStorage,
+      ),
+    ).not.toThrow();
   });
 });

@@ -103,7 +103,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
         ok: list.length > 0,
         message: list.length > 0
           ? `Tìm thấy ${list.length} model tạo ảnh.`
-          : 'Gateway chưa có model ảnh nào ở /models/image hoặc /models. Bố vẫn có thể nhập tay tên model (VD: gemini/gemini-3-pro-image-preview) hoặc bật provider ảnh trên 9Router.',
+          : 'Gateway chưa có model ảnh nào ở /models/image hoặc /models. Bạn vẫn có thể nhập tay tên model (VD: gemini/gemini-3-pro-image-preview) hoặc bật provider ảnh trên AI Gateway.',
       });
     } catch (err) {
       setImageModelStatus({

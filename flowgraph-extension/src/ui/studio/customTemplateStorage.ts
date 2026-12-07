@@ -325,19 +325,23 @@ export function saveCustomTemplate(
     ...(sampleCharacterOutput ? { sampleCharacterOutput } : {}),
   };
   if (!s) return newTpl;
+  let persisted = false;
   try {
     const raw = s.getItem(TEMPLATE_STORAGE_KEY);
     const custom: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
     custom.unshift(newTpl);
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
+    persisted = true;
     notifyCustomTemplatesUpdated();
   } catch (err) {
     console.warn('Failed to save custom template:', err);
   }
-  if (!syncCanvasPreview && template.nodes.length > 0) {
-    void captureAndPersistCanvasPreview(template.nodes, template.title).then((captured) => {
-      if (captured) updateCustomTemplate(id, { preview: captured }, storage);
-    });
+  if (persisted && !syncCanvasPreview && template.nodes.length > 0) {
+    void captureAndPersistCanvasPreview(template.nodes, template.title)
+      .then((captured) => {
+        if (captured) updateCustomTemplate(id, { preview: captured }, storage);
+      })
+      .catch(() => {});
   }
   return newTpl;
 }
@@ -389,7 +393,7 @@ export function updateCustomTemplate(
       (prevPreview.src !== updated.preview?.src || prevPreview.poster !== updated.preview?.poster) &&
       !isPreviewStillReferenced(custom, prevPreview)
     ) {
-      void cleanupTemplatePreviewMedia(prevPreview);
+      void cleanupTemplatePreviewMedia(prevPreview).catch(() => {});
     }
 
     return updated;
@@ -415,7 +419,7 @@ export function deleteCustomTemplate(
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(filtered));
     notifyCustomTemplatesUpdated();
     if (removed.preview && !isPreviewStillReferenced(filtered, removed.preview)) {
-      void cleanupTemplatePreviewMedia(removed.preview);
+      void cleanupTemplatePreviewMedia(removed.preview).catch(() => {});
     }
     return true;
   } catch {

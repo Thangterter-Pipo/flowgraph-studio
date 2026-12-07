@@ -106,6 +106,17 @@ describe('Flow tab readiness cache', () => {
     await bridge.ensureFlowContentScript(7);
     expect(pings(c.sendMessage)).toBe(3);
   });
+
+  it('fails closed with ERROR instead of READY when pingFlowTab fails', async () => {
+    const c = installChrome();
+    c.sendMessage.mockRejectedValue(new Error('Receiving end does not exist'));
+    const bridge = await newBridge();
+    const status = await bridge.pingFlowTab();
+    expect(status.state).toBe('ERROR');
+    expect(status.state).not.toBe('READY');
+    expect(status.projectId).toBe('11111111-2222-3333-4444-555555555555');
+    expect(status.error).toMatch(/did not respond to ping/i);
+  });
 });
 
 describe('Flow session negative cache', () => {
