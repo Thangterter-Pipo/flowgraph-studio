@@ -33,6 +33,9 @@ describe('P2 Vision QC real-frame transport and evidence',()=>{
   expect(calls).toHaveLength(1);
   expect(calls[0].messages[1].content[1].type).toBe('image_url');
   expect(calls[0].messages[1].content[1].image_url.url).toBe(frame.dataUrl);
+  expect(calls[0].messages[0].content).toContain('human or offscreen helper hand');
+  expect(calls[0].messages[0].content).toContain('premature/duplicated/reappearing');
+  expect(calls[0].messages[0].content).toContain('Do not infer food-safe internal temperature');
   expect(calls[0].tools).toBeUndefined();
   expect(calls[0].tool_choice).toBeUndefined();
  });

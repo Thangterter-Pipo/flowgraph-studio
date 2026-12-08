@@ -68,6 +68,8 @@ describe('AI Director Upgrades', () => {
     const ctx = composeDirectorContext('tạo video mèo nấu ăn trong bếp');
     expect(ctx.route).toBe('production');
     expect(ctx.loaded).toEqual(expect.arrayContaining(['character-consistency', 'cinematography', 'audio-design']));
+    expect(skillRegistry['workflow-planning'].instruction).toContain('no duplicate whole ingredients');
+    expect(skillRegistry['prompt-engineering'].instruction).toContain('animal chefs use their own paws');
     expect(ctx.deferred).toEqual([]);
     expect(ctx.chars).toBeLessThanOrEqual(MAX_SKILL_CHARS);
   });
