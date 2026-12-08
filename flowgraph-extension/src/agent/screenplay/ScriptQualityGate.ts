@@ -5,7 +5,8 @@ export type StateChange={key:string;before:string;after:string};
 export const SHOT_SCALES=['extreme wide','wide','medium full','medium','medium close-up','close-up','extreme close-up','insert'] as const;
 export const CAMERA_MOVES=['static','pan','tilt','dolly in','dolly out','tracking','orbit','crane','handheld','zoom'] as const;
 export type Cinematography={scale:typeof SHOT_SCALES[number];movement:typeof CAMERA_MOVES[number];angle?:string;framing?:string;focus?:string;lighting?:string};
-export type ScriptShot={shotId:string;sceneId:string;beatIds:string[];purpose:string;preconditions:StateFact[];changes:StateChange[];acceptanceCriteria:string[];timeJump?:string;emotionalPurpose?:string;visualStart?:string;visualEnd?:string;cinematography?:Cinematography};
+export type ActionBeat={action:string;minimumSeconds:number};
+export type ScriptShot={actionBeats?:ActionBeat[];shotId:string;sceneId:string;beatIds:string[];purpose:string;preconditions:StateFact[];changes:StateChange[];acceptanceCriteria:string[];timeJump?:string;emotionalPurpose?:string;visualStart?:string;visualEnd?:string;cinematography?:Cinematography};
 export type Screenplay={version:1;brief:string;audience:string;message:string;initialState:StateFact[];finalState:StateFact[];shots:ScriptShot[]};
 export type ScriptIssue={code:string;detail:string;severity:'error'|'warning';shotId?:string};
 export type ScriptReport={status:'PASS'|'BLOCKED'|'REVIEW_REQUIRED'|'UNVERIFIED';issues:ScriptIssue[];coverage:{shots:number;beats:number;stateChanges:number};semanticQuality:'UNVERIFIED'};
@@ -21,6 +22,7 @@ const optional=(v:unknown,max=600)=>v===undefined||txt(v,max);
 // Tool clients may serialize an omitted optional string as an empty string or a no-jump sentinel.
 const validTimeJump=(v:unknown):v is string|undefined=>v===undefined||(typeof v==='string'&&v.length<=600);
 const hasTimeJump=(v:string|undefined)=>v!==undefined&&!['','none','continuous','no jump','no time jump'].includes(v.trim().toLowerCase());
+const actionBeats=(v:unknown):v is ActionBeat[]=>Array.isArray(v)&&v.length>=1&&v.length<=12&&v.every(b=>rec(b)&&exact(b,['action','minimumSeconds'])&&txt(b.action,240)&&typeof b.minimumSeconds==='number'&&Number.isFinite(b.minimumSeconds)&&b.minimumSeconds>=0.25&&b.minimumSeconds<=15);
 const cinema=(v:unknown):v is Cinematography=>rec(v)&&exact(v,['scale','movement','angle','framing','focus','lighting'])&&(SHOT_SCALES as readonly unknown[]).includes(v.scale)&&(CAMERA_MOVES as readonly unknown[]).includes(v.movement)&&['angle','framing','focus','lighting'].every(k=>optional(v[k],200));
 export function cinematicDirection(c:Cinematography){return {camera:[c.scale+' shot',c.movement==='static'?'locked-off camera':c.movement,c.angle,c.framing,c.focus].filter(Boolean).join(', '),lighting:c.lighting};}
 export function evaluateScript(intent:Intent,input:unknown,story?:UniversalStoryDna,warnings:readonly string[]=[]):ScriptReport{
@@ -38,8 +40,16 @@ export function evaluateScript(intent:Intent,input:unknown,story?:UniversalStory
  const beatEntities=new Map<string,Set<string>>();
  for(const [i,raw] of input.shots.entries()){
   const shot=intent.shots[i];
-  if(!rec(raw)||!exact(raw,['shotId','sceneId','beatIds','purpose','preconditions','changes','acceptanceCriteria','timeJump','emotionalPurpose','visualStart','visualEnd','cinematography'])||!optional(raw.visualStart,240)||!optional(raw.visualEnd,240)||(raw.cinematography!==undefined&&!cinema(raw.cinematography))||raw.shotId!==shot.id||!key(raw.sceneId)||!strings(raw.beatIds,24)||!txt(raw.purpose)||!facts(raw.preconditions)||!changes(raw.changes)||!strings(raw.acceptanceCriteria,12)||!raw.acceptanceCriteria.length||!validTimeJump(raw.timeJump)||(raw.emotionalPurpose!==undefined&&!txt(raw.emotionalPurpose))){add('INVALID_SHOT_SPEC','Match ordered shot IDs and supply scene, purpose, facts and acceptance criteria.',shot.id);continue;}
+  if(!rec(raw)||!exact(raw,['shotId','sceneId','beatIds','purpose','preconditions','changes','acceptanceCriteria','timeJump','emotionalPurpose','visualStart','visualEnd','cinematography','actionBeats'])||!optional(raw.visualStart,240)||!optional(raw.visualEnd,240)||(raw.cinematography!==undefined&&!cinema(raw.cinematography))||raw.shotId!==shot.id||!key(raw.sceneId)||!strings(raw.beatIds,24)||!txt(raw.purpose)||!facts(raw.preconditions)||!changes(raw.changes)||!strings(raw.acceptanceCriteria,12)||!raw.acceptanceCriteria.length||!validTimeJump(raw.timeJump)||(raw.emotionalPurpose!==undefined&&!txt(raw.emotionalPurpose))){add('INVALID_SHOT_SPEC','Match ordered shot IDs and supply scene, purpose, facts and acceptance criteria.',shot.id);continue;}
   coverage.shots++;
+  // Estimates are authored lower bounds, not guarantees of generation quality.
+  if(raw.actionBeats!==undefined){
+   if(!actionBeats(raw.actionBeats))add('INVALID_ACTION_BEATS','Declare sequential visible actions and positive minimum seconds.',shot.id);
+   else{
+    const needed=raw.actionBeats.reduce((sum,b)=>sum+b.minimumSeconds,0);
+    if(needed>shot.durationSeconds+0.001)add('SHOT_ACTION_BUDGET_EXCEEDED','Declared action minimum '+needed.toFixed(2)+'s exceeds '+shot.durationSeconds+'s. Split into supported clips or increase duration; do not speed up physical actions.',shot.id);
+   }
+  }
   if(scene!==raw.sceneId){if(scene)completed.add(scene);if(completed.has(raw.sceneId))add('NONCONTIGUOUS_SCENE',raw.sceneId,shot.id);if(scene&&['continuous','extend'].includes(shot.boundary))add('CONTINUOUS_SCENE_CHANGE',raw.sceneId,shot.id);scene=raw.sceneId;}
   if(hasTimeJump(raw.timeJump)&&['continuous','extend'].includes(shot.boundary))add('CONTINUOUS_TIME_JUMP','Use an explicit cut.',shot.id);
   if(story&&!raw.beatIds.length)add('MISSING_BEAT_LINK','Link every shot to saved beats.',shot.id);
