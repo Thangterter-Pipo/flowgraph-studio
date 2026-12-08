@@ -204,7 +204,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
           initialState:SCRIPT_FACTS_SCHEMA,finalState:SCRIPT_FACTS_SCHEMA,
           shots:{type:'array',minItems:1,maxItems:24,items:{type:'object',additionalProperties:false,required:['shotId','sceneId','beatIds','purpose','preconditions','changes','acceptanceCriteria'],properties:{
             shotId:{type:'string'},sceneId:{type:'string'},beatIds:{type:'array',maxItems:24,items:{type:'string'}},purpose:{type:'string',maxLength:600},
-            emotionalPurpose:{type:'string',maxLength:600},timeJump:{type:'string',maxLength:600},
+            emotionalPurpose:{type:'string',maxLength:600},timeJump:{type:'string',maxLength:600,description:'Actual elapsed story-time jump only. Omit or use none for continuous action; never invent a jump on continuous/extend boundaries.'},
             visualStart:{type:'string',maxLength:240,description:'Visible starting state for still keyframe and motion prompt.'},
             visualEnd:{type:'string',maxLength:240,description:'Visible ending state for motion prompt.'},
             cinematography:{type:'object',additionalProperties:false,required:['scale','movement'],properties:{

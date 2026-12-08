@@ -18,7 +18,7 @@ const labels:Record<string,string>={
 };
 const safeIdentifier=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,96}$/.test(v)?v:undefined;
 const object=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
-const fields=['nodeId','projectId','mediaId','masterId','downloadId','reviewedCount','totalShots','currentReviews','nodeCount','edgeCount','shotCount','entityCount','targetDurationSeconds','addedNodes','addedEdges','autoWiredRefCount','atomic','errorCount','warningCount','bytes','duration','width','height','fps','sampleGate','qualityDisposition','status','verdict','success','valid','downloadReady','loudnessTargetMet','fresh','limit','mode','cancelled','recovery','alreadyApplied','changed','validated','planId','sha256','integratedLufs','truePeakDbtp'] as const;
+const fields=['nodeId','projectId','mediaId','masterId','downloadId','reviewedCount','totalShots','currentReviews','nodeCount','edgeCount','shotCount','entityCount','targetDurationSeconds','addedNodes','addedEdges','autoWiredRefCount','atomic','errorCount','warningCount','bytes','duration','width','height','fps','sampleGate','qualityDisposition','status','verdict','success','valid','downloadReady','loudnessTargetMet','fresh','limit','mode','cancelled','recovery','alreadyApplied','changed','validated','planId','buildable','sha256','integratedLufs','truePeakDbtp'] as const;
 /** Keep only structured, bounded public execution metadata. Never display raw
  * arguments/results, URLs, prompts, blobs, credentials or hidden reasoning. */
 export function publicToolFields(value:unknown,depth=0):Record<string,unknown>{
@@ -31,6 +31,16 @@ export function publicToolFields(value:unknown,depth=0):Record<string,unknown>{
  if(Array.isArray(p.nodes))out.nodeCount=p.nodes.length;
  if(Array.isArray(p.edges))out.edgeCount=p.edges.length;
  if(Array.isArray(p.errors)){out.errorCount=p.errors.length;const codes=p.errors.slice(0,20).map(e=>object(e).code).filter(v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{1,95}$/.test(v));if(codes.length)out.errorCodes=codes;}
+ const script=object(p.scriptReport);
+ if(Object.keys(script).length){
+  const status=script.status;
+  if(['PASS','BLOCKED','REVIEW_REQUIRED','UNVERIFIED'].includes(String(status)))out.scriptGate=status;
+  if(Array.isArray(script.issues)){out.scriptIssueCount=script.issues.length;out.scriptIssueCodes=script.issues.slice(0,20).map(x=>object(x).code).filter(x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{1,95}$/.test(x));}
+ }
+ // Preserve already-redacted metadata across history serialization.
+ if(['PASS','BLOCKED','REVIEW_REQUIRED','UNVERIFIED'].includes(String(p.scriptGate)))out.scriptGate=p.scriptGate;
+ if(typeof p.scriptIssueCount==='number'&&Number.isFinite(p.scriptIssueCount))out.scriptIssueCount=p.scriptIssueCount;
+ if(Array.isArray(p.scriptIssueCodes))out.scriptIssueCodes=p.scriptIssueCodes.slice(0,20).filter(x=>typeof x==='string'&&/^[A-Z][A-Z0-9_]{1,95}$/.test(x));
  const intent=object(p.intent);
  if(Array.isArray(intent.entities))out.entityCount=intent.entities.length;
  if(Array.isArray(intent.shots))out.shotCount=intent.shots.length;
@@ -90,6 +100,7 @@ function rowState(row:Row,busy:boolean,status:AgentStatus){
  if(v.cancelled===true)return ['neutral','Đã hủy'];
  if(v.alreadyApplied===true)return ['neutral','Đã áp dụng trước đó'];
  if(v.success===false||v.valid===false||v.error)return ['error','Có lỗi'];
+ if(v.buildable===false||v.scriptGate==='BLOCKED'||v.scriptGate==='REVIEW_REQUIRED'||['BLOCKED','REVIEW_REQUIRED'].includes(String(object(v.scriptReport).status)))return ['review','Kịch bản cần sửa'];
  if(v.sampleGate==='NOT_CLEARED'||v.downloadReady===false||v.qualityDisposition==='SIGN_OFF_OVERRIDE')return ['review','Cần xem xét'];
  return v.success===true||v.valid===true?['done','Hoàn thành']:['neutral','Đã trả kết quả'];
 }

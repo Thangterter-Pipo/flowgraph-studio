@@ -18,6 +18,9 @@ const changes=(v:unknown):v is StateChange[]=>Array.isArray(v)&&v.length<=40&&v.
 const norm=(s:string)=>s.trim().normalize('NFC');
 const exact=(v:Record<string,unknown>,keys:readonly string[])=>Object.keys(v).every(k=>keys.includes(k));
 const optional=(v:unknown,max=600)=>v===undefined||txt(v,max);
+// Tool clients may serialize an omitted optional string as an empty string or a no-jump sentinel.
+const validTimeJump=(v:unknown):v is string|undefined=>v===undefined||(typeof v==='string'&&v.length<=600);
+const hasTimeJump=(v:string|undefined)=>v!==undefined&&!['','none','continuous','no jump','no time jump'].includes(v.trim().toLowerCase());
 const cinema=(v:unknown):v is Cinematography=>rec(v)&&exact(v,['scale','movement','angle','framing','focus','lighting'])&&(SHOT_SCALES as readonly unknown[]).includes(v.scale)&&(CAMERA_MOVES as readonly unknown[]).includes(v.movement)&&['angle','framing','focus','lighting'].every(k=>optional(v[k],200));
 export function cinematicDirection(c:Cinematography){return {camera:[c.scale+' shot',c.movement==='static'?'locked-off camera':c.movement,c.angle,c.framing,c.focus].filter(Boolean).join(', '),lighting:c.lighting};}
 export function evaluateScript(intent:Intent,input:unknown,story?:UniversalStoryDna,warnings:readonly string[]=[]):ScriptReport{
@@ -35,10 +38,10 @@ export function evaluateScript(intent:Intent,input:unknown,story?:UniversalStory
  const beatEntities=new Map<string,Set<string>>();
  for(const [i,raw] of input.shots.entries()){
   const shot=intent.shots[i];
-  if(!rec(raw)||!exact(raw,['shotId','sceneId','beatIds','purpose','preconditions','changes','acceptanceCriteria','timeJump','emotionalPurpose','visualStart','visualEnd','cinematography'])||!optional(raw.visualStart,240)||!optional(raw.visualEnd,240)||(raw.cinematography!==undefined&&!cinema(raw.cinematography))||raw.shotId!==shot.id||!key(raw.sceneId)||!strings(raw.beatIds,24)||!txt(raw.purpose)||!facts(raw.preconditions)||!changes(raw.changes)||!strings(raw.acceptanceCriteria,12)||!raw.acceptanceCriteria.length||(raw.timeJump!==undefined&&!txt(raw.timeJump))||(raw.emotionalPurpose!==undefined&&!txt(raw.emotionalPurpose))){add('INVALID_SHOT_SPEC','Match ordered shot IDs and supply scene, purpose, facts and acceptance criteria.',shot.id);continue;}
+  if(!rec(raw)||!exact(raw,['shotId','sceneId','beatIds','purpose','preconditions','changes','acceptanceCriteria','timeJump','emotionalPurpose','visualStart','visualEnd','cinematography'])||!optional(raw.visualStart,240)||!optional(raw.visualEnd,240)||(raw.cinematography!==undefined&&!cinema(raw.cinematography))||raw.shotId!==shot.id||!key(raw.sceneId)||!strings(raw.beatIds,24)||!txt(raw.purpose)||!facts(raw.preconditions)||!changes(raw.changes)||!strings(raw.acceptanceCriteria,12)||!raw.acceptanceCriteria.length||!validTimeJump(raw.timeJump)||(raw.emotionalPurpose!==undefined&&!txt(raw.emotionalPurpose))){add('INVALID_SHOT_SPEC','Match ordered shot IDs and supply scene, purpose, facts and acceptance criteria.',shot.id);continue;}
   coverage.shots++;
   if(scene!==raw.sceneId){if(scene)completed.add(scene);if(completed.has(raw.sceneId))add('NONCONTIGUOUS_SCENE',raw.sceneId,shot.id);if(scene&&['continuous','extend'].includes(shot.boundary))add('CONTINUOUS_SCENE_CHANGE',raw.sceneId,shot.id);scene=raw.sceneId;}
-  if(raw.timeJump&&['continuous','extend'].includes(shot.boundary))add('CONTINUOUS_TIME_JUMP','Use an explicit cut.',shot.id);
+  if(hasTimeJump(raw.timeJump)&&['continuous','extend'].includes(shot.boundary))add('CONTINUOUS_TIME_JUMP','Use an explicit cut.',shot.id);
   if(story&&!raw.beatIds.length)add('MISSING_BEAT_LINK','Link every shot to saved beats.',shot.id);
   for(const id of raw.beatIds){if(story){const pos=order.get(id);if(pos===undefined){add('UNKNOWN_BEAT',id,shot.id);continue;}if(pos<last)add('BEAT_ORDER_REGRESSION',id,shot.id);last=Math.max(last,pos);}seen.add(id);const visible=beatEntities.get(id)??new Set<string>();for(const entityId of shot.entityIds)visible.add(entityId);beatEntities.set(id,visible);}
   const required=new Set<string>();

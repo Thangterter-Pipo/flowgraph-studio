@@ -30,7 +30,8 @@ describe('Director execution conversation surface',()=>{
  });
  it('displays bounded structured build diagnostics without exposing raw messages',()=>{
   expect(publicToolFields({success:false,error:'WORKFLOW_VALIDATION_FAILED',errors:[{code:'MISSING_REQUIRED_INPUT',message:'PRIVATE_PROMPT'},{code:'https://example.invalid/token'}]})).toEqual({success:false,errorCount:2,errorCodes:['MISSING_REQUIRED_INPUT'],error:'WORKFLOW_VALIDATION_FAILED'});
-  expect(publicToolFields({intent:{entities:[{description:'PRIVATE_PROMPT'}],shots:[{}]}})).toEqual({entityCount:1,shotCount:1});
+  expect(publicToolFields({success:true,buildable:false,scriptReport:{status:'BLOCKED',issues:[{code:'CONTINUOUS_TIME_JUMP',detail:'PRIVATE_PROMPT'}]}})).toEqual({success:true,buildable:false,scriptGate:'BLOCKED',scriptIssueCount:1,scriptIssueCodes:['CONTINUOUS_TIME_JUMP']});
+ expect(publicToolFields({intent:{entities:[{description:'PRIVATE_PROMPT'}],shots:[{}]}})).toEqual({entityCount:1,shotCount:1});
  });
  it('retains safe coded errors and error codes across trace sanitization',()=>{
   const output=publicToolFields({success:false,error:'UNVERIFIED_REFERENCE:cat',errors:[{code:'MISSING_REQUIRED_INPUT',message:'PRIVATE_PROMPT'}]});
