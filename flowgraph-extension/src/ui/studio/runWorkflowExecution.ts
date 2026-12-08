@@ -28,14 +28,32 @@ import {
 import { recordRun } from './useRunHistory';
 import { isBatchRefusal, markBatchRefused, resolveRunTransport } from './batchTransportFallback';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
-import { reconcileRuntimeNodeEvent } from './nodeMediaReconciliation';
-import { WorkflowRuntime, type RuntimeEvent } from '../../runtime/WorkflowRuntime';
+import { mediaFromOutput, reconcileRuntimeNodeEvent } from './nodeMediaReconciliation';
+import {
+  WorkflowRuntime,
+  type RuntimeEvent,
+  type RuntimeRunOptions,
+} from '../../runtime/WorkflowRuntime';
 import { RuntimeError } from '../../runtime/RuntimeError';
 import { supportedKinds } from '../../runtime/executors';
 import { runPreflightCheck, type ProviderSnapshot } from '../../engine/WorkflowPreflightEngine';
 import { workflowRetrySnapshot } from '../../runtime/workflowSnapshot';
 import type { FlowSyncController } from '../../shared/sync/FlowSyncController';
 import type { SyncNodeKind } from '../../shared/sync/SyncCapabilityRegistry';
+import {
+  readProjectQualityGateConfig,
+  type ExpectedShotEndStateSpec,
+  type ExpectedStartStateSpec,
+  type NextShotPreconditionsSpec,
+} from '../../agent/evaluation/GateVerdictTypes';
+import {
+  evaluateStartFrameQcGate,
+  type StartFrameVisualInspector,
+} from '../../agent/evaluation/StartFrameQcGate';
+import {
+  evaluateEndStateGate,
+  type EndStateVisualInspector,
+} from '../../agent/evaluation/EndStateGate';
 
 export interface NodeErrorInfo {
   code: string;
@@ -77,6 +95,260 @@ export interface RunWorkflowExecutionContext {
   cancelledRunEpochsRef: MutableRefObject<Set<number>>;
   syncControllerRef: MutableRefObject<FlowSyncController | null>;
   syncWriteQueueRef: MutableRefObject<Promise<void>>;
+  onAfterStartFrameNode?: RuntimeRunOptions['onAfterStartFrameNode'];
+  onAfterEndStateNode?: RuntimeRunOptions['onAfterEndStateNode'];
+  startFrameInspector?: StartFrameVisualInspector;
+  endStateInspector?: EndStateVisualInspector;
+}
+
+function isEnabledGateFlag(value: string | undefined): boolean {
+  if (!value) return false;
+  const norm = value.trim().toLowerCase();
+  return norm === 'true' || norm === '1' || norm === 'enabled' || norm === 'strict' || norm === 'yes';
+}
+
+function parseJsonOrStringList(raw: string | undefined): string[] | undefined {
+  if (!raw || !raw.trim()) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const items = parsed.map((x) => String(x).trim()).filter(Boolean);
+        return items.length ? items : undefined;
+      }
+    } catch {
+      // Fall through to single-string wrapping.
+    }
+  }
+  return [trimmed];
+}
+
+function parseExpectedStartStateConfig(
+  rawConfig: Record<string, string | undefined>,
+  fallbackPrompt: string,
+  base?: ExpectedStartStateSpec,
+): ExpectedStartStateSpec {
+  let fromJson: ExpectedStartStateSpec = {};
+  const rawSpec = rawConfig.expectedStartState;
+  if (rawSpec && rawSpec.trim()) {
+    const trimmed = rawSpec.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          fromJson = parsed as ExpectedStartStateSpec;
+        }
+      } catch {
+        fromJson = { spatialContainment: trimmed };
+      }
+    } else {
+      fromJson = { spatialContainment: trimmed };
+    }
+  }
+  const containment = parseJsonOrStringList(rawConfig.initialContainment);
+  const hardConstraints = parseJsonOrStringList(rawConfig.hardConstraints);
+  return {
+    prompt: fallbackPrompt || base?.prompt,
+    ...base,
+    ...fromJson,
+    ...(containment && !fromJson.spatialContainment ? { spatialContainment: containment } : {}),
+    ...(hardConstraints && !fromJson.hardConstraints ? { hardConstraints } : {}),
+  };
+}
+
+function parseExpectedEndStateConfig(
+  rawConfig: Record<string, string | undefined>,
+  fallbackPrompt: string,
+  base?: ExpectedShotEndStateSpec,
+): ExpectedShotEndStateSpec {
+  let fromJson: ExpectedShotEndStateSpec = {};
+  const rawSpec = rawConfig.expectedEndState;
+  if (rawSpec && rawSpec.trim()) {
+    const trimmed = rawSpec.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed: unknown = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          fromJson = parsed as ExpectedShotEndStateSpec;
+        }
+      } catch {
+        fromJson = { expectedEndState: trimmed };
+      }
+    } else {
+      fromJson = { expectedEndState: trimmed };
+    }
+  }
+  const hardConstraints = parseJsonOrStringList(rawConfig.hardConstraints);
+  return {
+    shotPrompt: fallbackPrompt || base?.shotPrompt,
+    ...base,
+    ...fromJson,
+    ...(hardConstraints && !fromJson.hardConstraints ? { hardConstraints } : {}),
+  };
+}
+
+export function buildStudioQualityGateHooks(
+  nodes: FlowNode[],
+  projectId: string,
+  overrides?: {
+    onAfterStartFrameNode?: RuntimeRunOptions['onAfterStartFrameNode'];
+    onAfterEndStateNode?: RuntimeRunOptions['onAfterEndStateNode'];
+    startFrameInspector?: StartFrameVisualInspector;
+    endStateInspector?: EndStateVisualInspector;
+  },
+): Pick<RuntimeRunOptions, 'onAfterStartFrameNode' | 'onAfterEndStateNode'> {
+  const projectCfg = projectId ? readProjectQualityGateConfig(projectId) : undefined;
+  const nodeHasStartGateMeta = (n: FlowNode) => Boolean(
+    isEnabledGateFlag(n.data.config.startFrameGate)
+    || isEnabledGateFlag(n.data.config.requireStartFrameQc)
+    || n.data.config.expectedStartState?.trim()
+    || n.data.config.initialContainment?.trim(),
+  );
+  const nodeHasEndGateMeta = (n: FlowNode) => Boolean(
+    isEnabledGateFlag(n.data.config.endStateGate)
+    || isEnabledGateFlag(n.data.config.requireEndStateGate)
+    || n.data.config.expectedEndState?.trim()
+    || n.data.config.requiredPreconditions?.trim(),
+  );
+
+  const startGateActive = Boolean(
+    overrides?.onAfterStartFrameNode
+    || projectCfg?.startFrameGateEnabled
+    || (projectCfg?.expectedStartStates && Object.keys(projectCfg.expectedStartStates).length > 0)
+    || nodes.some(nodeHasStartGateMeta),
+  );
+  const endGateActive = Boolean(
+    overrides?.onAfterEndStateNode
+    || projectCfg?.endStateGateEnabled
+    || (projectCfg?.expectedEndStates && Object.keys(projectCfg.expectedEndStates).length > 0)
+    || (projectCfg?.nextShotPreconditions && Object.keys(projectCfg.nextShotPreconditions).length > 0)
+    || nodes.some(nodeHasEndGateMeta),
+  );
+
+  if (!startGateActive && !endGateActive) {
+    return {};
+  }
+
+  const hooks: Pick<RuntimeRunOptions, 'onAfterStartFrameNode' | 'onAfterEndStateNode'> = {};
+
+  if (overrides?.onAfterStartFrameNode) {
+    hooks.onAfterStartFrameNode = overrides.onAfterStartFrameNode;
+  } else if (startGateActive) {
+    hooks.onAfterStartFrameNode = async (hookCtx) => {
+      const flowNode = nodes.find((n) => n.id === hookCtx.nodeId);
+      const depFlowNodes = hookCtx.dependentVideoNodeIds
+        .map((id) => nodes.find((n) => n.id === id))
+        .filter((n): n is FlowNode => Boolean(n));
+      const baseSpec = projectCfg?.expectedStartStates?.[hookCtx.nodeId];
+      const targeted = Boolean(
+        projectCfg?.startFrameGateEnabled
+        || baseSpec
+        || (flowNode && nodeHasStartGateMeta(flowNode))
+        || depFlowNodes.some(nodeHasStartGateMeta),
+      );
+      if (!targeted) return { verdict: 'PASS' };
+
+      const mergedRawConfig: Record<string, string | undefined> = {
+        ...(depFlowNodes[0]?.data.config ?? {}),
+        ...(flowNode?.data.config ?? hookCtx.node.config),
+      };
+      const expectedStartState = parseExpectedStartStateConfig(
+        mergedRawConfig,
+        hookCtx.resolvedPrompt,
+        baseSpec,
+      );
+      const outputMedia = mediaFromOutput(hookCtx.outputs, hookCtx.projectId);
+      const mediaId = hookCtx.result?.mediaId ?? outputMedia?.mediaId ?? '';
+      const previewUrl = hookCtx.result?.previewUrl ?? outputMedia?.previewUrl;
+      return evaluateStartFrameQcGate({
+        projectId: hookCtx.projectId,
+        nodeId: hookCtx.nodeId,
+        mediaId,
+        mediaProjectId: hookCtx.result?.projectId ?? outputMedia?.projectId,
+        previewUrl,
+        expectedStartState,
+        downstreamNodeIds: hookCtx.dependentVideoNodeIds,
+        inspectVisual: overrides?.startFrameInspector,
+        signal: hookCtx.signal,
+      });
+    };
+  }
+
+  if (overrides?.onAfterEndStateNode) {
+    hooks.onAfterEndStateNode = overrides.onAfterEndStateNode;
+  } else if (endGateActive) {
+    hooks.onAfterEndStateNode = async (hookCtx) => {
+      if (hookCtx.trigger === 'shot' && hookCtx.bridgeVideoLastFrameNodeIds.length > 0) {
+        return { verdict: 'PASS', deferToVideoLastFrame: true };
+      }
+      const sourceShotId = hookCtx.sourceShotNode?.id ?? hookCtx.nodeId;
+      const sourceFlowNode = nodes.find((n) => n.id === sourceShotId);
+      const gateFlowNode = nodes.find((n) => n.id === hookCtx.nodeId);
+      const depFlowNodes = hookCtx.dependentShotNodeIds
+        .map((id) => nodes.find((n) => n.id === id))
+        .filter((n): n is FlowNode => Boolean(n));
+
+      const baseEndSpec =
+        projectCfg?.expectedEndStates?.[sourceShotId]
+        ?? projectCfg?.expectedEndStates?.[hookCtx.nodeId];
+      const firstDepId = hookCtx.dependentShotNodeIds[0];
+      const basePrecond: NextShotPreconditionsSpec | undefined = firstDepId
+        ? projectCfg?.nextShotPreconditions?.[firstDepId]
+        : undefined;
+
+      const targeted = Boolean(
+        projectCfg?.endStateGateEnabled
+        || baseEndSpec
+        || basePrecond
+        || (sourceFlowNode && nodeHasEndGateMeta(sourceFlowNode))
+        || (gateFlowNode && nodeHasEndGateMeta(gateFlowNode))
+        || depFlowNodes.some(nodeHasEndGateMeta),
+      );
+      if (!targeted) return { verdict: 'PASS' };
+
+      const expectedEndState = parseExpectedEndStateConfig(
+        {
+          ...(sourceFlowNode?.data.config ?? hookCtx.sourceShotNode?.config ?? {}),
+          ...(gateFlowNode?.data.config ?? hookCtx.node.config),
+        },
+        hookCtx.resolvedPrompt,
+        baseEndSpec,
+      );
+      const depPrecondList = parseJsonOrStringList(depFlowNodes[0]?.data.config.requiredPreconditions);
+      const nextShotPreconditions: NextShotPreconditionsSpec | undefined =
+        basePrecond || depPrecondList
+          ? {
+            nextShotNodeId: firstDepId,
+            ...basePrecond,
+            ...(depPrecondList && !basePrecond?.requiredPreconditions
+              ? { requiredPreconditions: depPrecondList }
+              : {}),
+          }
+          : firstDepId
+            ? { nextShotNodeId: firstDepId }
+            : undefined;
+
+      const outputMedia = mediaFromOutput(hookCtx.outputs, hookCtx.projectId);
+      const mediaId = hookCtx.result?.mediaId ?? outputMedia?.mediaId ?? '';
+      const previewUrl = hookCtx.result?.previewUrl ?? outputMedia?.previewUrl;
+      return evaluateEndStateGate({
+        projectId: hookCtx.projectId,
+        nodeId: hookCtx.nodeId,
+        sourceShotNodeId: sourceShotId,
+        mediaId,
+        mediaProjectId: hookCtx.result?.projectId ?? outputMedia?.projectId,
+        previewUrl,
+        expectedEndState,
+        nextShotPreconditions,
+        downstreamNodeIds: hookCtx.dependentShotNodeIds,
+        inspectVisual: overrides?.endStateInspector,
+        signal: hookCtx.signal,
+      });
+    };
+  }
+
+  return hooks;
 }
 
 function getRuntime(runtimeRef: MutableRefObject<WorkflowRuntime | null>): WorkflowRuntime {
@@ -454,14 +726,28 @@ export async function executeRunWorkflow(
             }));
           }
         }
-        if (event.state === 'failed') setRunStatus('error');
+        if (event.state === 'failed') {
+          setRunStatus('error');
+          if (event.gateBlocked && lastForwardedNodeError) {
+            setRunError({
+              code: lastForwardedNodeError.code || event.gateCode || 'QUALITY_GATE_BLOCKED',
+              message: lastForwardedNodeError.message || 'Quality Gate blocked downstream video execution.',
+              retryable: Boolean(lastForwardedNodeError.retryable),
+              reason: lastForwardedNodeError.reason,
+            });
+          }
+        }
         if (event.state === 'cancelled') setRunStatus('ready');
         if (event.state === 'paused') {
           setNodes((current) => current.map((n) => (
             n.data.status === 'queued' ? { ...n, data: { ...n.data, status: 'idle' } } : n
           )));
           setRunStatus('ready');
-          setRunFeedback('Đã tạo xong ảnh Keyframe (0 credit video). Kiểm tra ảnh trên canvas rồi bấm Chạy để render Veo 3.1.');
+          setRunFeedback(
+            event.gateCode
+              ? `Tạm dừng trước bước render video kế tiếp (${event.gateCode}): cần kiểm tra Visual QC hoặc cấu hình Vision model (0 credit video phát sinh cho các cảnh chờ duyệt).`
+              : 'Đã tạo xong ảnh Keyframe (0 credit video). Kiểm tra ảnh trên canvas rồi bấm Chạy để render Veo 3.1.',
+          );
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('flowgraph:project-autosync-checkpoint', {
               detail: { checkpoint: 'keyframes', projectId: projectIdAtStart },
@@ -495,6 +781,12 @@ export async function executeRunWorkflow(
     };
 
     const { initialOutputs, initialCompleted, bypassCacheNodeIds } = runPlan;
+    const gateHooks = buildStudioQualityGateHooks(nodes, projectIdAtStart, {
+      onAfterStartFrameNode: ctx.onAfterStartFrameNode,
+      onAfterEndStateNode: ctx.onAfterEndStateNode,
+      startFrameInspector: ctx.startFrameInspector,
+      endStateInspector: ctx.endStateInspector,
+    });
     const startedAt = new Date().toISOString();
     try {
       await getRuntime(runtimeRef).run(
@@ -514,6 +806,8 @@ export async function executeRunWorkflow(
           stopAfterImageStage: mode === 'keyframes',
           transportPreference: transport,
           qualityMode,
+          ...(gateHooks.onAfterStartFrameNode ? { onAfterStartFrameNode: gateHooks.onAfterStartFrameNode } : {}),
+          ...(gateHooks.onAfterEndStateNode ? { onAfterEndStateNode: gateHooks.onAfterEndStateNode } : {}),
         },
         emit,
       );
@@ -653,6 +947,12 @@ export async function retryFailedNodeRun(
     const { transport: transportPreference } = storage
       ? resolveRunTransport(undefined, storage)
       : { transport: undefined };
+    const retryGateHooks = buildStudioQualityGateHooks(nodes, projectIdAtStart, {
+      onAfterStartFrameNode: ctx.onAfterStartFrameNode,
+      onAfterEndStateNode: ctx.onAfterEndStateNode,
+      startFrameInspector: ctx.startFrameInspector,
+      endStateInspector: ctx.endStateInspector,
+    });
     const sharedRunOptions = {
       workflowId: activeWorkflowId,
       activeProject: connection.activeProject!,
@@ -662,6 +962,8 @@ export async function retryFailedNodeRun(
       flowUiPipeline,
       transportPreference,
       qualityMode: effectiveQualityMode,
+      ...(retryGateHooks.onAfterStartFrameNode ? { onAfterStartFrameNode: retryGateHooks.onAfterStartFrameNode } : {}),
+      ...(retryGateHooks.onAfterEndStateNode ? { onAfterEndStateNode: retryGateHooks.onAfterEndStateNode } : {}),
     };
 
     setRunError?.(undefined);

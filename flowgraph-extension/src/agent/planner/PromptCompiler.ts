@@ -1,11 +1,14 @@
 import { requireOk } from './workflowIntentParser';
+import type { PromptRole } from './PromptContradictionDetector';
+
+export type { PromptRole } from './PromptContradictionDetector';
 
 const DEFAULT_MAX_PROMPT_CHARS = 1150;
 const norm = (value?: string): string =>
   (value ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
 
 const STYLIZED_CANON_RE =
-  /\b(?:stylized\s*3d|3d\s*animat(?:ion|ed)|pixar|disney|dreamworks|2d\s*(?:anime|animat(?:ion|ed))|anime|ghibli|cartoon|hoạt\s*hình|cel[- ]shad(?:ed|ing)|stop[- ]motion|claymation|watercolor|illustration)\b/i;
+  /\b(?:stylized\s*3d|(?:2d|3d)\s*(?:anime|animat(?:ion|ed))|pixar|disney|dreamworks|anime|ghibli|cartoon|hoạt\s*hình|cel[- ]shad(?:ed|ing)|stop[- ]motion|claymation|watercolor|illustration)\b/i;
 const SPAM_BUZZWORDS_RE =
   /\b(?:trending on artstation|artstation|award[- ]winning|masterpiece|best quality|octane render|v-?ray|unreal engine(?:\s*\d+)?|8k\s*uhd|ultra\s*hd|\b8k\b)\b/gi;
 const PHOTOREAL_CONFLICT_RE =
@@ -80,16 +83,20 @@ export function sanitizeCinematicText(raw: string, stylizedCanon = false): { tex
     );
   }
 
-  next = next
+  next = cleanPunctuation(next);
+  return { text: next, changed: next !== original };
+}
+
+function cleanPunctuation(raw: string): string {
+  return raw
     .replace(/\(\s*\)/g, '')
     .replace(/\s*,\s*(?:,\s*)+/g, ', ')
-    .replace(/([.:;])\s*,\s*/g, '$1 ')
+    .replace(/\s*;\s*(?:;\s*)+/g, '; ')
+    .replace(/([.:;])\s*[,;]\s*/g, '$1 ')
     .replace(/^\s*[,;:]+\s*/, '')
     .replace(/\s*[,;:]+\s*$/, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
-
-  return { text: next, changed: next !== original };
 }
 
 function ensureClause(segment: string): string {
@@ -117,37 +124,303 @@ export interface PromptBudgetResult {
   text: string;
   compacted: boolean;
   sanitized?: boolean;
-}
-
-export interface CompileShotPromptInput {
-  core: (string | undefined)[];
-  camera?: string;
-  spatial?: string;
-  environment?: string;
-  lighting?: string;
-  dialogue?: string;
-  lipSync?: string;
-  audio?: string;
-  style?: string;
-  entities?: Array<{ id: string; description: string }>;
-  continuity?: string;
-  isStillKeyframe?: boolean;
-  maxChars?: number;
+  role?: PromptRole;
+  acceptanceCriteria?: string[];
+  preservedHardConstraints?: string[];
 }
 
 /**
- * Compile a shot or keyframe prompt within Flow's 1150-char limit in cinema-grade order:
- * [Camera/Framing] -> [Core Action] -> [Spatial Blocking] -> [Environment & Lighting] -> [Style] -> [Entity Locks] -> [Dialogue] -> [Lip-Sync Lock] -> [Audio] -> [Continuity].
- * Automatically sanitizes Flow token leaks (em dashes, raw Kelvin, hex codes, conflicting buzzwords),
- * omits audio/dialogue/lipSync from still keyframes (`isStillKeyframe: true`), and compacts verbose style/entity/environment descriptors
- * if needed while preserving core action, dialogue, lip-sync mouth-lock, and every entity ID lock.
+ * 16-Slot Prompt Intelligence Input Contract (fully backward compatible with legacy CompileShotPromptInput):
+ *  1. shotPurpose
+ *  2. subjectIdentity (aliased with entities)
+ *  3. startingState
+ *  4. spatialArrangement (aliased with spatial)
+ *  5. primaryAction (merged with core)
+ *  6. actionChronology
+ *  7. intermediateStates
+ *  8. motionDirection
+ *  9. endingState
+ * 10. camera
+ * 11. lighting
+ * 12. visualStyle (merged with style + mediumLock)
+ * 13. audio (+ dialogue, lipSync)
+ * 14. continuity
+ * 15. negativeConstraints (aliased with forbidden)
+ * 16. acceptanceCriteria (QC contract metadata, omitted from provider char count unless includeAcceptanceCriteria=true)
+ */
+export interface CompileShotPromptInput {
+  core?: (string | undefined)[];
+  // 16 structured slots:
+  shotPurpose?: string;
+  subjectIdentity?: Array<{ id: string; description: string }>;
+  entities?: Array<{ id: string; description: string }>;
+  startingState?: string;
+  spatialArrangement?: string;
+  spatial?: string;
+  primaryAction?: string;
+  actionChronology?: string | readonly string[];
+  intermediateStates?: string | readonly string[];
+  motionDirection?: string;
+  endingState?: string;
+  camera?: string;
+  environment?: string;
+  lighting?: string;
+  visualStyle?: string;
+  style?: string;
+  mediumLock?: string;
+  dialogue?: string;
+  lipSync?: string;
+  audio?: string;
+  continuity?: string;
+  negativeConstraints?: string | readonly string[];
+  forbidden?: string | readonly string[];
+  acceptanceCriteria?: string | readonly string[];
+  includeAcceptanceCriteria?: boolean;
+  // Protected invariants & role selection:
+  hardConstraints?: readonly string[];
+  promptRole?: PromptRole;
+  isStillKeyframe?: boolean;
+  maxChars?: number;
+  // Surgical repair role fields:
+  repairTargetDefect?: string;
+  repairCorrection?: string;
+  verifiedPassingAttributes?: readonly string[];
+}
+
+export type StructuredPromptSlots = CompileShotPromptInput;
+
+function joinListSlot(val?: string | readonly string[]): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val;
+  return val.map((item) => norm(item)).filter(Boolean).join('; ');
+}
+
+function toStringList(val?: string | readonly string[]): string[] {
+  if (!val) return [];
+  if (typeof val === 'string') {
+    const trimmed = norm(val);
+    return trimmed ? [trimmed] : [];
+  }
+  return val.map((item) => norm(item)).filter(Boolean);
+}
+
+const STILL_CAMERA_MOVE_STRIP_RE =
+  /\b(?:(?:slow|fast|gentle|gradual|smooth|subtle|wide)\s+)?(?:push(?:es|ing)?[- ]in|pull(?:s|ing)?[- ]?(?:back|out)|dolly[- ]?(?:in|out|forward|back|zoom)|camera\s+(?:pans?|tilts?|tracks?|orbits?)(?:\s+(?:left|right|up|down|across))?|orbit(?:s|ing)?(?:\s+360[- ]?degree)?|crane[- ]?(?:up|down)|whip[- ]?pans?(?:\s+(?:left|right))?|zoom(?:s|ing)?[- ](?:in|out))\b/gi;
+
+function stripCameraMotionForStillRole(cameraText: string): string {
+  if (!cameraText) return '';
+  const stripped = cleanPunctuation(cameraText.replace(STILL_CAMERA_MOVE_STRIP_RE, ''));
+  return stripped || 'Static clean framing';
+}
+
+/**
+ * Removes future action progressions, multi-beat completion timelines, and post-cut leaks
+ * from still image / start_frame prompts so Nano Banana never pre-renders the finished dish/outcome.
+ */
+export function stripFutureActionForStillFrame(raw: string): string {
+  let text = norm(raw);
+  if (!text) return '';
+
+  // If multi-beat timestamps exist ("0-2s X. 2-6s Y. 6-8s Z."), keep only the 0-Ns opening beat.
+  if (/\b0(?:\.0)?\s*-\s*\d+(?:\.\d+)?\s*s\b/i.test(text)) {
+    const segments = text
+      .split(/(?=\b\d+(?:\.\d+)?\s*-\s*\d+(?:\.\d+)?\s*s\b)/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const opening = segments.find((s) => /^0(?:\.0)?\s*-\s*\d+/i.test(s));
+    if (opening) {
+      text = opening.replace(/^0(?:\.0)?\s*-\s*\d+(?:\.\d+)?\s*s\s*[:,-]?\s*/i, '').trim();
+    }
+  } else {
+    text = text.replace(/\b[1-9]\d*(?:\.\d+)?\s*-\s*\d+(?:\.\d+)?\s*s\b[^.;!?]*/gi, '');
+  }
+
+  // Strip explicit Ending state / post-cut / time-jump tails.
+  text = text
+    .replace(/\bending\s+(?:visible\s+)?state\s*:\s*[^.;!?]+/gi, '')
+    .replace(/\b(?:then\s+(?:(?:hard|jump|match|smash)\s*[- ]?)?cuts?\s+to|cuts?\s+to\s+(?:a\s+|the\s+)?(?:next|new|wok|pan|stove|oven|plate|plating|later)|after\s+\d+\s*(?:minutes?|mins?|hours?|hrs?|days?)|\d+\s*(?:minutes?|hours?)\s+later)\b[^.;!?]*/gi, '')
+    .replace(/[,;]?\s*\b(?:and\s+)?then\s+(?:pours?|stirs?|tosses|flips?|chops?|slices?|cuts?|folds?|places?|transfers?|scoops?|adds?|mixes?|cooks?|fries|sautes?|plates?|serves?|runs?|sprints?|walks?\s+away|turns?\s+into)\b[^.;!?]*/gi, '')
+    .replace(/[,;]?\s*\buntil\s+(?:golden[- ]?brown|fully\s+cooked|cooked\s+through|caramelized|melted|dissolved|coated|glossy|empty|finished|completed|crispy|tender)\b[^.;!?]*/gi, '')
+    .replace(/[,;]?\s*\bfinally\s+(?:plated|served|cooked|folded|assembled|finished|placed)\b[^.;!?]*/gi, '')
+    .replace(/[,;]?\s*\bgradually\s+(?:turns?\s+into|transforms?\s+into|cooks?|browns?|melts?|fills?)\b[^.;!?]*/gi, '');
+
+  return cleanPunctuation(text).replace(/[.]+$/, '').trim();
+}
+
+const SOFT_ATMOSPHERIC_FILLER_RE =
+  /\b(?:very|extremely|highly|remarkably|exceptionally|delicately|subtly|beautifully|intricately|meticulously|richly|distinctive|sumptuous|gorgeous|luscious|atmospheric)\s+/gi;
+const SOFT_ATMOSPHERIC_PHRASES_RE =
+  /\b(?:volumetric\s+dust\s+motes?|rich\s+tactile\s+textures?|tactile\s+textures?|gentle\s+ambient\s+haze|subtle\s+film\s+grain|cinematic\s+bokeh\s+falloff)\b/gi;
+
+const PROTECTED_LOCK_PATTERNS: readonly RegExp[] = [
+  /Anti-drift:\s*[^.!?]+/gi,
+  /\b(?:strictly\s+)?(?:non[- ]photoreal(?:istic)?|not\s+(?:a\s+)?photoreal(?:istic)?(?:\s+film)?|never\s+photoreal(?:istic)?)\b/gi,
+  /\b(?:emerald\s+green|sage\s+green|olive\s+green|bright[- ]green|forest\s+green|green|navy\s+blue|dark\s+navy|indigo|blue|crimson|red[- ]pink|scarlet|red|mustard\s+yellow|golden|yellow|ginger|orange|purple|pink|jet[- ]black|matte\s+black|black|crisp\s+white|ivory|white|chestnut|faded\s+linen|brown|charcoal|gr[ae]y)\s+(?:[\w-]+\s+){0,2}(?:apron|jacket|coat|trench\s+coat|shirt|t[- ]shirt|turtleneck|dress|ao\s+dai|ao\s+ba\s+ba|hat|toque(?:\s+hat)?|scarf|hoodie|robe|cloak|uniform|armor|sash|gloves)s?\b/gi,
+  /\b(?:tạp\s+dề|áo\s+dài|áo\s+bà\s+ba|áo\s+khoác|mũ)\s+(?:màu\s+)?(?:xanh\s+lá|xanh\s+dương|đỏ|vàng|cam|tím|hồng|đen|trắng|nâu|xám)\b/gi,
+  /\b(?:(?:clear|transparent|frosted|opaque)\s+)?(?:glass|ceramic|porcelain|stoneware|wooden|bamboo|oak|stainless[- ]steel|cast[- ]iron|metal|copper|clay|ivory\s+ceramic[- ]wood)\s+(?:[\w-]+\s+){0,2}(?:bowl|cup|mug|jar|dish|plate|tray|cutting\s+board|chopping\s+board|board|wok|pan|skillet|pot|basket|mat|box|container)s?\b/gi,
+  /\b[^.;,!?]{0,50}\b(?:inside|within)\s+(?:the\s+|a\s+|an\s+)?(?:[\w-]+\s+){0,3}(?:bowl|cup|jar|dish|plate|tray|wok|pan|pot|basket|box|drawer|container)\b/gi,
+  /\b(?:(?:the|a)\s+)?(?:[\w-]+\s+){0,2}(?:cutting\s+board|chopping\s+board|board|bowl|cup|plate|table|counter)\s+is\s+(?:completely\s+|strictly\s+)?empty\b|\bempty\s+(?:cutting\s+board|chopping\s+board)\b/gi,
+  /\b(?:left|right|center(?:-(?:left|right))?)\s*:\s*[^.;!?]+/gi,
+  /\bonly\s+one\s+[\w-]+(?:\s+[\w-]+){0,3}/gi,
+];
+
+function normalizeClauseKey(clause: string): string {
+  return clause
+    .toLowerCase()
+    .replace(/[.!?;:,]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function deduplicateInternalAndCrossClauses(text: string, seen: Set<string>): string {
+  if (!text) return '';
+  // First collapse exact repeated runs produced by string.repeat(N) without delimiters.
+  let collapsed = text;
+  const repeatMatch = collapsed.match(/^(.{15,450}?)\s+\1(?:\s+\1)+$/);
+  if (repeatMatch) {
+    collapsed = repeatMatch[1].trim();
+  }
+
+  const rawParts = collapsed
+    .split(/(?<=[.!?;])\s+|,\s+/)
+    .map((p) => p.trim().replace(/[.!?;:,]+$/, '').trim())
+    .filter(Boolean);
+  if (rawParts.length <= 1) {
+    const key = normalizeClauseKey(collapsed);
+    if (key.length >= 12 && seen.has(key)) return '';
+    if (key.length >= 12) seen.add(key);
+    return collapsed;
+  }
+
+  const kept: string[] = [];
+  for (const part of rawParts) {
+    const key = normalizeClauseKey(part);
+    if (!key) continue;
+    if (key.length >= 10 && seen.has(key)) continue;
+    if (key.length >= 10) seen.add(key);
+    kept.push(part);
+  }
+  return cleanPunctuation(kept.join(', '));
+}
+
+function compressSoftAdjectives(text: string): string {
+  if (!text) return '';
+  return cleanPunctuation(
+    text.replace(SOFT_ATMOSPHERIC_PHRASES_RE, '').replace(SOFT_ATMOSPHERIC_FILLER_RE, ''),
+  );
+}
+
+function extractProtectedPhrases(text: string, hardConstraints: readonly string[]): string[] {
+  if (!text) return [];
+  const found: string[] = [];
+  const pushUnique = (candidate: string) => {
+    const cleaned = cleanPunctuation(candidate.replace(/^[;:,.\s]+|[;:,.\s]+$/g, ''));
+    if (!cleaned) return;
+    const lower = cleaned.toLowerCase();
+    if (found.some((f) => f.toLowerCase().includes(lower))) return;
+    for (let i = found.length - 1; i >= 0; i -= 1) {
+      if (lower.includes(found[i].toLowerCase())) found.splice(i, 1);
+    }
+    found.push(cleaned);
+  };
+
+  for (const hc of hardConstraints) {
+    const cleanHc = norm(hc);
+    if (cleanHc && text.toLowerCase().includes(cleanHc.toLowerCase())) {
+      pushUnique(cleanHc);
+    }
+  }
+  for (const re of PROTECTED_LOCK_PATTERNS) {
+    const clone = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+    let m: RegExpExecArray | null;
+    while ((m = clone.exec(text)) !== null) {
+      pushUnique(m[0]);
+    }
+  }
+  return found;
+}
+
+function clipPreservingProtected(
+  text: string,
+  budget: number,
+  hardConstraints: readonly string[],
+  prefixLock = '',
+): string {
+  if (!text || text.length <= budget) return text;
+  const locks = [
+    ...(prefixLock ? [prefixLock] : []),
+    ...extractProtectedPhrases(text, hardConstraints),
+  ];
+  const uniqueLocks: string[] = [];
+  for (const l of locks) {
+    const c = cleanPunctuation(l);
+    if (!c) continue;
+    if (!uniqueLocks.some((u) => u.toLowerCase().includes(c.toLowerCase()))) {
+      uniqueLocks.push(c);
+    }
+  }
+
+  if (uniqueLocks.length === 0) {
+    return budget <= 0 ? '' : clipOnBoundary(text, budget);
+  }
+
+  let softRemainder = text;
+  for (const lock of uniqueLocks) {
+    const escaped = lock.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    softRemainder = softRemainder.replace(new RegExp(escaped, 'gi'), ' ');
+  }
+  softRemainder = cleanPunctuation(softRemainder);
+
+  const lockedJoined = uniqueLocks.join('; ');
+  const remainingForSoft = budget - lockedJoined.length - (softRemainder ? 2 : 0);
+  if (remainingForSoft < 16 || !softRemainder) {
+    return lockedJoined;
+  }
+  const clippedSoft = clipOnBoundary(softRemainder, remainingForSoft);
+  return cleanPunctuation(`${clippedSoft}; ${lockedJoined}`);
+}
+
+/**
+ * Compile a shot, keyframe, reference, end-frame, or surgical-repair prompt within Flow's 1150-char limit
+ * using the 16-slot Prompt Intelligence contract while preserving 100% backward compatibility with legacy callers.
  */
 export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetResult {
   const maxChars = input.maxChars ?? DEFAULT_MAX_PROMPT_CHARS;
-  const normStyle = norm(input.style);
-  const styleExplicitlyReal = /\b(?:photoreal(?:istic)?|documentary|live[- ]action|food\s+commercial)\b/i.test(normStyle) && !STYLIZED_CANON_RE.test(normStyle);
-  const entityProbe = (input.entities ?? []).map((e) => norm(e.description)).join(' ');
-  const stylizedCanon = !styleExplicitlyReal && STYLIZED_CANON_RE.test([normStyle, ...input.core.map(norm), entityProbe].filter(Boolean).join(' '));
+  const role = input.promptRole;
+  const isStillRole =
+    Boolean(input.isStillKeyframe) ||
+    role === 'image' ||
+    role === 'start_frame' ||
+    role === 'reference' ||
+    role === 'end_frame';
+
+  const rawMediumLock = norm(input.mediumLock);
+  const rawMergedStyle = [rawMediumLock, norm(input.visualStyle), norm(input.style)]
+    .filter(Boolean)
+    .filter((v, idx, arr) => arr.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === idx)
+    .join(', ');
+
+  const rawCoreList = [
+    ...(input.core ?? []),
+    input.primaryAction,
+  ];
+  const rawEntityList = [...(input.subjectIdentity ?? []), ...(input.entities ?? [])];
+  const dedupedRawEntities = rawEntityList.filter(
+    (e, idx, arr) => arr.findIndex((x) => norm(x.id) === norm(e.id) && norm(x.description) === norm(e.description)) === idx,
+  );
+
+  const styleExplicitlyReal =
+    /\b(?:photoreal(?:istic)?|documentary|live[- ]action|food\s+commercial)\b/i.test(rawMergedStyle) &&
+    !STYLIZED_CANON_RE.test(rawMergedStyle);
+  const entityProbe = dedupedRawEntities.map((e) => norm(e.description)).join(' ');
+  const hardProbe = (input.hardConstraints ?? []).map(norm).join(' ');
+  const stylizedCanon =
+    !styleExplicitlyReal &&
+    STYLIZED_CANON_RE.test(
+      [rawMergedStyle, ...rawCoreList.map(norm), norm(input.startingState), entityProbe, hardProbe]
+        .filter(Boolean)
+        .join(' '),
+    );
 
   let sanitized = false;
   const clean = (val?: string): string => {
@@ -156,34 +429,202 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
     return res.text;
   };
 
-  const camera = clean(input.camera);
-  const coreParts = input.core.map(clean).filter(Boolean);
-  const spatial = clean(input.spatial);
-  const environment = clean(input.environment);
+  const hardConstraints = (input.hardConstraints ?? [])
+    .map((hc) => clean(hc))
+    .filter(Boolean);
+  const acceptanceCriteria = toStringList(input.acceptanceCriteria);
+  const mediumLock = clean(input.mediumLock);
+
+  let camera = clean(input.camera);
+  if ((role === 'image' || role === 'start_frame' || role === 'end_frame') && camera) {
+    camera = stripCameraMotionForStillRole(camera);
+  }
+  if (role === 'reference') {
+    camera = '';
+  }
+
+  const shotPurpose = role === 'image' || role === 'start_frame' || role === 'reference' ? '' : clean(input.shotPurpose);
+  const startingState = role === 'end_frame' || role === 'reference' ? '' : clean(input.startingState);
+  const chronology = isStillRole ? '' : clean(joinListSlot(input.actionChronology));
+  const intermediate = isStillRole ? '' : clean(joinListSlot(input.intermediateStates));
+  const motionDirection = isStillRole ? '' : clean(input.motionDirection);
+  const endingState =
+    role === 'image' || role === 'start_frame' || role === 'reference' || (input.isStillKeyframe && role !== 'end_frame')
+      ? ''
+      : clean(input.endingState);
+
+  let coreParts = rawCoreList.map(clean).filter(Boolean);
+  if (role === 'image' || role === 'start_frame') {
+    if (startingState && input.primaryAction && (!input.core || input.core.length === 0)) {
+      // Explicit startingState + primaryAction on start_frame: omit primaryAction completely!
+      coreParts = [];
+    } else {
+      coreParts = coreParts.map(stripFutureActionForStillFrame).filter(Boolean);
+    }
+  } else if (role === 'reference') {
+    // Reference role locks subject identity/wardrobe/materials without transient future completion outcomes.
+    coreParts = (input.core ?? []).map(clean).map(stripFutureActionForStillFrame).filter(Boolean);
+  } else if (role === 'end_frame') {
+    coreParts = endingState && (!input.core || input.core.length === 0) ? [] : (input.core ?? []).map(clean).filter(Boolean);
+  }
+
+  // Repair role: surgically remove target defect phrase and apply affirmative correction + verified passing attributes.
+  const repairDefect = norm(input.repairTargetDefect);
+  const stripDefect = (val: string): string => {
+    if (role !== 'repair' || !repairDefect || !val) return val;
+    const escaped = repairDefect.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return cleanPunctuation(val.replace(new RegExp(escaped, 'gi'), ''));
+  };
+  if (role === 'repair') {
+    coreParts = coreParts.map(stripDefect).filter(Boolean);
+    const verifiedAttrs = (input.verifiedPassingAttributes ?? []).map(clean).filter(Boolean);
+    const correction = clean(input.repairCorrection);
+    if (correction) coreParts.unshift(correction);
+    if (verifiedAttrs.length > 0) coreParts.push(...verifiedAttrs);
+  }
+
+  const mergedSpatialRaw = [input.spatialArrangement, input.spatial]
+    .map((s) => clean(s))
+    .filter(Boolean)
+    .filter((v, idx, arr) => arr.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === idx)
+    .join('; ');
+  const spatial = role === 'repair' ? stripDefect(mergedSpatialRaw) : mergedSpatialRaw;
+
+  const environment = role === 'reference' ? '' : clean(input.environment);
   const lighting = clean(input.lighting);
-  const style = clean(input.style);
-  const rawDialogue = input.isStillKeyframe ? '' : clean(input.dialogue);
+
+  const rawStyleClean = [clean(input.visualStyle), clean(input.style)]
+    .filter(Boolean)
+    .filter((v, idx, arr) => arr.findIndex((x) => x.toLowerCase() === v.toLowerCase()) === idx)
+    .join(', ');
+  const style =
+    mediumLock && !rawStyleClean.toLowerCase().includes(mediumLock.toLowerCase())
+      ? [mediumLock, rawStyleClean].filter(Boolean).join(', ')
+      : rawStyleClean || mediumLock;
+
+  const rawDialogue = isStillRole ? '' : clean(input.dialogue);
   const dialogue = rawDialogue
     ? /^(?:dialogue|spoken|lời\s*thoại|thoại)\s*:/i.test(rawDialogue)
       ? rawDialogue
       : `Dialogue: ${rawDialogue}`
     : '';
-  const lipSync = input.isStillKeyframe ? '' : clean(input.lipSync);
-  const rawAudio = input.isStillKeyframe ? '' : clean(input.audio);
+  const lipSync = isStillRole ? '' : clean(input.lipSync);
+  const rawAudio = isStillRole ? '' : clean(input.audio);
   const audio = rawAudio
     ? /^(?:audio|sfx|foley|asmr|ambience|dialogue|voice|âm thanh|thoại|tiếng)\s*:/i.test(rawAudio)
       ? rawAudio
       : `Audio: ${rawAudio}`
     : '';
+
   const continuity = clean(input.continuity);
-  const entities = (input.entities ?? [])
+  const negativeList = [...toStringList(input.negativeConstraints), ...toStringList(input.forbidden)]
+    .map((n) => clean(n))
+    .filter(Boolean);
+  const negativeClause = negativeList.length
+    ? negativeList
+        .map((n) => (/^(?:no|not|never|without|avoid|strictly\s+no|không|cấm)\b/i.test(n) ? n : `No ${n}`))
+        .join(', ')
+    : '';
+  const acceptanceClause =
+    input.includeAcceptanceCriteria && acceptanceCriteria.length > 0
+      ? `Acceptance: ${acceptanceCriteria.map((a) => clean(a)).filter(Boolean).join('; ')}`
+      : '';
+
+  const entities = dedupedRawEntities
     .map((e) => ({ id: norm(e.id), description: clean(e.description) }))
     .filter((e) => e.id && e.description);
 
-  const assemble = (s: string, env: string, light: string, sp: string, ents: Array<{ id: string; description: string }>) =>
-    [
+  const formatSlotLabeled = (prefix: string, val: string): string => {
+    if (!val) return '';
+    const re = new RegExp(`^${prefix}\\s*:`, 'i');
+    return re.test(val) ? val : `${prefix}: ${val}`;
+  };
+
+  const BRIEF_LOCK_PREFIX_RE =
+    /^(wardrobe|character|material|object|actor_ownership|medium_style|aspect_ratio|duration|audio|forbidden|setting)\s*:\s*(.+)$/i;
+  const BARE_FORBIDDEN_COLOR_RE =
+    /^(?:no|never|without)\s+(?:blue|red|green|yellow|orange|pink|purple|black|white|brown|grey|gray)$/i;
+  const PROP_NOUN_RE =
+    /\b(bowl|cup|mug|jar|dish|plate|tray|board|wok|pan|skillet|pot|basket|box|spoon|knife|fork|spatula|whisk)\b/i;
+
+  const isTokenSatisfied = (haystackLower: string, phrase: string): boolean => {
+    const cleanPhrase = phrase.toLowerCase().trim();
+    if (!cleanPhrase) return true;
+    if (haystackLower.includes(cleanPhrase)) return true;
+    const tokens = cleanPhrase
+      .split(/[^a-z0-9]+/i)
+      .filter((t) => t.length >= 3 && !['the', 'and', 'with', 'without', 'all', 'every', 'performs', 'physical', 'actions', 'directly'].includes(t));
+    return tokens.length > 0 && tokens.every((t) => haystackLower.includes(t));
+  };
+
+  const buildMissingHardLocksClause = (draftWithoutExtraLocks: string): string => {
+    if (hardConstraints.length === 0) return '';
+    const lower = draftWithoutExtraLocks.toLowerCase();
+    const missing: string[] = [];
+    for (const rawHc of hardConstraints) {
+      const trimmed = rawHc.trim();
+      if (!trimmed) continue;
+      if (BARE_FORBIDDEN_COLOR_RE.test(trimmed)) continue;
+
+      const prefixed = BRIEF_LOCK_PREFIX_RE.exec(trimmed);
+      if (!prefixed) {
+        if (!lower.includes(trimmed.toLowerCase())) {
+          missing.push(trimmed);
+        }
+        continue;
+      }
+
+      const category = prefixed[1].toLowerCase();
+      const val = prefixed[2].trim();
+      if (!val || BARE_FORBIDDEN_COLOR_RE.test(val)) continue;
+
+      if (role === 'reference' && (category === 'material' || category === 'object')) {
+        continue;
+      }
+      if (category === 'material' || category === 'object') {
+        const propMatch = PROP_NOUN_RE.exec(val);
+        if (propMatch && !lower.includes(propMatch[1].toLowerCase())) {
+          continue;
+        }
+      }
+      if (category === 'actor_ownership') {
+        if (lower.includes('no human hands') || lower.includes('paws')) continue;
+        if (!missing.some((m) => m.toLowerCase().includes('no human hands'))) {
+          missing.push('no human hands');
+        }
+        continue;
+      }
+      if (!isTokenSatisfied(lower, val) && !missing.some((m) => m.toLowerCase() === val.toLowerCase())) {
+        missing.push(val);
+      }
+    }
+    return missing.length > 0 ? missing.join('; ') : '';
+  };
+
+  const assemble = (
+    s: string,
+    env: string,
+    light: string,
+    sp: string,
+    ents: Array<{ id: string; description: string }>,
+  ): string => {
+    const segments = [
       camera ? ensureClause(camera) : '',
+      shotPurpose ? ensureClause(shotPurpose) : '',
+      startingState
+        ? ensureClause(
+            role === 'image' || role === 'start_frame'
+              ? startingState
+              : formatSlotLabeled('Starting state', startingState),
+          )
+        : '',
       ...coreParts.map(ensureClause),
+      chronology ? ensureClause(chronology) : '',
+      intermediate ? ensureClause(formatSlotLabeled('Intermediate state', intermediate)) : '',
+      motionDirection ? ensureClause(motionDirection) : '',
+      endingState
+        ? ensureClause(role === 'end_frame' ? endingState : formatSlotLabeled('Ending state', endingState))
+        : '',
       sp ? ensureClause(sp) : '',
       env ? ensureClause(env) : '',
       light ? ensureClause(light) : '',
@@ -193,75 +634,177 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
       lipSync ? ensureClause(lipSync) : '',
       audio ? ensureClause(audio) : '',
       continuity ? ensureClause(continuity) : '',
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+      negativeClause ? ensureClause(negativeClause) : '',
+      acceptanceClause ? ensureClause(acceptanceClause) : '',
+    ].filter(Boolean);
+
+    const draft = segments.join(' ').replace(/\s+/g, ' ').trim();
+    const missingHard = buildMissingHardLocksClause(draft);
+    if (!missingHard) return draft;
+    return [...segments, ensureClause(missingHard)].join(' ').replace(/\s+/g, ' ').trim();
+  };
+
+  const attachMeta = (base: PromptBudgetResult): PromptBudgetResult => ({
+    ...base,
+    ...(role ? { role } : {}),
+    ...(acceptanceCriteria.length > 0 ? { acceptanceCriteria } : {}),
+    ...(hardConstraints.length > 0 ? { preservedHardConstraints: [...hardConstraints] } : {}),
+  });
 
   const verbatim = assemble(style, environment, lighting, spatial, entities);
   if (verbatim.length > 0 && verbatim.length <= maxChars) {
-    return { text: verbatim, compacted: false, ...(sanitized ? { sanitized: true } : {}) };
+    return attachMeta({
+      text: verbatim,
+      compacted: false,
+      ...(sanitized ? { sanitized: true } : {}),
+    });
   }
 
-  let nextStyle = style;
-  let nextEnv = environment;
-  let nextLighting = lighting;
-  let nextSpatial = spatial;
-  let nextEntities = entities;
-  const baseOnlyLen = assemble('', '', '', '', []).length;
+  const baseOnlyLen = assemble(mediumLock, '', '', '', []).length;
   if (baseOnlyLen > maxChars) {
-    requireOk(false, 'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints');
+    requireOk(
+      false,
+      'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints',
+    );
   }
 
-  // Step 1: Compact verbose style down to <= 150 chars if needed.
+  // Stage 1: Deduplicate repeated phrases/clauses across core, spatial, style, environment, lighting, and entities!
+  const seenClauses = new Set<string>();
+  for (const fixed of [camera, startingState, ...coreParts, chronology, endingState, continuity, ...hardConstraints]) {
+    const k = normalizeClauseKey(fixed);
+    if (k.length >= 10) seenClauses.add(k);
+  }
+  let nextSpatial = deduplicateInternalAndCrossClauses(spatial, seenClauses);
+  let nextStyle = deduplicateInternalAndCrossClauses(style, seenClauses);
+  if (mediumLock && !nextStyle.toLowerCase().includes(mediumLock.toLowerCase())) {
+    nextStyle = cleanPunctuation([mediumLock, nextStyle].filter(Boolean).join(', '));
+  }
+  let nextEnv = deduplicateInternalAndCrossClauses(environment, seenClauses);
+  let nextLighting = deduplicateInternalAndCrossClauses(lighting, seenClauses);
+  let nextEntities = entities.map((e) => {
+    const entitySeen = new Set<string>();
+    const antiIdx = e.description.indexOf('; Anti-drift:');
+    if (antiIdx >= 0) {
+      const basePart = deduplicateInternalAndCrossClauses(e.description.slice(0, antiIdx), entitySeen);
+      const driftPart = e.description.slice(antiIdx);
+      return { id: e.id, description: `${basePart}${driftPart}` };
+    }
+    return { id: e.id, description: deduplicateInternalAndCrossClauses(e.description, entitySeen) || e.description };
+  });
+
+  // Stage 2: Compact soft atmospheric adjectives & filler phrases BEFORE touching any clause length.
+  if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
+    nextStyle = compressSoftAdjectives(nextStyle);
+    if (mediumLock && !nextStyle.toLowerCase().includes(mediumLock.toLowerCase())) {
+      nextStyle = cleanPunctuation([mediumLock, nextStyle].filter(Boolean).join(', '));
+    }
+    nextEnv = compressSoftAdjectives(nextEnv);
+    nextLighting = compressSoftAdjectives(nextLighting);
+    nextEntities = nextEntities.map((e) => {
+      const antiIdx = e.description.indexOf('; Anti-drift:');
+      if (antiIdx >= 0) {
+        return {
+          id: e.id,
+          description: `${compressSoftAdjectives(e.description.slice(0, antiIdx))}${e.description.slice(antiIdx)}`,
+        };
+      }
+      return { id: e.id, description: compressSoftAdjectives(e.description) || e.description };
+    });
+  }
+
+  // Stage 3: Clip ONLY unprotected soft portions of style, environment, lighting, and spatial
+  // while protecting mediumLock, hardConstraints, vessel materials, and spatial containment locks.
   if (nextStyle && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
     const excess = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length - maxChars;
-    const styleBudget = Math.max(40, Math.min(150, nextStyle.length - excess));
-    nextStyle = clipOnBoundary(nextStyle, styleBudget);
+    const styleBudget = Math.max(24, Math.min(140, nextStyle.length - excess));
+    nextStyle = clipPreservingProtected(nextStyle, styleBudget, hardConstraints, mediumLock);
   }
 
-  // Step 2: Compact verbose environment, lighting, and spatial blocking if still over budget.
   if (nextEnv && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
     const excess = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length - maxChars;
-    nextEnv = clipOnBoundary(nextEnv, Math.max(36, Math.min(120, nextEnv.length - excess)));
-  }
-  if (nextLighting && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
-    const excess = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length - maxChars;
-    nextLighting = clipOnBoundary(nextLighting, Math.max(36, Math.min(120, nextLighting.length - excess)));
-  }
-  if (nextSpatial && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
-    const excess = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length - maxChars;
-    nextSpatial = clipOnBoundary(nextSpatial, Math.max(40, Math.min(140, nextSpatial.length - excess)));
+    const envBudget = Math.max(0, Math.min(110, nextEnv.length - excess));
+    nextEnv = envBudget === 0
+      ? extractProtectedPhrases(nextEnv, hardConstraints).join('; ')
+      : clipPreservingProtected(nextEnv, envBudget, hardConstraints);
   }
 
-  // Step 3: Proportionally compact entity descriptions while preserving every entity ID & lock prefix,
-  // dialogue verbatim text, and lip-sync mouth-lock directive.
+  if (nextLighting && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
+    const excess = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length - maxChars;
+    const lightBudget = Math.max(0, Math.min(100, nextLighting.length - excess));
+    nextLighting = lightBudget === 0
+      ? extractProtectedPhrases(nextLighting, hardConstraints).join('; ')
+      : clipPreservingProtected(nextLighting, lightBudget, hardConstraints);
+  }
+
+  if (nextSpatial && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
+    const excess = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length - maxChars;
+    const spatialBudget = Math.max(24, Math.min(140, nextSpatial.length - excess));
+    nextSpatial = clipPreservingProtected(nextSpatial, spatialBudget, hardConstraints);
+  }
+
+  // Stage 4: Proportionally compact ONLY soft entity descriptions while NEVER truncating
+  // entity IDs, Anti-drift locks, wardrobe colors, vessel materials, or hardConstraints.
   if (nextEntities.length > 0 && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
+    // If soft environment/lighting/style remain and protected entity locks need space, drop remaining non-protected env/lighting/style fluff first.
+    const protectedOnlyEntities = nextEntities.map((e) => {
+      if (e.id === 'Anti-drift') return e;
+      const locks = extractProtectedPhrases(e.description, hardConstraints);
+      return { id: e.id, description: locks.length > 0 ? locks.join('; ') : clipOnBoundary(e.description, 16) };
+    });
+    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
+      nextEnv = extractProtectedPhrases(nextEnv, hardConstraints).join('; ');
+      nextLighting = extractProtectedPhrases(nextLighting, hardConstraints).join('; ');
+      nextStyle = clipPreservingProtected(nextStyle, 24, hardConstraints, mediumLock);
+      nextSpatial = extractProtectedPhrases(nextSpatial, hardConstraints).join('; ');
+    }
+
     const fixedLen = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, []).length;
     const overheadPerEntity = 4; // space + ': ' + trailing '.'
     const idsLen = nextEntities.reduce((sum, e) => sum + e.id.length + overheadPerEntity, 0);
     const descBudget = maxChars - fixedLen - idsLen;
-    const minPerEntity = Math.min(40, Math.floor(descBudget / nextEntities.length));
-    if (descBudget <= 0 || minPerEntity < 12) {
-      requireOk(false, 'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints');
+    const entityLocks = nextEntities.map((e) =>
+      e.id === 'Anti-drift' ? e.description : extractProtectedPhrases(e.description, hardConstraints).join('; '),
+    );
+    const entityFloors = nextEntities.map((e, idx) =>
+      Math.min(e.description.length, Math.max(12, entityLocks[idx].length)),
+    );
+    const totalFloor = entityFloors.reduce((sum, f) => sum + f, 0);
+    if (descBudget <= 0 || totalFloor > descBudget) {
+      requireOk(
+        false,
+        'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints',
+      );
     }
-    const totalRawDesc = nextEntities.reduce((sum, e) => sum + e.description.length, 0);
-    let remaining = descBudget;
+    const extraPool = Math.max(0, descBudget - totalFloor);
+    const softLengths = nextEntities.map((e, idx) => Math.max(0, e.description.length - entityFloors[idx]));
+    const totalSoft = softLengths.reduce((sum, len) => sum + len, 0);
+    let extraRemaining = extraPool;
     nextEntities = nextEntities.map((e, idx) => {
-      const reserveForRest = (nextEntities.length - 1 - idx) * minPerEntity;
-      const maxThis = Math.max(minPerEntity, remaining - reserveForRest);
-      const share =
-        idx === nextEntities.length - 1
-          ? remaining
-          : Math.max(minPerEntity, Math.floor((e.description.length / Math.max(1, totalRawDesc)) * descBudget));
-      const allowed = Math.min(e.description.length, Math.max(12, Math.min(maxThis, share)));
-      remaining -= allowed;
-      return { id: e.id, description: clipOnBoundary(e.description, allowed) };
+      if (e.id === 'Anti-drift') return e;
+      const bonus =
+        totalSoft === 0
+          ? 0
+          : idx === nextEntities.length - 1
+            ? extraRemaining
+            : Math.min(extraRemaining, Math.floor((softLengths[idx] / totalSoft) * extraPool));
+      extraRemaining = Math.max(0, extraRemaining - bonus);
+      const allowed = Math.min(e.description.length, entityFloors[idx] + bonus);
+      return { id: e.id, description: clipPreservingProtected(e.description, allowed, hardConstraints) };
     });
   }
 
   const final = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities);
-  requireOk(final.length > 0 && final.length <= maxChars, 'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints');
-  return { text: final, compacted: true, ...(sanitized ? { sanitized: true } : {}) };
+  requireOk(
+    final.length > 0 && final.length <= maxChars,
+    'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints',
+  );
+  return attachMeta({
+    text: final,
+    compacted: true,
+    ...(sanitized ? { sanitized: true } : {}),
+  });
+}
+
+export function compileStructuredPrompt(slots: StructuredPromptSlots): PromptBudgetResult {
+  return compileShotPrompt(slots);
 }

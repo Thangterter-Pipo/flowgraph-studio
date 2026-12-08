@@ -1,3 +1,18 @@
+import {
+  isGenreId,
+  isPhysicalProcessGenre,
+  resolveGenreProfile,
+  type GenreId,
+} from '../genre/GenreIntelligence';
+import {
+  isValidCreativeBriefLock,
+  readCreativeBriefLock,
+  validateCanonAgainstIntentLock,
+  type CreativeBriefLock,
+} from '../brief/CreativeBriefLock';
+
+export { validateCanonAgainstIntentLock };
+
 export const STORY_DNA_KEY = 'flowgraph.storyDna.v1';
 export const MAX_STORY_DNAS = 80;
 export const DEFAULT_SIMILARITY_THRESHOLD = 0.92;
@@ -127,6 +142,8 @@ export interface UniversalStoryDna {
   id: string;
   parentId?: string;
   projectId?: string;
+  genreId?: GenreId;
+  creativeBriefLock?: CreativeBriefLock;
   enabled_components: StoryComponentKey[];
   story: UniversalStoryPayload;
   structure: {
@@ -151,6 +168,8 @@ export interface UniversalStoryDna {
   };
   updatedAt: string;
 }
+
+export type StoryDna = UniversalStoryDna;
 
 export interface StoryVariationOptions {
   id?: string;
@@ -344,6 +363,8 @@ export function loadStoryDnas(projectId?: string, storage?: Pick<Storage, 'getIt
       .filter((x): x is UniversalStoryDna => Boolean(x && x.template_id === 'universal_story_v1' && typeof x.id === 'string'))
       .map((x) => ({
         ...x,
+        ...(isGenreId(x.genreId) ? { genreId: x.genreId } : {}),
+        ...(isValidCreativeBriefLock(x.creativeBriefLock) ? { creativeBriefLock: x.creativeBriefLock } : {}),
         enabled_components: resolveEnabledComponents(x.enabled_components),
         story: normalizeStoryPayload(x.story),
         variation: {
@@ -413,6 +434,7 @@ export function saveStoryDna(
     variation?: Partial<UniversalStoryDna['variation']>;
     enabled_components?: StoryComponentKey[];
     disabled_components?: StoryComponentKey[];
+    allowBriefOverride?: boolean;
   },
   projectId?: string,
   storage?: Pick<Storage, 'getItem' | 'setItem'>,
@@ -439,11 +461,18 @@ export function saveStoryDna(
   }
   const id = input.id?.trim() || 'dna:' + slugify(input.story.theme || 'untitled');
   if(id.length>128) throw new Error('INVALID_STORY_DNA_ID');
+  const resolvedGenreId = isGenreId(input.genreId)
+    ? input.genreId
+    : isValidCreativeBriefLock(input.creativeBriefLock)
+      ? input.creativeBriefLock.genreId
+      : undefined;
   const dna: UniversalStoryDna = {
     template_id: 'universal_story_v1',
     id,
     ...(input.parentId ? { parentId: input.parentId } : {}),
     ...(projectId ? { projectId } : {}),
+    ...(resolvedGenreId ? { genreId: resolvedGenreId } : {}),
+    ...(isValidCreativeBriefLock(input.creativeBriefLock) ? { creativeBriefLock: input.creativeBriefLock } : {}),
     enabled_components: enabledComponents,
     story: normalizeStoryPayload(input.story),
     structure: { type: input.structure.type, beats: input.structure.beats, scene_count: 'auto', shot_count: 'auto' },
@@ -457,6 +486,22 @@ export function saveStoryDna(
     },
     updatedAt: new Date().toISOString(),
   };
+
+  if (!input.allowBriefOverride) {
+    const explicitLock = isValidCreativeBriefLock(input.creativeBriefLock) ? input.creativeBriefLock : undefined;
+    const projectLock = !explicitLock && projectId ? readCreativeBriefLock(projectId, storage) : null;
+    const activeLock = explicitLock ?? projectLock;
+    if (activeLock) {
+      const check = validateCanonAgainstIntentLock(activeLock, { storyDna: dna });
+      const blocking = explicitLock
+        ? check.violations[0]
+        : check.violations.find((v) => v.code === 'USER_INTENT_CANON_DRIFT' || v.code === 'FORBIDDEN_ELEMENT_INTRODUCED');
+      if (blocking) {
+        throw new Error(`${blocking.code}: ${blocking.message}`);
+      }
+    }
+  }
+
   const all = loadStoryDnas(undefined, storage);
   const idx = all.findIndex((x) => x.id === id && x.projectId === projectId);
   const next = idx >= 0 ? all.map((x, i) => (i === idx ? dna : x)) : [dna, ...all];
@@ -959,7 +1004,25 @@ export function compileStoryDnaToVideoIntent(
   const bindings = storyCharacterBindings(dna);
   const usedIds = new Set(bindings.ids);
   const charIdMap = bindings.aliases;
-  const isCalmProcess = dna.structure.type === 'process_asmr';
+  if (isValidCreativeBriefLock(dna.creativeBriefLock)) {
+    const lockCheck = validateCanonAgainstIntentLock(dna.creativeBriefLock, { storyDna: dna });
+    if (!lockCheck.valid) {
+      throw new Error(`${lockCheck.violations[0].code}: ${lockCheck.violations[0].message}`);
+    }
+  }
+  const genreProfile = resolveGenreProfile({
+    genre: dna.genreId ?? dna.story.genre,
+    prompt: [
+      dna.story.theme,
+      dna.story.setting,
+      ...(dna.story.actions ?? []),
+      ...(dna.story.objects ?? []),
+    ]
+      .filter(Boolean)
+      .join(' '),
+    structure: dna.structure.type,
+  });
+  const isPhysicalProcess = isPhysicalProcessGenre(genreProfile.id);
 
   const entities = (dna.story.characters ?? []).map((c, idx) => {
     const safeId = bindings.ids[idx];
@@ -970,7 +1033,7 @@ export function compileStoryDnaToVideoIntent(
     return {
       id: safeId,
       description: desc || c.name || safeId,
-      consistency: isCalmProcess && c.role === 'object' ? 'flexible' : 'strict',
+      consistency: isPhysicalProcess && c.role === 'object' ? 'flexible' : 'strict',
     };
   });
 
@@ -983,7 +1046,9 @@ export function compileStoryDnaToVideoIntent(
   const cameraStyle = dna.presentation.camera_style?.trim();
   const audioBase = dna.presentation.audio_style?.trim()
     ? dna.presentation.audio_style.replace(/\b(?:bgm|background music|soundtrack|nhạc nền)\b/gi, 'natural room ambience').trim()
-    : `Natural diegetic Foley and room ambience in ${dna.story.setting || 'the scene'}`;
+    : dna.genreId || dna.story.genre === 'process_asmr' || dna.structure.type === 'process_asmr'
+      ? `${genreProfile.audioPolicy.primaryFoley} in ${dna.story.setting || 'the scene'}`
+      : `Natural diegetic Foley and room ambience in ${dna.story.setting || 'the scene'}`;
 
   const priorEntities: string[][] = [];
   const usedShotIds = new Set<string>();
@@ -1021,7 +1086,7 @@ export function compileStoryDnaToVideoIntent(
     priorEntities.push(entityIds);
 
     const strategy: 'auto' | 't2v' | 'reference' | 'keyframe_i2v' =
-      entityIds.length === 0 ? 't2v' : isCalmProcess && idx > 0 && boundary !== 'continuous' ? 'keyframe_i2v' : 'auto';
+      entityIds.length === 0 ? 't2v' : isPhysicalProcess && idx > 0 && boundary !== 'continuous' ? 'keyframe_i2v' : 'auto';
 
     const shotId=toSafeEntityId(b.id,idx);
     if(usedShotIds.has(shotId))throw new Error('DUPLICATE_NORMALIZED_SHOT_ID:'+shotId);
@@ -1040,8 +1105,13 @@ export function compileStoryDnaToVideoIntent(
     };
   });
 
+  const compiledGenre =
+    dna.story.genre === 'process_asmr'
+      ? (dna.genreId ?? genreProfile.id)
+      : (dna.genreId ?? (dna.story.genre || genreProfile.id));
+
   return {
-    genre: (dna.story.genre || 'narrative').slice(0, 96),
+    genre: compiledGenre.slice(0, 96),
     durationSeconds,
     aspectRatio,
     fps: options.fps ?? 24,

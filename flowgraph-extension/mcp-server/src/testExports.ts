@@ -1,4 +1,5 @@
 import { WebSocket } from 'ws';
+import { z } from 'zod';
 import { loadConfig } from './config.js';
 import {
   MAX_MCP_AUDIO_BYTES,
@@ -53,6 +54,24 @@ export function getCatalogToolMetadata(): CatalogToolMeta[] {
 
 export function getStudioToolNames(): string[] {
   return STUDIO_TOOL_DEFINITIONS.map((def) => def.name);
+}
+
+export function validateMcpToolInput(
+  toolName: string,
+  args: unknown,
+): { success: boolean; errors?: string[] } {
+  const def = ALL_MCP_TOOL_DEFINITIONS.find((d) => d.name === toolName);
+  if (!def) {
+    return { success: false, errors: [`UNKNOWN_MCP_TOOL:${toolName}`] };
+  }
+  const parsed = z.object(def.inputSchema).strict().safeParse(args);
+  if (parsed.success) {
+    return { success: true };
+  }
+  return {
+    success: false,
+    errors: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`),
+  };
 }
 
 export function getCatalogResourceUris(): string[] {

@@ -15,8 +15,18 @@ import { rejectQcStyleDrift } from './qcStyleGuard';
 import { collectDownstreamNodeIds, resetRuntimeStateForNodes } from '../ui/studio/reverseSyncInvalidation';
 
 import type { SkillId } from './skills/registry';
-import { compileVideoIntent } from './planner/WorkflowPlanner';
-import { parseVideoIntent } from './planner/workflowIntentParser';
+import { compileVideoIntent, type CompiledPromptContradiction } from './planner/WorkflowPlanner';
+import { parseVideoIntent, type Intent } from './planner/workflowIntentParser';
+import { detectPromptContradictions } from './planner/PromptContradictionDetector';
+import { optimizeWorkflowCandidates, type WorkflowQualityScores } from './planner/WorkflowConfigOptimizer';
+import { resolveGenreProfile } from './genre/GenreIntelligence';
+import {
+  readCreativeBriefLock,
+  validateCanonAgainstIntentLock,
+  type CreativeBriefLock,
+} from './brief/CreativeBriefLock';
+import { getBlockingQualityGateReceipts } from './evaluation/GateVerdictTypes';
+import type { RunReceipt } from '../ui/studio/workflowRunMode';
 import { compileStoryDnaToVideoIntent, loadStoryDnas } from './story/UniversalStoryEngine';
 import { cinematicDirection, evaluateScript, type Screenplay, type ScriptReport } from './screenplay/ScriptQualityGate';
 import { reviewCreativeDepartments, type CreativeDepartmentReport } from './screenplay/CreativeDepartments';
@@ -537,7 +547,7 @@ export class FlowGraphAgentToolRunner {
   private renderDispatchInFlight = false;
   private directorSkills = new Set<SkillId>();
   private directorSkillChars = 0;
-  private directorPlan?: { id: string; graph: string; plan: ReturnType<typeof compileVideoIntent>; scriptReport: ScriptReport; storyIdentity?: {id:string;snapshot:string;updatedAt:string}; bibleRevision:number; screenplay?:Screenplay; departments:CreativeDepartmentReport };
+  private directorPlan?: { id: string; graph: string; plan: ReturnType<typeof compileVideoIntent>; scriptReport: ScriptReport; storyIdentity?: {id:string;snapshot:string;updatedAt:string}; bibleRevision:number; screenplay?:Screenplay; departments:CreativeDepartmentReport; effectiveIntent: Intent; promptContradictions: CompiledPromptContradiction[]; overrideIntentLock?: boolean };
   private qcState: QcRepairState = { qcInFlight: false, qcRequested: 0, directorPlanSequence: 0 };
   private workflowBuildInFlight = false;
   private planAttempted = false;
@@ -774,26 +784,166 @@ export class FlowGraphAgentToolRunner {
             ? { ...sourceIntent, serviceTier: effectiveTier }
             : sourceIntent;
           const parsedIntent = parseVideoIntent(planIntent);
+          const overrideLock = args.overrideIntentLock === true;
+          const activeBible = readFilmBible(projectId);
+          const activeLock: CreativeBriefLock | null = overrideLock
+            ? null
+            : (readCreativeBriefLock(projectId) ?? activeBible.creativeBriefLock ?? null);
+          if (activeLock) {
+            const lockCheck = validateCanonAgainstIntentLock(activeLock, {
+              entities: parsedIntent.entities,
+              prompts: parsedIntent.shots.map((s) => ({
+                id: s.id,
+                text: [s.action, s.environment, s.spatial, s.initialContainment, s.startFrame, s.endFrame, parsedIntent.style]
+                  .filter(Boolean)
+                  .join(' . '),
+              })),
+            });
+            const driftViolations = lockCheck.violations.filter(
+              (v) => v.code === 'USER_INTENT_CANON_DRIFT' || v.code === 'FORBIDDEN_ELEMENT_INTRODUCED',
+            );
+            if (driftViolations.length > 0) {
+              this.planFailure = 'USER_INTENT_CANON_DRIFT';
+              return {
+                success: false,
+                error: 'USER_INTENT_CANON_DRIFT',
+                violations: driftViolations,
+                message: driftViolations.map((v) => v.message).join(' '),
+              };
+            }
+          }
           const draftReport=evaluateScript(parsedIntent,args.screenplay,story);
           const screenplay=draftReport.status==='PASS'||draftReport.status==='REVIEW_REQUIRED'?structuredClone(args.screenplay as Screenplay):undefined;
           const visuals=new Map(screenplay?.shots.map(s=>[s.shotId,{visualStart:s.visualStart,visualEnd:s.visualEnd}]));
-          const effectiveIntent={...parsedIntent,shots:parsedIntent.shots.map(s=>{
-            const c=screenplay?.shots.find(x=>x.shotId===s.id)?.cinematography;
-            if(!c)return s;
-            const direction=cinematicDirection(c);
-            return {...s,camera:direction.camera,...(direction.lighting?{lighting:direction.lighting}:{})};
-          })};
-          const plan = compileVideoIntent(effectiveIntent, projectId, this.ctx.getNodes(), this.ctx.getEdges(), { allowMissingReferenceFallback: true, allowPendingReferenceSource: true,shotVisuals:visuals });
+          const injectedHardConstraints = [...new Set([
+            ...(parsedIntent.hardConstraints ?? []),
+            ...(activeLock?.hardConstraints ?? []),
+            ...(activeLock?.forbiddenElements.map((f) => `no ${f}`) ?? []),
+          ])];
+          const effectiveIntent: Intent = {
+            ...parsedIntent,
+            ...(parsedIntent.genreId === undefined && activeLock?.genreId ? { genreId: activeLock.genreId } : {}),
+            ...(parsedIntent.mediumLock === undefined && activeLock?.lockedMedium ? { mediumLock: activeLock.lockedMedium } : {}),
+            ...(injectedHardConstraints.length > 0 ? { hardConstraints: injectedHardConstraints } : {}),
+            ...(parsedIntent.objectLedger === undefined && screenplay?.objectLedger
+              ? { objectLedger: screenplay.objectLedger as unknown as Record<string, unknown> }
+              : {}),
+            shots: parsedIntent.shots.map((s) => {
+              const spShot = screenplay?.shots.find((x) => x.shotId === s.id);
+              const c = spShot?.cinematography;
+              const direction = c ? cinematicDirection(c) : undefined;
+              return {
+                ...s,
+                ...(direction ? { camera: direction.camera, ...(direction.lighting ? { lighting: direction.lighting } : {}) } : {}),
+                ...(s.initialContainment === undefined && spShot?.initialContainment
+                  ? { initialContainment: spShot.initialContainment }
+                  : {}),
+              };
+            }),
+          };
+          const plan = compileVideoIntent(effectiveIntent, projectId, this.ctx.getNodes(), this.ctx.getEdges(), {
+            allowMissingReferenceFallback: true,
+            allowPendingReferenceSource: true,
+            shotVisuals: visuals,
+            creativeBriefLock: activeLock,
+          });
+          const resolvedGenre = plan.genreProfile ?? resolveGenreProfile({
+            genre: effectiveIntent.genreId ?? activeLock?.genreId ?? effectiveIntent.genre,
+            prompt: `${effectiveIntent.genre} ${effectiveIntent.style ?? ''} ${effectiveIntent.shots.map((s) => s.action).join(' ')}`,
+          });
+          const promptContradictions: CompiledPromptContradiction[] = [...(plan.promptContradictions ?? [])];
+          for (const pNode of plan.nodes) {
+            if (pNode.kind !== 'prompt' || typeof pNode.config.prompt !== 'string') continue;
+            if (promptContradictions.some((item) => item.nodeAlias === pNode.alias)) continue;
+            const isKeyframePrompt = /(?:keyp|startp|endp|_dnap|^anchor\d+p)$/.test(pNode.alias);
+            const checkRole = /endp$/.test(pNode.alias)
+              ? 'end_frame'
+              : /(?:keyp|startp)$/.test(pNode.alias)
+                ? 'start_frame'
+                : /(?:_dnap|^anchor\d+p)$/.test(pNode.alias)
+                  ? 'reference'
+                  : 'video';
+            const checkText =
+              checkRole === 'video' && /\bOpening visible state:/i.test(pNode.config.prompt) && /\bEnding visible state:/i.test(pNode.config.prompt)
+                ? pNode.config.prompt.replace(/\bEnding visible state:\s*[^.]+/gi, '')
+                : pNode.config.prompt;
+            const found = detectPromptContradictions(checkText, {
+              promptRole: checkRole,
+              isStillKeyframe: isKeyframePrompt,
+              hardConstraints: effectiveIntent.hardConstraints,
+              mediumLock: effectiveIntent.mediumLock,
+              style: effectiveIntent.style,
+            });
+            for (const contradiction of found) {
+              promptContradictions.push({ nodeAlias: pNode.alias, promptRole: checkRole, contradiction });
+            }
+          }
+          const blockingContradictions = promptContradictions.filter((c) => c.contradiction.severity === 'error');
           const id = 'director-plan-' + (++this.qcState.directorPlanSequence);
           this.planPassCount += 1;
           const actionableWarnings = classifyActionablePlanWarnings(plan.warnings);
-          const scriptReport = evaluateScript(effectiveIntent, args.screenplay, story, actionableWarnings);
+          for (const bc of blockingContradictions) {
+            const label = `${bc.contradiction.code}:${bc.shotId ?? bc.nodeAlias} — ${bc.contradiction.message}`;
+            if (!actionableWarnings.some((w) => w.includes(bc.contradiction.code))) {
+              actionableWarnings.push(label);
+            }
+          }
+          const scriptReport = evaluateScript(effectiveIntent, args.screenplay, story, actionableWarnings, {
+            genrePolicy: {
+              genreAllowsEllipsis: resolvedGenre.pacingPolicy.allowsEllipsis,
+              strictPhysicalProcess: resolvedGenre.actionComplexityPolicy === 'strict_atomic_physical',
+            },
+          });
           const departments=reviewCreativeDepartments(effectiveIntent,screenplay,scriptReport,story);
-          const buildable=scriptReport.status==='PASS'||scriptReport.status==='UNVERIFIED';
-          const selfReviewRequired = scriptReport.status === 'BLOCKED' || scriptReport.status === 'REVIEW_REQUIRED' || actionableWarnings.length > 0;
+          const buildable=(scriptReport.status==='PASS'||scriptReport.status==='UNVERIFIED') && blockingContradictions.length === 0;
+          const selfReviewRequired = scriptReport.status === 'BLOCKED' || scriptReport.status === 'REVIEW_REQUIRED' || actionableWarnings.length > 0 || blockingContradictions.length > 0;
+          const genreProfileSummary = {
+            id: resolvedGenre.id,
+            label: resolvedGenre.label,
+            defaultStoryStructure: resolvedGenre.defaultStoryStructure,
+            actionComplexityPolicy: resolvedGenre.actionComplexityPolicy,
+            pacingPolicy: resolvedGenre.pacingPolicy,
+            audioPolicy: {
+              mode: resolvedGenre.audioPolicy.mode,
+              allowsBackgroundMusic: resolvedGenre.audioPolicy.allowsBackgroundMusic,
+              allowsVoiceover: resolvedGenre.audioPolicy.allowsVoiceover,
+              primaryFoley: resolvedGenre.audioPolicy.primaryFoley,
+            },
+            preferredStrategies: resolvedGenre.modelPreferences.preferredStrategies,
+          };
+          let optimizerSummary: {
+            recommendedCandidateId: string;
+            recommendedLabel: string;
+            totalScore: number;
+            scores: WorkflowQualityScores;
+            knownCredits: number;
+            totalTrimWasteSeconds: number;
+            hardConstraintsPreserved: boolean;
+            candidateCount: number;
+          } | undefined;
+          try {
+            const opt = optimizeWorkflowCandidates(
+              effectiveIntent,
+              undefined,
+              resolvedGenre.qualityWeights,
+            );
+            optimizerSummary = {
+              recommendedCandidateId: opt.recommended.candidateId,
+              recommendedLabel: opt.recommended.label,
+              totalScore: opt.recommended.totalScore,
+              scores: opt.recommended.scores,
+              knownCredits: opt.recommended.knownCredits,
+              totalTrimWasteSeconds: opt.recommended.totalTrimWasteSeconds,
+              hardConstraintsPreserved: opt.recommended.hardConstraintsPreserved,
+              candidateCount: opt.candidates.length,
+            };
+          } catch {
+            optimizerSummary = undefined;
+          }
           this.directorPlan = { id, graph: this.planEvidenceIdentity(), plan, scriptReport,
             ...(story ? {storyIdentity:{id:story.id,snapshot:JSON.stringify(story),updatedAt:story.updatedAt}} : {}),
-            ...(screenplay?{screenplay}:{}),departments,bibleRevision: readFilmBible(projectId).revision };
+            ...(screenplay?{screenplay}:{}),departments,bibleRevision: activeBible.revision,
+            effectiveIntent, promptContradictions, ...(overrideLock ? { overrideIntentLock: true } : {}) };
           if(story)this.selectedStoryId=story.id;
           const note = selfReviewRequired && this.planPassCount >= 3
             ? 'REVIEW LIMIT REACHED. Unresolved issues remain; do not claim quality PASS. Correct issues or report blockers.'
@@ -811,6 +961,9 @@ export class FlowGraphAgentToolRunner {
             targetDurationSeconds: plan.targetDurationSeconds,
             warnings: plan.warnings,
             actionableWarnings,
+            promptContradictions,
+            genreProfile: genreProfileSummary,
+            ...(optimizerSummary ? { optimizerSummary } : {}),
             selfReviewRequired,
             scriptReport,buildable,departments,
             ...(story ? {storyDnaId:story.id,storyUpdatedAt:story.updatedAt,compiledIntent:effectiveIntent} : {}),
@@ -831,6 +984,45 @@ export class FlowGraphAgentToolRunner {
         const saved = this.directorPlan;
         if (!saved || saved.id !== args.planId || saved.graph !== this.planEvidenceIdentity() || this.getActiveProjectId() !== this.initialProjectId)
           return { success: false, error: 'STALE_OR_MISSING_DIRECTOR_PLAN' };
+        const buildProjectId = this.getActiveProjectId();
+        if (buildProjectId && saved.overrideIntentLock !== true) {
+          const activeLock = readCreativeBriefLock(buildProjectId) ?? readFilmBible(buildProjectId).creativeBriefLock ?? null;
+          if (activeLock) {
+            const lockCheck = validateCanonAgainstIntentLock(activeLock, {
+              entities: saved.effectiveIntent.entities,
+              prompts: saved.effectiveIntent.shots.map((s) => ({
+                id: s.id,
+                text: [s.action, s.environment, s.spatial, s.initialContainment, s.startFrame, s.endFrame, saved.effectiveIntent.style]
+                  .filter(Boolean)
+                  .join(' . '),
+              })),
+            });
+            const driftViolations = lockCheck.violations.filter(
+              (v) => v.code === 'USER_INTENT_CANON_DRIFT' || v.code === 'FORBIDDEN_ELEMENT_INTRODUCED',
+            );
+            if (driftViolations.length > 0) {
+              return {
+                success: false,
+                error: 'USER_INTENT_CANON_DRIFT',
+                violations: driftViolations,
+                message: driftViolations.map((v) => v.message).join(' '),
+              };
+            }
+          }
+        }
+        const highSeverityContradictions = saved.promptContradictions.filter(
+          (c) => c.contradiction.severity === 'error',
+        );
+        if (highSeverityContradictions.length > 0) {
+          return {
+            success: false,
+            error: 'PROMPT_CONTRADICTION_BLOCKED',
+            contradictions: highSeverityContradictions,
+            message: highSeverityContradictions
+              .map((c) => `${c.nodeAlias} [${c.contradiction.code}]: ${c.contradiction.message}`)
+              .join(' | '),
+          };
+        }
         if (saved.scriptReport.status === 'BLOCKED' || saved.scriptReport.status === 'REVIEW_REQUIRED')
           return {success:false,error:'SCRIPT_QUALITY_GATE_BLOCKED',scriptReport:saved.scriptReport};
         const validateCreativeSource=()=>{
@@ -2122,12 +2314,63 @@ export class FlowGraphAgentToolRunner {
     if (this.renderDispatchInFlight || this.ctx.getRunStatus?.() === 'running' || nodes.some(n => n.data.status === 'running' || n.data.status === 'queued'))
       return { success: false, error: 'RUN_ALREADY_ACTIVE', message: 'A runtime execution is already running or queued; inspect it first.' };
     if (mode === 'continue') {
-      const safety = evaluateContinueSafety(projectId, nodes, this.ctx.getEdges());
+      const edges = this.ctx.getEdges();
+      const safety = evaluateContinueSafety(projectId, nodes, edges);
       if (!safety.allowed) return {
         success: false, error: safety.reason || 'CONTINUE_PLAN_BLOCKED',
         nodeIds: [...new Set([...safety.successfulPaidAtRisk, ...safety.runtime.blocked])],
         message: 'Continue blocked: successful media or graph evidence cannot be reused safely. Inspect get_production_state; reconcile receipts or explicitly request restart with separate approval.'
       };
+      const VIDEO_SHOT_KINDS = new Set(['t2v', 'i2v', 'reference', 'interpolation', 'extend']);
+      const pendingVideoIds = new Set(
+        nodes.filter((n) => VIDEO_SHOT_KINDS.has(n.data.kind) && n.data.status !== 'success').map((n) => n.id),
+      );
+      if (pendingVideoIds.size > 0) {
+        const candidateGateNodeIds = new Set<string>();
+        const mediaIdByNodeId = new Map<string, string>();
+        for (const n of nodes) {
+          if (n.data.status !== 'success') continue;
+          const downstream = collectDownstreamNodeIds([n.id], edges);
+          downstream.delete(n.id);
+          let feedsPendingShot = false;
+          for (const pid of pendingVideoIds) {
+            if (downstream.has(pid)) {
+              feedsPendingShot = true;
+              break;
+            }
+          }
+          if (!feedsPendingShot) continue;
+          candidateGateNodeIds.add(n.id);
+          const resultMediaId = n.data.result?.mediaId;
+          if (typeof resultMediaId === 'string' && resultMediaId.trim()) {
+            mediaIdByNodeId.set(n.id, resultMediaId.trim());
+          } else {
+            const receipt = n.data.runReceipt as RunReceipt | undefined;
+            const out = receipt?.outputs?.image ?? receipt?.outputs?.video;
+            const val = out && !Array.isArray(out) ? (out.value as { mediaId?: string } | undefined) : undefined;
+            if (typeof val?.mediaId === 'string' && val.mediaId.trim()) {
+              mediaIdByNodeId.set(n.id, val.mediaId.trim());
+            }
+          }
+        }
+        if (candidateGateNodeIds.size > 0) {
+          const blockingReceipts = getBlockingQualityGateReceipts(projectId, {
+            nodeIds: candidateGateNodeIds,
+            mediaIdByNodeId,
+          });
+          if (blockingReceipts.length > 0) {
+            const hasStartFrameGateBlock = blockingReceipts.some((r) => r.gateType === 'start_frame');
+            return {
+              success: false,
+              error: hasStartFrameGateBlock ? 'START_FRAME_QC_GATE_BLOCKED' : 'END_STATE_GATE_BLOCKED',
+              nodeIds: [...new Set(blockingReceipts.map((r) => r.nodeId))],
+              message: blockingReceipts
+                .map((r) => `[${r.code}] node ${r.nodeId}: ${r.suggestedRepair || r.evidenceSummary}`)
+                .join(' | '),
+            };
+          }
+        }
+      }
     }
     return undefined;
   }

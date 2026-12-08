@@ -22,7 +22,10 @@ export interface StudioToolDefinition {
 function jsonSchemaNodeToZod(node: JsonSchemaNode): z.ZodTypeAny {
   let schema: z.ZodTypeAny;
 
-  if (node.enum && node.enum.length > 0) {
+  if (node.anyOf && node.anyOf.length >= 2) {
+    const [first, second, ...rest] = node.anyOf.map((sub) => jsonSchemaNodeToZod(sub));
+    schema = z.union([first!, second!, ...rest]);
+  } else if (node.enum && node.enum.length > 0) {
     const allStrings = node.enum.every((v): v is string => typeof v === 'string');
     if (allStrings) {
       const [first, ...rest] = node.enum as readonly [string, ...string[]];

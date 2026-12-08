@@ -3,6 +3,8 @@ import { runNodeSignatures } from '../../ui/studio/workflowRunMode';
 import { evaluateContinueSafety } from '../policies/RecoveryPolicy';
 import type {Screenplay,ScriptReport} from '../screenplay/ScriptQualityGate';
 import type {CreativeDepartmentReport} from '../screenplay/CreativeDepartments';
+import { resolveGenreProfile } from '../genre/GenreIntelligence';
+import { queryExperiencePriors } from './ExperienceMemoryStore';
 
 type Store = Pick<Storage,'getItem'|'setItem'>;
 export type ProductionDescriptor = {
@@ -99,7 +101,54 @@ export function inspectProductionState(projectId:string,nodes:FlowNode[],edges:F
   successfulPaidAtRisk:risk,
   recommendation:failed.length?'Inspect exact failed node and dependencies before requesting a retry. Do not dispatch from this advisory snapshot.':'No failed nodes observed.',
   mayRequestContinue:safety.allowed&&risk.length===0};
- return {projectId,revision:journal.revision,activePlanId:plans.at(-1)?.id??null,plans,repair,
+ const activeGenre=plans.at(-1)?.descriptor.genre;
+ let experiencePriors:{
+  learningMechanism:'prompt_skill_engine_calibration';
+  activeGenre:string|null;
+  totalMatchingRecords:number;
+  verifiedPatternCount:number;
+  knownFailureCount:number;
+  hypothesisCount:number;
+  timingRecommendations:ReturnType<typeof queryExperiencePriors>['timingRecommendations'];
+  genreWorkflowStrategies:ReturnType<typeof queryExperiencePriors>['genreWorkflowStrategies'];
+  failureWarnings:Array<ReturnType<typeof queryExperiencePriors>['failurePatterns'][number]|ReturnType<typeof queryExperiencePriors>['modelSpecificLimitations'][number]>;
+  successfulRepairs:ReturnType<typeof queryExperiencePriors>['successfulRepairPatterns'];
+ };
+ try{
+  let priors=queryExperiencePriors(activeGenre?{genre:activeGenre,limit:20}:{limit:20},storage);
+  if(activeGenre&&priors.totalMatchingRecords===0){
+   const canonicalGenre=resolveGenreProfile({genre:activeGenre}).id;
+   if(canonicalGenre&&canonicalGenre!==activeGenre.trim().toLowerCase()){
+    priors=queryExperiencePriors({genre:canonicalGenre,limit:20},storage);
+   }
+  }
+  experiencePriors={
+   learningMechanism:priors.learningMechanism,
+   activeGenre:activeGenre??null,
+   totalMatchingRecords:priors.totalMatchingRecords,
+   verifiedPatternCount:priors.provenPromptPatterns.length+priors.timingRecommendations.length+priors.genreWorkflowStrategies.length+priors.successfulRepairPatterns.length,
+   knownFailureCount:priors.failurePatterns.length+priors.modelSpecificLimitations.length,
+   hypothesisCount:priors.unverifiedHypotheses.length,
+   timingRecommendations:priors.timingRecommendations.slice(0,5),
+   genreWorkflowStrategies:priors.genreWorkflowStrategies.slice(0,5),
+   failureWarnings:[...priors.failurePatterns,...priors.modelSpecificLimitations].slice(0,5),
+   successfulRepairs:priors.successfulRepairPatterns.slice(0,5),
+  };
+ }catch{
+  experiencePriors={
+   learningMechanism:'prompt_skill_engine_calibration',
+   activeGenre:activeGenre??null,
+   totalMatchingRecords:0,
+   verifiedPatternCount:0,
+   knownFailureCount:0,
+   hypothesisCount:0,
+   timingRecommendations:[],
+   genreWorkflowStrategies:[],
+   failureWarnings:[],
+   successfulRepairs:[],
+  };
+ }
+ return {projectId,revision:journal.revision,activePlanId:plans.at(-1)?.id??null,plans,repair,experiencePriors,
   liveCanvas:{total:nodes.length,failed:failed.length,running:nodes.filter(n=>n.data.status==='running'||n.data.status==='queued').length},
   note:'Local production checkpoints and current graph evidence only. Reusable is runtime receipt eligibility, not video QC or delivery verification. No execution or repair was dispatched.'};
 }

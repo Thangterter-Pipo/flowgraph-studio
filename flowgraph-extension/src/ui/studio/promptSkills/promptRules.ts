@@ -97,6 +97,55 @@ const ANY_AT_TOKEN_RE = /@[A-Za-z0-9_-]+/g;
 // word is capitalized (so it reads as part of the intended handle, not prose).
 const SPACED_HANDLE_RE = /@[A-Za-z][A-Za-z0-9]*\s+[A-Z][A-Za-z0-9]*\b/;
 
+const STATIC_CAMERA_AUDIT_RE =
+  /\b(?:static\s+(?:locked[- ]off\s+)?(?:camera|shot|framing|frame|view|angle|overhead|top[- ]down|close[- ]up|wide|medium|macro)|locked[- ]off(?:\s+(?:camera|shot|framing|frame|view|angle))?|fixed\s+(?:camera|framing|angle|shot)|stationary\s+camera)\b/gi;
+
+const AUDIT_CAMERA_MOVES: readonly RegExp[] = [
+  /\b(?:(?:slow|fast|gentle|gradual|smooth|subtle)\s+)?(?:push(?:es|ing)?[- ]in|dolly[- ]?(?:in|forward))\b/gi,
+  /\b(?:(?:wide|slow|fast|gentle|gradual|smooth|drone)\s+)?(?:pull(?:s|ing)?[- ]?(?:back|out)|dolly[- ]?(?:out|back))\b/gi,
+  /\b(?<!whip[- ])(?:camera\s+pans?(?:\s+(?:left|right|across))?|(?:slow|fast|smooth|gentle|horizontal)\s+pan(?:s|ning)?(?:\s+(?:left|right|across))?|pan(?:s|ning)?\s+(?:left|right|across|horizontally|to\s+reveal|to\s+follow))\b/gi,
+  /\b(?:camera\s+tilts?(?:\s+(?:up|down))?|(?:slow|fast|gentle|smooth)\s+tilt(?:s|ing)?\s+(?:up|down)|tilt(?:s|ing)?\s+(?:up|down|upward|downward))\b/gi,
+  /\b(?:(?:360[- ]?degree\s+)?orbit(?:s|ing)?(?:\s+(?:around|shot|camera|\d+[- ]?degree))?|360[- ]?degree\s+(?:camera|rotation|spin)|arc\s+shot)\b/gi,
+  /\b(?:(?:slow|smooth|high)\s+)?(?:crane[- ]?(?:up|down|shot)|jib[- ]?(?:up|down|shot)|boom[- ]?(?:up|down))\b/gi,
+  /\b(?:(?:crash|snap|dolly)\s+zoom|zoom(?:s|ing)?[- ](?:in|out))\b/gi,
+  /\b(?:(?:lateral|side|handheld|smooth|stabilized|dolly|forward|backward)\s+tracking(?:\s+shot)?|tracking\s+shot|camera\s+tracks?(?:\s+(?:along|beside|with|left|right|forward|backward))?|truck(?:s|ing)?\s+(?:left|right))\b/gi,
+  /\b(?:drone\s+(?:fly[- ]?through|sweep|dive)|fpv\s+fly[- ]?through)\b/gi,
+];
+
+const AUDIT_FUTURE_CUT_PATTERNS: readonly RegExp[] = [
+  /\bthen\s+(?:(?:hard|jump|match|smash|cross)\s*[- ]?)?cuts?\s+to\b[^.;!?\n]*/gi,
+  /\b(?:hard|jump|smash)\s*[- ]?cuts?\s+to\b[^.;!?\n]*/gi,
+  /\bcuts?\s+to\s+(?:a\s+|the\s+)?(?:next\s+(?:scene|shot)|new\s+(?:scene|shot)|different\s+(?:scene|room|angle)|wok|pan|stove|oven|plate|plating|serving|dining\s+table|later|exterior|interior|close[- ]up|wide\s+shot)\b[^.;!?\n]*/gi,
+  /\bafter\s+\d+\s*(?:minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\b[^.;!?\n]*/gi,
+  /\b\d+\s*(?:minutes?|mins?|hours?|hrs?|days?)\s+later\b[^.;!?\n]*/gi,
+  /\b(?:in\s+the\s+next\s+(?:scene|shot)|next\s+scene\s*:|meanwhile\s+in\s+another|fast[- ]forward(?:s|ing)?\s+to)\b[^.;!?\n]*/gi,
+  /\b(?:rồi\s+cắt\s+(?:cảnh\s+)?sang|cắt\s+cảnh\s+sang|chuyển\s+sang\s+cảnh\s+tiếp|sau\s+\d+\s*(?:phút|giờ|tiếng|ngày))\b[^.;!?\n]*/gi,
+];
+
+function isClauseNegatedAt(text: string, index: number): boolean {
+  const boundary = Math.max(
+    text.lastIndexOf('.', index - 1),
+    text.lastIndexOf(';', index - 1),
+    text.lastIndexOf('!', index - 1),
+    text.lastIndexOf('?', index - 1),
+    text.lastIndexOf('\n', index - 1),
+  );
+  const clause = text.slice(boundary + 1, index);
+  return (
+    /\b(?:no|not|never|without|avoid|zero|không(?:\s+có)?|tránh|cấm)\s+[^.;!?\n]*$/i.test(clause) &&
+    !/\b(?:with|using|featuring|showing|while|then|but)\s+[^.;,!?\n]*$/i.test(clause)
+  );
+}
+
+function findFirstUnnegated(text: string, re: RegExp): string | null {
+  const clone = new RegExp(re.source, re.flags.includes('g') ? re.flags : `${re.flags}g`);
+  let m: RegExpExecArray | null;
+  while ((m = clone.exec(text)) !== null) {
+    if (!isClauseNegatedAt(text, m.index)) return m[0].trim();
+  }
+  return null;
+}
+
 function runPatterns(text: string, patterns: Pattern[], severity: PromptIssueSeverity): PromptIssue[] {
   const out: PromptIssue[] = [];
   for (const p of patterns) {
@@ -136,6 +185,39 @@ export function auditPrompt(prompt: string, opts: AuditPromptOptions = {}): Prom
       message: `Cụm từ "${borderTrigger}" dễ khiến AI sinh viền trắng hoặc viền đục lỗ phim; hãy đổi sang mô tả tràn viền full-bleed edge-to-edge và cấm rõ viền trắng/khung viền.`,
       match: borderTrigger,
     });
+  }
+
+  const staticCameraMatch = findFirstUnnegated(text, STATIC_CAMERA_AUDIT_RE);
+  const cameraMoveMatches = AUDIT_CAMERA_MOVES.map((re) => findFirstUnnegated(text, re)).filter(
+    (m): m is string => Boolean(m),
+  );
+  if (staticCameraMatch && cameraMoveMatches.length > 0) {
+    issues.push({
+      code: 'CAMERA_MOVE_CONFLICT',
+      severity: 'WARNING',
+      message: `Xung đột máy quay: khung máy tĩnh ("${staticCameraMatch}") đi kèm chuyển động máy ("${cameraMoveMatches[0]}"); chỉ chọn máy tĩnh hoặc 1 chuyển động máy duy nhất.`,
+      match: `${staticCameraMatch} / ${cameraMoveMatches[0]}`,
+    });
+  } else if (cameraMoveMatches.length >= 2) {
+    issues.push({
+      code: 'CAMERA_MOVE_CONFLICT',
+      severity: 'WARNING',
+      message: `Chồng chéo nhiều chuyển động máy quay trong một cảnh ("${cameraMoveMatches[0]}" + "${cameraMoveMatches[1]}"); chỉ giữ tối đa 1 chuyển động máy mượt mà hoặc tách cảnh.`,
+      match: `${cameraMoveMatches[0]} / ${cameraMoveMatches[1]}`,
+    });
+  }
+
+  for (const cutRe of AUDIT_FUTURE_CUT_PATTERNS) {
+    const futureCut = findFirstUnnegated(text, cutRe);
+    if (futureCut) {
+      issues.push({
+        code: 'FUTURE_CUT_LEAK',
+        severity: 'WARNING',
+        message: `Rò rỉ lệnh chuyển cảnh hoặc nhảy thời gian trong cùng một cảnh ("${futureCut}"); hãy tách hành động sau điểm cắt sang node cảnh tiếp theo.`,
+        match: futureCut,
+      });
+      break;
+    }
   }
 
   // Malformed @handles: an @token that is not a clean PascalCase handle

@@ -6,6 +6,14 @@ import { isExplicitNoRenderPrompt } from './router/IntentRouter';
 export { isExplicitNoRenderPrompt };
 import { selectToolsForRoute } from './router/toolScoping';
 import { readFilmBible, directorBibleContext } from './filmBible';
+import { getGenreProfile } from './genre/GenreIntelligence';
+import {
+  extractCreativeBriefLock,
+  hasUserBriefConstraints,
+  persistCreativeBriefLock,
+  readCreativeBriefLock,
+  type CreativeBriefLock,
+} from './brief/CreativeBriefLock';
 import { AGENT_TOOLS, FlowGraphAgentToolRunner, type ToolExecutionContext } from './FlowGraphAgentTools';
 import { extractYoutubeUrls, fetchYoutubeStoryboardFrames } from './youtube/YoutubeVideoAnalyzer';
 import {
@@ -131,8 +139,31 @@ export class FlowGraphAgent {
 
     const projectId = this.toolRunner.getActiveProjectId();
     const bibleContext = projectId ? directorBibleContext(readFilmBible(projectId)) : '';
-    const directorContext = composeDirectorContext((currentUserRequest || promptText).trim(), mediaParts.length > 0, projectId);
-    const effectiveUserRequest = directorContext.cleanPrompt || (currentUserRequest || promptText).trim();
+    const rawUserTurn = (currentUserRequest || promptText).trim();
+    let activeBriefLock: CreativeBriefLock | undefined;
+    if (projectId && rawUserTurn) {
+      const existingLock = readCreativeBriefLock(projectId);
+      const extractedLock = extractCreativeBriefLock(rawUserTurn, {
+        existingLock: existingLock ?? undefined,
+        allowExplicitOverride: true,
+        projectId,
+      });
+      if (hasUserBriefConstraints(extractedLock) || existingLock) {
+        activeBriefLock = persistCreativeBriefLock(projectId, extractedLock);
+      }
+    }
+    const directorContext = composeDirectorContext(
+      rawUserTurn,
+      mediaParts.length > 0,
+      projectId,
+      activeBriefLock
+        ? {
+            creativeBriefLock: activeBriefLock,
+            genreProfile: getGenreProfile(activeBriefLock.genreId),
+          }
+        : undefined,
+    );
+    const effectiveUserRequest = directorContext.cleanPrompt || rawUserTurn;
     const systemPrompt = directorContext.systemPrompt;
     const savedProduction = directorContext.route==='chat'&&!/tiếp tục|tiep tuc|continue|resume|tiến độ|progress/i.test(effectiveUserRequest) ? '' : this.toolRunner.getProductionContext();
     this.toolRunner.beginDirectorContext(directorContext.loaded, directorContext.chars);
@@ -224,6 +255,7 @@ export class FlowGraphAgent {
         hasMedia: effectiveMediaParts.length > 0,
         hasQcIntent: completion.intent.qc,
         hasMasterIntent: completion.intent.master,
+        genreId: directorContext.genreId,
       });
     let completionRetries=0;
     let turnCount = 0;

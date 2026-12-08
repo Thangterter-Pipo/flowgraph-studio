@@ -3,16 +3,26 @@ import { runtimeCapabilityMatrix } from '../../ui/studio/capabilities';
 import { nodePortCatalog, portTypesCompatible } from '../../ui/studio/ports';
 import type { FlowNode, FlowEdge } from '../../ui/studio/model';
 import { buildRunModePlan, type RunReceipt } from '../../ui/studio/workflowRunMode';
-import { parseVideoIntent, requireOk, type AnchorMode, type Entity, type Intent } from './workflowIntentParser';
+import { parseVideoIntent, requireOk, type AnchorMode, type Entity, type Intent, type Shot } from './workflowIntentParser';
 import { chooseConfig, type Config } from './CapabilityResolver';
 import { canonical, compileShotPrompt, type PromptBudgetResult } from './PromptCompiler';
+import { detectPromptContradictions, type PromptContradiction, type PromptRole } from './PromptContradictionDetector';
+import { resolveGenreProfile } from '../genre/GenreIntelligence';
+import { validateCanonAgainstIntentLock, type CreativeBriefLock } from '../brief/CreativeBriefLock';
+import {
+ composeKeyframeInitialStateClause,
+ isObjectLedgerEntry,
+ isObjectStateLedger,
+ type ObjectLedgerEntry,
+} from '../screenplay/ObjectStateLedger';
 import { validateCompiledDag } from '../DirectorWorkflowArchitect';
 export { parseVideoIntent } from './workflowIntentParser';
 type PlanNode={alias:string;kind:string;title:string;config:Config;x:number;y:number};
 type PlanEdge={source:string;sourceHandle:string;target:string;targetHandle:string};
+export type CompiledPromptContradiction={nodeAlias:string;shotId?:string;promptRole:PromptRole;contradiction:PromptContradiction};
 
-const COOKING_INTENT_RE =
- /\b(?:cook(?:ing)?|recipe|culinary|wok|stir[- ]?fry|marinat\w*|chopping|sizzl\w*|plating|process_asmr)\b|(?:nấu\s*ăn|ẩm\s*thực|món\s*ăn|xào|chiên|nướng|ướp|phi\s*thơm|chảo|(?:cá|thịt|gà|tôm|sườn|trứng)\s+kho|kho\s+(?:tộ|tàu|tiêu|gừng|sả|nghệ|quẹt))/i;
+const STYLIZED_MEDIUM_EXTRACT_RE =
+ /\b(?:3d\s*anime|2d\s*anime|claymation|stop[- ]motion|stylized\s*3d(?:\s+animat(?:ion|ed)|\s+pixar(?:-like)?)?|cel[- ]shaded(?:\s+anime)?)\b/i;
 const NEGATED_BGM_RE =
  /\b(?:no|without|avoid)\s+(?:background\s+)?(?:music|bgm|soundtrack|score|melody|piano)\b|không\s+(?:có\s+)?(?:nhạc\s*nền|giai\s*điệu|nhạc\s+du\s+dương|nhạc\s+acoustic)/gi;
 const CHARACTER_ENTITY_RE =
@@ -108,9 +118,10 @@ function fitEntitiesAndCompile(
  return bestCompiled;
 }
 
-function dnaFacetList(entity:Entity):Array<{id:string;description:string}>{
+function dnaFacetList(entity:Entity,includeAntiDrift=true,driftOverride?:string):Array<{id:string;description:string}>{
  const d=entity.dna;
  if(!d)return [];
+ const driftVal=driftOverride??(includeAntiDrift?d.forbiddenDrift:undefined);
  const pairs:Array<[string,string|undefined]>=[
   ['Identity',d.ageGender],
   ['Face',d.face],
@@ -119,9 +130,210 @@ function dnaFacetList(entity:Entity):Array<{id:string;description:string}>{
   ['Proportions',d.proportions],
   ['Accessories',d.accessories],
   ['Expression',d.personality],
-  ['Anti-drift',d.forbiddenDrift],
+  ['Anti-drift',driftVal],
  ];
  return pairs.filter(([,v])=>Boolean(v?.trim())).map(([k,v])=>({id:k,description:v!.trim()}));
+}
+
+function fitDnaFacetsAndCompile(
+ entity:Entity,
+ compileWithFacets:(facets:Array<{id:string;description:string}>)=>PromptBudgetResult,
+):PromptBudgetResult{
+ const fullFacets=dnaFacetList(entity,true);
+ const compiledFull=compileWithFacets(fullFacets);
+ if(!compiledFull.compacted)return compiledFull;
+
+ const plainFacets=dnaFacetList(entity,false);
+ const compiledPlain=compileWithFacets(plainFacets);
+ if(compiledPlain.compacted)return compiledFull;
+
+ const rawDrift=entity.dna?.forbiddenDrift?.trim();
+ if(!rawDrift)return compiledFull;
+ const ranked=splitAndRankDriftClauses(rawDrift);
+ const chosen:string[]=[];
+ let best=compiledPlain;
+ for(const clause of ranked){
+  const nextChosen=[...chosen,clause];
+  const candidate=compileWithFacets(dnaFacetList(entity,true,nextChosen.join('; ')));
+  if(!candidate.compacted){
+   chosen.push(clause);
+   best=candidate;
+  }
+ }
+ return best;
+}
+
+function resolveEffectiveMediumLock(intent:Intent,shot?:Shot):string|undefined{
+ const explicit=shot?.mediumLock?.trim()||intent.mediumLock?.trim();
+ if(explicit)return explicit;
+ const probe=[
+  intent.style,
+  intent.genre,
+  ...(intent.hardConstraints??[]),
+  ...(shot?.hardConstraints??[]),
+ ].filter(Boolean).join(' ');
+ const match=probe.match(STYLIZED_MEDIUM_EXTRACT_RE);
+ return match?match[0].trim():undefined;
+}
+
+const KEYFRAME_CONTAINMENT_RE =
+ /\b(?:every\s+|all\s+)?(?:raw\s+|cut\s+|diced\s+|sliced\s+|chopped\s+|fresh\s+|folded\s+|unfolded\s+|marinated\s+|whole\s+)*(?:[A-Za-z][A-Za-z0-9-]*\s+){0,3}(?:chicken|beef|pork|meat|fish|shrimp|tofu|eggs?|garlic|chili|lemongrass|ginger|onion|scallions?|vegetables?|noodles|rice|sauce|seasoning|marinade|liquid|water|broth|oil|paper|origami|sheet|pieces?|chunks?|slices?|ingredients?)(?:\s+(?:pieces?|chunks?|slices?|strips?|cubes?))?\s+(?:is\s+|are\s+)?(?:already\s+)?(?:resting\s+|sitting\s+|placed\s+|arranged\s+)?(?:inside|within)\s+(?:the\s+|a\s+|an\s+)?(?:[A-Za-z0-9-]+\s+){0,4}(?:bowl|cup|mug|jar|dish|plate|tray|wok|pan|skillet|pot|basket|box|drawer|container)\b/gi;
+const KEYFRAME_EMPTY_SURFACE_RE =
+ /\b(?:(?:the|a)\s+)?(?:[\w-]+\s+){0,2}(?:cutting\s+board|chopping\s+board|board|bowl|cup|plate|table|counter)\s+is\s+(?:completely\s+|strictly\s+)?empty\b|\bempty\s+(?:cutting\s+board|chopping\s+board)\b/gi;
+const KEYFRAME_VESSEL_MATERIAL_RE =
+ /\b(?:(?:clear|transparent|frosted|opaque|small|large)\s+){0,2}(?:glass|ceramic|porcelain|stoneware|wooden|bamboo|oak|stainless[- ]steel|cast[- ]iron|metal|copper|clay|plastic)\s+(?:[\w-]+\s+){0,2}(?:bowl|cup|mug|jar|dish|plate|tray|cutting\s+board|chopping\s+board|board|wok|pan|skillet|pot|basket|mat|box|container)s?\b/gi;
+
+function normalizeLedgerEntries(rawEntries:unknown[]):ObjectLedgerEntry[]{
+ const out:ObjectLedgerEntry[]=[];
+ for(let i=0;i<rawEntries.length;i+=1){
+  const item=rawEntries[i];
+  if(!item||typeof item!=='object'||Array.isArray(item))continue;
+  if(isObjectLedgerEntry(item)){
+   out.push(item);
+   continue;
+  }
+  const rec=item as Record<string,unknown>;
+  const id=typeof rec.id==='string'&&rec.id.trim()?rec.id.trim():`obj_${i}`;
+  const label=typeof rec.label==='string'&&rec.label.trim()?rec.label.trim():typeof rec.identity==='string'&&rec.identity.trim()?rec.identity.trim():id;
+  const identity=typeof rec.identity==='string'&&rec.identity.trim()?rec.identity.trim():label;
+  const container=typeof rec.container==='string'&&rec.container.trim()?rec.container.trim():undefined;
+  const location=typeof rec.location==='string'&&rec.location.trim()?rec.location.trim():container?`inside ${container}`:'center';
+  const processingState=typeof rec.processingState==='string'&&rec.processingState.trim()?rec.processingState.trim():'ready';
+  const candidate:ObjectLedgerEntry={
+   id,
+   label,
+   identity,
+   location,
+   processingState,
+   ...(container?{container}:{}),
+   ...(rec.quantity==='unverified'||(typeof rec.quantity==='number'&&Number.isFinite(rec.quantity)&&rec.quantity>=0)?{quantity:rec.quantity}:{}),
+   ...(typeof rec.unit==='string'&&rec.unit.trim()?{unit:rec.unit.trim()}:{}),
+   ...(typeof rec.shape==='string'&&rec.shape.trim()?{shape:rec.shape.trim()}:{}),
+   ...(typeof rec.material==='string'&&rec.material.trim()?{material:rec.material.trim()}:{}),
+   ...(typeof rec.color==='string'&&rec.color.trim()?{color:rec.color.trim()}:{}),
+   ...(typeof rec.ownership==='string'&&rec.ownership.trim()?{ownership:rec.ownership.trim()}:{}),
+   ...(rec.visibility==='visible'||rec.visibility==='occluded'||rec.visibility==='offscreen'?{visibility:rec.visibility}:{}),
+   ...(typeof rec.orientation==='string'&&rec.orientation.trim()?{orientation:rec.orientation.trim()}:{}),
+  };
+  if(isObjectLedgerEntry(candidate))out.push(candidate);
+ }
+ return out;
+}
+
+function resolveLedgerInitialClause(ledgerInput:unknown,shotId?:string):string{
+ if(!ledgerInput)return '';
+ if(isObjectStateLedger(ledgerInput)){
+  return composeKeyframeInitialStateClause(ledgerInput,{shotId,phase:'beforeShot'}).replace(/[.]+$/,'').trim();
+ }
+ const rawList=Array.isArray(ledgerInput)
+  ?ledgerInput
+  :typeof ledgerInput==='object'&&Array.isArray((ledgerInput as {initialObjects?:unknown}).initialObjects)
+    ?(ledgerInput as {initialObjects:unknown[]}).initialObjects
+    :typeof ledgerInput==='object'&&Array.isArray((ledgerInput as {entries?:unknown}).entries)
+      ?(ledgerInput as {entries:unknown[]}).entries
+      :[];
+ const normalized=normalizeLedgerEntries(rawList);
+ if(normalized.length>0){
+  return composeKeyframeInitialStateClause(normalized,{shotId,phase:'beforeShot'}).replace(/[.]+$/,'').trim();
+ }
+ return '';
+}
+
+function extractLedgerInitialFacts(ledgerInput:unknown):string[]{
+ const entries=Array.isArray(ledgerInput)
+  ?ledgerInput
+  :ledgerInput&&typeof ledgerInput==='object'&&Array.isArray((ledgerInput as {initialObjects?:unknown}).initialObjects)
+    ?(ledgerInput as {initialObjects:unknown[]}).initialObjects
+    :ledgerInput&&typeof ledgerInput==='object'&&Array.isArray((ledgerInput as {entries?:unknown}).entries)
+      ?(ledgerInput as {entries:unknown[]}).entries
+      :[];
+ const facts:string[]=[];
+ for(const item of entries){
+  if(!item||typeof item!=='object')continue;
+  const rec=item as Record<string,unknown>;
+  const label=typeof rec.label==='string'?rec.label.trim():typeof rec.identity==='string'?rec.identity.trim():'';
+  const state=typeof rec.processingState==='string'?rec.processingState.trim():'';
+  const container=typeof rec.container==='string'?rec.container.trim():'';
+  const material=typeof rec.material==='string'?rec.material.trim():'';
+  const color=typeof rec.color==='string'?rec.color.trim():'';
+  if(label&&container){
+   const subj=[state,color,material,label].filter(Boolean).join(' ');
+   facts.push(`${subj} inside ${container}`);
+  }else if(label&&material){
+   facts.push([color,material,label].filter(Boolean).join(' '));
+  }
+ }
+ return facts;
+}
+
+function buildStartKeyframeSlots(
+ shot:Shot,
+ intent:Intent,
+ visualStart?:string,
+):{startingState?:string;core:string[];spatial?:string}{
+ const startingParts=[visualStart?.trim(),shot.startFrame?.trim()].filter((v):v is string=>Boolean(v));
+ const startingState=startingParts.length>0?startingParts.join('. '):undefined;
+ const core=startingState?[]:[shot.action];
+
+ const extractedLocks:string[]=[];
+ const pushLock=(raw?:string)=>{
+  const trimmed=raw?.trim().replace(/^[.,;:\s]+|[.,;:\s]+$/g,'');
+  if(!trimmed)return;
+  const lower=trimmed.toLowerCase();
+  if(extractedLocks.some(existing=>existing.toLowerCase().includes(lower)))return;
+  for(let i=extractedLocks.length-1;i>=0;i-=1){
+   if(lower.includes(extractedLocks[i].toLowerCase()))extractedLocks.splice(i,1);
+  }
+  extractedLocks.push(trimmed);
+ };
+
+ const activeLedger=shot.objectLedger??intent.objectLedger;
+ const ledgerInitialClause=resolveLedgerInitialClause(activeLedger,shot.id);
+ if(shot.spatial)pushLock(shot.spatial);
+ if(shot.initialContainment)pushLock(shot.initialContainment);
+ if(ledgerInitialClause){
+  pushLock(ledgerInitialClause);
+ }else{
+  for(const fact of extractLedgerInitialFacts(activeLedger))pushLock(fact);
+ }
+
+ const actionAndSpatialProbe=[shot.initialContainment,shot.spatial,shot.action].filter(Boolean).join('. ');
+ for(const re of [KEYFRAME_CONTAINMENT_RE,KEYFRAME_EMPTY_SURFACE_RE,KEYFRAME_VESSEL_MATERIAL_RE]){
+  const clone=new RegExp(re.source,re.flags);
+  let m:RegExpExecArray|null;
+  while((m=clone.exec(actionAndSpatialProbe))!==null){
+   pushLock(m[0]);
+  }
+ }
+
+ const existingAnchorText=(startingState??shot.action).toLowerCase();
+ const finalSpatialLocks=extractedLocks.filter((lock,idx)=>{
+  // Always keep explicit spatial, initialContainment, and ObjectStateLedger initial clauses;
+  // for auto-extracted locks from s.action, include whenever visualStart replaced s.action OR when stripFutureAction might trim s.action!
+  if(idx===0&&shot.spatial&&lock===shot.spatial.trim().replace(/^[.,;:\s]+|[.,;:\s]+$/g,''))return true;
+  if(shot.initialContainment&&lock===shot.initialContainment.trim().replace(/^[.,;:\s]+|[.,;:\s]+$/g,''))return true;
+  if(ledgerInitialClause&&lock===ledgerInitialClause)return !existingAnchorText.includes(lock.toLowerCase());
+  if(startingState)return !existingAnchorText.includes(lock.toLowerCase());
+  return !shot.spatial?.toLowerCase().includes(lock.toLowerCase())&&Boolean(startingState||!existingAnchorText.includes(lock.toLowerCase()));
+ });
+
+ // When no startingState was passed, also preserve containment/vessel locks if stripFutureAction could remove a trailing clause.
+ if(!startingState){
+  for(const lock of extractedLocks){
+   if(!finalSpatialLocks.some(f=>f.toLowerCase().includes(lock.toLowerCase()))){
+    // Only add if s.action has sequential future clauses ("then", "until", "finally", multi-beat timestamps) that get stripped on start_frame.
+    if(/\b(?:then|until|finally|gradually|\d+\s*-\s*\d+\s*s)\b/i.test(shot.action)){
+     finalSpatialLocks.push(lock);
+    }
+   }
+  }
+ }
+
+ return {
+  startingState,
+  core,
+  spatial:finalSpatialLocks.length>0?finalSpatialLocks.join('; '):shot.spatial,
+ };
 }
 
 function resolveAnchorMode(entity:Entity,intent:Intent):Exclude<AnchorMode,'auto'>{
@@ -162,9 +374,95 @@ function boundaryContinuityCue(boundary:string,nextBoundary?:string):string|unde
  return cues.length?cues.join(' '):undefined;
 }
 
-export function compileVideoIntent(input:unknown,projectId:string,existing:FlowNode[]=[],existingEdges:FlowEdge[]=[],options:{allowMissingReferenceFallback?:boolean;allowPendingReferenceSource?:boolean;shotVisuals?:ReadonlyMap<string,{visualStart?:string;visualEnd?:string}>}={}){
+function dedupeConstraints(lists:ReadonlyArray<readonly string[]|undefined>):string[]{
+ const seen=new Set<string>();
+ const out:string[]=[];
+ for(const list of lists){
+  if(!list)continue;
+  for(const raw of list){
+   const clean=raw.trim();
+   if(!clean)continue;
+   const key=clean.toLowerCase();
+   if(!seen.has(key)){
+    seen.add(key);
+    out.push(clean);
+   }
+  }
+ }
+ return out;
+}
+
+export function compileVideoIntent(
+ input:unknown,
+ projectId:string,
+ existing:FlowNode[]=[],
+ existingEdges:FlowEdge[]=[],
+ options:{
+  allowMissingReferenceFallback?:boolean;
+  allowPendingReferenceSource?:boolean;
+  shotVisuals?:ReadonlyMap<string,{visualStart?:string;visualEnd?:string}>;
+  creativeBriefLock?:CreativeBriefLock|null;
+ }={},
+){
  requireOk(projectId,'PROJECT_REQUIRED');
  const intent=parseVideoIntent(input),tier=intent.serviceTier??'SERVICE_TIER_INTERMEDIATE',qualityTarget=intent.qualityTarget??'standard';
+ const activeLock=options.creativeBriefLock??undefined;
+ if(activeLock){
+  const lockCheck=validateCanonAgainstIntentLock(activeLock,{
+   entities:intent.entities,
+   prompts:intent.shots.map(s=>({
+    id:s.id,
+    text:[s.action,s.environment,s.spatial,s.initialContainment,s.startFrame,s.endFrame,intent.style].filter(Boolean).join(' . '),
+   })),
+  });
+  const drift=lockCheck.violations.find(v=>v.code==='USER_INTENT_CANON_DRIFT'||v.code==='FORBIDDEN_ELEMENT_INTRODUCED');
+  requireOk(!drift,`USER_INTENT_CANON_DRIFT — ${drift?.message??'Intent violates locked creative brief canon.'}`);
+ }
+ const effectiveIntentHardConstraints=dedupeConstraints([
+  intent.hardConstraints,
+  activeLock?.hardConstraints,
+  activeLock?.forbiddenElements.map(f=>`no ${f}`),
+ ]);
+ const intentMediumLock=resolveEffectiveMediumLock(intent)??activeLock?.lockedMedium;
+ const genreProbe=`${intent.genre} ${intent.style??''} ${intent.shots.map(s=>`${s.action} ${s.environment??''}`).join(' ')}`;
+ const genreProfile=resolveGenreProfile({
+  genre:intent.genreId??activeLock?.genreId??intent.genre,
+  prompt:genreProbe,
+ });
+ const promptContradictions:CompiledPromptContradiction[]=[];
+ const recordCompiledPromptCheck=(
+  nodeAlias:string,
+  compiledText:string,
+  promptRole:PromptRole,
+  checkOpts:{
+   isStillKeyframe?:boolean;
+   hardConstraints?:readonly string[];
+   mediumLock?:string;
+   style?:string;
+   dialogue?:string;
+   audio?:string;
+   speakerIds?:readonly string[];
+  },
+  shotId?:string,
+ )=>{
+  const textToCheck=
+   promptRole==='video'&&/\bOpening visible state:/i.test(compiledText)&&/\bEnding visible state:/i.test(compiledText)
+    ?compiledText.replace(/\bEnding visible state:\s*[^.]+/gi,'')
+    :compiledText;
+  const found=detectPromptContradictions(textToCheck,{
+   promptRole,
+   isStillKeyframe:checkOpts.isStillKeyframe,
+   hardConstraints:checkOpts.hardConstraints,
+   mediumLock:checkOpts.mediumLock,
+   style:checkOpts.style,
+   dialogue:checkOpts.dialogue,
+   audio:checkOpts.audio,
+   speakerIds:checkOpts.speakerIds,
+  });
+  for(const contradiction of found){
+   promptContradictions.push({nodeAlias, ...(shotId?{shotId}:{}), promptRole, contradiction});
+  }
+ };
  const isSquareRequested=intent.aspectRatio==='1:1';
  const effectiveAspect=isSquareRequested?'16:9':intent.aspectRatio;
  const squareSafeCue=isSquareRequested?'Center-framed main subject within a 1:1 square-safe central composition.':undefined;
@@ -233,54 +531,74 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
    }
    if(mode==='dna_sheet_to_hero'){
     const dnaAlias=alias+'_dna';
-    const dnaPrompt=compileShotPrompt({
+    const dnaPrompt=fitDnaFacetsAndCompile(e,(facets)=>compileShotPrompt({
      core:[e.description],
      style:intent.style,
-     entities:dnaFacets,
+     mediumLock:intentMediumLock,
+     hardConstraints:effectiveIntentHardConstraints,
+     entities:facets,
      continuity:isChar?DNA_SHEET_CHAR_CUE:DNA_SHEET_PROP_CUE,
+     promptRole:'reference',
      isStillKeyframe:true,
-    });
+    }));
     if(dnaPrompt.compacted)warnings.push(dnaAlias+': Character DNA sheet descriptors were auto-compacted to stay within Flow\'s 1150-char prompt limit.');
+    recordCompiledPromptCheck(dnaAlias+'p',dnaPrompt.text,'reference',{isStillKeyframe:true,hardConstraints:effectiveIntentHardConstraints,mediumLock:intentMediumLock,style:intent.style});
     image(dnaAlias,dnaPrompt.text,180,refs.size*340,[],'DNA Sheet · '+e.id,'16:9');
-    const heroPrompt=compileShotPrompt({
+    const heroPrompt=fitDnaFacetsAndCompile(e,(facets)=>compileShotPrompt({
      core:[e.description],
      style:intent.style,
-     entities:dnaFacets.slice(0,4),
+     mediumLock:intentMediumLock,
+     hardConstraints:effectiveIntentHardConstraints,
+     entities:facets,
      continuity:HERO_FROM_DNA_CUE,
+     promptRole:'reference',
      isStillKeyframe:true,
-    });
+    }));
     if(heroPrompt.compacted)warnings.push(alias+': Hero reference descriptors were auto-compacted to stay within Flow\'s 1150-char prompt limit.');
+    recordCompiledPromptCheck(alias+'p',heroPrompt.text,'reference',{isStillKeyframe:true,hardConstraints:effectiveIntentHardConstraints,mediumLock:intentMediumLock,style:intent.style});
     image(alias,heroPrompt.text,560,refs.size*340,[dnaAlias],'Hero Ref · '+e.id,effectiveAspect);
     dnaRefs.set(e.id,dnaAlias);
     warnings.push('Prepare and review generated Character DNA Sheet and single-subject Hero Ref for '+e.id+' in Stage 1 before rendering video.');
    }else if(mode==='dna_sheet'){
-    const dnaPrompt=compileShotPrompt({
+    const dnaPrompt=fitDnaFacetsAndCompile(e,(facets)=>compileShotPrompt({
      core:[e.description],
      style:intent.style,
-     entities:dnaFacets,
+     mediumLock:intentMediumLock,
+     hardConstraints:effectiveIntentHardConstraints,
+     entities:facets,
      continuity:isChar?DNA_SHEET_CHAR_CUE:DNA_SHEET_PROP_CUE,
+     promptRole:'reference',
      isStillKeyframe:true,
-    });
+    }));
     if(dnaPrompt.compacted)warnings.push(alias+': Character/Prop DNA sheet descriptors were auto-compacted to stay within Flow\'s 1150-char prompt limit.');
+    recordCompiledPromptCheck(alias+'p',dnaPrompt.text,'reference',{isStillKeyframe:true,hardConstraints:effectiveIntentHardConstraints,mediumLock:intentMediumLock,style:intent.style});
     image(alias,dnaPrompt.text,360,refs.size*340,[],'DNA Sheet · '+e.id,'16:9');
     dnaRefs.set(e.id,alias);
     warnings.push('Prepare and review generated DNA Sheet '+e.id+' before relying on strict visual continuity.');
    }else{
-    const anchorPrompt=compileShotPrompt({
+    const anchorPrompt=fitDnaFacetsAndCompile(e,(facets)=>compileShotPrompt({
      core:[e.description],
      style:intent.style,
-     entities:dnaFacets,
+     mediumLock:intentMediumLock,
+     hardConstraints:effectiveIntentHardConstraints,
+     entities:facets,
      continuity:anchorContinuityCue(e),
+     promptRole:'reference',
      isStillKeyframe:true,
-    });
+    }));
     if(anchorPrompt.compacted)warnings.push(alias+': anchor style/descriptor was auto-compacted to stay within Flow\'s 1150-char prompt limit.');
+    recordCompiledPromptCheck(alias+'p',anchorPrompt.text,'reference',{isStillKeyframe:true,hardConstraints:effectiveIntentHardConstraints,mediumLock:intentMediumLock,style:intent.style});
     image(alias,anchorPrompt.text,360,refs.size*340);
     warnings.push('Prepare and review generated identity reference '+e.id+' before relying on strict visual continuity.');
    }
   }
   refs.set(e.id,alias);
  }
- const isCookingWorkflow=intent.shots.length>1&&COOKING_INTENT_RE.test(intent.genre+' '+(intent.style??'')+' '+intent.shots.map(s=>s.action+' '+(s.environment??'')).join(' '));
+ const isCookingGenre=genreProfile.id==='cooking';
+ const isCookingWorkflow=intent.shots.length>1&&isCookingGenre;
+ const isStrictAtomicProcess=genreProfile.actionComplexityPolicy==='strict_atomic_physical';
+ const isNonCookingStrictFoleyProcess=
+  !isCookingGenre&&isStrictAtomicProcess&&genreProfile.audioPolicy.mode==='diegetic_foley_only';
  const methods:string[]=[],clips:string[]=[],generationDurations:number[]=[];
  const spokenEntityIds=new Set<string>();
  for(const [index,s] of intent.shots.entries()){
@@ -288,6 +606,8 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
   const entities=s.entityIds.map(id=>intent.entities.find(e=>e.id===id)!);
   const anchors=[...new Set(s.entityIds.flatMap(id=>refs.has(id)?[refs.get(id)!]:[]))];
   const keyframeAnchors=[...new Set(s.entityIds.flatMap(id=>dnaRefs.has(id)?[dnaRefs.get(id)!]:refs.has(id)?[refs.get(id)!]:[]))];
+  const shotMediumLock=resolveEffectiveMediumLock(intent,s)??intentMediumLock;
+  const mergedHardConstraints=dedupeConstraints([effectiveIntentHardConstraints,s.hardConstraints]);
   if(s.boundary==='morph'||(s.boundary!=='continuous'&&s.boundary!=='extend'&&s.strategy!=='t2v'))requireOk(anchors.length<=3,'REFERENCE_LIMIT_UNVERIFIED: more than 3 required anchors');
   if(intent.shots.length>1&&s.audio&&/\b(bgm|background music|soundtrack|score|melody|nhạc nền|giai điệu|nhạc du dương|nhạc acoustic)\b/i.test(s.audio.replace(NEGATED_BGM_RE,''))){
    warnings.push(s.id+': avoid per-shot background music/melody in multi-shot videoConcat workflows; keep shot audio to SFX/ASMR/dialogue and mix BGM in post.');
@@ -344,39 +664,64 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
   const cleanFrameDialogueGuard=hasDialogue&&!NO_SUBTITLE_RE.test(`${s.action} ${s.audio??''}`)
    ?'Clean frame, no subtitles, no on-screen text, no narrator voiceover.'
    :undefined;
-  const cookingAudio=isCookingWorkflow
-   ?(/\bno\s+(?:background\s+)?music\b|không\s+nhạc\s+nền/i.test(s.audio??'')
+  const hasExplicitNoMusic=/\bno\s+(?:background\s+)?music\b|không\s+nhạc\s+nền/i.test(s.audio??'');
+  const shotAudio=isCookingWorkflow
+   ?(hasExplicitNoMusic
      ?s.audio
      :[s.audio,'Pure natural kitchen ASMR sound only, NO background music, NO voiceover.'].filter(Boolean).join(' '))
-   :intent.shots.length>1
-     ?(/\bno\s+(?:background\s+)?music\b|không\s+nhạc\s+nền/i.test(s.audio??'')
-       ?s.audio
-       :[s.audio,hasDialogue?'Consistent quiet natural room ambience and clean spoken dialogue only, NO background music, NO sudden stock laughter.':'Consistent quiet natural room ambience and diegetic sound only, NO background music, NO sudden stock laughter.'].filter(Boolean).join(' '))
-     :s.audio;
+   :isNonCookingStrictFoleyProcess
+     ?(s.audio?.trim()
+       ?(intent.shots.length>1&&!hasExplicitNoMusic&&!genreProfile.audioPolicy.allowsBackgroundMusic?`${s.audio.trim().replace(/[.]+$/,'')}. NO background music.`:s.audio)
+       :(intent.shots.length>1
+         ?(genreProfile.audioPolicy.allowsVoiceover
+           ?`${genreProfile.audioPolicy.primaryFoley}. NO background music.`
+           :'Pure natural tactile foley and quiet room ambience only, NO background music, NO voiceover.')
+         :s.audio))
+     :intent.shots.length>1
+       ?(hasExplicitNoMusic
+         ?s.audio
+         :[s.audio,hasDialogue?'Consistent quiet natural room ambience and clean spoken dialogue only, NO background music, NO sudden stock laughter.':'Consistent quiet natural room ambience and diegetic sound only, NO background music, NO sudden stock laughter.'].filter(Boolean).join(' '))
+       :s.audio;
   const visual=options.shotVisuals?.get(s.id);
   const stateCue=[visual?.visualStart?'Opening visible state: '+visual.visualStart:undefined,visual?.visualEnd?'Ending visible state: '+visual.visualEnd:undefined].filter(Boolean).join('. ');
   const shotContinuity=[transitionCue,squareSafeCue,cookingFrameGuard,cleanFrameDialogueGuard,stateCue].filter(Boolean).join(' ')||undefined;
+  const videoSpatial=[s.spatial,s.initialContainment].filter(Boolean).filter((v,idx,arr)=>arr.findIndex(x=>x!.toLowerCase()===v!.toLowerCase())===idx).join('; ')||undefined;
+  const shotPromptRole:PromptRole=s.promptRole??'video';
   const compiledShot=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({
    camera:s.camera,
    core:[s.action],
-   spatial:s.spatial,
+   spatial:videoSpatial,
    environment:s.environment,
    lighting:s.lighting,
    dialogue:s.dialogue,
    lipSync:lipSyncDirective,
-   audio:cookingAudio,
+   audio:shotAudio,
    style:intent.style,
+   mediumLock:shotMediumLock,
+   hardConstraints:mergedHardConstraints,
+   promptRole:shotPromptRole,
    entities:shotEntities,
    continuity:shotContinuity,
   }));
   if(compiledShot.compacted)warnings.push(s.id+': entity/style descriptors were auto-compacted to stay within Flow\'s 1150-char prompt limit.');
   const text=compiledShot.text;
+  recordCompiledPromptCheck(a+'p',text,shotPromptRole,{
+   hardConstraints:mergedHardConstraints,
+   mediumLock:shotMediumLock,
+   style:intent.style,
+   dialogue:s.dialogue,
+   audio:shotAudio,
+   speakerIds:s.speakerIds,
+  },s.id);
   if(s.boundary==='morph'){
    method='interpolation';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);
    requireOk(c,'INTERPOLATION_DURATION_UNSUPPORTED');
    const morphCue=[squareSafeCue,'Full-bleed edge-to-edge frame with no white borders, letterbox bars, decorative frames, or text.'].filter(Boolean).join(' ');
-   const startRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,core:[s.startFrame,visual?.visualStart],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:shotEntities,continuity:morphCue,isStillKeyframe:true}));
-   const endRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,core:[s.endFrame,visual?.visualEnd],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:shotEntities,continuity:morphCue,isStillKeyframe:true}));
+   const startSlots=buildStartKeyframeSlots(s,intent,visual?.visualStart);
+   const startRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,startingState:startSlots.startingState,core:startSlots.core,spatial:startSlots.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,mediumLock:shotMediumLock,hardConstraints:mergedHardConstraints,entities:shotEntities,continuity:morphCue,promptRole:'start_frame',isStillKeyframe:true}));
+   const endRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,endingState:[s.endFrame,visual?.visualEnd].filter(Boolean).join('. ')||undefined,spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,mediumLock:shotMediumLock,hardConstraints:mergedHardConstraints,entities:shotEntities,continuity:morphCue,promptRole:'end_frame',isStillKeyframe:true}));
+   recordCompiledPromptCheck(a+'startp',startRes.text,'start_frame',{isStillKeyframe:true,hardConstraints:mergedHardConstraints,mediumLock:shotMediumLock,style:intent.style},s.id);
+   recordCompiledPromptCheck(a+'endp',endRes.text,'end_frame',{isStillKeyframe:true,hardConstraints:mergedHardConstraints,mediumLock:shotMediumLock,style:intent.style},s.id);
    start=image(a+'start',startRes.text,x-330,y,keyframeAnchors);
    end=image(a+'end',endRes.text,x-330,y+165,keyframeAnchors.length?keyframeAnchors:[start]);
   }else if(s.boundary==='extend'){
@@ -398,13 +743,17 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
    method='t2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'T2V_DURATION_UNSUPPORTED');
   }else if(s.strategy==='keyframe_i2v'){
    method='i2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'KEYFRAME_I2V_UNSUPPORTED');
+   const startSlots=buildStartKeyframeSlots(s,intent,visual?.visualStart);
    const keyPrompt=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({
     camera:s.camera,
-    core:[visual?.visualStart??s.action],
-    spatial:s.spatial,
+    startingState:startSlots.startingState,
+    core:startSlots.core,
+    spatial:startSlots.spatial,
     environment:s.environment,
     lighting:s.lighting,
     style:intent.style,
+    mediumLock:shotMediumLock,
+    hardConstraints:mergedHardConstraints,
     entities:shotEntities,
     continuity:[
      activeEntities.some(isCharacterEntity)
@@ -412,25 +761,33 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
       :'Composed starting keyframe locking exact subject placement, physical surface details and environment before motion, full-bleed edge-to-edge with no white borders, letterbox bars, decorative frames, or text.',
      squareSafeCue,
     ].filter(Boolean).join(' '),
+    promptRole:'start_frame',
     isStillKeyframe:true,
    }));
+   recordCompiledPromptCheck(a+'keyp',keyPrompt.text,'start_frame',{isStillKeyframe:true,hardConstraints:mergedHardConstraints,mediumLock:shotMediumLock,style:intent.style},s.id);
    start=image(a+'key',keyPrompt.text,x-330,y,keyframeAnchors);
   }else if(s.strategy==='reference'||anchors.length){
    if(s.strategy==='reference')requireOk(anchors.length>0,'REFERENCE_REQUIRES_STRICT_ENTITY');
    method='reference';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);
    if(!c){
     method='i2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'STRICT_IDENTITY_UNSUPPORTED');
+    const startSlots=buildStartKeyframeSlots(s,intent,visual?.visualStart);
     const keyPrompt=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({
      camera:s.camera,
-     core:[visual?.visualStart??s.action],
-     spatial:s.spatial,
+     startingState:startSlots.startingState,
+     core:startSlots.core,
+     spatial:startSlots.spatial,
      environment:s.environment,
      lighting:s.lighting,
      style:intent.style,
+     mediumLock:shotMediumLock,
+     hardConstraints:mergedHardConstraints,
      entities:shotEntities,
      continuity:['Single still keyframe before the motion, full-bleed edge-to-edge with no white borders, letterbox bars, decorative frames, or text.',squareSafeCue].filter(Boolean).join(' '),
+     promptRole:'start_frame',
      isStillKeyframe:true,
     }));
+    recordCompiledPromptCheck(a+'keyp',keyPrompt.text,'start_frame',{isStillKeyframe:true,hardConstraints:mergedHardConstraints,mediumLock:shotMediumLock,style:intent.style},s.id);
     start=image(a+'key',keyPrompt.text,x-330,y,keyframeAnchors);
    }
   }else{c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'T2V_DURATION_UNSUPPORTED');}
@@ -449,18 +806,24 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
   if(/\b(?:golden\s+hour|bright\s+sunlight|harsh\s+noon\s+sun|sunny\s+midday)\b/i.test(lightWeatherProbe)&&/\b(?:heavy\s+downpour|torrential\s+rain|pitch\s+dark|midnight|blizzard|thick\s+storm\s+night)\b/i.test(lightWeatherProbe)){
    warnings.push(`CONFLICTING_LIGHTING_WEATHER:${s.id} — shot mixes contradictory lighting and weather/time cues; align lighting with the physical scene so Google Flow Veo renders consistent light.`);
   }
-  const camProbe=`${s.camera??''} ${s.action}`.toLowerCase();
-  const camMoveMatches=[
-   /\bdolly\s*(?:in|out|zoom|back|forward)\b/i,
-   /\borbit(?:ing)?\b|\b360[- ]?degree\b/i,
-   /\b(?:whip\s+)?pan\s*(?:left|right|across)\b/i,
-   /\btilt\s*(?:up|down)\b/i,
-   /\bcrane\s*(?:up|down|shot)\b|\bjib\b/i,
-   /\bzoom\s*(?:in|out)\b/i,
-   /\bdrone\s+(?:fly[- ]?through|pull[- ]?back|sweep)\b/i,
-  ].filter(re=>re.test(camProbe)).length;
-  if(camMoveMatches>=2){
-   warnings.push(`MULTI_CAMERA_MOVE_IN_SHOT:${s.id} — shot stacks ${camMoveMatches} distinct camera movements in one ${s.durationSeconds}s Google Flow clip; keep at most 1 smooth camera move per clip or split into separate shots.`);
+  const shotContradictions=detectPromptContradictions(s.action,{
+   promptRole:shotPromptRole,
+   camera:s.camera,
+   spatial:s.spatial,
+   initialContainment:s.initialContainment,
+   style:intent.style,
+   mediumLock:shotMediumLock,
+   dialogue:s.dialogue,
+   audio:s.audio,
+   speakerIds:s.speakerIds,
+   hardConstraints:mergedHardConstraints,
+  });
+  for(const contradiction of shotContradictions){
+   if(contradiction.code==='MULTI_CAMERA_MOVE_CONFLICT'){
+    warnings.push(`MULTI_CAMERA_MOVE_IN_SHOT:${s.id} — ${contradiction.message} ${contradiction.suggestedFix}`);
+   }else{
+    warnings.push(`${contradiction.code}:${s.id} — ${contradiction.message} ${contradiction.suggestedFix}`);
+   }
   }
   const buzzwordProbe=`${s.action} ${s.lighting??''} ${s.camera??''} ${intent.style??''}`;
   const buzzwords=new Set((buzzwordProbe.match(/\b(?:epic|stunning|masterpiece|ultra\s*hd|8k|gorgeous|perfect|awesome|incredible|film[- ]look|high\s+quality|award[- ]winning)\b/gi)??[]).map(w=>w.toLowerCase()));
@@ -468,6 +831,14 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
    warnings.push(`ABSTRACT_BUZZWORD_OVERLOAD:${s.id} — shot uses ${buzzwords.size} abstract buzzwords (${[...buzzwords].slice(0,5).join(', ')}); replace vague adjectives with concrete physical lighting, lens, texture, and action cues tailored for Google Flow.`);
   }
   clips.push(a);methods.push(method);generationDurations.push(actual);
+ }
+ const hasHardLockScope=effectiveIntentHardConstraints.length>0||intent.shots.some(s=>Boolean(s.hardConstraints?.length));
+ if(hasHardLockScope){
+  const firstCompiledError=promptContradictions.find(item=>item.contradiction.severity==='error');
+  requireOk(
+   !firstCompiledError,
+   `PROMPT_CONTRADICTION_BLOCKED — ${firstCompiledError?.nodeAlias??'prompt'}: [${firstCompiledError?.contradiction.code??'CONTRADICTION'}] ${firstCompiledError?.contradiction.message??''}`,
+  );
  }
  if(intent.shots.length>1){
   for(const spId of spokenEntityIds){
@@ -479,19 +850,21 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
  }
  const strictIds=intent.entities.filter(e=>e.consistency==='strict').map(e=>e.id);
  if(strictIds.length>=2&&intent.shots.length>=3&&intent.shots.every(s=>strictIds.every(id=>s.entityIds.includes(id)))){warnings.push('All shots bind every strict entity; verify whether solo shots should list only on-screen entityIds for cleaner identity consistency.');}
- if(intent.shots.length>=3&&refs.size===1&&methods.every(m=>m==='reference')&&/(?:cook|recipe|tutorial|how.?to|process|step|diy|timelapse|transform|nấu|ẩm thực|món ăn|hướng dẫn|quy trình|biến hình)/i.test(intent.genre+' '+(intent.style??'')+' '+intent.shots.map(s=>s.action).join(' '))){
+ if(intent.shots.length>=3&&refs.size===1&&methods.every(m=>m==='reference')&&(isStrictAtomicProcess||genreProfile.id==='before_after')){
   warnings.push('All shots in this process/transformation video share one static reference anchor; consider mixing strategy="t2v", strategy="keyframe_i2v", boundary="continuous", or boundary="morph" so early stages are not locked to the final state.');
  }
  if(isCookingWorkflow&&intent.shots.length>=5&&!intent.shots.some(s=>s.boundary==='continuous')){
   warnings.push('Multi-shot cooking workflow has no boundary="continuous" (videoLastFrame->i2v) chains; chain same-space wok/pan stages and plating->hero shots with boundary="continuous" for consistent cookware and dish progression.');
  }
  const narrativeProbe=`${intent.genre} ${intent.style??''} ${intent.shots.map(s=>s.action).join(' ')}`;
- const isPureSceneryOrAbstract=/\b(?:landscape|scenery|montage|abstract|timelapse|time-lapse|nature|b-roll|architecture|phong cảnh|thiên nhiên|kiến trúc)\b/i.test(intent.genre+' '+(intent.style??''))&&!CHARACTER_ENTITY_RE.test(narrativeProbe);
- if(!isCookingWorkflow&&!isPureSceneryOrAbstract&&intent.shots.length>=2&&refs.size===0&&(CHARACTER_ENTITY_RE.test(narrativeProbe)||/\b(?:story|drama|short\s*film|narrative|family|emotional|romance|comedy|sitcom|commercial|ad|product|animation|anime|phim|câu\s*chuyện|cảm\s*động|gia\s*đình|quảng\s*cáo|hoạt\s*hình)\b/i.test(intent.genre+' '+(intent.style??'')))){
+ const isPureSceneryOrAbstract=
+  genreProfile.id==='abstract_experimental'||
+  (/\b(?:landscape|scenery|montage|abstract|timelapse|time-lapse|nature|b-roll|architecture|phong cảnh|thiên nhiên|kiến trúc)\b/i.test(intent.genre+' '+(intent.style??''))&&!CHARACTER_ENTITY_RE.test(narrativeProbe));
+ if(!isStrictAtomicProcess&&!isPureSceneryOrAbstract&&intent.shots.length>=2&&refs.size===0&&(CHARACTER_ENTITY_RE.test(narrativeProbe)||/\b(?:story|drama|short\s*film|narrative|family|emotional|romance|comedy|sitcom|commercial|ad|product|animation|anime|phim|câu\s*chuyện|cảm\s*động|gia\s*đình|quảng\s*cáo|hoạt\s*hình)\b/i.test(intent.genre+' '+(intent.style??'')))){
   warnings.push('NO_STRICT_ANCHOR_IN_NARRATIVE: this multi-shot story/character/product workflow has 0 strict anchors, so every shot risks drifting faces, outfits, and props; declare 1-2 consistency="strict" entities (with exact face, hair, outfit & sleeves or product materials) and bind them across shots before building.');
  }
  const hasCharacterAnchor=intent.entities.some(e=>e.consistency==='strict'&&refs.has(e.id)&&isCharacterEntity(e));
- if(!isCookingWorkflow&&hasCharacterAnchor&&intent.shots.length>=3&&!intent.shots.some(s=>/\b(?:close[- ]?up|cu\b|ecu\b|macro|intimate|eyes|gaze|eyeline|reaction|expression|portrait|tight\s+shot|cận\s*cảnh|ánh\s*mắt|biểu\s*cảm)\b/i.test(`${s.camera??''} ${s.action}`))){
+ if(!isStrictAtomicProcess&&hasCharacterAnchor&&intent.shots.length>=3&&!intent.shots.some(s=>/\b(?:close[- ]?up|cu\b|ecu\b|macro|intimate|eyes|gaze|eyeline|reaction|expression|portrait|tight\s+shot|cận\s*cảnh|ánh\s*mắt|biểu\s*cảm)\b/i.test(`${s.camera??''} ${s.action}`))){
   warnings.push('MISSING_EMOTIONAL_CLOSEUP: this 3+ shot character film has no close-up reaction/eyeline beat; add at least one intimate close-up on the character\'s eyes or subtle expression so the story lands emotionally.');
  }
  let target=clips[0];
@@ -510,5 +883,5 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
  requireOk(!issues.length,'COMPILED_DAG_INVALID:'+(issues[0]?.code??''));
  const descriptor={genre:intent.genre,targetDurationSeconds:intent.durationSeconds,aspectRatio:effectiveAspect,fps:intent.fps??24,
   shots:intent.shots.map((s,i)=>({id:s.id,alias:clips[i],method:methods[i],durationSeconds:s.durationSeconds,boundary:s.boundary}))};
- return {nodes,edges,methods,warnings,targetDurationSeconds:intent.durationSeconds,shotCount:intent.shots.length,descriptor,atomic:true as const};
+ return {nodes,edges,methods,warnings,targetDurationSeconds:intent.durationSeconds,shotCount:intent.shots.length,descriptor,genreProfile,promptContradictions,atomic:true as const};
 }

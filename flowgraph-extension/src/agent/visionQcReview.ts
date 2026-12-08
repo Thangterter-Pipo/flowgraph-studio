@@ -2,6 +2,7 @@ import { AgentClient } from './AgentClient';
 import type { VisualFrame } from './qcFrameCapture';
 import type { FilmBible } from './filmBible';
 import { qcPromptFingerprint } from './qcPromptIdentity';
+import type { TemporalQcSummary } from './evaluation/TemporalVisualQc';
 
 export type VisionFinding={
  category:'identity'|'wardrobe'|'location'|'style'|'composition'|'motion'|'artifact'|'action'|'other';
@@ -15,6 +16,7 @@ export type VisionReview={
  bibleRevision:number;model:string;frameCount:number;checkedAt:number;
  verdict:'acceptable'|'needs_review'|'needs_regeneration';summary:string;
  findings:VisionFinding[];limitations:string[];
+ temporal?:TemporalQcSummary;
 };
 export function parseVisionResponse(raw:string):Pick<VisionReview,'verdict'|'summary'|'findings'|'limitations'>{
  const fence=String.fromCharCode(96).repeat(3);
@@ -55,7 +57,7 @@ function textContext(bible:FilmBible,shotPrompt:string):string{
 export async function inspectMediaWithVision(args:{
  projectId:string;nodeId:string;mediaId:string;mediaType:'image'|'video';
  bible:FilmBible;shotPrompt:string;frames:VisualFrame[];referenceFrames?:VisualFrame[];
- signal?:AbortSignal;client?:AgentClient;
+ signal?:AbortSignal;client?:Pick<AgentClient,'analyzeImages'>;
 }):Promise<VisionReview>{
  const {projectId,nodeId,mediaId,mediaType,bible,shotPrompt,frames,signal}=args;
  const references=args.referenceFrames??[];

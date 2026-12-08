@@ -30,6 +30,7 @@ export interface JsonSchemaNode {
   type?: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean';
   description?: string;
   enum?: readonly (string | number)[];
+  anyOf?: readonly JsonSchemaNode[];
   properties?: Record<string, JsonSchemaNode>;
   required?: string[];
   additionalProperties?: boolean;
@@ -83,6 +84,15 @@ const EMPTY_OBJECT_PARAMS: JsonObjectSchema = {
 const STORY_COMPONENT_ENUM_NOTE =
   'Valid Universal Story DNA component keys: theme, genre, characters, roles, traits, world, setting, time, initial_state, motivation, goal, trigger, actions, objects, interactions, obstacles, turning_points, climax, outcome, final_state.';
 
+const OBJECT_LEDGER_JSON_SCHEMA: JsonSchemaNode = {
+  description:
+    'Optional ObjectStateLedger ({ initialObjects, transitions?, shots? }) or array of ObjectLedgerEntry objects for state conservation and start-keyframe containment.',
+  anyOf: [
+    { type: 'object' },
+    { type: 'array', maxItems: 64, items: { type: 'object' } },
+  ],
+};
+
 export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
   type: 'object',
   additionalProperties: false,
@@ -90,12 +100,35 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
   description: 'Complete structured video intent with entities and shots.',
   properties: {
     genre: { type: 'string', minLength: 1, description: 'Video genre/theme (e.g., "sci-fi short", "cooking asmr").' },
+    genreId: {
+      type: 'string',
+      maxLength: 80,
+      description: 'Optional canonical 23-genre ID (e.g., "cooking", "asmr", "process_manufacturing", "cinematic_story").',
+    },
     durationSeconds: { type: 'number', minimum: 1, maximum: 180, description: 'Target total runtime in seconds (1..180).' },
     aspectRatio: { type: 'string', enum: ['9:16', '16:9', '1:1'], description: 'Target frame aspect ratio.' },
     fps: { type: 'number', enum: [24, 25, 30, 60] },
     style: { type: 'string', description: 'Visual style anchor across all shots.' },
+    mediumLock: {
+      type: 'string',
+      maxLength: 200,
+      description: 'Optional locked visual medium propagated across anchors, keyframes, and shots (e.g., "3D anime").',
+    },
+    hardConstraints: {
+      type: 'array',
+      maxItems: 32,
+      items: { type: 'string', minLength: 1, maxLength: 300 },
+      description: 'Immutable user brief hard constraints propagated across all compiled prompts.',
+    },
     serviceTier: { type: 'string', enum: ['SERVICE_TIER_ENTRY', 'SERVICE_TIER_INTERMEDIATE', 'SERVICE_TIER_ADVANCED'] },
     qualityTarget: { type: 'string', enum: ['draft', 'standard', 'master'] },
+    atomicActions: {
+      type: 'array',
+      maxItems: 64,
+      items: { type: 'object' },
+      description: 'Optional atomic physical action specifications with calibrated timing budgets.',
+    },
+    objectLedger: OBJECT_LEDGER_JSON_SCHEMA,
     entities: {
       type: 'array',
       maxItems: 12,
@@ -160,6 +193,11 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
           lighting: { type: 'string', description: 'Lighting direction, atmosphere, and natural palette words.' },
           environment: { type: 'string', description: 'Spatial setting and recurring props in this shot.' },
           spatial: { type: 'string', maxLength: 400, description: 'Left/Center/Right blocking and prop cardinality lock.' },
+          initialContainment: {
+            type: 'string',
+            maxLength: 600,
+            description: 'Explicit affirmative container/surface placement for Stage-1 start keyframes.',
+          },
           dialogue: { type: 'string', maxLength: 500, description: 'Verbatim spoken line(s) for Veo/Omni lip-sync.' },
           speakerIds: { type: 'array', items: { type: 'string' }, description: 'Subset of entityIds speaking in this shot.' },
           audio: { type: 'string', description: 'Diegetic SFX, Foley, or ambience cue.' },
@@ -173,6 +211,25 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
           startFrame: { type: 'string', description: 'Required visual description when boundary="morph".' },
           endFrame: { type: 'string', description: 'Required visual description when boundary="morph".' },
           strategy: { type: 'string', enum: ['auto', 't2v', 'keyframe_i2v', 'reference'], description: 'Generation strategy per shot.' },
+          promptRole: {
+            type: 'string',
+            enum: ['image', 'video', 'reference', 'start_frame', 'end_frame', 'repair'],
+            description: 'Optional compiled prompt role override.',
+          },
+          mediumLock: { type: 'string', maxLength: 200, description: 'Optional shot-level visual medium lock.' },
+          hardConstraints: {
+            type: 'array',
+            maxItems: 24,
+            items: { type: 'string', minLength: 1, maxLength: 300 },
+            description: 'Optional shot-level hard constraints.',
+          },
+          atomicActions: {
+            type: 'array',
+            maxItems: 24,
+            items: { type: 'object' },
+            description: 'Optional shot-level atomic physical action specs.',
+          },
+          objectLedger: OBJECT_LEDGER_JSON_SCHEMA,
         },
       },
     },
@@ -180,7 +237,22 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
   },
 };
 
-const SCRIPT_FACTS_SCHEMA: JsonSchemaNode = {type:'array',maxItems:80,items:{type:'object',additionalProperties:false,required:['key','value'],properties:{key:{type:'string',maxLength:80},value:{type:'string',maxLength:600}}}};
+const SCRIPT_FACTS_SCHEMA: JsonSchemaNode = {
+  type: 'array',
+  maxItems: 80,
+  items: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['key', 'value'],
+    properties: {
+      key: { type: 'string', maxLength: 80 },
+      value: { type: 'string', maxLength: 600 },
+      objectId: { type: 'string', maxLength: 100 },
+      container: { type: 'string', maxLength: 200 },
+      quantity: { anyOf: [{ type: 'number', minimum: 0 }, { type: 'string', enum: ['unverified'] }] },
+    },
+  },
+};
 export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
   // === Graph & Workflow Planning Tools (15) ===
   {
@@ -190,8 +262,8 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     description: formatMcpDoc({
       what: 'Compiles a structured multi-shot video intent into a validated FlowGraph DAG plan without modifying the canvas or spending credits.',
       when: 'Call when designing a new multi-shot video or commercial before applying nodes onto the canvas.',
-      params: 'intent (object): genre, durationSeconds, aspectRatio ("9:16"|"16:9"|"1:1"), entities[] (Character DNA/voice/consistency), shots[] (action, durationSeconds, entityIds, boundary, strategy).',
-      returns: 'JSON plan summary containing planId, compiled node/edge counts, validation warnings, and credit/capability analysis.',
+      params: 'intent (object): genre, optional genreId, durationSeconds, aspectRatio ("9:16"|"16:9"|"1:1"), optional mediumLock, hardConstraints[], atomicActions[], objectLedger, entities[] (Character DNA/voice/consistency), shots[] (action, durationSeconds, entityIds, boundary, strategy, initialContainment); optional storyDnaId, screenplay, overrideIntentLock.',
+      returns: 'JSON plan summary containing planId, compiled node/edge counts, genreProfile, optimizerSummary, validation warnings, and credit/capability analysis.',
     }),
     annotations: { readOnlyHint: true, openWorldHint: false },
     parameters: {
@@ -199,13 +271,24 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
       properties: {
         intent: VIDEO_INTENT_JSON_SCHEMA,
         storyDnaId: {type:'string',minLength:1,maxLength:128,description:'Saved Story DNA ID scoped to active project. Omit intent to compile a draft directly, or supply refined intent.'},
+        overrideIntentLock: {
+          type: 'boolean',
+          description: 'Set true ONLY when the user explicitly overrides a previously locked CreativeBriefLock constraint.',
+        },
         screenplay: {type:'object',additionalProperties:false,required:['version','brief','audience','message','initialState','finalState','shots'],properties:{
           version:{type:'integer',enum:[1]},brief:{type:'string',maxLength:2000},audience:{type:'string',maxLength:600},message:{type:'string',maxLength:600},
           initialState:SCRIPT_FACTS_SCHEMA,finalState:SCRIPT_FACTS_SCHEMA,
+          atomicActions:{type:'array',maxItems:64,items:{type:'object'}},
+          objectLedger:{type:'object'},
+          genrePolicy:{type:'object'},
+          stitchTrimSeconds:{type:'number',minimum:0,maximum:5},
           shots:{type:'array',minItems:1,maxItems:24,items:{type:'object',additionalProperties:false,required:['shotId','sceneId','beatIds','purpose','preconditions','changes','acceptanceCriteria'],properties:{
             shotId:{type:'string'},sceneId:{type:'string'},beatIds:{type:'array',maxItems:24,items:{type:'string'}},purpose:{type:'string',maxLength:600},
             emotionalPurpose:{type:'string',maxLength:600},timeJump:{type:'string',maxLength:600,description:'Actual elapsed story-time jump only. Omit or use none for continuous action; never invent a jump on continuous/extend boundaries.'},
-            actionBeats:{type:'array',minItems:1,maxItems:12,description:'Sequential visible actions with separate setup, execution and end hold. For repeated cutting/handling, specify both repetitions and secondsPerRepetition; budget uses the greater of minimumSeconds and their product. Split overloaded shots; real waiting uses explicit timeline cuts.',items:{type:'object',additionalProperties:false,required:['action','minimumSeconds'],properties:{action:{type:'string',maxLength:240},minimumSeconds:{type:'number',minimum:0.25,maximum:15},repetitions:{type:'integer',minimum:1,maximum:100},secondsPerRepetition:{type:'number',minimum:0.25,maximum:15}}}},
+            initialContainment:{type:'string',maxLength:600},
+            atomicActions:{type:'array',maxItems:24,items:{type:'object'}},
+            objectTransitions:{type:'array',maxItems:48,items:{type:'object'}},
+            actionBeats:{type:'array',minItems:1,maxItems:12,description:'Sequential visible actions with separate setup, execution and end hold. For repeated cutting/handling, specify both repetitions and secondsPerRepetition; budget uses the greater of minimumSeconds and their product. Split overloaded shots; real waiting uses explicit timeline cuts.',items:{type:'object',additionalProperties:false,required:['action','minimumSeconds'],properties:{action:{type:'string',maxLength:240},minimumSeconds:{type:'number',minimum:0.25,maximum:15},repetitions:{type:'integer',minimum:1,maximum:100},secondsPerRepetition:{type:'number',minimum:0.25,maximum:15},verbClass:{type:'string',maxLength:80},setupSeconds:{type:'number',minimum:0,maximum:15},transitionSeconds:{type:'number',minimum:0,maximum:15},resultHoldSeconds:{type:'number',minimum:0,maximum:15}}}},
             visualStart:{type:'string',maxLength:240,description:'Visible starting state for still keyframe and motion prompt.'},
             visualEnd:{type:'string',maxLength:240,description:'Visible ending state for motion prompt.'},
             cinematography:{type:'object',additionalProperties:false,required:['scale','movement'],properties:{
@@ -214,7 +297,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
               angle:{type:'string',maxLength:200},framing:{type:'string',maxLength:200},focus:{type:'string',maxLength:200},lighting:{type:'string',maxLength:200}
             }},
             preconditions:SCRIPT_FACTS_SCHEMA,
-            changes:{type:'array',maxItems:40,items:{type:'object',additionalProperties:false,required:['key','before','after'],properties:{key:{type:'string',maxLength:80},before:{type:'string',maxLength:600},after:{type:'string',maxLength:600}}}},
+            changes:{type:'array',maxItems:40,items:{type:'object',additionalProperties:false,required:['key','before','after'],properties:{key:{type:'string',maxLength:80},before:{type:'string',maxLength:600},after:{type:'string',maxLength:600},objectId:{type:'string',maxLength:100},sourceContainer:{type:'string',maxLength:200},destinationContainer:{type:'string',maxLength:200},quantityDelta:{type:'number'}}}},
             acceptanceCriteria:{type:'array',minItems:1,maxItems:12,items:{type:'string',maxLength:600}}
           }}}
         }}
@@ -705,10 +788,10 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     title: 'Run Autonomous QC',
     category: 'qc',
     description: formatMcpDoc({
-      what: 'Inspects sampled video/image frames of rendered nodes using the configured Vision model (up to 4 nodes per call).',
-      when: 'Call when visual quality inspection is requested on rendered clips.',
-      params: 'Optional nodeIds[] filter, limit (integer 1..4), fresh (boolean to force rescan).',
-      returns: 'JSON sampled-frame vision review findings and remaining QC turn budget.',
+      what: 'Inspects sampled or dense temporal video/image frames of rendered nodes using the configured Vision model (up to 4 nodes per call).',
+      when: 'Call when visual quality inspection is requested on rendered clips or Stage-1 keyframes.',
+      params: 'Optional nodeIds[] filter, limit (integer 1..4), fresh (boolean to force rescan), qcLevel (integer 1..5 temporal QC depth), includeImages (boolean to inspect t2i/imageSelect/imageUpscale/videoLastFrame nodes).',
+      returns: 'JSON vision review findings, temporal QC summary, and remaining QC turn budget.',
     }),
     annotations: { readOnlyHint: false, openWorldHint: true },
     parameters: {
@@ -717,6 +800,16 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
         nodeIds: { type: 'array', items: { type: 'string' } },
         limit: { type: 'integer', minimum: 1, maximum: 4 },
         fresh: { type: 'boolean', description: 'Rescan existing evidence when it is stale or lacks full brief.' },
+        qcLevel: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 5,
+          description: 'Optional 5-level Temporal Visual QC depth (1=sampled stills, 2=0.25s dense canvas anomaly scan, 3=dense+Vision bursts, 4=cross-shot continuity, 5=final film review).',
+        },
+        includeImages: {
+          type: 'boolean',
+          description: 'Include rendered Stage-1/intermediate image nodes (t2i, imageSelect, imageUpscale, videoLastFrame) in QC.',
+        },
       },
       additionalProperties: false,
     },
@@ -728,7 +821,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     description: formatMcpDoc({
       what: 'Builds a read-only prompt repair proposal for one shot from fresh QC evidence without editing or rendering.',
       when: 'Call when QC identifies a specific shot prompt defect and you want to compute exact downstream invalidation.',
-      params: 'nodeId (string, required), optional revisedPrompt (max 1150 chars).',
+      params: 'nodeId (string, required), optional revisedPrompt (max 1150 chars), optional maxRepairCredits.',
       returns: 'JSON repair plan with planId, originalPrompt, proposedPrompt, preserveNodeIds, and regenerateNodeIds.',
     }),
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -737,6 +830,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
       properties: {
         nodeId: { type: 'string', minLength: 1 },
         revisedPrompt: { type: 'string', maxLength: 1150 },
+        maxRepairCredits: { type: 'number', minimum: 0, description: 'Optional maximum credit budget for selective repair.' },
       },
       required: ['nodeId'],
       additionalProperties: false,
@@ -846,7 +940,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     description: formatMcpDoc({
       what: 'Updates one section of the project Film Bible using optimistic concurrency control (expectedRevision).',
       when: 'Call after get_film_bible to save confirmed character DNA, style, locations, shots, or project metadata.',
-      params: 'section (project|style|characters|locations|shots|decisions), expectedRevision (integer from get_film_bible), optional id, fields (allowed section keys only: project=[title,logline,genre,targetDuration,aspectRatio]; style=[visual,camera,lighting,pacing,audio]; characters=[name,description,voice,dna,referenceMediaId]; locations/shots/decisions=[name,description,referenceMediaId]).',
+      params: 'section (project|style|characters|locations|shots|decisions), expectedRevision (integer from get_film_bible), optional id, fields (allowed section keys only: project=[title,logline,genre,targetDuration,aspectRatio]; style=[visual,camera,lighting,pacing,audio]; characters=[name,description,voice,dna,referenceMediaId]; locations/shots/decisions=[name,description,referenceMediaId]), optional genreId, overrideIntentLock.',
       returns: 'JSON updated Film Bible revision receipt or conflict error.',
     }),
     annotations: { destructiveHint: false, openWorldHint: false },
@@ -857,8 +951,14 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
         expectedRevision: { type: 'integer', description: 'Latest revision from get_film_bible.' },
         id: { type: 'string', description: 'Stable entry ID for characters/locations/shots/decisions.' },
         fields: { type: 'object', description: 'Allowed section fields object.' },
+        genreId: { type: 'string', maxLength: 80, description: 'Optional canonical 23-genre ID.' },
+        overrideIntentLock: {
+          type: 'boolean',
+          description: 'Set true ONLY when the user explicitly overrides a previously locked CreativeBriefLock canon attribute.',
+        },
       },
       required: ['section', 'expectedRevision', 'fields'],
+      additionalProperties: false,
     },
   },
   {
@@ -1053,7 +1153,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     description: formatMcpDoc({
       what: 'Saves a Universal Story DNA blueprint (universal_story_v1) with narrative components, structure beats, and causal variation rules.',
       when: 'Call when structuring an extensible story or cooking/process series before generating variations.',
-      params: 'story (object with theme, genre, setting, characters[], initial_state, outcome), structure ({type, beats[] min 2}), optional id, enabled_components, disabled_components, presentation, variation.',
+      params: 'story (object with theme, genre, setting, characters[], initial_state, outcome), structure ({type, beats[] min 2}), optional id, genreId, hardConstraints[], overrideIntentLock, enabled_components, disabled_components, presentation, variation.',
       returns: 'JSON confirmation with saved Story DNA ID.',
     }),
     annotations: { destructiveHint: false, openWorldHint: false },
@@ -1061,6 +1161,17 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
       type: 'object',
       properties: {
         id: { type: 'string' },
+        genreId: { type: 'string', maxLength: 80, description: 'Optional canonical 23-genre ID.' },
+        hardConstraints: {
+          type: 'array',
+          maxItems: 32,
+          items: { type: 'string', minLength: 1, maxLength: 300 },
+          description: 'Optional immutable user brief hard constraints.',
+        },
+        overrideIntentLock: {
+          type: 'boolean',
+          description: 'Set true ONLY when the user explicitly overrides a previously locked CreativeBriefLock canon attribute.',
+        },
         enabled_components: { type: 'array', items: { type: 'string' }, description: STORY_COMPONENT_ENUM_NOTE },
         disabled_components: { type: 'array', items: { type: 'string' }, description: STORY_COMPONENT_ENUM_NOTE },
         story: {

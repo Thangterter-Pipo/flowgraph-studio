@@ -1,29 +1,91 @@
+import type { PromptRole } from './PromptContradictionDetector';
+
 export type EntityDna={ageGender?:string;face?:string;hair?:string;wardrobe?:string;proportions?:string;accessories?:string;personality?:string;forbiddenDrift?:string};
 export type AnchorMode='auto'|'single_hero'|'dna_sheet'|'dna_sheet_to_hero';
 export type Entity={id:string;description:string;consistency:string;voice?:string;dna?:EntityDna;anchorMode?:AnchorMode;referenceNodeId?:string};
-export type Shot={id:string;action:string;camera?:string;lighting?:string;environment?:string;spatial?:string;dialogue?:string;speakerIds?:string[];audio?:string;durationSeconds:number;entityIds:string[];boundary:string;startFrame?:string;endFrame?:string;strategy?:'auto'|'t2v'|'reference'|'keyframe_i2v'};
-export type Intent={genre:string;durationSeconds:number;aspectRatio:string;fps?:number;style?:string;serviceTier?:string;qualityTarget?:'draft'|'standard'|'master';entities:Entity[];shots:Shot[];crossfadeSeconds?:number};
+export type Shot={
+ id:string;
+ action:string;
+ camera?:string;
+ lighting?:string;
+ environment?:string;
+ spatial?:string;
+ initialContainment?:string;
+ dialogue?:string;
+ speakerIds?:string[];
+ audio?:string;
+ durationSeconds:number;
+ entityIds:string[];
+ boundary:string;
+ startFrame?:string;
+ endFrame?:string;
+ strategy?:'auto'|'t2v'|'reference'|'keyframe_i2v';
+ promptRole?:PromptRole;
+ mediumLock?:string;
+ hardConstraints?:string[];
+ atomicActions?:Record<string,unknown>[];
+ objectLedger?:Record<string,unknown>[]|Record<string,unknown>;
+};
+export type Intent={
+ genre:string;
+ genreId?:string;
+ durationSeconds:number;
+ aspectRatio:string;
+ fps?:number;
+ style?:string;
+ mediumLock?:string;
+ hardConstraints?:string[];
+ serviceTier?:string;
+ qualityTarget?:'draft'|'standard'|'master';
+ entities:Entity[];
+ shots:Shot[];
+ crossfadeSeconds?:number;
+ atomicActions?:Record<string,unknown>[];
+ objectLedger?:Record<string,unknown>[]|Record<string,unknown>;
+};
+
 const idPattern=/^[A-Za-z][\w-]{0,39}$/;
 const allowedBoundary=new Set(['initial','hard_cut','match_cut','cut_on_action','beat_cut','whip_pan','continuous','extend','morph','crossfade']);
+const ALLOWED_PROMPT_ROLES:readonly PromptRole[]=['image','video','reference','start_frame','end_frame','repair'];
 export const requireOk=(ok:unknown,reason:string)=>{if(!ok)throw new Error(reason);};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const string=(v:unknown,max=800):v is string=>typeof v==='string'&&v.trim().length>0&&v.length<=max;
 const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const absent=(v:unknown):boolean=>v===undefined||v===null||(typeof v==='string'&&!v.trim());
 const optionalText=(v:unknown,max:number):boolean=>v===undefined||v===null||(typeof v==='string'&&v.length<=max);
-const ALLOWED_INTENT_KEYS=['genre','durationSeconds','aspectRatio','fps','style','serviceTier','qualityTarget','entities','shots','crossfadeSeconds'];
+const optionalStringArray=(v:unknown,maxItems:number,maxLen:number):v is string[]|undefined|null=>
+ v===undefined||v===null||(Array.isArray(v)&&v.length<=maxItems&&v.every(item=>typeof item==='string'&&item.trim().length>0&&item.length<=maxLen));
+const optionalRecordArray=(v:unknown,maxItems:number):v is Record<string,unknown>[]|undefined|null=>
+ v===undefined||v===null||(Array.isArray(v)&&v.length<=maxItems&&v.every(record));
+const optionalLedger=(v:unknown,maxItems:number):v is Record<string,unknown>[]|Record<string,unknown>|undefined|null=>
+ v===undefined||v===null||record(v)||(Array.isArray(v)&&v.length<=maxItems&&v.every(record));
+
+const ALLOWED_INTENT_KEYS=[
+ 'genre','genreId','durationSeconds','aspectRatio','fps','style','mediumLock','hardConstraints',
+ 'serviceTier','qualityTarget','entities','shots','crossfadeSeconds','atomicActions','objectLedger',
+];
 const ALLOWED_ENTITY_KEYS=['id','description','consistency','voice','dna','anchorMode','referenceNodeId'];
 const ALLOWED_DNA_KEYS=['ageGender','face','hair','wardrobe','proportions','accessories','personality','forbiddenDrift'] as const;
 const ALLOWED_ANCHOR_MODES=['auto','single_hero','dna_sheet','dna_sheet_to_hero'];
-const ALLOWED_SHOT_KEYS=['id','action','camera','lighting','environment','spatial','dialogue','speakerIds','audio','durationSeconds','entityIds','boundary','startFrame','endFrame','strategy'];
+const ALLOWED_SHOT_KEYS=[
+ 'id','action','camera','lighting','environment','spatial','initialContainment','dialogue','speakerIds','audio',
+ 'durationSeconds','entityIds','boundary','startFrame','endFrame','strategy','promptRole','mediumLock',
+ 'hardConstraints','atomicActions','objectLedger',
+];
+
 export function parseVideoIntent(input:unknown):Intent{
  requireOk(record(input),'INVALID_INTENT — intent must be a JSON object.');
  const v=input as Intent;
  const badIntentKeys=Object.keys(v).filter(k=>!ALLOWED_INTENT_KEYS.includes(k));
  requireOk(!badIntentKeys.length,`UNKNOWN_INTENT_FIELD — Unexpected intent key(s): [${badIntentKeys.join(', ')}]. Allowed: ${ALLOWED_INTENT_KEYS.join(', ')}.`);
  requireOk(string(v.genre,100)&&finite(v.durationSeconds)&&v.durationSeconds>=1&&v.durationSeconds<=180,`INVALID_DELIVERY — genre (1..100 chars) and durationSeconds (1..180) required; got genre=${JSON.stringify(v.genre)}, durationSeconds=${JSON.stringify(v.durationSeconds)}.`);
+ requireOk(optionalText(v.genreId,80),`INVALID_GENRE_ID — genreId must be a string <= 80 chars.`);
  requireOk(['9:16','16:9','1:1'].includes(v.aspectRatio)&&[24,25,30,60].includes(v.fps??24),`INVALID_FORMAT — aspectRatio must be 9:16, 16:9, or 1:1 (got ${JSON.stringify(v.aspectRatio)}); fps must be 24, 25, 30, or 60.`);
  requireOk(optionalText(v.style,500),`INVALID_STYLE — style must be a string <= 500 chars (got length ${typeof v.style==='string'?v.style.length:typeof v.style}).`);
+ requireOk(optionalText(v.mediumLock,200),`INVALID_MEDIUM_LOCK — mediumLock must be a string <= 200 chars.`);
+ requireOk(optionalStringArray(v.hardConstraints,32,300),`INVALID_HARD_CONSTRAINTS — hardConstraints must be an array(0..32) of non-empty strings <= 300 chars.`);
+ requireOk(optionalRecordArray(v.atomicActions,64),`INVALID_ATOMIC_ACTIONS — atomicActions must be an array(0..64) of action objects.`);
+ requireOk(optionalLedger(v.objectLedger,64),`INVALID_OBJECT_LEDGER — objectLedger must be an object or array(0..64) of ledger entry objects.`);
  const normTier=absent(v.serviceTier)?undefined:v.serviceTier;
  requireOk(normTier===undefined||['SERVICE_TIER_ENTRY','SERVICE_TIER_INTERMEDIATE','SERVICE_TIER_ADVANCED'].includes(normTier),`INVALID_SERVICE_TIER — got ${JSON.stringify(v.serviceTier)}.`);
  const normQuality=absent(v.qualityTarget)?undefined:v.qualityTarget;
@@ -57,7 +119,14 @@ export function parseVideoIntent(input:unknown):Intent{
   requireOk(allowedBoundary.has(s.boundary)&&(i===0?s.boundary==='initial'||s.boundary==='morph':s.boundary!=='initial'),`INVALID_BOUNDARY — shots[${i}] (${s.id}) boundary=${JSON.stringify(s.boundary)} invalid (shot 0 must be "initial" or "morph"; shots 1+ cannot be "initial").`);
   for(const k of ['camera','lighting','environment','audio','startFrame','endFrame'] as const)requireOk(optionalText(s[k],800),`INVALID_SHOT_FIELD_${k.toUpperCase()} — shots[${i}].${k} must be string <= 800 chars.`);
   requireOk(optionalText(s.spatial,400),`INVALID_SHOT_FIELD_SPATIAL — shots[${i}].spatial must be string <= 400 chars.`);
+  requireOk(optionalText(s.initialContainment,600),`INVALID_SHOT_FIELD_INITIAL_CONTAINMENT — shots[${i}].initialContainment must be string <= 600 chars.`);
   requireOk(optionalText(s.dialogue,500),`INVALID_SHOT_FIELD_DIALOGUE — shots[${i}].dialogue must be string <= 500 chars.`);
+  requireOk(optionalText(s.mediumLock,200),`INVALID_SHOT_FIELD_MEDIUM_LOCK — shots[${i}].mediumLock must be string <= 200 chars.`);
+  requireOk(optionalStringArray(s.hardConstraints,24,300),`INVALID_SHOT_HARD_CONSTRAINTS — shots[${i}].hardConstraints must be an array(0..24) of non-empty strings <= 300 chars.`);
+  requireOk(optionalRecordArray(s.atomicActions,24),`INVALID_SHOT_ATOMIC_ACTIONS — shots[${i}].atomicActions must be an array(0..24) of action objects.`);
+  requireOk(optionalLedger(s.objectLedger,48),`INVALID_SHOT_OBJECT_LEDGER — shots[${i}].objectLedger must be an object or array(0..48) of ledger entry objects.`);
+  const normRole=absent(s.promptRole)?undefined:s.promptRole;
+  requireOk(normRole===undefined||ALLOWED_PROMPT_ROLES.includes(normRole),`INVALID_SHOT_PROMPT_ROLE — shots[${i}].promptRole=${JSON.stringify(s.promptRole)} must be one of [${ALLOWED_PROMPT_ROLES.join(', ')}].`);
   const normStrategy=absent(s.strategy)?undefined:s.strategy;
   requireOk(normStrategy===undefined||['auto','t2v','reference','keyframe_i2v'].includes(normStrategy),`INVALID_SHOT_STRATEGY — shots[${i}].strategy=${JSON.stringify(s.strategy)} must be auto, t2v, keyframe_i2v, or reference.`);
   if(s.boundary==='morph')requireOk(string(s.startFrame)&&string(s.endFrame),`MORPH_ENDPOINTS_REQUIRED — shots[${i}] (${s.id}) with boundary="morph" requires non-empty startFrame and endFrame.`);
@@ -70,9 +139,49 @@ export function parseVideoIntent(input:unknown):Intent{
  const shotSum=v.shots.reduce((a,s)=>a+s.durationSeconds,0);
  requireOk(Math.abs(shotSum-cross*overlap-v.durationSeconds)<0.01,`TIMELINE_DURATION_MISMATCH — sum(shots.durationSeconds)=${shotSum}s minus crossfadeOverlap(${cross*overlap}s) != intent.durationSeconds(${v.durationSeconds}s).`);
  // Null/blank means no attached reference; never coerce an actual ID or bypass receipt validation.
- const {style,serviceTier:_st,qualityTarget:_qt,...base}=v;
+ const {style,genreId,mediumLock,hardConstraints,atomicActions,objectLedger,serviceTier:_st,qualityTarget:_qt,...base}=v;
  void _st; void _qt;
- return {...base,...(!absent(style)?{style}:{}),...(normTier?{serviceTier:normTier}:{}),...(normQuality?{qualityTarget:normQuality}:{}),
-  entities:v.entities.map(e=>{const {voice,dna,anchorMode,referenceNodeId,...rest}=e;const cleanDna=dna?Object.fromEntries(ALLOWED_DNA_KEYS.map(k=>[k,typeof dna[k]==='string'?dna[k]!.trim():'']).filter(([,val])=>Boolean(val))) as EntityDna:undefined;const am=absent(anchorMode)?undefined:anchorMode;return {...rest,...(!absent(voice)?{voice}:{}),...(cleanDna&&Object.keys(cleanDna).length?{dna:cleanDna}:{}),...(am?{anchorMode:am}:{}),...(!absent(referenceNodeId)?{referenceNodeId}:{})};}),
-  shots:v.shots.map(s=>{const {camera,lighting,environment,spatial,dialogue,speakerIds,audio,startFrame,endFrame,strategy,...rest}=s;const st=absent(strategy)?undefined:strategy;return {...rest,...(!absent(camera)?{camera}:{}),...(!absent(lighting)?{lighting}:{}),...(!absent(environment)?{environment}:{}),...(!absent(spatial)?{spatial}:{}),...(!absent(dialogue)?{dialogue}:{}),...(Array.isArray(speakerIds)?{speakerIds}:{}),...(!absent(audio)?{audio}:{}),...(!absent(startFrame)?{startFrame}:{}),...(!absent(endFrame)?{endFrame}:{}),...(st?{strategy:st}:{})};})};
+ const cleanIntentHard=Array.isArray(hardConstraints)?hardConstraints.map(c=>c.trim()).filter(Boolean):undefined;
+ return {
+  ...base,
+  ...(!absent(genreId)?{genreId:genreId!.trim()}:{}),
+  ...(!absent(style)?{style}:{}),
+  ...(!absent(mediumLock)?{mediumLock:mediumLock!.trim()}:{}),
+  ...(cleanIntentHard?.length?{hardConstraints:cleanIntentHard}:{}),
+  ...(Array.isArray(atomicActions)&&atomicActions.length?{atomicActions}:{}),
+  ...(objectLedger!==undefined&&objectLedger!==null?{objectLedger}:{}),
+  ...(normTier?{serviceTier:normTier}:{}),
+  ...(normQuality?{qualityTarget:normQuality}:{}),
+  entities:v.entities.map(e=>{
+   const {voice,dna,anchorMode,referenceNodeId,...rest}=e;
+   const cleanDna=dna?Object.fromEntries(ALLOWED_DNA_KEYS.map(k=>[k,typeof dna[k]==='string'?dna[k]!.trim():'']).filter(([,val])=>Boolean(val))) as EntityDna:undefined;
+   const am=absent(anchorMode)?undefined:anchorMode;
+   return {...rest,...(!absent(voice)?{voice}:{}),...(cleanDna&&Object.keys(cleanDna).length?{dna:cleanDna}:{}),...(am?{anchorMode:am}:{}),...(!absent(referenceNodeId)?{referenceNodeId}:{})};
+  }),
+  shots:v.shots.map(s=>{
+   const {camera,lighting,environment,spatial,initialContainment,dialogue,speakerIds,audio,startFrame,endFrame,strategy,promptRole,mediumLock:shotMediumLock,hardConstraints:shotHard,atomicActions:shotActions,objectLedger:shotLedger,...rest}=s;
+   const st=absent(strategy)?undefined:strategy;
+   const pr=absent(promptRole)?undefined:promptRole;
+   const cleanShotHard=Array.isArray(shotHard)?shotHard.map(c=>c.trim()).filter(Boolean):undefined;
+   return {
+    ...rest,
+    ...(!absent(camera)?{camera}:{}),
+    ...(!absent(lighting)?{lighting}:{}),
+    ...(!absent(environment)?{environment}:{}),
+    ...(!absent(spatial)?{spatial}:{}),
+    ...(!absent(initialContainment)?{initialContainment:initialContainment!.trim()}:{}),
+    ...(!absent(dialogue)?{dialogue}:{}),
+    ...(Array.isArray(speakerIds)?{speakerIds}:{}),
+    ...(!absent(audio)?{audio}:{}),
+    ...(!absent(startFrame)?{startFrame}:{}),
+    ...(!absent(endFrame)?{endFrame}:{}),
+    ...(st?{strategy:st}:{}),
+    ...(pr?{promptRole:pr}:{}),
+    ...(!absent(shotMediumLock)?{mediumLock:shotMediumLock!.trim()}:{}),
+    ...(cleanShotHard?.length?{hardConstraints:cleanShotHard}:{}),
+    ...(Array.isArray(shotActions)&&shotActions.length?{atomicActions:shotActions}:{}),
+    ...(shotLedger!==undefined&&shotLedger!==null?{objectLedger:shotLedger}:{}),
+   };
+  }),
+ };
 }
