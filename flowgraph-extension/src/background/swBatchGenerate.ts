@@ -10,7 +10,12 @@ import {
 } from '../shared/bridge';
 import { bridgeError, projectIdFromUrl } from './swHelpers';
 import { MEDIA_WAIT_VIDEO_MS } from '../shared/timeouts';
-import { claimGenerationMediaCancellation, throwIfGenerationAborted, waitWhileNotAborted } from '../shared/generationAbort';
+import {
+  claimGenerationMediaCancellation,
+  generationAbortedError,
+  throwIfGenerationAborted,
+  waitWhileNotAborted,
+} from '../shared/generationAbort';
 import {
   FLOW_BATCH_CAPTCHA_ACTION,
   FLOW_BATCH_CAPTCHA_SLOT,
@@ -45,6 +50,7 @@ export interface SwBatchGenerateDeps {
     projectId: string,
   ) => Promise<NormalizedMediaRef>;
   emitGenerateProgress: (requestId: string | undefined, mediaId: string | undefined) => void;
+  recordBatchOperation?: (requestId: string | undefined, projectId: string, operationId: string) => void;
   cancelMedia?: (projectId: string, mediaId: string) => Promise<unknown>;
   /** Receives an already-sanitized per-variant record after every dispatched T2I batch. */
   recordT2iBatchDiagnostic?: (record: T2iBatchDiagnostic) => void;
@@ -313,6 +319,97 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
 
   const flowBatchPollers = new Map<number, FlowBatchVideoPoller>();
 
+  interface ActiveBatchPoll {
+    tabId: number;
+    projectId: string;
+    requestId?: string;
+    operationId?: string;
+    mediaId?: string;
+    stopped: boolean;
+  }
+
+  const activeBatchPolls = new Set<ActiveBatchPoll>();
+  const stoppedBatchMediaIds = new Set<string>();
+  const stoppedBatchOperationIds = new Set<string>();
+  const MAX_STOPPED_BATCH_TARGETS = 256;
+
+  function addBoundedTarget(set: Set<string>, id: string | undefined): void {
+    if (!id) return;
+    if (!set.has(id) && set.size >= MAX_STOPPED_BATCH_TARGETS) {
+      const oldest = set.values().next().value;
+      if (oldest !== undefined) set.delete(oldest);
+    }
+    set.add(id);
+  }
+
+  function stopBatchPolling(filter?: {
+    requestId?: string;
+    projectId?: string;
+    mediaId?: string;
+    operationId?: string;
+    tabId?: number;
+  }): number {
+    if (filter?.mediaId) addBoundedTarget(stoppedBatchMediaIds, filter.mediaId);
+    if (filter?.operationId) addBoundedTarget(stoppedBatchOperationIds, filter.operationId);
+    let stoppedCount = 0;
+    const hasSpecificId = Boolean(filter?.requestId || filter?.mediaId || filter?.operationId);
+    for (const poll of [...activeBatchPolls]) {
+      const matches = !filter
+        || (Boolean(filter.requestId) && poll.requestId === filter.requestId)
+        || (Boolean(filter.mediaId) && poll.mediaId === filter.mediaId)
+        || (Boolean(filter.operationId) && poll.operationId === filter.operationId)
+        || (!hasSpecificId && filter.tabId !== undefined && poll.tabId === filter.tabId)
+        || (!hasSpecificId && Boolean(filter.projectId) && poll.projectId === filter.projectId);
+      if (!matches) continue;
+      poll.stopped = true;
+      addBoundedTarget(stoppedBatchOperationIds, poll.operationId);
+      addBoundedTarget(stoppedBatchMediaIds, poll.mediaId);
+      activeBatchPolls.delete(poll);
+      stoppedCount += 1;
+    }
+    if (filter?.tabId !== undefined && !hasSpecificId) {
+      flowBatchPollers.delete(filter.tabId);
+    }
+    return stoppedCount;
+  }
+
+  async function abortWithRecordedBatchDetails(
+    requestId: string | undefined,
+    projectId: string,
+    details: { mediaId?: string; operationId?: string; stopped?: boolean },
+  ): Promise<void> {
+    try {
+      throwIfGenerationAborted(requestId);
+      if (
+        details.stopped
+        || (details.mediaId && stoppedBatchMediaIds.has(details.mediaId))
+        || (details.operationId && stoppedBatchOperationIds.has(details.operationId))
+      ) {
+        throw generationAbortedError();
+      }
+    } catch (error) {
+      stopBatchPolling({
+        requestId,
+        projectId,
+        mediaId: details.mediaId,
+        operationId: details.operationId,
+      });
+      if (details.mediaId && deps.cancelMedia) {
+        const canCancel = requestId ? claimGenerationMediaCancellation(requestId, details.mediaId) : true;
+        if (canCancel) {
+          await deps.cancelMedia(projectId, details.mediaId).catch(() => undefined);
+        }
+      }
+      if (error && typeof error === 'object') {
+        Object.assign(error, {
+          ...(details.mediaId ? { mediaId: details.mediaId } : {}),
+          ...(details.operationId ? { operationId: details.operationId } : {}),
+        });
+      }
+      throw error;
+    }
+  }
+
   function flowBatchPollerForTab(tabId: number): FlowBatchVideoPoller {
     const existing = flowBatchPollers.get(tabId);
     if (existing) return existing;
@@ -403,21 +500,62 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
   ): Promise<{ mediaId: string; previewUrl?: string }> {
     const poller = flowBatchPollerForTab(tabId);
     poller.rememberOperation(operationId, projectId);
+    await abortWithRecordedBatchDetails(requestId, projectId, { operationId });
+
+    const pollEntry: ActiveBatchPoll = {
+      tabId,
+      projectId,
+      requestId,
+      operationId,
+      stopped: false,
+    };
+    activeBatchPolls.add(pollEntry);
     const deadline = Date.now() + MEDIA_WAIT_VIDEO_MS;
     let complaint = '';
 
-    while (Date.now() <= deadline) {
-      throwIfGenerationAborted(requestId);
-      const result = await poller.pollOperation(operationId, projectId);
-      complaint = result.complaint ?? complaint;
-      if (result.mediaId) {
-        deps.emitGenerateProgress(requestId, result.mediaId);
-        return {
-          mediaId: result.mediaId,
-          previewUrl: result.url,
-        };
+    try {
+      while (Date.now() <= deadline) {
+        await abortWithRecordedBatchDetails(requestId, projectId, {
+          operationId,
+          mediaId: pollEntry.mediaId,
+          stopped: pollEntry.stopped,
+        });
+        const result = await poller.pollOperation(operationId, projectId);
+        complaint = result.complaint ?? complaint;
+        if (result.mediaId) {
+          pollEntry.mediaId = result.mediaId;
+          deps.emitGenerateProgress(requestId, result.mediaId);
+          await abortWithRecordedBatchDetails(requestId, projectId, {
+            operationId,
+            mediaId: result.mediaId,
+            stopped: pollEntry.stopped,
+          });
+          return {
+            mediaId: result.mediaId,
+            previewUrl: result.url,
+          };
+        }
+        const sleepDeadline = Date.now() + 3_000;
+        while (Date.now() < sleepDeadline) {
+          await abortWithRecordedBatchDetails(requestId, projectId, {
+            operationId,
+            mediaId: pollEntry.mediaId,
+            stopped: pollEntry.stopped,
+          });
+          const slice = Math.min(200, sleepDeadline - Date.now());
+          if (slice <= 0) break;
+          await waitForBatchOffset(slice, requestId).catch(async (err) => {
+            await abortWithRecordedBatchDetails(requestId, projectId, {
+              operationId,
+              mediaId: pollEntry.mediaId,
+              stopped: true,
+            });
+            throw err;
+          });
+        }
       }
-      await waitForBatchOffset(3_000, requestId);
+    } finally {
+      activeBatchPolls.delete(pollEntry);
     }
 
     throw bridgeError(
@@ -435,16 +573,19 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     requestId?: string,
   ): Promise<NormalizedMediaRef> {
     const operation = readFlowOperation(firstFlowBatchPayload(responseText, rpcId));
+    const effectiveProjectId = operation.projectId ?? payload.projectId;
+    flowBatchPollerForTab(tabId).rememberOperation(operation.operationId, effectiveProjectId);
+    deps.recordBatchOperation?.(requestId, effectiveProjectId, operation.operationId);
     const media = await waitForFlowBatchOperationMedia(
       tabId,
       operation.operationId,
-      operation.projectId ?? payload.projectId,
+      effectiveProjectId,
       requestId,
     );
     return deps.completeGenerate(requestId, {
       mediaId: media.mediaId,
       type: 'VIDEO',
-      projectId: operation.projectId ?? payload.projectId,
+      projectId: effectiveProjectId,
       workflowId: operation.operationId,
       previewUrl: media.previewUrl,
     }, payload.projectId);
@@ -581,17 +722,21 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       }),
       120_000,
     );
-    throwIfGenerationAborted(requestId);
 
     const submitted = readFlowTextVideoSubmit(
       firstFlowBatchPayload(result.text, FLOW_BATCH_RPC.GENERATE_VIDEO_TEXT),
     );
+    const effectiveProjectId = submitted.projectId ?? payload.projectId;
     deps.emitGenerateProgress(requestId, submitted.mediaId);
+    await abortWithRecordedBatchDetails(requestId, effectiveProjectId, {
+      mediaId: submitted.mediaId,
+      operationId: submitted.workflowId,
+    });
 
     return deps.completeGenerate(requestId, {
       mediaId: submitted.mediaId,
       type: 'VIDEO',
-      projectId: submitted.projectId ?? payload.projectId,
+      projectId: effectiveProjectId,
       workflowId: submitted.workflowId,
     }, payload.projectId);
   }
@@ -620,6 +765,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
 
     throwIfGenerationAborted(requestId);
     const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+    throwIfGenerationAborted(requestId);
     const fReq = buildFlowFirstFrameVideoRequest({
       prompt,
       projectId: payload.projectId,
@@ -636,7 +782,6 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       }),
       120_000,
     );
-    throwIfGenerationAborted(requestId);
     return completeOperationBackedBatchVideo(
       tab.id,
       payload,
@@ -670,6 +815,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
 
     throwIfGenerationAborted(requestId);
     const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+    throwIfGenerationAborted(requestId);
     const fReq = buildFlowFirstLastVideoRequest({
       prompt,
       projectId: payload.projectId,
@@ -687,7 +833,6 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       }),
       120_000,
     );
-    throwIfGenerationAborted(requestId);
     return completeOperationBackedBatchVideo(
       tab.id,
       payload,
@@ -722,6 +867,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
 
     throwIfGenerationAborted(requestId);
     const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
+    throwIfGenerationAborted(requestId);
     const fReq = buildFlowReferenceVideoRequest({
       prompt,
       projectId: payload.projectId,
@@ -738,7 +884,6 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       }),
       120_000,
     );
-    throwIfGenerationAborted(requestId);
     return completeOperationBackedBatchVideo(
       tab.id,
       payload,
@@ -752,6 +897,9 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     payload: MediaStatusPayload,
     expectedType?: 'IMAGE' | 'VIDEO',
   ): Promise<MediaStatusData | undefined> {
+    if (stoppedBatchMediaIds.has(payload.mediaId)) {
+      return { status: 'CANCELED' };
+    }
     const tab = await deps.findFlowTab(payload.projectId);
     if (!tab?.id) return undefined;
     const liveProjectId = projectIdFromUrl(tab.url ?? '');
@@ -795,6 +943,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     generateInterpolationViaBatch,
     generateReferenceVideoViaBatch,
     pollFlowBatchMediaStatus,
+    stopBatchPolling,
   };
 }
 

@@ -107,7 +107,7 @@ describe('customTemplateStorage persistence, cleanup & quota safety', () => {
     expect(JSON.parse(storage.getItem(TEMPLATE_STORAGE_KEY) ?? '[]')).toEqual([]);
   });
 
-  it('skips orphan captureAndPersistCanvasPreview when localStorage.setItem throws QuotaExceededError', async () => {
+  it('surfaces QuotaExceededError and skips orphan captureAndPersistCanvasPreview when localStorage.setItem fails', async () => {
     const captureSpy = vi
       .spyOn(templatePreviewMedia, 'captureAndPersistCanvasPreview')
       .mockResolvedValue({ kind: 'image', src: 'idb:orphan-key', alt: 'Orphan', aspect: '16/9' });
@@ -115,19 +115,20 @@ describe('customTemplateStorage persistence, cleanup & quota safety', () => {
     const storage = memoryStorage(true);
 
     const n1 = node('n1', 't2i', 0, 0, { config: { prompt: 'Sunset' } });
-    const returned = saveCustomTemplate(
-      {
-        title: 'Quota Template',
-        description: 'Should not write orphan idb preview',
-        category: 'custom',
-        tags: [],
-        nodes: [n1],
-        edges: [],
-      },
-      storage,
-    );
+    expect(() =>
+      saveCustomTemplate(
+        {
+          title: 'Quota Template',
+          description: 'Should not write orphan idb preview',
+          category: 'custom',
+          tags: [],
+          nodes: [n1],
+          edges: [],
+        },
+        storage,
+      ),
+    ).toThrow(/Quota/i);
 
-    expect(returned.id).toMatch(/^custom-tpl-/);
     expect(warnSpy).toHaveBeenCalled();
     expect(captureSpy).not.toHaveBeenCalled();
     expect(storage.getItem(TEMPLATE_STORAGE_KEY)).toBeNull();

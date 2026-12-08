@@ -7,6 +7,7 @@ import {
   shouldFailClosedOnMediaBindFailure,
   slotSourcesContainExactMediaId,
 } from '../../src/shared/generationPreflight';
+import { FLOW_READ_REFERENCE_CHIP_IDS_SRC } from '../../src/background/referenceMediaIdentity';
 
 const workerSource = () => readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
 
@@ -129,14 +130,17 @@ describe('fail-closed media binding', () => {
     // Exact /asb/ fingerprint and UUID predicates now run in the same
     // synchronous DOM evaluation as row.click(), not in two separate probes.
     const bind = source.slice(source.indexOf('async function bindRealtimeReferenceMedia('), source.indexOf('async function bindRealtimeMode('));
+    expect(bind).toContain('FLOW_READ_REFERENCE_CHIP_IDS_SRC');
     expect(bind).toContain("uuid(u)===id||(fp&&fingerprint(u)===fp)");
     expect(bind).toContain('exact.length>1');
     expect(bind).toContain("row.click();return {state:'selected',search}");
     expect(bind).toContain("visibility!=='hidden'");
-    expect(bind).toContain("closest('flow-base-prompt-box')");
     expect(bind).toContain("'__unverified__'");
     expect(bind).not.toContain('Exact picker asset changed before selection.');
-    expect(source).toContain("button.chip-container[aria-label=\"Thành phần\"]");
+    expect(FLOW_READ_REFERENCE_CHIP_IDS_SRC).toContain("closest('flow-base-prompt-box, flow-prompt-box')");
+    expect(FLOW_READ_REFERENCE_CHIP_IDS_SRC).toContain("'__unverified__'");
+    expect(FLOW_READ_REFERENCE_CHIP_IDS_SRC).toContain('button.chip-container[aria-label="Thành phần"]');
+    expect(FLOW_READ_REFERENCE_CHIP_IDS_SRC).toContain('rect.width > 0 && rect.height > 0');
     expect(source).not.toContain("type: 'FLOWGRAPH_INTERNAL_SET_COMPONENT_MODE'");
     expect(source).toContain('rect.width > 0 && rect.height > 0');
   });

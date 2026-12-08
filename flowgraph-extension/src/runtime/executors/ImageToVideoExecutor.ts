@@ -2,13 +2,17 @@
 // previous node, requests real I2V generation, polls, returns video MediaRef.
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
-import { asMedia, asText, mediaRefFromPayload, mergeCharacterDna } from '../RuntimeValue';
-import { RuntimeError, toRuntimeError } from '../RuntimeError';
+import { asMedia, asText, mergeCharacterDna } from '../RuntimeValue';
+import { RuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
-import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { createMediaJobLease, generateCancellable } from './generateCancellable';
-import { parseOptionalInt, parseOptionalSeed, resolveExecutorModelKey, resolveVideoDurationSeconds } from './modelKeyPolicy';
+import { resolveExecutorModelKey } from './modelKeyPolicy';
 import { isImageArtifact, loadImageArtifact, linkedFlowImageArtifact, linkFlowImageArtifact } from '../image/ImageArtifactStore';
+import {
+  applyDraftVideoOverrides,
+  completeVideoGeneration,
+  isVideoGenerationRetryable,
+  resolveReferenceImageAssets,
+} from './videoGenerationHelpers';
 
 export interface ImageToVideoExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -78,13 +82,8 @@ export class ImageToVideoExecutor implements NodeExecutor {
     const rawPrompt = asText(context.inputs.prompt) ?? String(context.config.prompt ?? '');
     const characterInput = context.inputs.characters || context.inputs.character;
     const prompt = mergeCharacterDna(rawPrompt.trim(), characterInput, isRefMode ? 'SCENE EXECUTION' : 'MOTION EXECUTION');
-    const isDraft = context.context.qualityMode === 'DRAFT';
-    const duration = resolveVideoDurationSeconds({ isDraft, config: context.config });
-    const targetResolution = isDraft
-      ? '720p'
-      : (context.config.targetResolution !== undefined || context.config.resolution !== undefined
-        ? String(context.config.targetResolution ?? context.config.resolution)
-        : undefined);
+    const overrides = applyDraftVideoOverrides(context);
+    const { isDraft } = overrides;
     // Draft may only swap in the cheap Omni key when the node itself is Omni (or
     // unset); a Veo node must never be submitted as Omni (live 2026-10-31 01:48).
     const refModeConfig = isRefMode && typeof context.config.usageKey === 'string' && /^abra_i2v_/i.test(context.config.usageKey)
@@ -105,39 +104,20 @@ export class ImageToVideoExecutor implements NodeExecutor {
     }
 
     let flowStartImageId = '';
-    const imageRefs: Array<{ mediaId: string; imageUsageType: string }> = [];
+    let imageRefs: Array<{ mediaId: string; imageUsageType: string }> = [];
 
     if (isRefMode) {
-      if (refItems.length > 3) {
-        throw new RuntimeError('INVALID_INPUT', 'Image-to-Video supports at most 3 Reference images.', { nodeId: context.nodeId });
-      }
-      const seenRawIds = new Set<string>();
-      const seenResolvedIds = new Set<string>();
-      for (const item of refItems) {
-        if (item.type !== 'image' || !item.value || typeof item.value !== 'object' || !('mediaId' in item.value)) {
-          throw new RuntimeError('INVALID_INPUT', 'Image-to-Video Reference inputs must strictly be IMAGE MediaRefs.', { nodeId: context.nodeId });
-        }
-        const refItem = item.value as { mediaId?: string; projectId?: string; type?: string };
-        const rawId = String(refItem.mediaId ?? '').trim();
-        if (!rawId) {
-          throw new RuntimeError('INVALID_INPUT', 'Reference Image has empty mediaId.', { nodeId: context.nodeId });
-        }
-        if (refItem.type !== 'IMAGE') {
-          throw new RuntimeError('INVALID_INPUT', `Reference Image ${rawId} is of type ${refItem.type}, expected IMAGE.`, { nodeId: context.nodeId });
-        }
-        if (refItem.projectId !== projectId) {
-          throw new RuntimeError('PROJECT_ISOLATION', `Reference Image ${rawId} belongs to project ${refItem.projectId}, not the active project ${projectId}.`, { nodeId: context.nodeId });
-        }
-        if (seenRawIds.has(rawId)) continue;
-        seenRawIds.add(rawId);
-        const resolvedId = isImageArtifact(rawId)
-          ? await resolveFlowUpscaleInput(this.adapter, rawId, projectId, context, abortSignal)
-          : rawId;
-        const dedupeKey = resolvedId.toLowerCase();
-        if (seenResolvedIds.has(dedupeKey)) continue;
-        seenResolvedIds.add(dedupeKey);
-        imageRefs.push({ mediaId: resolvedId, imageUsageType: 'IMAGE_USAGE_TYPE_ASSET' });
-      }
+      imageRefs = await resolveReferenceImageAssets({
+        rawInput: rawRefs,
+        projectId,
+        labelPrefix: 'Image-to-Video Reference',
+        maxCount: 3,
+        maxCountMessage: 'Image-to-Video supports at most 3 Reference images.',
+        adapter: this.adapter,
+        context,
+        resolveUpscale: resolveFlowUpscaleInput,
+        abortSignal,
+      });
     } else {
       if (image!.projectId !== projectId) {
         throw new RuntimeError('PROJECT_ISOLATION', `Input image belongs to project ${image!.projectId}, not the active project ${projectId}.`, { nodeId: context.nodeId });
@@ -151,98 +131,44 @@ export class ImageToVideoExecutor implements NodeExecutor {
         : image!.mediaId;
     }
 
-    const lease = createMediaJobLease(context.context);
-    try {
-      let ref;
-      try {
-        ref = await generateCancellable(this.adapter, isRefMode ? {
-          kind: 'reference',
-          projectId,
-          prompt: prompt.trim(),
-          modelKey,
-          modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
-          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-          durationSeconds: duration,
-          targetResolution,
-          batchCount: parseOptionalInt(context.config.batchCount),
-          seed: parseOptionalSeed(context.config.seed),
-          imageRefs,
-        } : {
-          kind: 'i2v',
-          projectId,
-          prompt: prompt || undefined,
-          modelKey,
-          modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
-          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-          durationSeconds: duration,
-          targetResolution,
-          batchCount: parseOptionalInt(context.config.batchCount),
-          seed: parseOptionalSeed(context.config.seed),
-          startImage: { mediaId: flowStartImageId },
-        }, context.context, abortSignal, lease.track);
-      } catch (error) {
-        throw toRuntimeError(error, context.nodeId);
-      }
-      context.context.throwIfAborted();
-
-      // The CDP generate path confirms completion directly on the signed-in Flow
-      // UI (a new video tile appeared and its mediaId was recovered from the
-      // /edit/<mediaId> URL), so the render is already proven done. The legacy
-      // aisandbox-pa bearer status API is dead for migrated flow.google accounts
-      // (AUTH_EXPIRED), so we skip polling whenever generate reports completion or
-      // hands back a resolved URL. The download step re-resolves the URL from the
-      // page when previewUrl is empty. Only when neither signal is present do we
-      // fall back to the poller below.
-      if (ref.completedViaUi || ref.previewUrl) {
-        const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
-        // A provider VIDEO mediaId or thumbnail is not an actual last frame IMAGE.
-        // Do not expose fabricated continuity references to downstream I2V nodes.
-        return {
-          outputs: { video: media },
-          result: {
-            type: 'video',
-            mediaId: ref.mediaId,
-            projectId,
-            previewUrl: ref.previewUrl ?? '',
-            mimeType: 'video/mp4',
-          },
-        };
-      }
-
-      lease.track(ref.mediaId);
-      const status = await this.poller.untilTerminal(async () => {
-        context.context.throwIfAborted();
-        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
-        return { status: poll.status, errorMessage: poll.errorMessage, data: poll.media };
-      }, { abortSignal });
-
-      if (status.status === 'CANCELED') throw new RuntimeError('CANCELLED', 'Generation was cancelled by the provider.', { nodeId: context.nodeId });
-      if (status.status === 'FAILED') throw new RuntimeError('MEDIA_FAILED', status.errorMessage ?? 'Video generation failed.', { nodeId: context.nodeId });
-      if (status.status === 'UNKNOWN') throw new RuntimeError('TIMEOUT', status.errorMessage ?? 'Polling timed out waiting for the generated video.', { nodeId: context.nodeId });
-
-      const pollMedia = status.data as { previewUrl?: string; thumbnailUrl?: string } | undefined;
-      const media = mediaRefFromPayload({ ...ref, previewUrl: pollMedia?.previewUrl });
-      // A provider VIDEO mediaId or thumbnail is not an actual last frame IMAGE.
-      // Do not expose fabricated continuity references to downstream I2V nodes.
-      return {
-        outputs: { video: media },
-        result: {
-          type: 'video',
-          mediaId: ref.mediaId,
-          projectId,
-          previewUrl: pollMedia?.previewUrl ?? '',
-          mimeType: 'video/mp4',
-        },
-      };
-    } finally {
-      lease.close();
-    }
+    return completeVideoGeneration({
+      adapter: this.adapter,
+      poller: this.poller,
+      context,
+      projectId,
+      abortSignal,
+      failedMessage: 'Video generation failed.',
+      timeoutMessage: 'Polling timed out waiting for the generated video.',
+      payload: isRefMode ? {
+        kind: 'reference',
+        projectId,
+        prompt: prompt.trim(),
+        modelKey,
+        modelLabel: overrides.modelLabel,
+        aspectRatio: overrides.aspectRatio,
+        durationSeconds: overrides.durationSeconds,
+        targetResolution: overrides.targetResolution,
+        batchCount: overrides.batchCount,
+        seed: overrides.seed,
+        imageRefs,
+      } : {
+        kind: 'i2v',
+        projectId,
+        prompt: prompt || undefined,
+        modelKey,
+        modelLabel: overrides.modelLabel,
+        aspectRatio: overrides.aspectRatio,
+        durationSeconds: overrides.durationSeconds,
+        targetResolution: overrides.targetResolution,
+        batchCount: overrides.batchCount,
+        seed: overrides.seed,
+        startImage: { mediaId: flowStartImageId },
+      },
+    });
   }
 
   retryable(error: { code: string }): boolean {
-    // Once generation was submitted, a timeout can mean the provider finished
-    // but Studio failed to attribute the clip. Never submit a duplicate on retry.
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
+    return isVideoGenerationRetryable(error);
   }
 }
 

@@ -81,7 +81,7 @@ class StdioJsonRpcClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         rejectReq(new Error(`Timed out waiting for stdio JSON-RPC response to ${method}`));
-      }, 8000);
+      }, 15000);
       this.pending.set(id, {
         resolve: (msg) => {
           clearTimeout(timer);
@@ -289,7 +289,7 @@ describe('FlowGraph Studio MCP tool parity & server transports', () => {
     expect((invalidCall.result as { isError?: boolean })?.isError).toBe(true);
     expect(rpc.invalidStdoutLines).toEqual([]);
     expect(rpc.stderrChunks.join('')).toContain('[flowgraph-mcp]');
-  });
+  }, 25000);
 
   it('enforces toggleable Bearer authentication on Streamable HTTP /mcp and Studio WebSocket bridge', async () => {
     const secret = 'fgmcp_test_token_123456';

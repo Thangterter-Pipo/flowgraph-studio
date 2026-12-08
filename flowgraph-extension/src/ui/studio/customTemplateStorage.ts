@@ -8,7 +8,6 @@ import {
   captureAndPersistCanvasPreview,
   cleanupTemplatePreviewMedia,
   defaultPreviewForTemplate,
-  extractSafeCanvasPreview,
   type TemplatePreviewMedia,
   type TemplateSampleAsset,
   type TemplateSampleAssetRole,
@@ -180,7 +179,15 @@ export function ensureSampleCharacterOutput(
 ): SampleCharacterOutputSpec | undefined {
   if (template.templateKind !== 'character') return template.sampleCharacterOutput;
   const nodes = template.nodes ?? [];
+  const nonEmptySamplePreview = template.sampleCharacterOutput?.preview?.src
+    ? template.sampleCharacterOutput.preview
+    : undefined;
+  const nonEmptyTemplatePreview = template.preview?.src ? template.preview : undefined;
+  const nonEmptyFallback = fallbackPreview?.src ? fallbackPreview : undefined;
   const basePreview =
+    nonEmptySamplePreview ??
+    nonEmptyTemplatePreview ??
+    nonEmptyFallback ??
     template.sampleCharacterOutput?.preview ??
     template.preview ??
     fallbackPreview ??
@@ -311,18 +318,69 @@ export function inferDurationFormulaFromNodes(
   };
 }
 
+const MAX_INLINE_PREVIEW_DATA_URL_CHARS = 64_000;
+
+function isOversizedInlinePreview(preview?: TemplatePreviewMedia): boolean {
+  return Boolean(
+    preview?.src &&
+      preview.src.startsWith('data:') &&
+      preview.src.length > MAX_INLINE_PREVIEW_DATA_URL_CHARS,
+  );
+}
+
+function buildCaptureCandidateNodes(
+  nodes: readonly FlowNode[],
+  title: string,
+  oversizedPreview?: TemplatePreviewMedia,
+): readonly FlowNode[] {
+  if (!oversizedPreview?.src) return nodes;
+  return [
+    ...nodes,
+    {
+      id: '__explicit_preview__',
+      type: 'flowNode',
+      position: { x: 0, y: 0 },
+      data: {
+        kind: oversizedPreview.kind === 'video' ? 't2v' : 't2i',
+        title,
+        subtitle: '',
+        tone: 'blue',
+        config: {},
+        status: 'idle',
+        result: {
+          type: oversizedPreview.kind,
+          previewUrl: oversizedPreview.src,
+        },
+      },
+    } as FlowNode,
+  ];
+}
+
 export function saveCustomTemplate(
   template: Omit<WorkflowTemplate, 'id'>,
   storage?: Pick<Storage, 'getItem' | 'setItem'>,
 ): WorkflowTemplate {
   const s = getStorage(storage);
+  if (!s) {
+    throw new Error('Không thể lưu mẫu quy trình: bộ nhớ lưu trữ không khả dụng.');
+  }
   const id = `custom-tpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const syncCanvasPreview = template.preview ?? extractSafeCanvasPreview(template.nodes);
-  const preview = syncCanvasPreview ?? defaultPreviewForTemplate(template);
+  const oversizedExplicitPreview = isOversizedInlinePreview(template.preview)
+    ? template.preview
+    : isOversizedInlinePreview(template.sampleCharacterOutput?.preview)
+      ? template.sampleCharacterOutput?.preview
+      : undefined;
+  const safeExplicitPreview =
+    template.preview && !isOversizedInlinePreview(template.preview) ? template.preview : undefined;
+  const preview = safeExplicitPreview ?? defaultPreviewForTemplate(template);
+  const safeInputSample =
+    template.sampleCharacterOutput && isOversizedInlinePreview(template.sampleCharacterOutput.preview)
+      ? { ...template.sampleCharacterOutput, preview }
+      : template.sampleCharacterOutput;
   const durationFormula = template.durationFormula ?? inferDurationFormulaFromNodes(template.nodes);
   const sanitizedBaseNodes = sanitizeTemplateNodes(template.nodes);
   const sampleCharacterOutput = ensureSampleCharacterOutput(
-    { ...template, nodes: sanitizedBaseNodes, preview },
+    { ...template, sampleCharacterOutput: safeInputSample, nodes: sanitizedBaseNodes, preview },
     preview,
   );
   const sanitizedNodes =
@@ -339,24 +397,29 @@ export function saveCustomTemplate(
     ...(durationFormula ? { durationFormula } : {}),
     ...(sampleCharacterOutput ? { sampleCharacterOutput } : {}),
   };
-  if (!s) return newTpl;
-  let persisted = false;
   try {
     const raw = s.getItem(TEMPLATE_STORAGE_KEY);
     const custom: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
     custom.unshift(newTpl);
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
-    persisted = true;
     notifyCustomTemplatesUpdated();
   } catch (err) {
     console.warn('Failed to save custom template:', err);
+    throw err instanceof Error ? err : new Error(String(err));
   }
-  if (persisted && !syncCanvasPreview && template.nodes.length > 0) {
-    void captureAndPersistCanvasPreview(template.nodes, template.title, template.edges)
-      .then((captured) => {
-        if (captured) updateCustomTemplate(id, { preview: captured }, storage);
-      })
-      .catch(() => {});
+  if (!safeExplicitPreview?.src) {
+    const nodesForCapture = buildCaptureCandidateNodes(
+      template.nodes,
+      template.title,
+      oversizedExplicitPreview,
+    );
+    if (nodesForCapture.length > 0) {
+      void captureAndPersistCanvasPreview(nodesForCapture, template.title, template.edges)
+        .then((captured) => {
+          if (captured?.src) updateCustomTemplate(id, { preview: captured }, storage);
+        })
+        .catch(() => {});
+    }
   }
   return newTpl;
 }
@@ -376,11 +439,25 @@ export function updateCustomTemplate(
     if (index === -1) return null;
 
     const previous = custom[index];
+    const oversizedUpdatePreview = isOversizedInlinePreview(updates.preview)
+      ? updates.preview
+      : undefined;
     const sanitizedUpdates: Partial<Omit<WorkflowTemplate, 'id'>> = {
       ...updates,
+      ...(oversizedUpdatePreview ? { preview: defaultPreviewForTemplate(previous) } : {}),
       ...(updates.nodes ? { nodes: sanitizeTemplateNodes(updates.nodes) } : {}),
       ...(updates.edges ? { edges: JSON.parse(JSON.stringify(updates.edges)) } : {}),
     };
+    if (
+      sanitizedUpdates.preview &&
+      !sanitizedUpdates.sampleCharacterOutput &&
+      previous.sampleCharacterOutput
+    ) {
+      sanitizedUpdates.sampleCharacterOutput = {
+        ...previous.sampleCharacterOutput,
+        preview: sanitizedUpdates.preview,
+      };
+    }
 
     const mergedCandidate: WorkflowTemplate = {
       ...previous,
@@ -400,6 +477,19 @@ export function updateCustomTemplate(
     custom[index] = updated;
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
     notifyCustomTemplatesUpdated();
+
+    if (oversizedUpdatePreview?.src) {
+      const nodesForCapture = buildCaptureCandidateNodes(
+        updates.nodes ?? previous.nodes,
+        updated.title,
+        oversizedUpdatePreview,
+      );
+      void captureAndPersistCanvasPreview(nodesForCapture, updated.title, updates.edges ?? previous.edges)
+        .then((captured) => {
+          if (captured?.src) updateCustomTemplate(id, { preview: captured }, storage);
+        })
+        .catch(() => {});
+    }
 
     const prevPreview = previous.preview;
     if (

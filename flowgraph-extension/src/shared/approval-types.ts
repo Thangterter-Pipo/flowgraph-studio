@@ -1,6 +1,8 @@
 // Kiểu dữ liệu thuần của luồng duyệt credit. Không import chrome.*, không import runtime/.
 // runtime/approval/types.ts re-export lại các kiểu này để code cũ giữ nguyên import.
 
+export const APPROVAL_TTL_MS = 5 * 60 * 1000;
+
 export type NodeType = 't2i' | 'i2v' | 't2v';
 
 export interface SceneSpec {

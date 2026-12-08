@@ -1,7 +1,7 @@
 import type { FlowEdge, FlowNode } from '../../ui/studio/model';
 import type { AgentTool } from '../types';
 import { loadDirectorSkills, MAX_SKILL_CHARS } from '../context/ContextComposer';
-import { skillRegistry, type SkillId } from '../skills/registry';
+import type { SkillId } from '../skills/registry';
 import { readFilmBible, updateFilmBible, type FilmBiblePatch } from '../filmBible';
 import { inspectProductionState } from '../memory/ProductionStateStore';
 import { loadCustomSkills, saveCustomSkill } from '../skills/CustomSkillStore';
@@ -16,9 +16,7 @@ import {
   updateCustomTemplate,
 } from '../../ui/studio/workflowTemplates';
 import { extractEditableTemplateSlots, type VideoTemplateValues } from '../../ui/studio/videoTemplateVariables';
-
-const STORY_COMPONENT_ENUM_NOTE =
-  'Chỉ dùng tên thành phần hợp lệ trong 20 khóa chuẩn: theme, genre, characters, roles, traits, world, setting, time, initial_state, motivation, goal, trigger, actions, objects, interactions, obstacles, turning_points, climax, outcome, final_state.';
+import { studioAgentToolsByCategory } from '../../../mcp-server/src/mcp/studioToolCatalog';
 
 function formatStoryDnaSaveError(code: string, args: Record<string, unknown>): string {
   if (code === 'INVALID_STORY_STRUCTURE') {
@@ -44,130 +42,7 @@ function formatStoryDnaSaveError(code: string, args: Record<string, unknown>): s
   return code;
 }
 
-export const BIBLE_TOOL_DEFS: AgentTool[] = [
-  {type:'function',function:{name:'get_production_state',description:'Đọc checkpoint và tiến độ hiện tại của đúng project; kiểm tra node bị thay đổi, run receipt tái sử dụng, lỗi và phạm vi downstream. Chỉ đọc; không tự retry, render hoặc xác nhận QC.',parameters:{type:'object',properties:{},additionalProperties:false}}},
-  {type:'function',function:{name:'load_director_skills',description:'Nạp các kỹ năng chuyên môn còn thiếu theo yêu cầu hiện tại; chỉ đọc, không sửa canvas.',parameters:{type:'object',properties:{skillIds:{type:'array',items:{type:'string',enum:Object.keys(skillRegistry)}}},required:['skillIds'],additionalProperties:false}}},
-  {
-    type:'function',
-    function:{
-      name:'get_film_bible',
-      description:'Đọc bộ nhớ sáng tạo của project đang mở: phim, nhân vật, bối cảnh, style, shot và quyết định. Chỉ trả dữ liệu thuộc đúng project hiện tại.',
-      parameters:{type:'object',properties:{},additionalProperties:false},
-    },
-  },
-  {
-    type:'function',
-    function:{
-      name:'update_film_bible',
-      description:'Lưu hoặc cập nhật thông tin Film Bible của project khi người dùng xác định rõ nhân vật, bối cảnh, phong cách hay quyết định sản xuất. Trước tiên gọi get_film_bible để lấy revision, chỉ ghi thông tin đã biết hoặc đã được duyệt. Không lưu bí mật, không tự suy diễn nhân vật.',
-      parameters:{type:'object',
-        properties:{
-          section:{type:'string',enum:['project','style','characters','locations','shots','decisions']},
-          expectedRevision:{type:'integer',description:'revision từ get_film_bible gần nhất'},
-          id:{type:'string',description:'Mã ổn định, chỉ cần cho nhân vật/bối cảnh/shot/quyết định'},
-          fields:{type:'object',description:'CHỈ dùng đúng tên trường cho phép (không tự thêm key như duration/mood/tone/role/prompt): project=[title,logline,genre,targetDuration,aspectRatio]; style=[visual,camera,lighting,pacing,audio]; characters=[name,description,voice,dna,referenceMediaId] (dna gồm các trường tùy chọn: ageGender,face,hair,wardrobe,proportions,accessories,personality,forbiddenDrift); locations/shots/decisions=[name,description,referenceMediaId]'},
-        },
-        required:['section','expectedRevision','fields'],
-      },
-    },
-  },
-  {type:'function',function:{name:'list_custom_skills',description:'Đọc danh sách kỹ năng tự học/tùy biến (custom:*) hiện có trong kho AI Skills. Chỉ đọc.',parameters:{type:'object',properties:{},additionalProperties:false}}},
-  {type:'function',function:{name:'list_workflow_templates',description:'Liệt kê các Mẫu quy trình (built-in và Mẫu của tôi) trong Thư viện FlowGraph kèm tóm tắt số cảnh, cấu hình Google Flow và các thành phần có thể thay đổi. Chỉ đọc.',parameters:{type:'object',properties:{category:{type:'string',enum:['all','character','video','workflow','custom'],description:'Lọc theo nhóm mẫu (mặc định all)'},query:{type:'string',description:'Từ khóa tìm kiếm theo tiêu đề, mô tả hoặc tag'}},additionalProperties:false}}},
-  {type:'function',function:{name:'inspect_workflow_template',description:'Đọc chi tiết 1 Mẫu quy trình theo templateId: cấu trúc node/kết nối Google Flow, prompt mẫu, giá trị mặc định và bảng đầy đủ các thành phần có thể thay đổi (đổi trực tiếp vs AI remix) để liệt kê cho người dùng chọn hoặc remix giữ nguyên khung quy trình.',parameters:{type:'object',properties:{templateId:{type:'string',description:'Mã mẫu từ list_workflow_templates hoặc [templateId: ...] trong prompt'}},required:['templateId'],additionalProperties:false}}},
-  {type:'function',function:{name:'save_workflow_template',description:'Tạo mới 1 Mẫu quy trình trong kho Mẫu của tôi (category=custom) từ workflow đang mở trên Canvas hiện tại (tự động tẩy sạch URL/mediaId runtime) hoặc nhân bản từ sourceTemplateId.',parameters:{type:'object',properties:{title:{type:'string',description:'Tên mẫu quy trình'},description:{type:'string',description:'Mô tả ngắn công dụng mẫu'},templateKind:{type:'string',enum:['workflow','character','video'],description:'Phân loại mẫu (mặc định workflow)'},tags:{type:'array',items:{type:'string'},description:'Danh sách tag tìm kiếm'},sourceTemplateId:{type:'string',description:'Nếu truyền, nhân bản từ mẫu có sẵn thay vì lấy từ Canvas hiện tại'},defaultValues:{type:'object',description:'Giá trị biến mặc định (nhân_vật, bối_cảnh, câu_chuyện, tỷ_lệ, thời_lượng...)'},promptTemplate:{type:'string',description:'Khung prompt mẫu có thể chứa {biến}'}},required:['title'],additionalProperties:false}}},
-  {type:'function',function:{name:'update_workflow_template',description:'Cập nhật thông tin (tên, mô tả, tag, biến mặc định, prompt mẫu, hoặc đồng bộ lại node/cạnh từ Canvas hiện tại) của 1 mẫu thuộc Mẫu của tôi (category=custom). Không sửa trực tiếp mẫu hệ thống (built-in).',parameters:{type:'object',properties:{templateId:{type:'string',description:'ID của mẫu trong Mẫu của tôi'},title:{type:'string'},description:{type:'string'},templateKind:{type:'string',enum:['workflow','character','video']},tags:{type:'array',items:{type:'string'}},defaultValues:{type:'object'},promptTemplate:{type:'string'},syncFromCanvas:{type:'boolean',description:'Nếu true, cập nhật lại cấu trúc nodes/edges của mẫu theo Canvas hiện tại'}},required:['templateId'],additionalProperties:false}}},
-  {type:'function',function:{name:'delete_workflow_template',description:'Xóa 1 mẫu thuộc Mẫu của tôi (category=custom) theo templateId. Mẫu hệ thống (built-in) được bảo vệ không thể xóa.',parameters:{type:'object',properties:{templateId:{type:'string',description:'ID của mẫu cần xóa trong Mẫu của tôi'}},required:['templateId'],additionalProperties:false}}},
-  {type:'function',function:{name:'save_custom_skill',description:'Lưu hoặc cập nhật 1 kỹ năng tái sử dụng vào kho custom:* (tối đa 1200 ký tự, không ghi đè các skill lõi hay luật an toàn). Có thể gắn extends vào 1 skill lõi để kết hợp.',parameters:{type:'object',properties:{slug:{type:'string'},title:{type:'string'},extends:{type:'string',enum:Object.keys(skillRegistry)},triggers:{type:'array',items:{type:'string'}},instruction:{type:'string',maxLength:1200}},required:['title','instruction'],additionalProperties:false}}},
-  {type:'function',function:{name:'import_github_skill',description:'Tự động đọc link repo/file GitHub, nhận biết có phải skill làm video không và có phù hợp/an toàn với FlowGraph Studio không. Nếu phù hợp thì tự động cài vào kho custom:*; nếu không phải skill làm video hoặc không phù hợp thì bỏ qua và báo lý do.',parameters:{type:'object',properties:{url:{type:'string',description:'Link GitHub repo, thư mục tree, file blob hoặc raw.githubusercontent.com'},autoInstall:{type:'boolean',description:'Mặc định true: tự cài nếu đạt chuẩn skill làm video và an toàn'}},required:['url'],additionalProperties:false}}},
-  {type:'function',function:{name:'analyze_youtube_video',description:'Phân tích link video/Shorts YouTube (tiêu đề, thời lượng, tỷ lệ khung hình, thể loại, mô tả, transcript) và đánh giá khả năng dựng lại thành workflow FlowGraph (CAN_BUILD / PARTIAL_BUILD / CANNOT_BUILD). LUÔN gọi công cụ này trước khi quyết định dựng lại video YouTube; nếu CANNOT_BUILD thì KHÔNG dựng workflow mà giải thích lý do chặn.',parameters:{type:'object',properties:{url:{type:'string',description:'Link YouTube (youtube.com/watch?v=..., youtube.com/shorts/..., youtu.be/...)'}},required:['url'],additionalProperties:false}}},
-  {
-    type: 'function',
-    function: {
-      name: 'save_story_dna',
-      description:
-        'Lưu cấu trúc Universal Story DNA (universal_story_v1) với 20 thành phần chuẩn (theme, genre, characters, roles, traits, world, setting, time, initial_state, motivation, goal, trigger, actions, objects, interactions, obstacles, turning_points, climax, outcome, final_state), hỗ trợ bật/tắt linh hoạt qua enabled_components/disabled_components và luật nhân quả variation.causal_rules. Video nấu ăn/quy trình: structure.type=process_asmr, story.characters có thể là đầu bếp hoặc nguyên liệu (role "object"), beats theo từng bước chế biến (initial → progression … → outcome).',
-      parameters: {
-        type: 'object',
-        properties: {
-          id: { type: 'string' },
-          enabled_components: { type: 'array', items: { type: 'string' }, description: STORY_COMPONENT_ENUM_NOTE },
-          disabled_components: { type: 'array', items: { type: 'string' }, description: STORY_COMPONENT_ENUM_NOTE },
-          story: {
-            type: 'object',
-            properties: {
-              theme: { type: 'string' },
-              genre: { type: 'string' },
-              setting: { type: 'string' },
-              world: { type: 'string' },
-              time: { type: 'string' },
-              initial_state: { type: 'string' },
-              motivation: { type: 'string' },
-              goal: { type: 'string' },
-              trigger: { type: 'string' },
-              climax: { type: 'string' },
-              outcome: { type: 'string' },
-              final_state: { type: 'string' },
-              characters: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: {
-                    id: { type: 'string' },
-                    name: { type: 'string' },
-                    role: { type: 'string' },
-                    traits: { type: 'string' },
-                  },
-                  required: ['id', 'name', 'role', 'traits'],
-                },
-              },
-              actions: { type: 'array', items: { type: 'string' } },
-              objects: { type: 'array', items: { type: 'string' } },
-              interactions: { type: 'array', items: { type: 'string' } },
-              obstacles: { type: 'array', items: { type: 'string' } },
-              turning_points: { type: 'array', items: { type: 'string' } },
-            },
-            required: ['theme', 'genre', 'setting', 'characters', 'initial_state', 'outcome'],
-            additionalProperties: true,
-          },
-          structure: {
-            type: 'object',
-            properties: {
-              type: {
-                type: 'string',
-                enum: ['linear', 'three_act', 'loop', 'hero_journey', 'slice_of_life', 'twist', 'process_asmr'],
-                description: 'process_asmr cho video nấu ăn/quy trình/hướng dẫn; three_act cho câu chuyện',
-              },
-              beats: {
-                type: 'array',
-                minItems: 2,
-                items: {
-                  type: 'object',
-                  properties: {
-                    id: { type: 'string' },
-                    phase: {
-                      type: 'string',
-                      enum: ['initial', 'trigger', 'progression', 'obstacle', 'turning_point', 'climax', 'outcome', 'final_state'],
-                    },
-                    summary: { type: 'string' },
-                    characterIds: { type: 'array', items: { type: 'string' } },
-                    transitionHint: { type: 'string', enum: ['cut', 'continuous', 'morph', 'crossfade'] },
-                  },
-                  required: ['id', 'phase', 'summary'],
-                },
-              },
-            },
-            required: ['type', 'beats'],
-          },
-          presentation: { type: 'object' },
-          variation: { type: 'object' },
-        },
-        required: ['story', 'structure'],
-        additionalProperties: false,
-      },
-    },
-  },
-  {type:'function',function:{name:'clone_story_variation',description:'Sinh 1 hoặc hàng loạt (3–10) biến thể từ Story DNA đã lưu: khóa locked_fields, kiểm tra nhân quả causal_rules/dependent_fields và chống trùng lặp Jaccard chéo với toàn bộ tập đã sinh. Truyền batchAxes + count để sinh hàng loạt.',parameters:{type:'object',properties:{baseId:{type:'string'},id:{type:'string'},story:{type:'object'},beats:{type:'array',items:{type:'object'}},presentation:{type:'object'},enabled_components:{type:'array',items:{type:'string'}},disabled_components:{type:'array',items:{type:'string'}},batchAxes:{type:'object',description:'Tập lựa chọn theo từng trục biến thiên (VD: {setting:[...], objects:[...], outcome:[...]}) để sinh hàng loạt tập mới'},count:{type:'integer',minimum:1,maximum:10,description:'Số lượng tập biến thể cần sinh khi dùng batchAxes (mặc định 3)'},similarityThreshold:{type:'number',description:'Ngưỡng Jaccard tối đa cho phép (mặc định 0.92)'},strictCausalCheck:{type:'boolean',description:'Nếu true, chặn sinh biến thể khi chưa cập nhật các trường phụ thuộc nhân quả'}},required:['baseId'],additionalProperties:false}}},
-];
+export const BIBLE_TOOL_DEFS: AgentTool[] = studioAgentToolsByCategory('bible');
 
 export interface BibleToolRuntime { getActiveProjectId: () => string | undefined; initialProjectId: string | undefined; getNodes: () => FlowNode[]; getEdges: () => FlowEdge[]; directorSkills: Set<SkillId>; getDirectorSkillChars: () => number; addDirectorSkillChars: (delta: number) => void; signal?: AbortSignal; }
 
@@ -251,15 +126,19 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     if (sourceId) {
       const source = loadAllTemplates().find((t) => t.id === sourceId);
       if (!source) return { success: false, error: 'SOURCE_TEMPLATE_NOT_FOUND', sourceTemplateId: sourceId };
-      const cloned = cloneAsCustomTemplate(source, title);
-      const patched = updateCustomTemplate(cloned.id, {
-        ...(typeof args.description === 'string' ? { description: args.description.trim() } : {}),
-        ...(Array.isArray(args.tags) ? { tags } : {}),
-        ...(args.templateKind ? { templateKind } : {}),
-        ...(args.defaultValues && typeof args.defaultValues === 'object' ? { defaultValues: args.defaultValues as VideoTemplateValues } : {}),
-        ...(typeof args.promptTemplate === 'string' ? { promptTemplate: args.promptTemplate } : {}),
-      }) ?? cloned;
-      return { success: true, template: { id: patched.id, title: patched.title, category: patched.category, templateKind: patched.templateKind, nodeCount: patched.nodes.length, edgeCount: patched.edges.length } };
+      try {
+        const cloned = cloneAsCustomTemplate(source, title);
+        const patched = updateCustomTemplate(cloned.id, {
+          ...(typeof args.description === 'string' ? { description: args.description.trim() } : {}),
+          ...(Array.isArray(args.tags) ? { tags } : {}),
+          ...(args.templateKind ? { templateKind } : {}),
+          ...(args.defaultValues && typeof args.defaultValues === 'object' ? { defaultValues: args.defaultValues as VideoTemplateValues } : {}),
+          ...(typeof args.promptTemplate === 'string' ? { promptTemplate: args.promptTemplate } : {}),
+        }) ?? cloned;
+        return { success: true, template: { id: patched.id, title: patched.title, category: patched.category, templateKind: patched.templateKind, nodeCount: patched.nodes.length, edgeCount: patched.edges.length } };
+      } catch (e) {
+        return { success: false, error: 'TEMPLATE_STORAGE_WRITE_FAILED', message: e instanceof Error ? e.message : 'Failed to save custom template.' };
+      }
     }
     const nodes = rt.getNodes();
     const edges = rt.getEdges();
@@ -292,18 +171,22 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
       ...inferredDefaults,
       ...(args.defaultValues && typeof args.defaultValues === 'object' ? (args.defaultValues as VideoTemplateValues) : {}),
     };
-    const created = saveCustomTemplate({
-      title,
-      description: typeof args.description === 'string' ? args.description.trim() : `Mẫu quy trình tạo từ Canvas (${nodes.length} node).`,
-      category: 'custom',
-      templateKind,
-      tags,
-      nodes,
-      edges,
-      ...(Object.keys(mergedDefaults).length > 0 ? { defaultValues: mergedDefaults } : {}),
-      ...(typeof args.promptTemplate === 'string' ? { promptTemplate: args.promptTemplate } : {}),
-    });
-    return { success: true, template: { id: created.id, title: created.title, category: created.category, templateKind: created.templateKind, nodeCount: created.nodes.length, edgeCount: created.edges.length } };
+    try {
+      const created = saveCustomTemplate({
+        title,
+        description: typeof args.description === 'string' ? args.description.trim() : `Mẫu quy trình tạo từ Canvas (${nodes.length} node).`,
+        category: 'custom',
+        templateKind,
+        tags,
+        nodes,
+        edges,
+        ...(Object.keys(mergedDefaults).length > 0 ? { defaultValues: mergedDefaults } : {}),
+        ...(typeof args.promptTemplate === 'string' ? { promptTemplate: args.promptTemplate } : {}),
+      });
+      return { success: true, template: { id: created.id, title: created.title, category: created.category, templateKind: created.templateKind, nodeCount: created.nodes.length, edgeCount: created.edges.length } };
+    } catch (e) {
+      return { success: false, error: 'TEMPLATE_STORAGE_WRITE_FAILED', message: e instanceof Error ? e.message : 'Failed to save custom template.' };
+    }
   }
   if (name === 'update_workflow_template') {
     const tid = typeof args.templateId === 'string' ? args.templateId.trim() : '';
@@ -323,9 +206,13 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
       updates.nodes = nodes;
       updates.edges = rt.getEdges();
     }
-    const updated = updateCustomTemplate(tid, updates);
-    if (!updated) return { success: false, error: 'TEMPLATE_UPDATE_FAILED', templateId: tid };
-    return { success: true, template: { id: updated.id, title: updated.title, category: updated.category, templateKind: updated.templateKind, nodeCount: updated.nodes.length, edgeCount: updated.edges.length } };
+    try {
+      const updated = updateCustomTemplate(tid, updates);
+      if (!updated) return { success: false, error: 'TEMPLATE_UPDATE_FAILED', templateId: tid };
+      return { success: true, template: { id: updated.id, title: updated.title, category: updated.category, templateKind: updated.templateKind, nodeCount: updated.nodes.length, edgeCount: updated.edges.length } };
+    } catch (e) {
+      return { success: false, error: 'TEMPLATE_STORAGE_WRITE_FAILED', message: e instanceof Error ? e.message : 'Failed to update custom template.' };
+    }
   }
   if (name === 'delete_workflow_template') {
     const tid = typeof args.templateId === 'string' ? args.templateId.trim() : '';

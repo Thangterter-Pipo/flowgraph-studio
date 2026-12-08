@@ -254,10 +254,10 @@ describe('FlowGraph Studio MCP Settings, Secret Isolation, and ChatAI/MCP Mutual
         toolName: 'add_node',
         clientName: 'claude-desktop',
         args: {
-          kind: 'note',
+          kind: 'prompt',
           title: 'Director MCP Note',
           config: {
-            text: 'Created from MCP',
+            prompt: 'Created from MCP',
             authorization: 'Bearer SUPER_SECRET_SHOULD_REDACT',
           },
         },
@@ -371,7 +371,7 @@ describe('FlowGraph Studio MCP Settings, Secret Isolation, and ChatAI/MCP Mutual
         type: 'bridge:invoke_tool',
         requestId: 'req-stable-1',
         toolName: 'add_node',
-        args: { kind: 'note', title: 'Fresh Callback Node', config: { text: 'No reconnect' } },
+        args: { kind: 'prompt', title: 'Fresh Callback Node', config: { prompt: 'No reconnect' } },
       });
     });
 

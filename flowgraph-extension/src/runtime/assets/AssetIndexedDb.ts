@@ -7,6 +7,7 @@ export interface AssetRecord {
   flowMediaId?: string; width?: number; height?: number; duration?: number; deliveries?: DeliveryReceipt[];
 }
 export interface AssetInventoryEntry { id: string; projectId: string; manifest?: AssetManifest; }
+export const ASSET_ACCESS_THROTTLE_MS = 5 * 60 * 1000;
 const cancelled = () => new RuntimeError('CANCELLED','Asset storage operation cancelled.');
 export class AssetIndexedDb {
   constructor(readonly databaseName:string,readonly storeName:string,readonly type:AssetType,
@@ -64,6 +65,7 @@ export class AssetIndexedDb {
     if(!value||!(value.blob instanceof Blob)||!value.blob.size)throw new RuntimeError('MEDIA_FAILED','Asset is missing; rerun its source.');
     if(value.projectId!==projectId)throw new RuntimeError('PROJECT_ISOLATION','Asset belongs to another project.');
     let manifest=value.manifest;
+    const hadManifest=Boolean(manifest);
     if(manifest){
       await verifyAssetIntegrity(manifest,value.blob,{id,projectId,type:this.type});
     }else{
@@ -72,7 +74,11 @@ export class AssetIndexedDb {
       manifest=await createAssetManifest({id,projectId,type:this.type,blob:value.blob,
         metadata:{width:value.width,height:value.height,duration:value.duration}});
     }
-    const updated={...manifest,lastAccessedAt:Date.now(),refCount:0};
+    const now=Date.now();
+    if(hadManifest && now - manifest.lastAccessedAt < ASSET_ACCESS_THROTTLE_MS){
+      return {...value,manifest:{...manifest,refCount:0}};
+    }
+    const updated={...manifest,lastAccessedAt:Math.max(now,manifest.lastAccessedAt),refCount:0};
     const stored=await this.tx<AssetRecord|undefined>('readwrite',(s,finish,abort)=>{
       const get=s.get(id);get.onsuccess=()=>{
         const current=get.result as AssetRecord|undefined;

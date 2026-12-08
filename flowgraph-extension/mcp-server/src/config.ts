@@ -15,6 +15,7 @@ export interface McpServerConfig {
   authToken: string;
   requestTimeoutMs: number;
   allowedOrigins: string[];
+  allowedMediaDir: string;
   auditLogPath: string;
   logLevel: LogLevel;
 }
@@ -40,6 +41,7 @@ const ConfigSchema = z.object({
   authToken: z.string().trim().default(''),
   requestTimeoutMs: z.coerce.number().int().min(1000).max(600000).default(120000),
   allowedOrigins: z.array(z.string().trim().min(1)).default([]),
+  allowedMediaDir: z.string().trim().default(''),
   auditLogPath: z.string().trim().default(''),
   logLevel: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
 });
@@ -113,6 +115,7 @@ interface CliOverrides {
   bridgeUrl?: string;
   authEnabled?: boolean;
   authToken?: string;
+  allowedMediaDir?: string;
   logLevel?: string;
 }
 
@@ -163,6 +166,9 @@ export function parseCliArgs(argv: string[]): CliOverrides {
       case '--auth-token':
         out.authToken = nextVal();
         break;
+      case '--allowed-media-dir':
+        out.allowedMediaDir = nextVal();
+        break;
       case '--log-level':
         out.logLevel = nextVal();
         break;
@@ -199,6 +205,7 @@ export function loadConfig(options?: {
     authToken: cli.authToken ?? (env.MCP_AUTH_TOKEN || undefined),
     requestTimeoutMs: env.MCP_REQUEST_TIMEOUT_MS || undefined,
     allowedOrigins: rawAllowedOrigins,
+    allowedMediaDir: cli.allowedMediaDir ?? (env.MCP_ALLOWED_MEDIA_DIR || undefined),
     auditLogPath: env.MCP_AUDIT_LOG_PATH || undefined,
     logLevel: cli.logLevel ?? (env.LOG_LEVEL || undefined),
   });

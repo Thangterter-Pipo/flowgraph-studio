@@ -1,3 +1,8 @@
+import { assertSafeGatewayEndpoint } from './directorStreaming';
+import { isSafeHttpsUrl, redactSensitiveText } from '../shared/security';
+
+export const MAX_GATEWAY_IMAGE_BYTES = 25 * 1024 * 1024;
+
 export interface GatewayImageRequest {
   baseUrl: string;
   apiKey?: string;
@@ -36,10 +41,59 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function blobOrResponseToDataUrl(res: Response, fallbackMime = 'image/png'): Promise<{ dataUrl: string; mimeType: string }> {
-  const ct = (res.headers.get('content-type') || fallbackMime).split(';')[0].trim() || fallbackMime;
-  const buf = await res.arrayBuffer();
-  const base64 = bytesToBase64(new Uint8Array(buf));
+async function streamImageResponseToDataUrl(
+  res: Response,
+  maxBytes = MAX_GATEWAY_IMAGE_BYTES,
+): Promise<{ dataUrl: string; mimeType: string }> {
+  const ct = (res.headers.get('content-type') || '').split(';')[0]?.trim().toLowerCase() ?? '';
+  if (!ct.startsWith('image/')) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new Error('GATEWAY_IMAGE_INVALID_CONTENT_TYPE');
+  }
+
+  const rawCl = res.headers.get('content-length');
+  const contentLength = rawCl !== null ? Number(rawCl) : 0;
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    void res.body?.cancel().catch(() => undefined);
+    throw new Error('GATEWAY_IMAGE_SIZE_LIMIT_EXCEEDED');
+  }
+
+  let merged: Uint8Array;
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error('GATEWAY_IMAGE_SIZE_LIMIT_EXCEEDED');
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    merged = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+  } else {
+    const buf = await res.arrayBuffer();
+    if (buf.byteLength > maxBytes) {
+      throw new Error('GATEWAY_IMAGE_SIZE_LIMIT_EXCEEDED');
+    }
+    merged = new Uint8Array(buf);
+  }
+
+  const base64 = bytesToBase64(merged);
   return { dataUrl: `data:${ct};base64,${base64}`, mimeType: ct };
 }
 
@@ -92,7 +146,7 @@ async function fetchJsonViaProxyOrDirect(
       return { ok: Boolean(res.ok), status: Number(res.status ?? 0), json, text: res.text };
     }
   }
-  const res = await fetch(url, { method: 'GET', headers, signal });
+  const res = await fetch(url, { method: 'GET', redirect: 'error', headers, signal });
   const text = await res.text().catch(() => '');
   let json: unknown;
   try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
@@ -106,6 +160,7 @@ export async function fetchGatewayImageModels(
 ): Promise<string[]> {
   const base = normalizeGatewayBase(baseUrl);
   if (!base) throw new Error('GATEWAY_URL_REQUIRED');
+  assertSafeGatewayEndpoint(base, 'AI_GATEWAY_ENDPOINT_INVALID');
   const headers: Record<string, string> = {};
   if (apiKey?.trim()) headers.Authorization = `Bearer ${apiKey.trim()}`;
 
@@ -115,13 +170,15 @@ export async function fetchGatewayImageModels(
     const ids = extractModelIds(imgRes.json);
     if (ids.length > 0) return ids;
   } else if (imgRes.status === 401 || imgRes.status === 403) {
-    throw new Error(`GATEWAY_IMAGE_MODELS_HTTP_${imgRes.status}${imgRes.text ? `: ${imgRes.text.slice(0, 160)}` : ''}`);
+    const safeText = imgRes.text ? redactSensitiveText(imgRes.text).slice(0, 160) : '';
+    throw new Error(`GATEWAY_IMAGE_MODELS_HTTP_${imgRes.status}${safeText ? `: ${safeText}` : ''}`);
   }
 
   // 2. Fallback: GET /v1/models and filter image-capable models
   const allRes = await fetchJsonViaProxyOrDirect(`${base}/models`, headers, signal);
   if (!allRes.ok) {
-    throw new Error(`GATEWAY_IMAGE_MODELS_HTTP_${allRes.status}${allRes.text ? `: ${allRes.text.slice(0, 160)}` : ''}`);
+    const safeText = allRes.text ? redactSensitiveText(allRes.text).slice(0, 160) : '';
+    throw new Error(`GATEWAY_IMAGE_MODELS_HTTP_${allRes.status}${safeText ? `: ${safeText}` : ''}`);
   }
   const allIds = extractModelIds(allRes.json);
   return allIds.filter((id) => IMAGE_MODEL_NAME_RE.test(id));
@@ -204,6 +261,7 @@ export async function generateGatewayImage(req: GatewayImageRequest): Promise<Ga
   const model = (req.model || '').trim();
   const prompt = (req.prompt || '').trim();
   if (!base) throw new Error('GATEWAY_URL_REQUIRED');
+  assertSafeGatewayEndpoint(base, 'AI_GATEWAY_ENDPOINT_INVALID');
   if (!model) throw new Error('GATEWAY_IMAGE_MODEL_REQUIRED');
   if (!prompt) throw new Error('IMAGE_PROMPT_REQUIRED');
 
@@ -255,7 +313,8 @@ export async function generateGatewayImage(req: GatewayImageRequest): Promise<Ga
     const proxyRes = bridgeRes?.data ?? bridgeRes?.payload;
     if (proxyRes) {
       if (!proxyRes.ok) {
-        throw new Error(`GATEWAY_IMAGE_HTTP_${proxyRes.status ?? 0}${proxyRes.text ? `: ${proxyRes.text.slice(0, 200)}` : ''}`);
+        const safeText = proxyRes.text ? redactSensitiveText(proxyRes.text).slice(0, 200) : '';
+        throw new Error(`GATEWAY_IMAGE_HTTP_${proxyRes.status ?? 0}${safeText ? `: ${safeText}` : ''}`);
       }
       rawText = proxyRes.text || '';
     }
@@ -264,19 +323,20 @@ export async function generateGatewayImage(req: GatewayImageRequest): Promise<Ga
   if (!rawText) {
     const res = await fetch(endpoint, {
       method: 'POST',
+      redirect: 'error',
       headers,
       body: JSON.stringify(body),
       signal: req.signal,
     });
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`GATEWAY_IMAGE_HTTP_${res.status}${errText ? `: ${errText.slice(0, 200)}` : ''}`);
+      const errText = redactSensitiveText(await res.text().catch(() => '')).slice(0, 200);
+      throw new Error(`GATEWAY_IMAGE_HTTP_${res.status}${errText ? `: ${errText}` : ''}`);
     }
 
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     if (contentType.startsWith('image/')) {
-      const { dataUrl, mimeType } = await blobOrResponseToDataUrl(res, 'image/png');
+      const { dataUrl, mimeType } = await streamImageResponseToDataUrl(res, MAX_GATEWAY_IMAGE_BYTES);
       return { dataUrl, mimeType, model, size };
     }
     rawText = await res.text();
@@ -301,18 +361,33 @@ export async function generateGatewayImage(req: GatewayImageRequest): Promise<Ga
   if (typeof first.url === 'string' && first.url.trim()) {
     const url = first.url.trim();
     if (url.startsWith('data:image/')) {
-      const mimeMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,/.exec(url);
+      const mimeMatch = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(url);
+      if (!mimeMatch?.[1] || !mimeMatch[2]) {
+        throw new Error('GATEWAY_IMAGE_INVALID_CONTENT_TYPE');
+      }
+      const cleanB64 = mimeMatch[2].replace(/\s+/g, '');
+      if (Math.floor((cleanB64.length * 3) / 4) > MAX_GATEWAY_IMAGE_BYTES) {
+        throw new Error('GATEWAY_IMAGE_SIZE_LIMIT_EXCEEDED');
+      }
       return {
-        dataUrl: url,
-        mimeType: mimeMatch?.[1] || 'image/png',
+        dataUrl: `data:${mimeMatch[1]};base64,${cleanB64}`,
+        mimeType: mimeMatch[1],
         model,
         size,
         ...(first.revised_prompt ? { revisedPrompt: first.revised_prompt } : {}),
       };
     }
-    const imgRes = await fetch(url, { method: 'GET', signal: req.signal });
+    if (!isSafeHttpsUrl(url)) {
+      throw new Error('GATEWAY_IMAGE_URL_UNSAFE');
+    }
+    const imgRes = await fetch(url, {
+      method: 'GET',
+      redirect: 'error',
+      credentials: 'omit',
+      signal: req.signal,
+    });
     if (!imgRes.ok) throw new Error(`GATEWAY_IMAGE_URL_FETCH_HTTP_${imgRes.status}`);
-    const { dataUrl, mimeType } = await blobOrResponseToDataUrl(imgRes, 'image/png');
+    const { dataUrl, mimeType } = await streamImageResponseToDataUrl(imgRes, MAX_GATEWAY_IMAGE_BYTES);
     return {
       dataUrl,
       mimeType,

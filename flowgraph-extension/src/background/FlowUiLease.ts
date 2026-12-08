@@ -66,6 +66,10 @@ export class GenerationAdmissionGate {
   private pipelinedCount = 0;
   private readonly waiters: AdmissionWaiter[] = [];
 
+  isBusy(): boolean {
+    return this.exclusiveActive || this.pipelinedCount > 0 || this.waiters.length > 0;
+  }
+
   private normalizeLimit(maxPipelined: number): number {
     return Number.isFinite(maxPipelined) && maxPipelined >= 1 ? Math.floor(maxPipelined) : 1;
   }

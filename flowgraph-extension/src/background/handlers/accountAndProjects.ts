@@ -33,6 +33,7 @@ export interface AccountAndProjectDeps {
   bridgeError: (code: string, message: string, retryable: boolean) => Error;
   providerError: (status: number, body: Record<string, unknown>) => Error;
   dismissFlowOnboardingPopup?: (tabId: number) => Promise<boolean>;
+  hasActiveGenerations?: () => boolean;
 }
 
 let deps: AccountAndProjectDeps;
@@ -468,7 +469,10 @@ function formatDefaultFlowProjectTitle(now = new Date()): string {
 }
 
 export async function handleProjectCreate(projectTitle = ''): Promise<ProjectCreateData> {
-  const { fxApiPost, findFlowTab, setActiveProjectId, bridgeError } = deps;
+  const { fxApiPost, findFlowTab, setActiveProjectId, bridgeError, hasActiveGenerations } = deps;
+  if (hasActiveGenerations?.()) {
+    throw bridgeError('GENERATION_IN_PROGRESS', 'Cannot create or switch Google Flow projects while a generation is in progress.', false);
+  }
   const tab = await findFlowTab();
   const explicitTitle = projectTitle.trim();
   const isGenericPlaceholder = !explicitTitle || explicitTitle === 'Dự án chưa đặt tên';

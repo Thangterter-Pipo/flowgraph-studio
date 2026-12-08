@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlowGraphAgentToolRunner } from '../../src/agent/FlowGraphAgentTools';
 import type { AgentApprovalRequest } from '../../src/agent/types';
 import { estimateCreditConsumption } from '../../src/engine/WorkflowPreflightEngine';
-import { APPROVAL_TTL_MS } from '../../src/runtime/approval/ApprovalGate';
+import { APPROVAL_TTL_MS } from '../../src/shared/approval-types';
 import { deriveRegistryConfig } from '../../src/ui/studio/flowModelRegistry';
 import { node } from '../../src/ui/studio/model';
 import { nodePortCatalog } from '../../src/ui/studio/ports';

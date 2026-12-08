@@ -17,7 +17,6 @@ import {
 } from '../../src/ui/studio/videoTemplateVariables';
 import {
   defaultPreviewForTemplate,
-  extractSafeCanvasPreview,
   isLegacyStockPreviewSrc,
   LEGACY_STOCK_PREVIEW_SRCS,
 } from '../../src/ui/studio/templatePreviewMedia';
@@ -325,14 +324,22 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
     expect(closeModal).not.toHaveBeenCalled();
   });
 
-  it('extractSafeCanvasPreview keeps local data URLs and rejects signed provider https URLs', () => {
+  it('saveCustomTemplate never inlines raw canvas data URLs or signed provider https URLs synchronously into localStorage', () => {
     const withDataUrl: FlowNode[] = [
       node('n1', 't2i', 0, 0, {
         title: 'Ảnh 1',
-        result: { type: 'image', previewUrl: 'data:image/png;base64,AAAA' },
+        result: { type: 'image', previewUrl: 'data:image/png;base64,AAAA_RAW_CANVAS' },
       }),
     ];
-    expect(extractSafeCanvasPreview(withDataUrl)?.src).toBe('data:image/png;base64,AAAA');
+    const savedLocal = saveCustomTemplate({
+      title: 'Canvas Image Template',
+      description: 'desc',
+      category: 'custom',
+      tags: [],
+      nodes: withDataUrl,
+      edges: [],
+    });
+    expect(savedLocal.preview?.src).toBe('');
 
     const withSignedHttps: FlowNode[] = [
       node('n2', 't2i', 0, 0, {
@@ -340,7 +347,17 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
         result: { type: 'image', previewUrl: 'https://storage.googleapis.com/signed-secret-url' },
       }),
     ];
-    expect(extractSafeCanvasPreview(withSignedHttps)).toBeUndefined();
+    const savedSigned = saveCustomTemplate({
+      title: 'Signed Flow Template',
+      description: 'desc',
+      category: 'custom',
+      tags: [],
+      nodes: withSignedHttps,
+      edges: [],
+    });
+    expect(savedSigned.preview?.src).toBe('');
+    expect(localStorage.getItem('flowgraph.customTemplates.v1') || '').not.toContain('signed-secret-url');
+    expect(localStorage.getItem('flowgraph.customTemplates.v1') || '').not.toContain('AAAA_RAW_CANVAS');
   });
 
   it('sanitizes transient signed URLs, runReceipt, status, and project provenance when saving custom templates', () => {

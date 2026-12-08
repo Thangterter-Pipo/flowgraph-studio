@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { prepareMediaPayloadForStudio } from '../adapter/mediaLoader.js';
+import { prepareMediaPayloadForStudio, type MediaLoadOptions } from '../adapter/mediaLoader.js';
 import {
   BridgeInvocationError,
   type StudioBridgeBackend,
@@ -79,6 +79,7 @@ async function forwardStudioToolCall(
 export function registerStudioTools(
   server: McpServer,
   bridge: StudioBridgeBackend,
+  mediaOptions?: Pick<MediaLoadOptions, 'transport' | 'allowedMediaDir'>,
 ): void {
   server.registerTool(
     CONNECTION_STATUS_TOOL.name,
@@ -128,7 +129,7 @@ export function registerStudioTools(
           : {};
       const clientLabel = getClientLabel(server, extra?.sessionId);
       try {
-        const prepared = await prepareMediaPayloadForStudio(safeArgs);
+        const prepared = await prepareMediaPayloadForStudio(safeArgs, mediaOptions);
         return await forwardStudioToolCall(
           bridge,
           UPLOAD_MEDIA_TOOL.name,

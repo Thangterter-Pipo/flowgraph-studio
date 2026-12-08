@@ -1,11 +1,22 @@
-import { lookup } from 'node:dns/promises';
-import { readFileSync, statSync } from 'node:fs';
+import { lookup as dnsLookup } from 'node:dns/promises';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { request as httpRequest, type ClientRequestArgs, type IncomingMessage } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
-import { basename, extname, resolve } from 'node:path';
+import { basename, extname, isAbsolute, relative, resolve } from 'node:path';
 import { BridgeInvocationError } from './studioBridgeTypes.js';
 
 export const MAX_MCP_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_MCP_AUDIO_BYTES = 35 * 1024 * 1024;
+
+export interface MediaLoadOptions {
+  transport?: 'stdio' | 'http';
+  allowedMediaDir?: string;
+  dnsLookupFn?: (hostname: string) => Promise<Array<{ address: string; family: number }>>;
+  /** Unit-test-only observer invoked inside http.request's custom lookup callback. */
+  onPinnedLookupForTest?: (pinnedAddress: string, pinnedFamily: 4 | 6) => string | void;
+  timeoutMs?: number;
+}
 
 const ALLOWED_IMAGE_MIMES = new Set([
   'image/png',
@@ -131,29 +142,157 @@ function assertSupportedMediaType(mimeType: string, byteLength: number): void {
   );
 }
 
-function isPrivateOrBlockedIp(ip: string): boolean {
-  const clean = ip.replace(/^::ffff:/i, '');
-  if (isIP(clean) === 4) {
-    const parts = clean.split('.').map(Number);
-    const a = parts[0] ?? -1;
-    const b = parts[1] ?? -1;
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a >= 224) return true;
-    return false;
-  }
-  if (isIP(clean) === 6) {
-    const lower = clean.toLowerCase();
-    if (lower === '::' || lower === '::1') return true;
-    if (lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) return true;
-    return false;
-  }
-  return true;
+function isPrivateOrBlockedIpv4Octets(a: number, b: number, c: number, d: number): boolean {
+  if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  if (a === 0 || a === 10 || a === 127) return true;
+  // Carrier-Grade NAT / Tailscale (100.64.0.0/10 -> 100.64.0.0..100.127.255.255)
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  // Link-local / cloud metadata (169.254.0.0/16)
+  if (a === 169 && b === 254) return true;
+  // RFC1918 172.16.0.0/12
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  // IETF protocol assignments & TEST-NET-1
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  // RFC1918 192.168.0.0/16
+  if (a === 192 && b === 168) return true;
+  // Benchmark 198.18.0.0/15 & TEST-NET-2 198.51.100.0/24
+  if (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) return true;
+  // TEST-NET-3 203.0.113.0/24
+  if (a === 203 && b === 0 && c === 113) return true;
+  // Multicast / reserved / broadcast (224.0.0.0/4+)
+  if (a >= 224) return true;
+  return false;
 }
 
-async function assertPublicHttpUrl(rawUrl: string): Promise<URL> {
+export function parseIpv6Hextets(rawIp: string): number[] | null {
+  let clean = rawIp.trim().toLowerCase();
+  if (clean.startsWith('[') && clean.endsWith(']')) {
+    clean = clean.slice(1, -1);
+  }
+  if (!clean || clean.includes('%')) return null;
+
+  // Expand trailing embedded IPv4 dotted-quad (e.g. ::ffff:127.0.0.1 or 0:0:0:0:0:ffff:100.64.0.1)
+  const dotIdx = clean.indexOf('.');
+  if (dotIdx >= 0) {
+    const lastColon = clean.lastIndexOf(':', dotIdx);
+    if (lastColon < 0) return null;
+    const ipv4Part = clean.slice(lastColon + 1);
+    if (isIP(ipv4Part) !== 4) return null;
+    const octets = ipv4Part.split('.').map(Number);
+    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
+    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
+    clean = `${clean.slice(0, lastColon)}:${hi}:${lo}`;
+  }
+
+  const dblParts = clean.split('::');
+  if (dblParts.length > 2) return null;
+  const left = dblParts[0] ? dblParts[0].split(':') : [];
+  const right = dblParts.length === 2 && dblParts[1] ? dblParts[1].split(':') : [];
+
+  let groups: string[];
+  if (dblParts.length === 1) {
+    if (left.length !== 8) return null;
+    groups = left;
+  } else {
+    const missing = 8 - (left.length + right.length);
+    if (missing < 1) return null;
+    groups = [...left, ...Array<string>(missing).fill('0'), ...right];
+  }
+
+  if (groups.length !== 8) return null;
+  const hextets: number[] = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    hextets.push(Number.parseInt(g, 16));
+  }
+  return hextets;
+}
+
+function isEmbeddedIpv4HextetsBlocked(hi: number, lo: number): boolean {
+  return isPrivateOrBlockedIpv4Octets((hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff);
+}
+
+export function isPrivateOrBlockedIp(ip: string): boolean {
+  let clean = ip.trim();
+  if (clean.startsWith('[') && clean.endsWith(']')) {
+    clean = clean.slice(1, -1);
+  }
+  if (!clean || clean.includes('%')) return true;
+
+  if (isIP(clean) === 4) {
+    const parts = clean.split('.').map(Number);
+    return isPrivateOrBlockedIpv4Octets(
+      parts[0] ?? -1,
+      parts[1] ?? -1,
+      parts[2] ?? -1,
+      parts[3] ?? -1,
+    );
+  }
+
+  const h = parseIpv6Hextets(clean);
+  if (!h || h.length !== 8) return true;
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = h as [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ];
+
+  // ::/128 (unspecified) and ::1/128 (loopback)
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0 && h6 === 0 && (h7 === 0 || h7 === 1)) {
+    return true;
+  }
+  // IPv4-mapped IPv6 ::ffff:0:0/96 (canonical, expanded 0:0:0:0:0:ffff:..., or hex ::ffff:7f00:1)
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0xffff) {
+    return isEmbeddedIpv4HextetsBlocked(h6, h7);
+  }
+  // SIIT IPv4-translated ::ffff:0:0:0/96
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0xffff && h5 === 0) {
+    return isEmbeddedIpv4HextetsBlocked(h6, h7);
+  }
+  // IPv4-compatible ::/96
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) {
+    return isEmbeddedIpv4HextetsBlocked(h6, h7);
+  }
+  // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
+  if (
+    h0 === 0x0064
+    && h1 === 0xff9b
+    && ((h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0) || h2 === 1)
+  ) {
+    return isEmbeddedIpv4HextetsBlocked(h6, h7);
+  }
+  // 6to4 2002::/16 (embeds IPv4 in h1:h2)
+  if (h0 === 0x2002) {
+    return isEmbeddedIpv4HextetsBlocked(h1, h2);
+  }
+  // Unique Local fc00::/7
+  if ((h0 & 0xfe00) === 0xfc00) return true;
+  // Link-Local fe80::/10 and deprecated Site-Local fec0::/10
+  if ((h0 & 0xffc0) === 0xfe80 || (h0 & 0xffc0) === 0xfec0) return true;
+  // Multicast ff00::/8
+  if ((h0 & 0xff00) === 0xff00) return true;
+  // Documentation 2001:db8::/32
+  if (h0 === 0x2001 && h1 === 0x0db8) return true;
+
+  return false;
+}
+
+interface PinnedPublicTarget {
+  url: URL;
+  bareHost: string;
+  pinnedAddress: string;
+  pinnedFamily: 4 | 6;
+}
+
+async function resolveAndPinPublicHttpUrl(
+  rawUrl: string,
+  customLookup?: MediaLoadOptions['dnsLookupFn'],
+): Promise<PinnedPublicTarget> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -169,38 +308,276 @@ async function assertPublicHttpUrl(rawUrl: string): Promise<URL> {
   if (parsed.username || parsed.password) {
     throw new BridgeInvocationError('INVALID_MEDIA_URL', 'Media URLs containing embedded credentials are not allowed.');
   }
-  const host = parsed.hostname.toLowerCase();
-  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+  const rawHost = parsed.hostname.toLowerCase();
+  const bareHost = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+  if (!bareHost || bareHost === 'localhost' || bareHost.endsWith('.local') || bareHost.endsWith('.internal')) {
     throw new BridgeInvocationError(
       'BLOCKED_PRIVATE_MEDIA_URL',
-      `Refusing to fetch media from private/local host "${host}". Pass a local filePath instead of a loopback URL.`,
+      `Refusing to fetch media from private/local host "${rawHost}". Pass a local filePath instead of a loopback URL.`,
     );
   }
-  if (isIP(host)) {
-    if (isPrivateOrBlockedIp(host)) {
+  const literalFamily = isIP(bareHost);
+  if (literalFamily === 4 || literalFamily === 6) {
+    if (isPrivateOrBlockedIp(bareHost)) {
       throw new BridgeInvocationError(
         'BLOCKED_PRIVATE_MEDIA_URL',
-        `Refusing to fetch media from private/loopback IP "${host}".`,
+        `Refusing to fetch media from private/loopback IP "${rawHost}".`,
       );
     }
-    return parsed;
+    return {
+      url: parsed,
+      bareHost,
+      pinnedAddress: bareHost,
+      pinnedFamily: literalFamily,
+    };
   }
   try {
-    const resolved = await lookup(host, { all: true });
+    const lookupFn = customLookup ?? ((host: string) => dnsLookup(host, { all: true }));
+    const resolved = await lookupFn(bareHost);
     if (!resolved.length || resolved.some((entry) => isPrivateOrBlockedIp(entry.address))) {
       throw new BridgeInvocationError(
         'BLOCKED_PRIVATE_MEDIA_URL',
-        `Resolved IP for "${host}" points to a restricted private or loopback network.`,
+        `Resolved IP for "${bareHost}" points to a restricted private or loopback network.`,
       );
     }
+    const chosen = resolved[0]!;
+    const family: 4 | 6 = chosen.family === 6 || isIP(chosen.address) === 6 ? 6 : 4;
+    return {
+      url: parsed,
+      bareHost,
+      pinnedAddress: chosen.address,
+      pinnedFamily: family,
+    };
   } catch (error) {
     if (error instanceof BridgeInvocationError) throw error;
     throw new BridgeInvocationError(
       'MEDIA_URL_DNS_FAILED',
-      `Could not resolve media host "${host}".`,
+      `Could not resolve media host "${bareHost}".`,
     );
   }
-  return parsed;
+}
+
+function downloadPinnedHttpMedia(
+  target: PinnedPublicTarget,
+  options?: MediaLoadOptions,
+): Promise<{ buf: Buffer; headerMime: string }> {
+  const isHttps = target.url.protocol === 'https:';
+  const defaultPort = isHttps ? 443 : 80;
+  const port = target.url.port ? Number(target.url.port) : defaultPort;
+  const timeoutMs = options?.timeoutMs ?? 30000;
+
+  return new Promise((resolveDownload, rejectDownload) => {
+    let settled = false;
+    const finishError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      rejectDownload(err);
+    };
+    const finishOk = (buf: Buffer, headerMime: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolveDownload({ buf, headerMime });
+    };
+
+    const pinnedLookup: ClientRequestArgs['lookup'] = (_hostname, opts, cb) => {
+      const overrideAddr = options?.onPinnedLookupForTest?.(target.pinnedAddress, target.pinnedFamily);
+      const effectiveAddr = typeof overrideAddr === 'string' && overrideAddr ? overrideAddr : target.pinnedAddress;
+      const effectiveFamily: 4 | 6 = effectiveAddr === target.pinnedAddress
+        ? target.pinnedFamily
+        : (isIP(effectiveAddr) === 6 ? 6 : 4);
+      const lookupOpts = typeof opts === 'object' && opts !== null ? opts : {};
+      const callback = typeof opts === 'function' ? opts : cb;
+      if ((lookupOpts as { all?: boolean }).all) {
+        (
+          callback as unknown as (
+            err: NodeJS.ErrnoException | null,
+            addresses: Array<{ address: string; family: number }>,
+          ) => void
+        )(null, [{ address: effectiveAddr, family: effectiveFamily }]);
+      } else {
+        (
+          callback as (
+            err: NodeJS.ErrnoException | null,
+            address: string,
+            family: number,
+          ) => void
+        )(null, effectiveAddr, effectiveFamily);
+      }
+    };
+
+    const reqOptions = {
+      protocol: target.url.protocol,
+      hostname: target.bareHost,
+      port,
+      method: 'GET',
+      path: `${target.url.pathname}${target.url.search}`,
+      headers: {
+        Host: target.url.host,
+        Accept: '*/*',
+      },
+      agent: false,
+      lookup: pinnedLookup,
+      ...(isHttps
+        ? {
+            rejectUnauthorized: true,
+            ...(isIP(target.bareHost) === 0 ? { servername: target.bareHost } : {}),
+          }
+        : {}),
+    };
+
+    const req = (isHttps ? httpsRequest : httpRequest)(reqOptions, (res: IncomingMessage) => {
+      const status = res.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        res.destroy();
+        req.destroy();
+        finishError(
+          new BridgeInvocationError(
+            'MEDIA_FETCH_FAILED',
+            `Redirects are blocked when fetching remote media URL (HTTP ${status}).`,
+          ),
+        );
+        return;
+      }
+      if (status < 200 || status >= 300) {
+        res.destroy();
+        req.destroy();
+        finishError(
+          new BridgeInvocationError(
+            'MEDIA_FETCH_FAILED',
+            `Failed to fetch media URL (HTTP ${status}).`,
+          ),
+        );
+        return;
+      }
+
+      const rawCt = Array.isArray(res.headers['content-type'])
+        ? res.headers['content-type'][0]
+        : res.headers['content-type'];
+      const headerMime = normalizeMime(rawCt);
+      const streamCap = ALLOWED_IMAGE_MIMES.has(headerMime) ? MAX_MCP_IMAGE_BYTES : MAX_MCP_AUDIO_BYTES;
+
+      const rawCl = Array.isArray(res.headers['content-length'])
+        ? res.headers['content-length'][0]
+        : res.headers['content-length'];
+      const contentLength = rawCl !== undefined ? Number(rawCl) : 0;
+      if (Number.isFinite(contentLength) && contentLength > streamCap) {
+        res.destroy();
+        req.destroy();
+        finishError(
+          new BridgeInvocationError(
+            'MEDIA_SIZE_LIMIT_EXCEEDED',
+            `Remote media Content-Length (${contentLength} bytes) exceeds ${streamCap} bytes cap.`,
+          ),
+        );
+        return;
+      }
+
+      const chunks: Buffer[] = [];
+      let received = 0;
+
+      res.on('data', (chunk: Buffer | string) => {
+        if (settled) return;
+        const bufChunk = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        received += bufChunk.length;
+        if (received > streamCap) {
+          res.destroy();
+          req.destroy();
+          finishError(
+            new BridgeInvocationError(
+              'MEDIA_SIZE_LIMIT_EXCEEDED',
+              `Remote media stream exceeded ${streamCap} bytes cap; download aborted.`,
+            ),
+          );
+          return;
+        }
+        chunks.push(bufChunk);
+      });
+
+      res.on('end', () => {
+        finishOk(Buffer.concat(chunks), headerMime);
+      });
+
+      res.on('error', (err) => {
+        finishError(
+          err instanceof BridgeInvocationError
+            ? err
+            : new BridgeInvocationError('MEDIA_FETCH_FAILED', err.message || 'Remote media stream failed.'),
+        );
+      });
+    });
+
+    const timer = setTimeout(() => {
+      req.destroy();
+      finishError(
+        new BridgeInvocationError(
+          'MEDIA_FETCH_FAILED',
+          `Remote media download timed out after ${timeoutMs}ms.`,
+        ),
+      );
+    }, timeoutMs);
+
+    req.on('error', (err) => {
+      finishError(
+        err instanceof BridgeInvocationError
+          ? err
+          : new BridgeInvocationError('MEDIA_FETCH_FAILED', err.message || 'Unable to fetch remote media URL.'),
+      );
+    });
+
+    req.end();
+  });
+}
+
+function resolveValidatedLocalFilePath(rawFilePath: string, options?: MediaLoadOptions): string {
+  const transport = options?.transport ?? 'stdio';
+  const allowedDirRaw = (options?.allowedMediaDir ?? '').trim();
+
+  if (transport === 'http' && !allowedDirRaw) {
+    throw new BridgeInvocationError(
+      'FILEPATH_DISABLED_ON_HTTP',
+      'Local host filePath reads are disabled over HTTP MCP transport unless MCP_ALLOWED_MEDIA_DIR is configured.',
+      'Pass inline dataUrl or a public https:// url, or start the HTTP MCP server with MCP_ALLOWED_MEDIA_DIR set to an explicit media sandbox directory.',
+    );
+  }
+
+  const candidateAbs = resolve(rawFilePath);
+  let targetReal: string;
+  try {
+    targetReal = realpathSync(candidateAbs);
+  } catch {
+    throw new BridgeInvocationError(
+      'MEDIA_FILE_NOT_FOUND',
+      `File not found or inaccessible: "${candidateAbs}".`,
+      'Check the filePath spelling on disk and verify permissions.',
+    );
+  }
+
+  if (allowedDirRaw) {
+    let allowedRootReal: string;
+    try {
+      allowedRootReal = realpathSync(resolve(allowedDirRaw));
+    } catch {
+      throw new BridgeInvocationError(
+        'ALLOWED_MEDIA_DIR_INVALID',
+        'Configured MCP_ALLOWED_MEDIA_DIR does not exist or is inaccessible.',
+      );
+    }
+    const normRoot = process.platform === 'win32' ? allowedRootReal.toLowerCase() : allowedRootReal;
+    const normTarget = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal;
+    const rel = relative(normRoot, normTarget);
+    const isInside = Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel);
+    if (!isInside) {
+      throw new BridgeInvocationError(
+        'FILEPATH_OUTSIDE_ALLOWED_DIR',
+        'Requested filePath resolves outside the configured MCP_ALLOWED_MEDIA_DIR.',
+        'Place media files inside MCP_ALLOWED_MEDIA_DIR or pass inline dataUrl / public https:// url.',
+      );
+    }
+  }
+
+  return targetReal;
 }
 
 export interface PreparedStudioMediaPayload {
@@ -210,7 +587,10 @@ export interface PreparedStudioMediaPayload {
   byteSize: number;
 }
 
-export async function prepareMediaPayloadForStudio(args: Record<string, unknown>): Promise<PreparedStudioMediaPayload> {
+export async function prepareMediaPayloadForStudio(
+  args: Record<string, unknown>,
+  options?: MediaLoadOptions,
+): Promise<PreparedStudioMediaPayload> {
   const filePath = typeof args.filePath === 'string' ? args.filePath.trim() : '';
   const url = typeof args.url === 'string' ? args.url.trim() : '';
   const dataUrl = typeof args.dataUrl === 'string' ? args.dataUrl.trim() : '';
@@ -257,7 +637,7 @@ export async function prepareMediaPayloadForStudio(args: Record<string, unknown>
   }
 
   if (filePath) {
-    const absPath = resolve(filePath);
+    const absPath = resolveValidatedLocalFilePath(filePath, options);
     let stat;
     try {
       stat = statSync(absPath);
@@ -296,50 +676,19 @@ export async function prepareMediaPayloadForStudio(args: Record<string, unknown>
     };
   }
 
-  const targetUrl = await assertPublicHttpUrl(url);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30000);
-  let buf: Buffer;
-  let headerMime = '';
-  try {
-    const resp = await fetch(targetUrl.href, {
-      method: 'GET',
-      redirect: 'error',
-      signal: controller.signal,
-    });
-    if (!resp.ok) {
-      throw new BridgeInvocationError(
-        'MEDIA_FETCH_FAILED',
-        `Failed to fetch media URL (HTTP ${resp.status}).`,
-      );
-    }
-    headerMime = normalizeMime(resp.headers.get('content-type') ?? undefined);
-    const contentLength = Number(resp.headers.get('content-length') ?? 0);
-    if (Number.isFinite(contentLength) && contentLength > MAX_MCP_AUDIO_BYTES) {
-      throw new BridgeInvocationError(
-        'MEDIA_SIZE_LIMIT_EXCEEDED',
-        `Remote media Content-Length (${contentLength} bytes) exceeds 35 MB cap.`,
-      );
-    }
-    const ab = await resp.arrayBuffer();
-    buf = Buffer.from(ab);
-  } catch (error) {
-    if (error instanceof BridgeInvocationError) throw error;
-    throw new BridgeInvocationError(
-      'MEDIA_FETCH_FAILED',
-      error instanceof Error ? error.message : 'Unable to fetch remote media URL.',
-    );
-  } finally {
-    clearTimeout(timeout);
-  }
+  const pinnedTarget = await resolveAndPinPublicHttpUrl(url, options?.dnsLookupFn);
+  const { buf, headerMime } = await downloadPinnedHttpMedia(pinnedTarget, options);
 
-  const urlExt = extname(targetUrl.pathname).toLowerCase();
+  const urlExt = extname(pinnedTarget.url.pathname).toLowerCase();
   const urlExtMime = normalizeMime(EXT_TO_MIME[urlExt]);
   const sniffed = sniffMimeFromMagic(buf);
   const finalMime =
-    sniffed || (ALLOWED_IMAGE_MIMES.has(headerMime) || ALLOWED_AUDIO_MIMES.has(headerMime) ? headerMime : '') || explicitMime || urlExtMime;
+    sniffed
+    || (ALLOWED_IMAGE_MIMES.has(headerMime) || ALLOWED_AUDIO_MIMES.has(headerMime) ? headerMime : '')
+    || explicitMime
+    || urlExtMime;
   assertSupportedMediaType(finalMime, buf.length);
-  const urlName = decodeURIComponent(basename(targetUrl.pathname) || '') || `remote-media-${Date.now()}`;
+  const urlName = decodeURIComponent(basename(pinnedTarget.url.pathname) || '') || `remote-media-${Date.now()}`;
   return {
     dataUrl: `data:${finalMime};base64,${buf.toString('base64')}`,
     fileName: explicitName || urlName,

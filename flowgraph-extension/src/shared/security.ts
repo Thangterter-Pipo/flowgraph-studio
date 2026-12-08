@@ -9,7 +9,7 @@ const API_KEY_TOKEN_RE =
   /\b(?:sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{25,}|ya29\.[A-Za-z0-9._-]{15,}|gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/g;
 const COOKIE_PREFIX_RE = /\b(?:__Secure|__Host)-[A-Za-z0-9_.-]+=[^\s;,"']+/gi;
 const KV_SECRET_RE =
-  /(^|[\s;,{(])(["']?(?:cookie|set-cookie|authorization|x-api-key|access_token|refresh_token|id_token|recaptchaToken)["']?\s*[:=]\s*["']?)([^\s,;}"']+)/gi;
+  /(^|[\s;,{(])(["']?(?:cookie|set-cookie|authorization|x-api-key|access_token|refresh_token|id_token|recaptchaToken|mcpAuthToken|mcp_auth_token|aiApiKey|ai_api_key)["']?\s*[:=]\s*["']?)([^\s,;}"']+)/gi;
 const SIGNED_QUERY_PARAM_RE =
   /([?&](?:token|access_token|refresh_token|id_token|api_key|apikey|key|auth|signature|x-goog-signature|googleaccessid|x-amz-signature|x-amz-credential|x-amz-security-token)=)[^&\s"'<>]+/gi;
 

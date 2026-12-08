@@ -533,16 +533,18 @@ export function TemplatesModal({
       }
 
       const applyEditorUpdate = (finalUpdates: Partial<WorkflowTemplate>) => {
+        const updated = updateCustomTemplate(editorDraft.id!, finalUpdates);
+        if (!updated) {
+          showFeedback('Không thể cập nhật template: bộ nhớ cục bộ đã đầy hoặc lỗi lưu trữ.');
+          return;
+        }
         const keptSrc = finalUpdates.preview?.src;
         for (const preview of tempUploadedPreviewsRef.current) {
           if (preview.src !== keptSrc) void cleanupTemplatePreviewMedia(preview);
         }
         tempUploadedPreviewsRef.current = [];
-        const updated = updateCustomTemplate(editorDraft.id!, finalUpdates);
-        if (updated) {
-          reload(updated.id);
-          showFeedback(`Đã cập nhật template “${updated.title}”.`);
-        }
+        reload(updated.id);
+        showFeedback(`Đã cập nhật template “${updated.title}”.`);
         setEditorDraft(null);
       };
 
@@ -625,22 +627,34 @@ export function TemplatesModal({
           }
         : undefined;
 
-    const created = saveCustomTemplate({
-      title: editorDraft.title.trim(),
-      description: editorDraft.description.trim() || 'Template do người dùng tự tạo',
-      category: editorDraft.category,
-      templateKind: editorDraft.templateKind,
-      tags: tags.length > 0 ? tags : ['Custom'],
-      nodes: nodesToSave,
-      edges: edgesToSave,
-      preview: editorDraft.preview,
-      ...(sampleForCreate ? { sampleCharacterOutput: sampleForCreate } : {}),
-      ...(createdDurationSpec ? { durationSpec: createdDurationSpec } : {}),
-      ...(createdDurationFormula ? { durationFormula: createdDurationFormula } : {}),
-      ...(blueprint ? { blueprintSections: blueprint } : {}),
-      ...(trimmedPromptTemplate ? { promptTemplate: trimmedPromptTemplate } : {}),
-      ...(detectedPromptVars.length > 0 ? { variables: detectedPromptVars } : {}),
-    });
+    let created: WorkflowTemplate;
+    try {
+      created = saveCustomTemplate({
+        title: editorDraft.title.trim(),
+        description: editorDraft.description.trim() || 'Template do người dùng tự tạo',
+        category: editorDraft.category,
+        templateKind: editorDraft.templateKind,
+        tags: tags.length > 0 ? tags : ['Custom'],
+        nodes: nodesToSave,
+        edges: edgesToSave,
+        preview: editorDraft.preview,
+        ...(sampleForCreate ? { sampleCharacterOutput: sampleForCreate } : {}),
+        ...(createdDurationSpec ? { durationSpec: createdDurationSpec } : {}),
+        ...(createdDurationFormula ? { durationFormula: createdDurationFormula } : {}),
+        ...(blueprint ? { blueprintSections: blueprint } : {}),
+        ...(trimmedPromptTemplate ? { promptTemplate: trimmedPromptTemplate } : {}),
+        ...(detectedPromptVars.length > 0 ? { variables: detectedPromptVars } : {}),
+      });
+    } catch (err) {
+      const isQuota =
+        err instanceof Error && (err.name === 'QuotaExceededError' || /quota/i.test(err.message));
+      showFeedback(
+        isQuota
+          ? 'Không thể lưu template: bộ nhớ cục bộ đã đầy.'
+          : 'Không thể lưu template mới.',
+      );
+      return;
+    }
 
     for (const preview of tempUploadedPreviewsRef.current) {
       if (preview.src !== editorDraft.preview?.src) void cleanupTemplatePreviewMedia(preview);
@@ -658,10 +672,20 @@ export function TemplatesModal({
   };
 
   const handleCloneTemplate = (tpl: WorkflowTemplate) => {
-    const cloned = cloneAsCustomTemplate(tpl);
-    reload(cloned.id);
-    setSelectedCategory('custom');
-    showFeedback(`Đã nhân bản “${tpl.title}” thành “${cloned.title}”.`);
+    try {
+      const cloned = cloneAsCustomTemplate(tpl);
+      reload(cloned.id);
+      setSelectedCategory('custom');
+      showFeedback(`Đã nhân bản “${tpl.title}” thành “${cloned.title}”.`);
+    } catch (err) {
+      const isQuota =
+        err instanceof Error && (err.name === 'QuotaExceededError' || /quota/i.test(err.message));
+      showFeedback(
+        isQuota
+          ? 'Không thể nhân bản template: bộ nhớ cục bộ đã đầy.'
+          : 'Không thể nhân bản template.',
+      );
+    }
   };
 
   const handleSyncCurrentCanvasIntoTemplate = (tpl: WorkflowTemplate) => {
@@ -684,6 +708,8 @@ export function TemplatesModal({
         if (updated) {
           reload(updated.id);
           showFeedback(`Đã đồng bộ ${currentNodes.length} nodes từ Canvas vào “${updated.title}”.`);
+        } else {
+          showFeedback('Không thể đồng bộ vào template: bộ nhớ cục bộ đã đầy hoặc lỗi lưu trữ.');
         }
       },
     });

@@ -18,7 +18,6 @@
   const loadedBridge = window.__flowgraphBridgeLoaded;
   if (loadedBridge && typeof loadedBridge.alive === 'function' && loadedBridge.alive()) return;
   window.__flowgraphBridgeLoaded = { alive: () => { try { return Boolean(chrome.runtime?.id); } catch { return false; } } };
-  const FLOW_SITEKEY = '6LdsFiUsAAAAAIjVDZcuLhaHiDn5nnHVXVRQGeMV';
 
   const getProjectId = () => {
     const match = location.pathname.match(/\/project\/([0-9a-f-]{36})/i);
@@ -40,38 +39,6 @@
       user: { name: data.user?.name, email: data.user?.email },
       expiresAt: data.expires,
     };
-  }
-
-  async function generateRecaptcha(sitekey, action) {
-    const key = sitekey || FLOW_SITEKEY;
-    if (!window.grecaptcha?.enterprise?.execute) {
-      return { ok: false, message: 'reCAPTCHA Enterprise widget is not ready on this page.' };
-    }
-    try {
-      const token = await window.grecaptcha.enterprise.execute(key, { action: action || 'FLOW_GENERATE' });
-      return { ok: true, token };
-    } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : 'reCAPTCHA execution failed' };
-    }
-  }
-
-  async function resolveMediaUrl(mediaId) {
-    try {
-      const response = await fetch(`https://labs.google/fx/api/trpc/media.getMediaUrlRedirect?name=${encodeURIComponent(mediaId)}`, {
-        method: 'GET',
-        credentials: 'include',
-        redirect: 'manual',
-      });
-      if (!response.ok && response.status !== 301 && response.status !== 302 && response.status !== 303 && response.status !== 307 && response.status !== 308) {
-        return { ok: false, message: `Media redirect failed: HTTP ${response.status}` };
-      }
-      // Với redirect:'manual', response.url = URL gốc; lấy location header cho signed CDN URL.
-      const location = response.headers.get('location');
-      if (location) return { ok: true, url: location, contentType: response.headers.get('content-type') ?? undefined };
-      return { ok: true, url: response.url, contentType: response.headers.get('content-type') ?? undefined };
-    } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : 'Media resolve failed' };
-    }
   }
 
   // The Flow composer has a Radix model picker with two modes: Image
@@ -120,145 +87,7 @@
     return { ok, text: (after?.text || ''), wantVideo };
   }
 
-  async function generateViaUi(prompt, kind, startImageMediaId) {
-    const editor = document.querySelector('[contenteditable="true"]');
-    if (!editor) return { ok: false, message: 'Prompt editor input not found on Flow page.' };
-
-    // Choose the right composer mode before building the prompt/generation state.
-    const mode = await setComposerMode(kind);
-    if (!mode.ok) {
-      return { ok: false, code: 'MEDIA_FAILED', message: `Could not switch Flow composer to ${kind === 'i2v' ? 'Video' : 'Image'} mode (${mode.reason ?? 'unknown'}).` };
-    }
-
-    if (kind === 'i2v') {
-      if (!startImageMediaId) return { ok: false, code: 'INVALID_INPUT', message: 'Image-to-Video requires startImageMediaId.' };
-      const candidates = Array.from(document.querySelectorAll('img, video, a, [data-media-id]'));
-      const matchesMediaId = (el) => {
-        const values = [
-          el.getAttribute?.('data-media-id'),
-          el.getAttribute?.('src'),
-          el.getAttribute?.('href'),
-          el.currentSrc,
-          el.src,
-          el.href,
-        ].filter(Boolean).map(String);
-        return values.some((value) => value.includes(startImageMediaId));
-      };
-      const mediaEl = candidates.find(matchesMediaId);
-      if (!mediaEl) {
-        return { ok: false, code: 'MEDIA_FAILED', message: `Upstream image ${startImageMediaId} was not found in the Google Flow project UI.` };
-      }
-      // Bind via the tile context menu: hover -> more_vert -> "Tạo ảnh động"
-      // (motion_blur). A plain tile click navigates to /edit/<assetId> which is
-      // image-only, so it cannot drive I2V on the project page.
-      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const fire = (el) => {
-        ['pointerover','pointerenter','pointermove','pointerdown','mousedown','pointerup','mouseup','click'].forEach((type) => {
-          const C = type.startsWith('pointer') ? PointerEvent : MouseEvent;
-          el.dispatchEvent(new C(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
-        });
-      };
-      const tile = mediaEl.closest?.('[role="button"]') || mediaEl.parentElement;
-      if (!tile) {
-        return { ok: false, code: 'MEDIA_FAILED', message: `Upstream image ${startImageMediaId} is not clickable in the Google Flow UI.` };
-      }
-      tile.scrollIntoView?.({ block: 'center', inline: 'center' });
-      fire(tile);
-      await sleep(400);
-      fire(tile);
-      await sleep(400);
-
-      const moreBtn = Array.from((tile.closest?.('[role="button"]') ?? tile).parentElement?.querySelectorAll('button') ?? [])
-        .find((b) => (b.innerText || '').includes('Khác') || (b.textContent || '').includes('more_vert') || /tuỳ chọn khác|tùy chọn khác|more options|more/i.test(b.getAttribute('aria-label') || ''));
-      if (!moreBtn) {
-        return { ok: false, code: 'MEDIA_FAILED', message: `Upstream image ${startImageMediaId} tile menu button not found.` };
-      }
-      fire(moreBtn);
-      await sleep(600);
-
-      let motionItem = null;
-      for (const menu of Array.from(document.querySelectorAll('[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [data-radix-menu-content], .cdk-overlay-pane'))) {
-        motionItem = Array.from(menu.querySelectorAll('[role="menuitem"], button'))
-          .find((it) => (it.textContent || '').includes('motion_blur') || /Tạo ảnh động|Animate|Khung hình bắt đầu|Start frame/i.test(it.innerText || ''));
-        if (motionItem) break;
-      }
-      if (!motionItem) {
-        return { ok: false, code: 'MEDIA_FAILED', message: `Upstream image ${startImageMediaId} "Tạo ảnh động" menu item not found.` };
-      }
-      fire(motionItem);
-      await sleep(900);
-
-      // Fail closed: ensure the exact upstream image is bound as the composer
-      // start thumbnail before the prompt/Generate is allowed to proceed.
-      const boundImgs = Array.from(document.querySelectorAll('img, video')).filter((el) => {
-        const s = (el.currentSrc || el.src || el.getAttribute('src') || '').toString();
-        return s.includes('getMediaUrlRedirect') && s.includes(startImageMediaId);
-      }).filter((el) => {
-        const r = el.getBoundingClientRect();
-        return r.top >= 700 && r.width <= 120 && r.height <= 120;
-      });
-      if (boundImgs.length === 0) {
-        return { ok: false, code: 'MEDIA_FAILED', message: `Upstream image ${startImageMediaId} was not bound as the Flow video start image.` };
-      }
-    }
-
-    // 1. Ghi nhận mediaId hiện tại trên DOM
-    const getMediaIds = () => {
-      const ids = new Set();
-      // UI mới (flow.google.com) lưu UUID trong data-media-id và src trỏ tới
-      // proxy /asb/ không chứa id, nên phải dùng mediaIdFromElement (đọc cả
-      // attribute lẫn URL) thay vì chỉ parse src.
-      document.querySelectorAll('img, video, a, [data-media-id]').forEach((el) => {
-        const id = mediaIdFromElement(el);
-        if (id) ids.add(id);
-      });
-      return ids;
-    };
-    const initialIds = getMediaIds();
-
-    // 2. Set text vào editor
-    editor.focus();
-    document.execCommand('selectAll', false, null);
-    document.execCommand('insertText', false, prompt || '');
-    editor.dispatchEvent(new Event('input', { bubbles: true }));
-
-    await new Promise((r) => setTimeout(r, 600));
-
-    // 3. Chọn chính xác nút mũi tên Generate. Không chọn nhầm nút "+ Tạo".
-    const btns = Array.from(document.querySelectorAll('button'));
-    const genBtn = btns.find((button) =>
-      Array.from(button.querySelectorAll('i.google-symbols, .google-symbols'))
-        .some((icon) => (icon.textContent || '').trim() === 'arrow_forward'),
-    );
-
-    if (!genBtn) return { ok: false, code: 'INVALID_INPUT', message: 'Generate arrow button not found on Flow page.' };
-    if (genBtn.disabled || genBtn.getAttribute('aria-disabled') === 'true') {
-      return { ok: false, code: 'INVALID_INPUT', message: 'Generate arrow button is disabled on Flow page.' };
-    }
-
-    genBtn.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-    genBtn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
-    genBtn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
-    genBtn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
-    genBtn.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
-    genBtn.click();
-
-    // 4. Poll DOM chờ mediaId mới xuất hiện
-    const maxWaitMs = 120_000;
-    const startMs = Date.now();
-    while (Date.now() - startMs < maxWaitMs) {
-      await new Promise((r) => setTimeout(r, 3000));
-      const currentIds = getMediaIds();
-      for (const id of currentIds) {
-        if (!initialIds.has(id)) {
-          const VIDEO_KINDS = new Set(['i2v', 't2v', 'extend', 'interpolation', 'reference', 'upscale']);
-          return { ok: true, mediaId: id, type: VIDEO_KINDS.has(kind) ? 'VIDEO' : 'IMAGE' };
-        }
-      }
-    }
-
-    return { ok: false, message: 'Timed out waiting for generated media to appear on Flow page.' };
-  }
+  // Removed legacy fallback: async function generateViaUi (generation uses verified CDP / BATCH_RPC in service-worker.ts).
 
   // ---------------------------------------------------------------------------
   // Realtime Studio <-> Flow sync
@@ -268,18 +97,15 @@
   const SYNC_WRITE_TYPES = new Set([
     'FLOWGRAPH_SYNC_SET_PROMPT',
     'FLOWGRAPH_SYNC_SET_MODE',
-    'FLOWGRAPH_SYNC_SET_MODEL',
     'FLOWGRAPH_SYNC_SET_ASPECT_RATIO',
     'FLOWGRAPH_SYNC_SET_BATCH',
     'FLOWGRAPH_SYNC_SET_BATCH_COUNT',
-    'FLOWGRAPH_SYNC_SET_DURATION',
     'FLOWGRAPH_SYNC_SET_SEED',
     'FLOWGRAPH_SYNC_SET_RESOLUTION',
     'FLOWGRAPH_SYNC_BIND_MEDIA',
     'FLOWGRAPH_SYNC_START_FRAME',
     'FLOWGRAPH_SYNC_END_FRAME',
     'FLOWGRAPH_SYNC_REFERENCE_MEDIA',
-    'FLOWGRAPH_SYNC_GENERATE',
     'FLOWGRAPH_SYNC_CANCEL',
   ]);
 
@@ -1238,165 +1064,7 @@
     return { ok: true, value, originEventId };
   }
 
-  function flowModelOptionMatchesRequested(optionText, requested) {
-    const normalize = (value) => String(value || '')
-      .replace(/🍌/g, ' ')
-      .replace(/arrow_drop_down/gi, ' ')
-      .replace(/volume_up/gi, ' ')
-      .replace(/[–—]/g, '-')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toLowerCase()
-      .replace(/\bomni 1\.1 flash\b/g, 'omni flash');
-    const text = normalize(optionText);
-    const req = normalize(requested);
-    if (!text || !req) return false;
-    if (text === req) return true;
-    const reqPro = /\bpro\b/.test(req);
-    const reqLite = /\blite\b/.test(req);
-    const textPro = /\bpro\b/.test(text);
-    const textLite = /\blite\b/.test(text);
-    if (req.includes('banana') || text.includes('banana')) {
-      if (!req.includes('banana') || !text.includes('banana')) return false;
-      if (reqPro) return textPro && !textLite;
-      if (reqLite) return textLite;
-      if (req.includes('2')) return /\b2\b/.test(text) && !textLite && !textPro;
-      return false;
-    }
-    if (req.includes('veo') || text.includes('veo')) {
-      if (!req.includes('veo') || !text.includes('veo')) return false;
-      if (/\bquality\b/.test(req)) return /\bquality\b/.test(text);
-      if (/\bfast\b/.test(req)) return /\bfast\b/.test(text) && !/\bquality\b/.test(text);
-      if (reqLite) return textLite && !/\bquality\b/.test(text);
-      return false;
-    }
-    if (req.includes('omni') || text.includes('omni')) {
-      if (text.includes('veo') || text.includes('banana')) return false;
-      // The generic Video composer chip is not model identity proof.
-      return text.includes('omni') && req.includes('omni');
-    }
-    return text.endsWith(` ${req}`) || req.endsWith(` ${text}`);
-  }
-
-  async function writeModel(value, originEventId) {
-    const requested = normalizeSettingText(value);
-    if (!requested) {
-      return { ok: false, code: 'INVALID_VALUE', message: 'Model must be a non-empty string.', originEventId };
-    }
-    if (modelFromChip(findModelChip()) === requested) {
-      suppressEcho('model', requested);
-      emitSyncState();
-      return { ok: true, value: requested, originEventId };
-    }
-
-    const opened = await openComposerSettings();
-    if (!opened.ok) {
-      return { ok: false, code: 'UI_NOT_READY', message: opened.message, originEventId };
-    }
-
-    // 1. Thử tìm nút trigger submenu model trong popup settings
-    let modelButton = Array.from(opened.menu.querySelectorAll('button'))
-      .find((button) => button.getAttribute('aria-haspopup') === 'menu' || button.innerText?.includes('Nano Banana') || button.innerText?.includes('Imagen') || button.innerText?.includes('Veo'));
-    
-    // 2. Thử tìm nút option trực tiếp trong settings menu nếu model list nằm ngay trên pane
-    const fire = (element, type) => {
-      const EventCtor = type.startsWith('pointer') ? PointerEvent : MouseEvent;
-      element.dispatchEvent(new EventCtor(type, { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 }));
-    };
-
-    const findOptionInElement = (container) => {
-      const optionText = (candidate) => normalizeSettingText(candidate.innerText)
-        .replace(/arrow_drop_down/gi, ' ')
-        .replace(/volume_up/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      const matchesRequested = (candidate) => {
-        const text = optionText(candidate);
-        return flowModelOptionMatchesRequested(text, requested);
-      };
-      return Array.from(
-        container?.querySelectorAll('[role="menuitem"],[role="option"],[role="radio"],button,.mat-button-toggle-button') ?? [],
-      ).find(matchesRequested);
-    };
-
-    let item = findOptionInElement(opened.menu);
-
-    if (!item && modelButton) {
-      fire(modelButton, 'pointerdown');
-      fire(modelButton, 'mousedown');
-      fire(modelButton, 'pointerup');
-      fire(modelButton, 'mouseup');
-      modelButton.click();
-      await syncSleep(400);
-
-      const submenu = findOpenMenus()
-        .filter((menu) => menu !== opened.menu)
-        .pop();
-      item = findOptionInElement(submenu);
-    }
-    if (!item) {
-      await closeOpenMenus();
-      // Nếu không tìm thấy trong menu con nhưng nút model trên trang đã trùng khớp hoặc chứa Veo thì coi như thành công
-      const cur = modelFromChip(findModelChip()) || '';
-      if (flowModelOptionMatchesRequested(cur, requested)) {
-        return { ok: true, value: requested, originEventId };
-      }
-      return {
-        ok: false,
-        code: 'INVALID_MODEL',
-        message: `Flow model "${requested}" not found.`,
-        originEventId,
-      };
-    }
-    suppressEcho('model', requested);
-    const target = item.querySelector('button') || item;
-    fire(target, 'pointerdown');
-    fire(target, 'mousedown');
-    fire(target, 'pointerup');
-    fire(target, 'mouseup');
-    target.click();
-    await syncSleep(400);
-
-    let applied = modelFromChip(findModelChip());
-    if (applied !== requested) {
-      const fromMenu = await readModelFromSettingsMenu();
-      const menuModel = normalizeSettingText(fromMenu.ok ? fromMenu.model : '');
-      applied = menuModel === requested || menuModel.endsWith(` ${requested}`)
-        ? requested
-        : menuModel || null;
-    }
-    if (applied !== requested) {
-      return {
-        ok: false,
-        code: 'UI_NOT_READY',
-        message: 'Flow model did not commit the value.',
-        detail: { applied, readError: applied ? undefined : 'settings-menu-unavailable' },
-        originEventId,
-      };
-    }
-    emitSyncState();
-    return { ok: true, value: requested, originEventId };
-  }
-
-  async function readModelFromSettingsMenu() {
-    const opened = await openComposerSettings();
-    if (!opened.ok) {
-      return { ok: false, message: opened.message };
-    }
-    const trigger = Array.from(opened.menu.querySelectorAll('button'))
-      .find((button) => button.getAttribute('aria-haspopup') === 'menu');
-    if (!trigger) {
-      await closeOpenMenus();
-      return { ok: false, message: 'Flow model trigger not found.' };
-    }
-    const text = normalizeSettingText(trigger.innerText)
-      .replace(/arrow_drop_down/gi, ' ')
-      .replace(/[^A-Za-z0-9 .:+_-]/gu, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    await closeOpenMenus();
-    return { ok: true, model: text || null };
-  }
+  // Model switching (flowModelOptionMatchesRequested) runs exclusively via CDP bindRealtimeModel in service-worker.ts.
 
   async function writeAspectRatio(value, originEventId) {
     const requested = normalizeSettingText(value);
@@ -1703,84 +1371,7 @@
     return { ok: true, value: requested, originEventId };
   }
 
-  async function writeDuration(value, originEventId) {
-    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
-      return { ok: false, code: 'INVALID_VALUE', message: 'Duration must be a positive number.', originEventId };
-    }
-    if (durationFromChip(findModelChip()) === value) {
-      suppressEcho('durationSeconds', value);
-      emitSyncState();
-      return { ok: true, value, originEventId };
-    }
-
-    const opened = await openComposerSettings();
-    if (!opened.ok || !opened.menu) {
-      return { ok: false, code: 'UI_NOT_READY', message: opened.message || 'Flow settings menu did not open.', originEventId };
-    }
-    const sliderInput = opened.menu.querySelector('mat-slider input[type="range"], input[type="range"]');
-    if (sliderInput) {
-      const paneText = normalizeSettingText(opened.menu.innerText || '');
-      const secMatch = paneText.match(/(?:độ dài|duration)\s*(\d+)\s*(?:s|sec|seconds?|giây|giay)/i);
-      const currentSec = secMatch ? Number(secMatch[1]) : NaN;
-      const min = Number(sliderInput.min || 0);
-      const max = Number(sliderInput.max || 0);
-      const currentVal = Number(sliderInput.value);
-      if (Number.isFinite(currentSec) && Number.isFinite(min) && Number.isFinite(max) && Number.isFinite(currentVal)) {
-        const targetVal = currentVal + (value - currentSec);
-        if (targetVal < min || targetVal > max) {
-          await closeOpenMenus();
-          return { ok: false, code: 'INVALID_VALUE', message: `Flow does not expose ${value}s on the duration slider.`, originEventId };
-        }
-        suppressEcho('durationSeconds', value);
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-        if (setter) setter.call(sliderInput, String(targetVal));
-        else sliderInput.value = String(targetVal);
-        sliderInput.dispatchEvent(new Event('input', { bubbles: true }));
-        sliderInput.dispatchEvent(new Event('change', { bubbles: true }));
-        await syncSleep(400);
-        const applied = durationFromChip(findModelChip());
-        await closeOpenMenus();
-        if (applied === value) {
-          emitSyncState();
-          return { ok: true, value, originEventId };
-        }
-        echoSuppression.delete('durationSeconds');
-        return { ok: false, code: 'UI_NOT_READY', message: `Flow duration slider did not commit ${value}s.`, originEventId };
-      }
-    }
-    const controls = Array.from(opened.menu.querySelectorAll('button, [role="tab"], [role="radio"], .mat-button-toggle-button'));
-    const durationControls = controls.filter((control) => durationSecondsFromText(control.innerText || control.textContent) !== null);
-    const target = durationControls.find((control) => durationSecondsFromText(control.innerText || control.textContent) === value);
-    if (!target) {
-      await closeOpenMenus();
-      return {
-        ok: false,
-        code: durationControls.length > 0 ? 'INVALID_VALUE' : 'NO_UI_COUNTERPART',
-        message: durationControls.length > 0
-          ? `Flow does not expose ${value}s for the selected model/mode.`
-          : 'Flow duration control is not available for the selected model/mode.',
-        originEventId,
-      };
-    }
-
-    suppressEcho('durationSeconds', value);
-    clickMenuItemLike(target);
-    await syncSleep(450);
-    const applied = durationFromChip(findModelChip());
-    if (applied !== value) {
-      echoSuppression.delete('durationSeconds');
-      await closeOpenMenus();
-      return {
-        ok: false,
-        code: 'UI_NOT_READY',
-        message: `Flow duration did not commit ${value}s (read back ${applied ?? 'unknown'}).`,
-        originEventId,
-      };
-    }
-    await closeOpenMenus();
-    emitSyncState();
-    return { ok: true, value, originEventId };
-  }
+  // Duration switching (async function writeDuration() runs via CDP bindRealtimeDuration in service-worker.ts).
 
   async function writeResolution(value, originEventId) {
     const requested = normalizeSettingText(value).toLowerCase();
@@ -1888,15 +1479,11 @@
         return writePrompt(payload.value, originEventId);
       case 'FLOWGRAPH_SYNC_SET_MODE':
         return writeMode(payload.value, originEventId);
-      case 'FLOWGRAPH_SYNC_SET_MODEL':
-        return writeModel(payload.value, originEventId);
       case 'FLOWGRAPH_SYNC_SET_ASPECT_RATIO':
         return writeAspectRatio(payload.value, originEventId);
       case 'FLOWGRAPH_SYNC_SET_BATCH':
       case 'FLOWGRAPH_SYNC_SET_BATCH_COUNT':
         return writeBatch(payload.value, originEventId);
-      case 'FLOWGRAPH_SYNC_SET_DURATION':
-        return writeDuration(payload.value, originEventId);
       case 'FLOWGRAPH_SYNC_SET_SEED':
         return writeSeed(payload.value, originEventId);
       case 'FLOWGRAPH_SYNC_SET_RESOLUTION':
@@ -1906,8 +1493,6 @@
       case 'FLOWGRAPH_SYNC_END_FRAME':
       case 'FLOWGRAPH_SYNC_REFERENCE_MEDIA':
         return unsupportedSettingsWrite('mediaBinding', payload.value, originEventId);
-      case 'FLOWGRAPH_SYNC_GENERATE':
-        return generateViaUi(payload.prompt, payload.kind, payload.startImageMediaId);
       case 'FLOWGRAPH_SYNC_CANCEL':
         return { ok: false, code: 'UNSUPPORTED_MESSAGE', message: 'Flow UI cancel is not part of realtime sync yet.' };
       default:
@@ -2094,21 +1679,6 @@
         void fetchFlowSession()
           .then(sendResponse)
           .catch((error) => sendResponse({ ok: false, message: error instanceof Error ? error.message : 'Session fetch failed' }));
-        return true;
-      case 'FLOWGRAPH_GENERATE_RECAPTCHA':
-        void generateRecaptcha(message.sitekey, message.action)
-          .then(sendResponse)
-          .catch((error) => sendResponse({ ok: false, message: error instanceof Error ? error.message : 'reCAPTCHA failed' }));
-        return true;
-      case 'RESOLVE_MEDIA_URL':
-        void resolveMediaUrl(message.mediaId)
-          .then(sendResponse)
-          .catch((error) => sendResponse({ ok: false, message: error instanceof Error ? error.message : 'Media resolve failed' }));
-        return true;
-      case 'FLOWGRAPH_UI_GENERATE':
-        void generateViaUi(message.prompt, message.kind, message.startImageMediaId)
-          .then(sendResponse)
-          .catch((error) => sendResponse({ ok: false, message: error instanceof Error ? error.message : 'UI generation failed' }));
         return true;
       default:
         return false;

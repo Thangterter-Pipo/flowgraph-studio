@@ -2,15 +2,18 @@
 // with bounded in-memory LRU Blob URL management and automatic URL.revokeObjectURL() cleanup.
 const DB_NAME = 'flowgraph-provider-media-cache-v1';
 const STORE_NAME = 'media';
-const MAX_ENTRIES = 60;
+export const PROVIDER_MEDIA_CACHE_MAX_ENTRIES = 120;
+export const PROVIDER_MEDIA_LRU_TOUCH_THROTTLE_MS = 60_000;
 const DEFAULT_MAX_MEM_URLS = 24;
 
 interface CachedRecord { key: string; projectId: string; mediaId: string; blob: Blob; savedAt: number; }
 
 let dbPromise: Promise<IDBDatabase> | null = null;
+let maxEntries = PROVIDER_MEDIA_CACHE_MAX_ENTRIES;
 let maxMemUrls = DEFAULT_MAX_MEM_URLS;
 // Map preserves insertion order; oldest entry sits at head for O(1) LRU eviction.
 const memUrls = new Map<string, string>();
+const lastTouchedAt = new Map<string, number>();
 let pageHideAttached = false;
 
 function safeRevokeObjectUrl(url: string | undefined): void {
@@ -92,11 +95,49 @@ function openDb(): Promise<IDBDatabase> {
 
 const cacheKey = (projectId: string, mediaId: string) => `${projectId}:${mediaId}`;
 
+async function touchRecordSavedAtIfStale(db: IDBDatabase, key: string, knownSavedAt?: number): Promise<void> {
+  const now = Date.now();
+  const prev = Math.max(knownSavedAt ?? 0, lastTouchedAt.get(key) ?? 0);
+  if (now - prev < PROVIDER_MEDIA_LRU_TOUCH_THROTTLE_MS) {
+    if (knownSavedAt && knownSavedAt > (lastTouchedAt.get(key) ?? 0)) {
+      lastTouchedAt.set(key, knownSavedAt);
+    }
+    return;
+  }
+  lastTouchedAt.set(key, now);
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const os = tx.objectStore(STORE_NAME);
+      const req = os.get(key);
+      req.onsuccess = () => {
+        const current = req.result as CachedRecord | undefined;
+        if (current && now > current.savedAt) {
+          os.put({ ...current, savedAt: now });
+        } else {
+          resolve();
+        }
+      };
+      req.onerror = () => resolve();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
 export async function readCachedProviderMediaUrl(projectId?: string, mediaId?: string): Promise<string | null> {
   if (!projectId || !mediaId || mediaId.startsWith('stitch-idb:')) return null;
   const key = cacheKey(projectId, mediaId);
   const existing = touchMemUrl(key);
-  if (existing) return existing;
+  if (existing) {
+    if (typeof indexedDB !== 'undefined' && Date.now() - (lastTouchedAt.get(key) ?? 0) >= PROVIDER_MEDIA_LRU_TOUCH_THROTTLE_MS) {
+      void openDb().then((db) => touchRecordSavedAtIfStale(db, key)).catch(() => undefined);
+    }
+    return existing;
+  }
+  if (typeof indexedDB === 'undefined') return null;
   try {
     const db = await openDb();
     const record = await new Promise<CachedRecord | undefined>((resolve, reject) => {
@@ -106,6 +147,7 @@ export async function readCachedProviderMediaUrl(projectId?: string, mediaId?: s
       req.onerror = () => reject(req.error);
     });
     if (!record?.blob || record.blob.size === 0) return null;
+    await touchRecordSavedAtIfStale(db, key, record.savedAt);
     const url = URL.createObjectURL(record.blob);
     putMemUrl(key, url);
     return url;
@@ -123,15 +165,17 @@ export async function saveCachedProviderMedia(projectId?: string, mediaId?: stri
     memUrls.delete(key);
     safeRevokeObjectUrl(staleUrl);
   }
+  const savedAt = Date.now();
+  lastTouchedAt.set(key, savedAt);
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
       const os = tx.objectStore(STORE_NAME);
-      os.put({ key, projectId, mediaId, blob, savedAt: Date.now() } satisfies CachedRecord);
+      os.put({ key, projectId, mediaId, blob, savedAt } satisfies CachedRecord);
       const countReq = os.count();
       countReq.onsuccess = () => {
-        const excess = countReq.result - MAX_ENTRIES;
+        const excess = countReq.result - maxEntries;
         if (excess > 0) {
           let left = excess;
           const cur = os.index('savedAt').openCursor();
@@ -139,10 +183,13 @@ export async function saveCachedProviderMedia(projectId?: string, mediaId?: stri
             const c = cur.result;
             if (c && left > 0) {
               const recordKey = (c.value as CachedRecord | undefined)?.key;
-              if (recordKey && memUrls.has(recordKey)) {
-                const evictedUrl = memUrls.get(recordKey);
-                memUrls.delete(recordKey);
-                safeRevokeObjectUrl(evictedUrl);
+              if (recordKey) {
+                lastTouchedAt.delete(recordKey);
+                if (memUrls.has(recordKey)) {
+                  const evictedUrl = memUrls.get(recordKey);
+                  memUrls.delete(recordKey);
+                  safeRevokeObjectUrl(evictedUrl);
+                }
               }
               c.delete();
               left -= 1;
@@ -162,13 +209,18 @@ export async function saveCachedProviderMedia(projectId?: string, mediaId?: stri
 const MAX_VIDEO_CACHE_BYTES = 128 * 1024 * 1024;
 const MIN_MP4_CACHE_BYTES = 1_000;
 
+function hasMp4FtypHeader(header: Uint8Array, totalByteLength: number): boolean {
+  return totalByteLength >= MIN_MP4_CACHE_BYTES
+    && totalByteLength <= MAX_VIDEO_CACHE_BYTES
+    && header.byteLength >= 8
+    && header[4] === 0x66
+    && header[5] === 0x74
+    && header[6] === 0x79
+    && header[7] === 0x70;
+}
+
 function isValidMp4Bytes(bytes: Uint8Array): boolean {
-  return bytes.byteLength >= MIN_MP4_CACHE_BYTES
-    && bytes.byteLength <= MAX_VIDEO_CACHE_BYTES
-    && bytes[4] === 0x66
-    && bytes[5] === 0x74
-    && bytes[6] === 0x79
-    && bytes[7] === 0x70;
+  return hasMp4FtypHeader(bytes, bytes.byteLength);
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
@@ -188,7 +240,8 @@ function base64ToUint8(rawBase64: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-export async function readCachedProviderVideoDataUrl(projectId?: string, mediaId?: string): Promise<string | null> {
+export async function readCachedProviderVideoBlob(projectId?: string, mediaId?: string): Promise<Blob | null> {
+  if (typeof indexedDB === 'undefined') return null;
   if (!projectId || !mediaId || mediaId.startsWith('stitch-idb:') || mediaId.startsWith('image-idb:')) return null;
   const key = cacheKey(projectId, mediaId);
   try {
@@ -199,8 +252,31 @@ export async function readCachedProviderVideoDataUrl(projectId?: string, mediaId
       req.onsuccess = () => resolve(req.result as CachedRecord | undefined);
       req.onerror = () => reject(req.error);
     });
-    if (!record || record.projectId !== projectId || record.mediaId !== mediaId || !record.blob) return null;
-    const bytes = new Uint8Array(await record.blob.arrayBuffer());
+    if (
+      !record
+      || record.projectId !== projectId
+      || record.mediaId !== mediaId
+      || !record.blob
+      || typeof record.blob.size !== 'number'
+      || typeof record.blob.slice !== 'function'
+    ) {
+      return null;
+    }
+    if (record.blob.size < MIN_MP4_CACHE_BYTES || record.blob.size > MAX_VIDEO_CACHE_BYTES) return null;
+    const header = new Uint8Array(await record.blob.slice(0, 8).arrayBuffer());
+    if (!hasMp4FtypHeader(header, record.blob.size)) return null;
+    await touchRecordSavedAtIfStale(db, key, record.savedAt);
+    return record.blob.type === 'video/mp4' ? record.blob : new Blob([record.blob], { type: 'video/mp4' });
+  } catch {
+    return null;
+  }
+}
+
+export async function readCachedProviderVideoDataUrl(projectId?: string, mediaId?: string): Promise<string | null> {
+  const blob = await readCachedProviderVideoBlob(projectId, mediaId);
+  if (!blob) return null;
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
     if (!isValidMp4Bytes(bytes)) return null;
     return 'data:video/mp4;base64,' + uint8ToBase64(bytes);
   } catch {
@@ -249,6 +325,10 @@ export function getCachedProviderMediaUrlCount(): number {
   return memUrls.size;
 }
 
+export function setProviderMediaMaxEntriesForTests(limit: number): void {
+  maxEntries = Math.max(1, Math.floor(limit));
+}
+
 export function setProviderMediaMemLimitForTests(limit: number): void {
   maxMemUrls = Math.max(1, Math.floor(limit));
   while (memUrls.size > maxMemUrls) {
@@ -262,6 +342,8 @@ export function setProviderMediaMemLimitForTests(limit: number): void {
 
 export function resetProviderMediaCacheForTests(): void {
   clearCachedProviderMediaUrls();
+  lastTouchedAt.clear();
+  maxEntries = PROVIDER_MEDIA_CACHE_MAX_ENTRIES;
   maxMemUrls = DEFAULT_MAX_MEM_URLS;
   dbPromise = null;
 }

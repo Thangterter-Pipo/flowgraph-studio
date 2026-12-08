@@ -319,6 +319,7 @@ export class WorkflowRuntime {
 
     const byId = new Map(nodes.map((node) => [node.id, node]));
     let newlyExecutedImageStage = false;
+    let stoppedAtStageGate = false;
 
     try {
       for (const nodeId of session.plan.disconnected) {
@@ -341,11 +342,14 @@ export class WorkflowRuntime {
         const stage = firstNode ? executionStage(firstNode.kind) : 99;
         if (
           stage >= 2
-          && failed.size === 0
           && (options.stopAfterImageStage === true || (options.pauseAfterImageStage === true && newlyExecutedImageStage))
         ) {
-          emit({ type: 'run', runId, state: 'paused', pausedStage: 1 });
-          return;
+          if (failed.size === 0) {
+            emit({ type: 'run', runId, state: 'paused', pausedStage: 1 });
+            return;
+          }
+          stoppedAtStageGate = true;
+          break;
         }
         if (emitQueued) for (const id of staged) emit({ type: 'node', runId, nodeId: id, state: 'queued' });
 
@@ -361,7 +365,7 @@ export class WorkflowRuntime {
             : resolveEffectiveConcurrency(options.concurrency);
 
         await this.executeBatch(session, byId, staged, options, emit, stageConcurrency, this.executors);
-        if (stage === 1 && staged.some((id) => completed.has(id))) {
+        if (stage === 1 && staged.some((id) => completed.has(id) || failed.has(id))) {
           newlyExecutedImageStage = true;
         }
 
@@ -379,7 +383,7 @@ export class WorkflowRuntime {
       const allDone = nodes.every((node) => completed.has(node.id) || failed.has(node.id));
       const runState: RuntimeRunState = context.aborted
         ? 'cancelled'
-        : failed.size === 0 ? 'success' : allDone ? 'failed' : 'cancelled';
+        : failed.size === 0 ? 'success' : (allDone || stoppedAtStageGate) ? 'failed' : 'cancelled';
       emit({ type: 'run', runId, state: runState });
       if (runState === 'cancelled') throw new RuntimeError('CANCELLED', 'Run was cancelled.');
       if (runState === 'failed') {
@@ -461,6 +465,7 @@ export class WorkflowRuntime {
             upstreamMediaIds,
             resolvedInputs: fingerprintResolvedInputs(inputValues),
             projectId: options.activeProject.projectId,
+            qualityMode: options.qualityMode ?? 'MASTER',
           });
           const cached = options.bypassCache || options.bypassCacheNodeIds?.has(nodeId) || !isCacheableNodeKind(node.kind)
             ? undefined

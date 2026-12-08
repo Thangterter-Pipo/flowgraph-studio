@@ -270,6 +270,88 @@ export class FlowSessionBridge {
       payload: { flow },
     }).catch(() => {});
   }
+
+  /**
+   * Attempt best-effort page-context cancellation on flow.google.com without calling
+   * the dead legacy aisandbox-pa `flowMedia:cancelGeneration` endpoint (which poisons
+   * session state on flow.google.com). When Flow exposes no live tile cancel button
+   * or server-side cancel RPC, returns explicit `providerCancelled: false` warning metadata.
+   */
+  async cancelFlowGoogleMedia(
+    tab: chrome.tabs.Tab,
+    projectId: string,
+    mediaId: string,
+  ): Promise<{
+    ok: boolean;
+    origin: 'flow.google.com';
+    providerCancelled: boolean;
+    method?: 'dom-cancel';
+    warning?: string;
+  }> {
+    if (tab.id === undefined || !mediaId) {
+      return {
+        ok: false,
+        origin: 'flow.google.com',
+        providerCancelled: false,
+        warning: 'No active Google Flow tab was available for cancellation.',
+      };
+    }
+    const tabProjectId = projectIdFromUrl(tab.url ?? '');
+    if (projectId && tabProjectId !== projectId) {
+      return {
+        ok: false,
+        origin: 'flow.google.com',
+        providerCancelled: false,
+        warning: `Flow tab project (${tabProjectId ?? 'none'}) did not match cancellation project (${projectId}).`,
+      };
+    }
+    try {
+      const results = await timeoutable(
+        chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          args: [mediaId, projectId],
+          func: (targetMediaId: string, expectedProj: string) => {
+            if (expectedProj && !location.pathname.includes('/project/' + expectedProj)) {
+              return { clicked: false, reason: 'project-mismatch' };
+            }
+            const safeAttr = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+              ? CSS.escape(targetMediaId)
+              : targetMediaId.replace(/[^0-9a-zA-Z_-]/g, '');
+            const node = document.querySelector(`[data-media-id="${safeAttr}"]`);
+            const host = node?.closest?.('flow-tile-container, flow-video-tile, flow-image-tile, [data-media-id]') ?? node;
+            if (!host) return { clicked: false, reason: 'tile-not-mounted' };
+            const cancelRe = /^(?:cancel|stop)(?:\s+generation)?$|(?:hủy|huỷ|dừng)\s*(?:tạo|sinh|video|hình ảnh)?/i;
+            const deleteRe = /delete|remove|trash|xóa|xoá|thùng rác/i;
+            const btn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) => {
+              if (b.disabled) return false;
+              const label = `${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`.replace(/\s+/g, ' ').trim();
+              return Boolean(label) && cancelRe.test(label) && !deleteRe.test(label);
+            });
+            if (!btn) return { clicked: false, reason: 'no-cancel-control' };
+            btn.click();
+            return { clicked: true };
+          },
+        }),
+        4_000,
+      );
+      if (results?.[0]?.result?.clicked) {
+        return {
+          ok: true,
+          origin: 'flow.google.com',
+          providerCancelled: true,
+          method: 'dom-cancel',
+        };
+      }
+    } catch {
+      // Fall through to explicit non-cancelled provider metadata.
+    }
+    return {
+      ok: true,
+      origin: 'flow.google.com',
+      providerCancelled: false,
+      warning: 'flow.google.com exposes no server-side cancel RPC; local polling and in-flight request were aborted, but an already-submitted provider job may still finish.',
+    };
+  }
 }
 
 /** Singleton used by the service worker facade. */

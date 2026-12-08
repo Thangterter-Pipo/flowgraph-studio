@@ -7,6 +7,7 @@ import type { FlowEdge, FlowNode } from './model';
 import type { ActiveProjectState } from './useStudioConnection';
 import {
   buildSavedWorkflow,
+  persistWorkflow,
   persistWorkflowIfHydrated,
   resolveHydratedProjectId,
 } from './workflowPersistence';
@@ -102,6 +103,23 @@ export function recordRun(
 // still feeling instant to the user.
 export const AUTOSAVE_DEBOUNCE_MS = 500;
 
+interface DirtyWorkflowSnapshot {
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  workflowId: string;
+  workflowName: string;
+  projectBinding: { projectId: string; projectName: string };
+}
+
+interface HydratedBaseline {
+  projectId: string;
+  projectName: string;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  workflowId: string;
+  workflowName: string;
+}
+
 export function useWorkflowPersistence(
   nodes: FlowNode[],
   edges: FlowEdge[],
@@ -111,13 +129,46 @@ export function useWorkflowPersistence(
   hydratedProjectId: string | undefined,
   autoSave: boolean,
 ): { save: () => void; exportJson: () => void } {
+  const bindingProjectId = projectBinding?.projectId;
+  const bindingProjectName = projectBinding?.projectName ?? '';
   const persistableHydratedId = resolveHydratedProjectId(
-    projectBinding?.projectId,
+    bindingProjectId,
     hydratedProjectId,
   );
 
+  const dirtySnapshotRef = useRef<DirtyWorkflowSnapshot | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hydratedBaselineRef = useRef<HydratedBaseline | null>(null);
+
+  const flushDirtySnapshot = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const pending = dirtySnapshotRef.current;
+    if (!pending) return;
+    dirtySnapshotRef.current = null;
+    persistWorkflow(
+      pending.nodes,
+      pending.edges,
+      pending.workflowId,
+      pending.workflowName,
+      pending.projectBinding,
+    );
+    if (hydratedBaselineRef.current?.projectId === pending.projectBinding.projectId) {
+      hydratedBaselineRef.current = {
+        projectId: pending.projectBinding.projectId,
+        projectName: pending.projectBinding.projectName,
+        nodes: pending.nodes,
+        edges: pending.edges,
+        workflowId: pending.workflowId,
+        workflowName: pending.workflowName,
+      };
+    }
+  }, []);
+
   const save = useCallback(() => {
-    persistWorkflowIfHydrated(
+    const saved = persistWorkflowIfHydrated(
       nodes,
       edges,
       workflowId,
@@ -125,26 +176,104 @@ export function useWorkflowPersistence(
       projectBinding,
       persistableHydratedId,
     );
-  }, [nodes, edges, workflowId, workflowName, projectBinding, persistableHydratedId]);
+    if (saved && persistableHydratedId) {
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (dirtySnapshotRef.current?.projectBinding.projectId === persistableHydratedId) {
+        dirtySnapshotRef.current = null;
+      }
+      hydratedBaselineRef.current = {
+        projectId: persistableHydratedId,
+        projectName: bindingProjectName,
+        nodes,
+        edges,
+        workflowId,
+        workflowName,
+      };
+    }
+  }, [nodes, edges, workflowId, workflowName, projectBinding, persistableHydratedId, bindingProjectName]);
 
-  // Keep the latest save closure in a ref so the debounce timer always flushes
-  // the freshest state without re-arming on every keystroke.
-  const saveRef = useRef(save);
-  saveRef.current = save;
-
-  // Auto-persist only after this project's workflow is on canvas + autoSave enabled.
-  // Debounced so a burst of edits (node drag, typing) collapses to one write, and
-  // flushed on cleanup so no pending edit is lost on unmount/project switch.
+  // Flush any pending dirty snapshot immediately on project switch, unmount, or tab close.
   useEffect(() => {
     if (!autoSave) return;
-    const timer = setTimeout(() => saveRef.current(), AUTOSAVE_DEBOUNCE_MS);
+    const handleUnload = () => {
+      flushDirtySnapshot();
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+    return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+      flushDirtySnapshot();
+    };
+  }, [autoSave, bindingProjectId, flushDirtySnapshot]);
+
+  // Debounce canvas edits to a single write after AUTOSAVE_DEBOUNCE_MS without
+  // writing synchronously on every 16ms drag frame cleanup.
+  useEffect(() => {
+    if (!persistableHydratedId) {
+      hydratedBaselineRef.current = null;
+      return;
+    }
+    const base = hydratedBaselineRef.current;
+    if (!base || base.projectId !== persistableHydratedId) {
+      hydratedBaselineRef.current = {
+        projectId: persistableHydratedId,
+        projectName: bindingProjectName,
+        nodes,
+        edges,
+        workflowId,
+        workflowName,
+      };
+      return;
+    }
+    const isDirty =
+      base.nodes !== nodes ||
+      base.edges !== edges ||
+      base.workflowId !== workflowId ||
+      base.workflowName !== workflowName ||
+      base.projectName !== bindingProjectName;
+    if (!isDirty) {
+      if (dirtySnapshotRef.current?.projectBinding.projectId === persistableHydratedId) {
+        dirtySnapshotRef.current = null;
+      }
+      return;
+    }
+    if (!autoSave) return;
+
+    dirtySnapshotRef.current = {
+      nodes,
+      edges,
+      workflowId,
+      workflowName,
+      projectBinding: {
+        projectId: persistableHydratedId,
+        projectName: bindingProjectName,
+      },
+    };
+    const timer = setTimeout(() => {
+      debounceTimerRef.current = null;
+      flushDirtySnapshot();
+    }, AUTOSAVE_DEBOUNCE_MS);
+    debounceTimerRef.current = timer;
     return () => {
       clearTimeout(timer);
-      // Flush the pending write immediately so switching projects or closing the
-      // Studio never drops the last edit.
-      saveRef.current();
+      if (debounceTimerRef.current === timer) {
+        debounceTimerRef.current = null;
+      }
     };
-  }, [autoSave, nodes, edges, workflowId, workflowName, projectBinding, persistableHydratedId]);
+  }, [
+    autoSave,
+    nodes,
+    edges,
+    workflowId,
+    workflowName,
+    bindingProjectName,
+    persistableHydratedId,
+    flushDirtySnapshot,
+  ]);
 
   const exportJson = useCallback(() => {
     const payload = buildSavedWorkflow(nodes, edges, workflowId, workflowName, projectBinding);

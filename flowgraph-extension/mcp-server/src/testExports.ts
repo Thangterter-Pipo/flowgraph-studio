@@ -1,8 +1,23 @@
 import { WebSocket } from 'ws';
 import { loadConfig } from './config.js';
+import {
+  MAX_MCP_AUDIO_BYTES,
+  MAX_MCP_IMAGE_BYTES,
+  isPrivateOrBlockedIp,
+  parseIpv6Hextets,
+  prepareMediaPayloadForStudio,
+} from './adapter/mediaLoader.js';
 import { ALL_MCP_TOOL_DEFINITIONS, STUDIO_TOOL_DEFINITIONS } from './mcp/toolSchemas.js';
 import { STUDIO_RESOURCE_DEFS } from './mcp/registerResources.js';
 import { startHttpMcpServer } from './transport/httpTransport.js';
+
+export {
+  MAX_MCP_AUDIO_BYTES,
+  MAX_MCP_IMAGE_BYTES,
+  isPrivateOrBlockedIp,
+  parseIpv6Hextets,
+  prepareMediaPayloadForStudio,
+};
 
 export interface CatalogToolMeta {
   name: string;
@@ -17,6 +32,7 @@ export interface TestHttpServerHandle {
   mcpUrl: string;
   bridgeUrl: string;
   healthUrl: string;
+  getActiveSessionCount: () => number;
   close: () => Promise<void>;
 }
 
@@ -48,6 +64,11 @@ export async function startTestHttpMcpServer(options?: {
   authToken?: string;
   httpPort?: number;
   httpHost?: string;
+  allowedOrigins?: string[];
+  allowedMediaDir?: string;
+  sessionIdleTtlMs?: number;
+  sessionSweepIntervalMs?: number;
+  maxHttpSessions?: number;
 }): Promise<TestHttpServerHandle> {
   const config = loadConfig({
     argv: [],
@@ -60,6 +81,8 @@ export async function startTestHttpMcpServer(options?: {
       MCP_BRIDGE_PATH: '/fge-mcp',
       MCP_AUTH_ENABLED: String(Boolean(options?.authEnabled)),
       MCP_AUTH_TOKEN: options?.authToken ?? '',
+      MCP_ALLOWED_ORIGINS: (options?.allowedOrigins ?? []).join(','),
+      MCP_ALLOWED_MEDIA_DIR: options?.allowedMediaDir ?? '',
       MCP_AUDIT_LOG_PATH: 'memory',
       LOG_LEVEL: 'error',
     },
@@ -70,13 +93,18 @@ export async function startTestHttpMcpServer(options?: {
     config.httpPort = 0;
   }
 
-  const handle = await startHttpMcpServer(config);
+  const handle = await startHttpMcpServer(config, {
+    sessionIdleTtlMs: options?.sessionIdleTtlMs,
+    sessionSweepIntervalMs: options?.sessionSweepIntervalMs,
+    maxHttpSessions: options?.maxHttpSessions,
+  });
   return {
     port: handle.port,
     host: handle.host,
     mcpUrl: `http://${handle.host}:${handle.port}${handle.mcpPath}`,
     bridgeUrl: `ws://${handle.host}:${handle.port}${handle.bridgePath}`,
     healthUrl: `http://${handle.host}:${handle.port}/health`,
+    getActiveSessionCount: handle.getActiveSessionCount,
     close: handle.close,
   };
 }

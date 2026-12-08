@@ -81,6 +81,7 @@ export function fingerprintNode(input: {
   /** Canonical resolved runtime inputs keyed by target handle. */
   resolvedInputs?: unknown;
   projectId: string;
+  qualityMode?: 'DRAFT' | 'MASTER';
 }): string {
   const json = JSON.stringify({
     nodeKind: input.nodeKind,
@@ -91,6 +92,7 @@ export function fingerprintNode(input: {
     upstreamMediaIds: [...input.upstreamMediaIds],
     resolvedInputs: stableValue(input.resolvedInputs ?? null),
     projectId: input.projectId,
+    qualityMode: input.qualityMode ?? 'MASTER',
   });
   let hash = 5381;
   for (let index = 0; index < json.length; index += 1) {

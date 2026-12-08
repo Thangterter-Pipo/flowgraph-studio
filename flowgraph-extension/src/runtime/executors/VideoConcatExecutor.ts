@@ -7,10 +7,94 @@ import { NativeStitchBridge, nativeCompatible } from '../stitch/NativeStitchBrid
 import type { StitchArtifact } from '../stitch/StitchArtifactStore';
 import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
 import {
+  EXTEND_DEDUP_DONE_KEY,
   EXTEND_LINEAGE_CONFIG_KEY,
   EXTEND_PRUNED_INDICES_KEY,
   expandStitchLineage,
 } from '../stitch/ExtendPrefixDedup';
+import { readCachedProviderVideoBlob, saveCachedProviderMedia } from '../assets/ProviderMediaCache';
+
+const MP4_DATA_URL_PREFIX = 'data:video/mp4;base64,';
+const MIN_REAL_MP4_BYTES = 1_000;
+const MAX_REAL_MP4_BYTES = 128 * 1024 * 1024;
+
+function compactBytesDigest(bytes: Uint8Array): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  let h3 = 0x85ebca6b;
+  let h4 = 0xc2b2ae35;
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i];
+    h1 = Math.imul(h1 ^ b, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((b + i) & 0xff), 0x85ebca6b) >>> 0;
+    h3 = Math.imul(h3 ^ b, 0xc2b2ae35) >>> 0;
+    h4 = Math.imul(h4 ^ ((b ^ (i & 0xff)) & 0xff), 0x27d4eb2f) >>> 0;
+  }
+  return (
+    h1.toString(16).padStart(8, '0')
+    + h2.toString(16).padStart(8, '0')
+    + h3.toString(16).padStart(8, '0')
+    + h4.toString(16).padStart(8, '0')
+    + ':'
+    + bytes.byteLength.toString(36)
+  );
+}
+
+function compactStringDigest(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xffff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}:${text.length.toString(36)}`;
+}
+
+function tryDecodeMp4DataUrlToBlob(dataUrl: string): Blob | null {
+  if (!dataUrl.startsWith(MP4_DATA_URL_PREFIX)) return null;
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
+  const raw = dataUrl.slice(MP4_DATA_URL_PREFIX.length);
+  const b64 = /\s/.test(raw) ? raw.replace(/\s+/g, '') : raw;
+  const padding = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0;
+  const expectedBytes = Math.floor((b64.length * 3) / 4) - padding;
+  if (!Number.isSafeInteger(expectedBytes) || expectedBytes < MIN_REAL_MP4_BYTES || expectedBytes > MAX_REAL_MP4_BYTES) {
+    return null;
+  }
+  try {
+    const headerBin = atob(b64.slice(0, 16));
+    if (
+      headerBin.length < 8
+      || headerBin.charCodeAt(4) !== 0x66
+      || headerBin.charCodeAt(5) !== 0x74
+      || headerBin.charCodeAt(6) !== 0x79
+      || headerBin.charCodeAt(7) !== 0x70
+    ) {
+      return null;
+    }
+    const out = new Uint8Array(new ArrayBuffer(expectedBytes));
+    const CHAR_CHUNK = 4 * 1024 * 1024;
+    let outOffset = 0;
+    for (let i = 0; i < b64.length; i += CHAR_CHUNK) {
+      const bin = atob(b64.slice(i, i + CHAR_CHUNK));
+      for (let j = 0; j < bin.length; j += 1) {
+        out[outOffset++] = bin.charCodeAt(j);
+      }
+    }
+    return new Blob([outOffset === expectedBytes ? out : out.subarray(0, outOffset)], { type: 'video/mp4' });
+  } catch {
+    return null;
+  }
+}
+
+async function blobToMp4DataUrl(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunks: string[] = [];
+  for (let start = 0; start < bytes.length; start += 32_768) {
+    chunks.push(String.fromCharCode(...bytes.subarray(start, start + 32_768)));
+  }
+  return MP4_DATA_URL_PREFIX + btoa(chunks.join(''));
+}
 
 const MIN_BROWSER_STITCH_TIMEOUT_MS = 1_000;
 const BASE_BROWSER_STITCH_TIMEOUT_MS = 180_000;
@@ -112,21 +196,47 @@ export class VideoConcatExecutor implements NodeExecutor {
     let phase = 'prepare';
     try {
       const sources: string[] = [];
+      const sourceBlobs: Array<Blob | null> = [];
       const sourceOwners = new Map<string, string>();
       const sourceIds: string[] = [];
-      const addSource = (mediaId: string, url: string): void => {
-        // Two distinct provider media IDs must not silently share one CDN object.
-        // Live 2026-11-12: as29s returned the same /video/<cdn-id> URL for
-        // two separately generated clips with different original Flow downloads.
-        const key = url.startsWith('data:')
-          ? url
-          : (() => { const parsed = new URL(url); return parsed.origin + parsed.pathname; })();
-        const owner = sourceOwners.get(key);
+      const registerOwner = (ownerKey: string, mediaId: string): void => {
+        const owner = sourceOwners.get(ownerKey);
         if (owner && owner !== mediaId) {
           throw new RuntimeError('MEDIA_FAILED', 'Different video media IDs resolved to identical source bytes or CDN object. Stitch stopped to prevent repeated or wrong footage.', { nodeId: context.nodeId });
         }
-        sourceOwners.set(key, mediaId);
+        sourceOwners.set(ownerKey, mediaId);
+      };
+      const addBlobSource = async (mediaId: string, blob: Blob): Promise<void> => {
+        const ownerKey = 'digest:' + compactBytesDigest(new Uint8Array(await blob.arrayBuffer()));
+        registerOwner(ownerKey, mediaId);
+        const blobUrl = URL.createObjectURL(blob);
+        releases.push(() => {
+          try { URL.revokeObjectURL(blobUrl); } catch { /* ignore */ }
+        });
+        sources.push(blobUrl);
+        sourceBlobs.push(blob);
+        sourceIds.push(mediaId);
+      };
+      const addSource = async (mediaId: string, url: string): Promise<void> => {
+        // Two distinct provider media IDs must not silently share one CDN object.
+        // Live 2026-11-12: as29s returned the same /video/<cdn-id> URL for
+        // two separately generated clips with different original Flow downloads.
+        if (url.startsWith(MP4_DATA_URL_PREFIX)) {
+          const decodedBlob = tryDecodeMp4DataUrlToBlob(url);
+          if (decodedBlob) {
+            void saveCachedProviderMedia(projectId, mediaId, decodedBlob);
+            await addBlobSource(mediaId, decodedBlob);
+            return;
+          }
+        }
+        const key = url.startsWith('data:')
+          ? 'digest:' + compactStringDigest(url)
+          : url.startsWith('blob:')
+            ? url
+            : (() => { const parsed = new URL(url); return parsed.origin + parsed.pathname; })();
+        registerOwner(key, mediaId);
         sources.push(url);
+        sourceBlobs.push(null);
         sourceIds.push(mediaId);
       };
       const captureExactWithRetry = async (mediaId: string, keepOnEditor = false) => {
@@ -157,10 +267,15 @@ export class VideoConcatExecutor implements NodeExecutor {
         if (isStitchArtifact(video.mediaId)) {
           const lease=await stitchWait(acquireStitchArtifactUrl(video.mediaId,projectId,'stitch-source'),signal,15000,l=>l.release());
           releases.push(lease.release);
-          addSource(video.mediaId,lease.url);
+          await addSource(video.mediaId,lease.url);
           continue;
         }
         if (this.options.adapter?.captureStitchVideo) {
+          const cachedBlob = await readCachedProviderVideoBlob(projectId, video.mediaId);
+          if (cachedBlob) {
+            await addBlobSource(video.mediaId, cachedBlob);
+            continue;
+          }
           // Provider preview/status can alias another completed clip. Capture
           // original MP4 bytes from this exact /edit/<mediaId> Flow UI, without
           // requesting a new generation or trusting the shared CDN URL.
@@ -172,7 +287,7 @@ export class VideoConcatExecutor implements NodeExecutor {
             || !captured.dataUrl.startsWith('data:video/mp4;base64,')) {
             throw new RuntimeError('MEDIA_FAILED', 'Exact Stitch capture did not match the requested provider clip.', { nodeId: context.nodeId });
           }
-          addSource(video.mediaId, captured.dataUrl);
+          await addSource(video.mediaId, captured.dataUrl);
           continue;
         }
         // Legacy adapters without exact capture are allowed only when every
@@ -183,7 +298,7 @@ export class VideoConcatExecutor implements NodeExecutor {
         const candidate = typeof video.previewUrl === 'string' ? video.previewUrl : '';
         const isPoster = /\/asb\/|\/image\/|\.(?:png|jpe?g|webp)(?:[?#]|$)/i.test(candidate);
         if (candidate.startsWith('https://') && !isPoster) {
-          addSource(video.mediaId, candidate);
+          await addSource(video.mediaId, candidate);
           continue;
         }
         if (!this.options.adapter) throw new RuntimeError('MEDIA_FAILED', 'Stitch requires the exact provider source resolver.');
@@ -198,6 +313,11 @@ export class VideoConcatExecutor implements NodeExecutor {
           && media?.mediaId === video.mediaId && media.projectId === projectId && media.type === 'VIDEO'
           ? media.previewUrl : undefined;
         if (!sourceUrl) {
+          const cachedBlob = await readCachedProviderVideoBlob(projectId, video.mediaId);
+          if (cachedBlob) {
+            await addBlobSource(video.mediaId, cachedBlob);
+            continue;
+          }
           if (!this.options.adapter.captureStitchVideo) {
             throw new RuntimeError('MEDIA_FAILED', 'Stitch adapter cannot capture the exact provider VIDEO source.');
           }
@@ -215,7 +335,7 @@ export class VideoConcatExecutor implements NodeExecutor {
         if (!sourceUrl || !(/^(?:https:\/\/|data:video\/mp4;base64,)/i.test(sourceUrl))) {
           throw new RuntimeError('MEDIA_FAILED', 'Cannot resolve exact VIDEO for Stitch. The clip may exist in Flow but its playable source is not accessible; no regeneration attempted.');
         }
-        addSource(video.mediaId, sourceUrl);
+        await addSource(video.mediaId, sourceUrl);
       }
       phase = 'offline-render';
       let artifact: StitchArtifact;
@@ -227,11 +347,13 @@ export class VideoConcatExecutor implements NodeExecutor {
       let deadlineReached = false;
       const timer = setTimeout(()=>{deadlineReached=true;browserAbort.abort();},timeout);
       const prunedExtendParents: number[] = [];
+      let extendDedupCompleted = false;
       const stitchConfig = extendContinuationIndices.length > 0
         ? {
             ...context.config,
             [EXTEND_LINEAGE_CONFIG_KEY]: extendContinuationIndices,
             [EXTEND_PRUNED_INDICES_KEY]: prunedExtendParents,
+            [EXTEND_DEDUP_DONE_KEY]: () => { extendDedupCompleted = true; },
           }
         : context.config;
       try {
@@ -245,19 +367,37 @@ export class VideoConcatExecutor implements NodeExecutor {
           : error;
         const recoverable = effectiveError instanceof RuntimeError && (
           effectiveError.code==='TIMEOUT'||effectiveError.code==='MEDIA_FAILED');
+        if (!recoverable || (effectiveError instanceof RuntimeError && effectiveError.reason === 'RENDER_CLEANUP_UNCONFIRMED')
+          || !nativeCompatible(context.config)) {
+          throw effectiveError;
+        }
+        if (extendContinuationIndices.length > 0 && !extendDedupCompleted) {
+          throw new RuntimeError(
+            'MEDIA_FAILED',
+            'Extend lineage deduplication did not complete before Browser Stitch failed; refusing Native Stitch fallback to prevent duplicate scenes.',
+            { nodeId: context.nodeId, reason: 'EXTEND_DEDUP_INCOMPLETE' },
+          );
+        }
         const prunedSet = new Set(prunedExtendParents);
-        const nativeClips = sources
-          .map((source,index)=>({source,mediaId:sourceIds[index]}))
-          .filter((_,index)=>!prunedSet.has(index));
-        if(!recoverable || (effectiveError instanceof RuntimeError&&effectiveError.reason==='RENDER_CLEANUP_UNCONFIRMED')
-          || !nativeCompatible(context.config) || nativeClips.length < 2
-          || nativeClips.some(c=>!c.source.startsWith('data:video/mp4;base64,'))) throw effectiveError;
+        const survivingIndices = sources
+          .map((_, index) => index)
+          .filter((index) => !prunedSet.has(index));
+        if (survivingIndices.length < 2
+          || survivingIndices.some((index) => !sources[index].startsWith(MP4_DATA_URL_PREFIX) && !sourceBlobs[index])) {
+          throw effectiveError;
+        }
         phase='native-fallback';
         console.warn('[FlowGraph] FALLBACK_TRIGGERED', {nodeId:context.nodeId,reason:deadlineReached?'TIMEOUT':effectiveError instanceof RuntimeError?effectiveError.reason??effectiveError.code:'UNKNOWN'});
+        const nativeClips = await Promise.all(survivingIndices.map(async (index) => ({
+          mediaId: sourceIds[index],
+          source: sources[index].startsWith(MP4_DATA_URL_PREFIX)
+            ? sources[index]
+            : await blobToMp4DataUrl(sourceBlobs[index]!),
+        })));
         artifact = await (this.options.nativeBridge ?? new NativeStitchBridge()).executeConcat(
           nativeClips,context.config,signal);
       } finally {clearTimeout(timer);signal?.removeEventListener('abort',cancelBrowser);}
-      sources.length=0;sourceOwners.clear();
+      sources.length=0;sourceBlobs.length=0;sourceOwners.clear();
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
       phase = 'save-artifact';
       const mediaId = await saveStitchArtifact(projectId, artifact, signal);

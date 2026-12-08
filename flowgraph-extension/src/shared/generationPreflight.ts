@@ -227,55 +227,6 @@ export function shouldFailClosedWhenDebuggerUnavailable(attached: boolean): bool
   return !attached;
 }
 
-export type ComposerChipScalars = {
-  aspectRatio?: string;
-  durationSeconds?: number;
-  batchCount?: string;
-  targetResolution?: string;
-};
-
-const CROP_ASPECT: Record<string, string> = {
-  crop_16_9: '16:9',
-  crop_9_16: '9:16',
-  crop_square: '1:1',
-  crop_landscape: '4:3',
-  crop_portrait: '3:4',
-};
-
-/** Parse live Flow composer chip text (and crop_* ligatures) into scalar settings. */
-export function parseComposerChipScalars(chipText: string | undefined): ComposerChipScalars {
-  const text = (chipText ?? '').replace(/\s+/g, ' ').trim();
-  if (!text) return {};
-  let aspectRatio = text.match(/\b(\d{1,2}:\d{1,2})\b/)?.[1];
-  if (!aspectRatio) {
-    const crop = text.match(/\bcrop_(16_9|9_16|square|landscape|portrait)\b/i)?.[0]?.toLowerCase();
-    if (crop && CROP_ASPECT[crop]) aspectRatio = CROP_ASPECT[crop];
-  }
-  const durationMatch = text.match(/\b(\d+)s\b/i);
-  const batchMatch = text.match(/\bx([1-4])\b/i);
-  const resolutionMatch = text.match(/\b(\d{3,4}p)\b/i);
-  return {
-    aspectRatio,
-    durationSeconds: durationMatch ? Number(durationMatch[1]) : undefined,
-    batchCount: batchMatch?.[1],
-    targetResolution: resolutionMatch?.[1]?.toLowerCase(),
-  };
-}
-
-export function liveChipProvesRequestedScalar(
-  field: CostScalarField,
-  requested: unknown,
-  live: ComposerChipScalars,
-): boolean {
-  if (requested === undefined || requested === null || requested === '') return true;
-  if (field === 'seed') return false;
-  if (field === 'aspectRatio') return live.aspectRatio === String(requested);
-  if (field === 'durationSeconds') return live.durationSeconds === Number(requested);
-  if (field === 'batchCount') return live.batchCount === String(requested).replace(/^x/i, '');
-  if (field === 'targetResolution') return live.targetResolution === String(requested).toLowerCase();
-  return false;
-}
-
 /** Explicit cost scalars must be live-verified or proven fixed by the model. Seed is never dropped. */
 export function canSubmitGenerateWithScalarSettings(args: {
   requested: Partial<Record<CostScalarField, unknown>>;

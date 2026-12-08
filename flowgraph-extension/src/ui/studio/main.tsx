@@ -33,7 +33,6 @@ import {
   LayoutTemplate,
   Maximize2,
   Play,
-  Save,
   Undo2,
   Redo2,
   Settings as SettingsIcon,
@@ -75,7 +74,6 @@ import { CanvasDirectorActivity } from './CanvasDirectorActivity';
 const FloatingCopilotDock = React.lazy(() => import('./FloatingCopilotDock').then((m) => ({ default: m.FloatingCopilotDock })));
 import {
   sanitizeTemplateNodes,
-  saveCustomTemplate,
   type WorkflowTemplate,
 } from './customTemplateStorage';
 import '../theme.css';
@@ -119,6 +117,8 @@ import {
   type RecentProjectUpload,
 } from './projectMediaUploadUi';
 import { isLocalMediaKey } from '../../runtime/mediaProvenance';
+import { imageAssetLifecycle, isImageArtifact } from '../../runtime/image/ImageArtifactStore';
+import { stitchAssetLifecycle, isStitchArtifact } from '../../runtime/stitch/StitchArtifactStore';
 import { MediaLibrary } from './MediaLibrary';
 import { RunModeControl } from './RunModeControl';
 import { ProjectFolderControl } from './ProjectFolderControl';
@@ -201,8 +201,23 @@ function colorForTone(tone: PaletteSpec['tone']) {
   return tone === 'purple' ? '#9a52f8' : tone === 'blue' ? '#4e9fff' : tone === 'green' ? '#3ad39c' : '#ff9941';
 }
 
-
-
+function releaseProjectLegacyArtifactUrls(
+  projectId: string | undefined,
+  remainingNodes: readonly FlowNode[] = [],
+): void {
+  if (!projectId) return;
+  const keepImageIds = new Set<string>();
+  const keepStitchIds = new Set<string>();
+  for (const n of remainingNodes) {
+    for (const candidate of [n.data?.result?.mediaId, n.data?.config?.mediaId]) {
+      if (typeof candidate !== 'string' || !candidate) continue;
+      if (isImageArtifact(candidate)) keepImageIds.add(candidate);
+      else if (isStitchArtifact(candidate)) keepStitchIds.add(candidate);
+    }
+  }
+  imageAssetLifecycle.releaseUnreferencedLegacyUrls(projectId, keepImageIds);
+  stitchAssetLifecycle.releaseUnreferencedLegacyUrls(projectId, keepStitchIds);
+}
 
 function Studio() {
   // FG-1102 — restore a saved workflow on mount (schema 3; earlier schemas reset to the V1 chain).
@@ -239,8 +254,6 @@ function Studio() {
   const [confirmRerun, setConfirmRerun] = useState<string[]>([]); // node ids with cached results
   const [confirmSpec, setConfirmSpec] = useState<ConfirmDialogSpec | null>(null);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
-  const [saveTemplateDraft, setSaveTemplateDraft] = useState<{ title: string; description: string } | null>(null);
-  const saveTemplateTitleRef = useRef<HTMLInputElement>(null);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [activeDockTab, setActiveDockTab] = useState<'nodes' | 'media'>('nodes');
   const [debugLogOpen, setDebugLogOpen] = useState<boolean>(false);
@@ -714,7 +727,15 @@ useEffect(() => {
   const activeOwnerKeys = new Set(nodes.map((n) => `node-drop:${n.id}`));
   revokeTrackedBlobUrlsOutside(activeOwnerKeys);
 }, [nodes]);
-useEffect(() => () => revokeAllTrackedBlobUrls(), []);
+useEffect(() => {
+  if (nodes.length === 0 && hydratedProjectId) {
+    releaseProjectLegacyArtifactUrls(hydratedProjectId, nodes);
+  }
+}, [nodes, hydratedProjectId]);
+useEffect(() => () => {
+  revokeAllTrackedBlobUrls();
+  releaseProjectLegacyArtifactUrls(activeProjectIdRef.current);
+}, []);
 
 const nodeTypes = useMemo(() => ({ flowNode: WorkflowNode }), []);
 const { save, exportJson } = useWorkflowPersistence(
@@ -733,14 +754,19 @@ useEffect(() => {
   const activeProject = connection.activeProject;
   const nextId = activeProject?.projectId;
   const previousId = runProjectRef.current;
-  if (previousId && nextId && previousId !== nextId) {
-    runEpochRef.current += 1;
-    cancelRef.current = true;
-    void runtimeRef.current?.cancel();
+  if (previousId && previousId !== nextId) {
+    releaseProjectLegacyArtifactUrls(previousId);
+    if (nextId) {
+      runEpochRef.current += 1;
+      cancelRef.current = true;
+      void runtimeRef.current?.cancel();
+    }
   }
   runGenerationRef.current = generationAfterProjectChange(previousId, nextId, runGenerationRef.current);
   runProjectRef.current = nextId;
   if (!activeProject?.projectId) {
+    setHistory([]);
+    setRedoStack([]);
     setHydratedProjectId(undefined);
     return;
   }
@@ -748,6 +774,8 @@ useEffect(() => {
   const restoredNodes = applyStoredEntitlement(restored.nodes);
   setNodes(restoredNodes);
   setEdges(restored.edges);
+  setHistory([]);
+  setRedoStack([]);
   setActiveWorkflowId('main');
   setWorkflowName(restored.name ?? `${activeProject.projectName} · FlowGraph`);
   setSelectedNodeId(restoredNodes.find((node) => isSyncGenerationNode(node.data.kind))?.id ?? restoredNodes[0]?.id ?? '');
@@ -1201,6 +1229,7 @@ const performResetWorkflow = useCallback(() => {
   // Lưu trạng thái hiện tại vào lịch sử Undo để lỡ tay vẫn bấm Ctrl+Z cứu lại được 100%!
   pushHistory(nodes, edges);
   cancelRef.current = true;
+  releaseProjectLegacyArtifactUrls(connection.activeProject?.projectId, []);
   setNodes([]);
   setEdges([]);
   setRunStatus('ready');
@@ -1208,7 +1237,7 @@ const performResetWorkflow = useCallback(() => {
   setRunError(undefined);
   setSelectedNodeId('');
   window.setTimeout(() => reactFlow?.fitView({ padding: .18, duration: 350 }), 0);
-}, [nodes, edges, pushHistory, reactFlow, setEdges, setNodes]);
+}, [connection.activeProject?.projectId, nodes, edges, pushHistory, reactFlow, setEdges, setNodes]);
 
 const resetWorkflow = useCallback(() => {
   if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
@@ -2474,6 +2503,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         diagnosticId: undefined,
       },
     }));
+    releaseProjectLegacyArtifactUrls(connection.activeProject?.projectId, freshNodes);
     setNodes(freshNodes);
     setEdges(cloneFlowEdges(template.edges));
     setWorkflowName(template.title);
@@ -2485,7 +2515,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       updateNodeInternals(freshNodes.map((node) => node.id));
       window.requestAnimationFrame(() => fitWorkflowView(300));
     });
-  }, [nodes, edges, pushHistory, fitWorkflowView, setEdges, setNodes, updateNodeInternals]);
+  }, [connection.activeProject?.projectId, nodes, edges, pushHistory, fitWorkflowView, setEdges, setNodes, updateNodeInternals]);
 
   const applyTemplate = useCallback((template: WorkflowTemplate): boolean => {
     if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return false;
@@ -2649,50 +2679,6 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     () => recentUploadsForProject(recentUploads, connection.activeProject?.projectId ?? ''),
     [recentUploads, connection.activeProject?.projectId],
   );
-
-  const saveCurrentAsTemplate = useCallback(() => {
-    setTemplatesModalOpen(false);
-    setSaveTemplateDraft({
-      title: workflowName || 'Quy trình tùy chỉnh',
-      description: 'Mẫu quy trình do người dùng tạo',
-    });
-  }, [workflowName]);
-
-  const closeSaveTemplateDialog = useCallback(() => {
-    setSaveTemplateDraft(null);
-    setTemplatesModalOpen(true);
-  }, []);
-
-  useEffect(() => {
-    if (!saveTemplateDraft) return;
-    const focusTimer = window.setTimeout(() => saveTemplateTitleRef.current?.focus(), 0);
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isImeComposing(event) || event.defaultPrevented) return;
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      closeSaveTemplateDialog();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.clearTimeout(focusTimer);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [saveTemplateDraft, closeSaveTemplateDialog]);
-
-  const confirmSaveTemplate = useCallback(() => {
-    if (!saveTemplateDraft?.title.trim()) return;
-    saveCustomTemplate({
-      title: saveTemplateDraft.title.trim(),
-      description: saveTemplateDraft.description.trim(),
-      category: 'custom',
-      tags: ['Custom', 'User'],
-      nodes,
-      edges,
-    });
-    setSaveTemplateDraft(null);
-    setTemplatesModalOpen(true);
-    setRunFeedback('Đã lưu workflow vào mục Mẫu của tôi.');
-  }, [saveTemplateDraft, nodes, edges]);
 
   const handleAutoLayout = useCallback(() => {
     if (!isGraphEditable || nodes.length === 0) return;
@@ -3127,50 +3113,12 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
             isOpen={templatesModalOpen}
             onClose={closeTemplatesModal}
             onApplyTemplate={applyTemplate}
-            onSaveAsTemplate={saveCurrentAsTemplate}
             currentNodes={nodes}
             currentEdges={edges}
             locked={!isGraphEditable || isSemanticMutationLocked(runStatus)}
           />
         )}
       </React.Suspense>
-
-      {saveTemplateDraft && (
-        <div
-          className="modal-backdrop"
-          role="presentation"
-          onClick={closeSaveTemplateDialog}
-        >
-          <div className="save-template-modal" role="dialog" aria-modal="true" aria-labelledby="save-template-title" onClick={(event) => event.stopPropagation()}>
-            <div>
-              <h3 id="save-template-title">Lưu workflow thành mẫu</h3>
-              <p>Lưu đồ thị hiện tại vào mục Mẫu của tôi. Thao tác này không chạy workflow và không dùng credit.</p>
-            </div>
-            <label>
-              <span>Tên mẫu</span>
-              <input
-                ref={saveTemplateTitleRef}
-                value={saveTemplateDraft.title}
-                onChange={(event) => setSaveTemplateDraft((current) => current ? { ...current, title: event.target.value } : current)}
-              />
-            </label>
-            <label>
-              <span>Mô tả</span>
-              <textarea
-                rows={3}
-                value={saveTemplateDraft.description}
-                onChange={(event) => setSaveTemplateDraft((current) => current ? { ...current, description: event.target.value } : current)}
-              />
-            </label>
-            <div className="save-template-actions">
-              <button type="button" className="fg-btn" onClick={closeSaveTemplateDialog}>Hủy</button>
-              <button type="button" className="fg-btn fg-btn-primary" disabled={!saveTemplateDraft.title.trim()} onClick={confirmSaveTemplate}>
-                <Save size={13} /> Lưu mẫu
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Pop-up Modal Cài đặt FlowGraph Settings */}
       <React.Suspense fallback={null}>
@@ -3205,12 +3153,15 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
   );
 }
 
-function App() {
+export function App() {
   return <ReactFlowProvider><Studio /></ReactFlowProvider>;
 }
 
 // Load the AI gateway key from chrome.storage.local before the first
 // loadSettings() call so Studio never renders with an empty cached key.
-void hydrateSecrets().finally(() => {
-  createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);
-});
+const rootElement = typeof document !== 'undefined' ? document.getElementById('root') : null;
+if (rootElement) {
+  void hydrateSecrets().finally(() => {
+    createRoot(rootElement).render(<React.StrictMode><App /></React.StrictMode>);
+  });
+}

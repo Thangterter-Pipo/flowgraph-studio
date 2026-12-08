@@ -2,7 +2,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomUUID } from 'node:crypto';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer, WebSocket } from 'ws';
-import { isAuthorizedBearerHeader, isAuthorizedBridgeToken } from '../auth.js';
+import {
+  isAllowedHostHeader,
+  isAllowedOriginHeader,
+  isAuthorizedBearerHeader,
+  isAuthorizedBridgeToken,
+} from '../auth.js';
 import type { McpServerConfig } from '../config.js';
 import { logger } from '../logger.js';
 import { CoopAuditBus } from './coopAuditBus.js';
@@ -174,6 +179,20 @@ export class StudioBridgeServer implements StudioBridgeBackend {
       if (pathname !== this.config.bridgePath) {
         return false;
       }
+      if (
+        !isAllowedHostHeader(req.headers.host, this.config.httpHost)
+        || !isAllowedOriginHeader(req.headers.origin, this.config.allowedOrigins)
+      ) {
+        try {
+          socket.write(
+            'HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: 9\r\n\r\nForbidden',
+          );
+        } catch {
+          // Ignore write failures on rejected upgrade socket
+        }
+        socket.destroy();
+        return true;
+      }
       this.wss.handleUpgrade(req, socket, head, (ws) => {
         this.handleStudioWebSocket(ws);
       });
@@ -292,6 +311,17 @@ export class StudioBridgeServer implements StudioBridgeBackend {
   public async listenStandalone(): Promise<void> {
     if (this.ownedHttpServer) return;
     const httpServer = createServer(async (req, res) => {
+      if (
+        !isAllowedHostHeader(req.headers.host, this.config.httpHost)
+        || !isAllowedOriginHeader(req.headers.origin, this.config.allowedOrigins)
+      ) {
+        sendJson(res, 403, {
+          ok: false,
+          errorCode: 'FORBIDDEN_REQUEST',
+          message: 'Host or Origin header rejected by MCP Studio Bridge policy.',
+        });
+        return;
+      }
       const handled = await this.handleRelayHttpRequest(req, res);
       if (!handled) {
         sendJson(res, 404, {

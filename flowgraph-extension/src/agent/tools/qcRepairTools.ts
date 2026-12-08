@@ -9,31 +9,9 @@ import { runAutonomousQc, type QcSnapshot } from '../evaluation/AutonomousVisual
 import { planSelectiveRepair } from '../evaluation/SelectiveRepairPlanner';
 import { inspectProductionQuality } from '../evaluation/ProductionQualityGate';
 import { assessRepairHistory, readRepairLedger, reserveRepairAttempt, confirmRepairAttempt } from '../evaluation/RepairLedger';
+import { studioAgentToolsByCategory } from '../../../mcp-server/src/mcp/studioToolCatalog';
 
-export const QC_REPAIR_TOOL_DEFS: AgentTool[] = [
-  {type:'function',function:{name:'get_quality_action_plan',description:'Read-only film-level quality gate. Prioritizes missing/stale/partial QC evidence, conservative repair candidates, prompt budgets and previous repair attempts. Use after generation or when continuing QC/repair. Never dispatches render. Sampled acceptance is not final film acceptance.',parameters:{type:'object',properties:{},additionalProperties:false}}},
-  {type:'function',function:{name:'run_autonomous_qc',description:'Analyze actual sampled frames of current rendered video nodes, up to 4 new reviews per call. Uses exact media capture and configured Vision model (may consume AI gateway usage). Reuses current evidence; never generates or edits media. Call only for requested visual QC.',parameters:{type:'object',properties:{nodeIds:{type:'array',items:{type:'string'}},limit:{type:'integer',minimum:1,maximum:4},fresh:{type:'boolean',description:'Rescan existing evidence when it is stale or lacks full brief.'}},additionalProperties:false}}},
-  {type:'function',function:{name:'plan_selective_repair',description:'Read-only repair proposal from fresh autonomous sampled-frame QC for one shot, with exact downstream invalidation and Continue simulation. If promptBudgetOk is false, replan with a complete revisedPrompt of at most 1150 characters preserving all essential identity, prop, style, action and continuity requirements. Explicit approval is required. No edit or render.',parameters:{type:'object',properties:{nodeId:{type:'string'},revisedPrompt:{type:'string',maxLength:1150}},required:['nodeId'],additionalProperties:false}}},
-  {type:'function',function:{name:'apply_selective_repair',description:'Apply only an explicitly requested selective repair plan after separate user confirmation. Keeps independent shots; never starts render. Requires planId returned by plan_selective_repair in this turn.',parameters:{type:'object',properties:{planId:{type:'string'}},required:['planId'],additionalProperties:false}}},
-  {
-    type:'function',
-    function:{
-      name:'get_qc_repair_plan',
-      description:'Tạo bản đề xuất sửa prompt dựa trên QC Vision đã thực hiện cho đúng node và media hiện tại. Chỉ trả về kế hoạch, không thay đổi graph và không render. Nếu bằng chứng cũ, prompt dùng chung hoặc thiếu phát hiện đáng sửa, sẽ từ chối.',
-      parameters:{type:'object',properties:{
-        nodeId:{type:'string',description:'Node ảnh/video đang cần sửa theo báo cáo QC'}
-      },required:['nodeId'],additionalProperties:false},
-    },
-  },
-  {
-    type:'function',
-    function:{
-      name:'get_visual_qc_report',
-      description:'Kiểm tra bằng chứng kỹ thuật của ảnh/video trên canvas theo Film Bible: trạng thái node, media ID, loại đầu ra, quyền sở hữu dự án và cảnh cần review. Không dùng computer vision nên không được kết luận đã PASS khuôn mặt, trang phục, chuyển động hay continuity.',
-      parameters:{type:'object',properties:{},additionalProperties:false},
-    },
-  },
-];
+export const QC_REPAIR_TOOL_DEFS: AgentTool[] = studioAgentToolsByCategory('qc');
 
 export interface QcRepairState { qcInFlight: boolean; qcRequested: number; directorPlanSequence: number; selectiveRepair?: { id: string; graph: string; plan: ReturnType<typeof planSelectiveRepair> }; }
 export interface QcRepairRuntime { state: QcRepairState; getActiveProjectId: () => string | undefined; initialProjectId: string | undefined; getNodes: () => FlowNode[]; getEdges: () => FlowEdge[]; qcSnapshot: () => QcSnapshot; planEvidenceIdentity: () => string; clearApprovedRender: () => void; validateGraph: () => { valid: boolean }; onRequestApproval: (req: AgentApprovalRequest) => Promise<boolean>; updateNodeConfig: (args: { nodeId: string; expectedPrompt?: string; config: Record<string, any> }) => any; }

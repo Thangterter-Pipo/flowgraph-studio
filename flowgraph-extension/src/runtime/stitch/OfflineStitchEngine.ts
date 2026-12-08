@@ -14,6 +14,7 @@ import {
 } from './StitchAudio';
 import type { MasterMixOptions, MixMetrics } from '../post/MasterAudioMixer';
 import {
+  EXTEND_DEDUP_DONE_KEY,
   EXTEND_PRUNED_INDICES_KEY,
   PREFIX_PROBE_HEIGHT,
   PREFIX_PROBE_WIDTH,
@@ -325,6 +326,10 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
               remainingCount: tracks.length,
               remainingDurations: tracks.map((t) => Number(t.duration.toFixed(2))),
             });
+          }
+          const onExtendDedupCompleted = config[EXTEND_DEDUP_DONE_KEY];
+          if (typeof onExtendDedupCompleted === 'function') {
+            (onExtendDedupCompleted as () => void)();
           }
         }
       } finally {

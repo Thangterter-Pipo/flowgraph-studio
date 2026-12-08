@@ -101,11 +101,13 @@ export function setMcpAuthToken(value: string): void {
       : typeof storage.remove === 'function'
         ? storage.remove(MCP_SECRET_STORAGE_KEY)
         : storage.set({ [MCP_SECRET_STORAGE_KEY]: { mcpAuthToken: '' } });
-    void Promise.resolve(op).catch((error) => {
-      console.warn('Could not persist MCP auth token:', error);
+    void Promise.resolve(op).catch((error: unknown) => {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn('Could not persist MCP auth token:', redactSensitiveText(msg));
     });
   } catch (error) {
-    console.warn('Could not persist MCP auth token:', error);
+    const msg = error instanceof Error ? error.message : String(error);
+    console.warn('Could not persist MCP auth token:', redactSensitiveText(msg));
   }
 }
 
@@ -117,11 +119,16 @@ export function setAiApiKey(value: string): void {
   cachedAiApiKey = next;
   const storage = extensionStorage();
   if (!storage) return;
-  const write = next ? storage.set({ [SECRET_STORAGE_KEY]: { aiApiKey: next } }) : storage.remove(SECRET_STORAGE_KEY);
-  void Promise.resolve(write).catch((error: unknown) => {
+  try {
+    const write = next ? storage.set({ [SECRET_STORAGE_KEY]: { aiApiKey: next } }) : storage.remove(SECRET_STORAGE_KEY);
+    void Promise.resolve(write).catch((error: unknown) => {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.warn('Could not persist FlowGraph secrets:', redactSensitiveText(msg));
+    });
+  } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
     console.warn('Could not persist FlowGraph secrets:', redactSensitiveText(msg));
-  });
+  }
 }
 
 /** Test-only: reset module state between cases. */

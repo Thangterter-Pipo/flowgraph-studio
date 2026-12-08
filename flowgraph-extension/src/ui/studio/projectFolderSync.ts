@@ -177,12 +177,16 @@ export async function saveProjectDirectoryHandle(
   activeDirectoryHandles.set(projectId, handle);
   try {
     const db = await openFolderDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(FOLDER_STORE_NAME, 'readwrite');
-      const req = tx.objectStore(FOLDER_STORE_NAME).put(handle, projectId);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(FOLDER_STORE_NAME, 'readwrite');
+        const req = tx.objectStore(FOLDER_STORE_NAME).put(handle, projectId);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
   } catch (err) {
     console.warn('[ProjectFolder] Could not persist directory handle to IndexedDB:', err);
   }
@@ -196,14 +200,18 @@ export async function getProjectDirectoryHandle(
   if (cached) return cached;
   try {
     const db = await openFolderDb();
-    const handle = await new Promise<FileSystemDirectoryHandleLike | null>((resolve, reject) => {
-      const tx = db.transaction(FOLDER_STORE_NAME, 'readonly');
-      const req = tx.objectStore(FOLDER_STORE_NAME).get(projectId);
-      req.onsuccess = () => resolve((req.result as FileSystemDirectoryHandleLike | undefined) ?? null);
-      req.onerror = () => reject(req.error);
-    });
-    if (handle) activeDirectoryHandles.set(projectId, handle);
-    return handle;
+    try {
+      const handle = await new Promise<FileSystemDirectoryHandleLike | null>((resolve, reject) => {
+        const tx = db.transaction(FOLDER_STORE_NAME, 'readonly');
+        const req = tx.objectStore(FOLDER_STORE_NAME).get(projectId);
+        req.onsuccess = () => resolve((req.result as FileSystemDirectoryHandleLike | undefined) ?? null);
+        req.onerror = () => reject(req.error);
+      });
+      if (handle) activeDirectoryHandles.set(projectId, handle);
+      return handle;
+    } finally {
+      db.close();
+    }
   } catch {
     return null;
   }
@@ -214,12 +222,16 @@ export async function clearProjectDirectoryHandle(projectId: string): Promise<vo
   activeDirectoryHandles.delete(projectId);
   try {
     const db = await openFolderDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(FOLDER_STORE_NAME, 'readwrite');
-      const req = tx.objectStore(FOLDER_STORE_NAME).delete(projectId);
-      req.onsuccess = () => resolve();
-      req.onerror = () => reject(req.error);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(FOLDER_STORE_NAME, 'readwrite');
+        const req = tx.objectStore(FOLDER_STORE_NAME).delete(projectId);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+      });
+    } finally {
+      db.close();
+    }
   } catch {
     // ignore cleanup failure
   }

@@ -2,15 +2,25 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { isAuthorizedBearerHeader } from '../auth.js';
+import { isAllowedHostHeader, isAllowedOriginHeader, isAuthorizedBearerHeader } from '../auth.js';
 import { StudioBridgeServer } from '../adapter/studioBridgeServer.js';
 import type { McpServerConfig } from '../config.js';
 import { logger } from '../logger.js';
 import { createFlowGraphMcpServer } from '../mcp/server.js';
 
+export const SESSION_IDLE_TTL_MS = 30 * 60 * 1000;
+export const MAX_HTTP_SESSIONS = 64;
+
+export interface HttpMcpServerOptions {
+  sessionIdleTtlMs?: number;
+  sessionSweepIntervalMs?: number;
+  maxHttpSessions?: number;
+}
+
 interface HttpSessionEntry {
   server: McpServer;
   transport: StreamableHTTPServerTransport;
+  lastSeenAt: number;
 }
 
 export interface RunningHttpMcpHandle {
@@ -20,6 +30,7 @@ export interface RunningHttpMcpHandle {
   host: string;
   mcpPath: string;
   bridgePath: string;
+  getActiveSessionCount: () => number;
   close: () => Promise<void>;
 }
 
@@ -79,47 +90,87 @@ function applyCorsHeaders(
   res: ServerResponse,
   allowedOrigins: readonly string[],
 ): boolean {
-  const origin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
-  if (allowedOrigins.length > 0) {
-    if (origin && !allowedOrigins.includes(origin)) {
-      return false;
-    }
-    if (origin) {
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-    }
-  } else {
-    res.setHeader('Access-Control-Allow-Origin', origin || '*');
-    if (origin) res.setHeader('Vary', 'Origin');
+  if (!isAllowedOriginHeader(req.headers.origin, allowedOrigins)) {
+    return false;
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader(
-    'Access-Control-Allow-Headers',
-    'Content-Type, Accept, Authorization, Mcp-Session-Id, Last-Event-ID, Access-Control-Request-Private-Network',
-  );
-  if (req.headers['access-control-request-private-network'] === 'true') {
-    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  if (origin) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Accept, Authorization, Mcp-Session-Id, Last-Event-ID, Access-Control-Request-Private-Network',
+    );
+    if (req.headers['access-control-request-private-network'] === 'true') {
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    }
+    res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
   }
-  res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
   return true;
 }
 
-export async function startHttpMcpServer(config: McpServerConfig): Promise<RunningHttpMcpHandle> {
+export async function startHttpMcpServer(
+  config: McpServerConfig,
+  options?: HttpMcpServerOptions,
+): Promise<RunningHttpMcpHandle> {
   const bridge = new StudioBridgeServer(config, 'shared-http');
   const sessions = new Map<string, HttpSessionEntry>();
 
-  const httpServer = createServer(async (req, res) => {
-    const pathname = (() => {
-      try {
-        return new URL(req.url ?? '/', 'http://localhost').pathname;
-      } catch {
-        return req.url ?? '/';
+  const idleTtlMs = Math.max(10, options?.sessionIdleTtlMs ?? SESSION_IDLE_TTL_MS);
+  const maxSessions = Math.max(1, options?.maxHttpSessions ?? MAX_HTTP_SESSIONS);
+  const sweepIntervalMs = Math.max(
+    10,
+    options?.sessionSweepIntervalMs ?? Math.min(60_000, Math.max(25, Math.floor(idleTtlMs / 2))),
+  );
+
+  const closeAndRemoveSession = async (sid: string): Promise<void> => {
+    const entry = sessions.get(sid);
+    if (!entry) return;
+    sessions.delete(sid);
+    await Promise.allSettled([entry.transport.close(), entry.server.close()]);
+  };
+
+  const evictOldestIfAtCapacity = async (): Promise<void> => {
+    while (sessions.size >= maxSessions) {
+      let oldestSid: string | null = null;
+      let oldestSeen = Number.POSITIVE_INFINITY;
+      for (const [sid, entry] of sessions.entries()) {
+        if (entry.lastSeenAt < oldestSeen) {
+          oldestSeen = entry.lastSeenAt;
+          oldestSid = sid;
+        }
       }
-    })();
+      if (!oldestSid) break;
+      await closeAndRemoveSession(oldestSid);
+    }
+  };
+
+  const sweepIdleSessions = () => {
+    const now = Date.now();
+    for (const [sid, entry] of sessions.entries()) {
+      if (now - entry.lastSeenAt > idleTtlMs) {
+        void closeAndRemoveSession(sid);
+      }
+    }
+  };
+
+  const sweepTimer = setInterval(sweepIdleSessions, sweepIntervalMs);
+  sweepTimer.unref();
+
+  const httpServer = createServer(async (req, res) => {
+    if (!isAllowedHostHeader(req.headers.host, config.httpHost)) {
+      writeJsonResponse(res, 403, {
+        error: 'FORBIDDEN_HOST',
+        message: 'Host header does not match loopback or configured MCP bind host.',
+      });
+      return;
+    }
 
     if (!applyCorsHeaders(req, res, config.allowedOrigins)) {
       writeJsonResponse(res, 403, {
-        error: 'Origin not allowed by MCP_ALLOWED_ORIGINS policy.',
+        error: 'FORBIDDEN_ORIGIN',
+        message: 'Origin not allowed by MCP origin policy.',
       });
       return;
     }
@@ -129,6 +180,14 @@ export async function startHttpMcpServer(config: McpServerConfig): Promise<Runni
       res.end();
       return;
     }
+
+    const pathname = (() => {
+      try {
+        return new URL(req.url ?? '/', 'http://localhost').pathname;
+      } catch {
+        return req.url ?? '/';
+      }
+    })();
 
     if (await bridge.handleRelayHttpRequest(req, res)) {
       return;
@@ -165,11 +224,22 @@ export async function startHttpMcpServer(config: McpServerConfig): Promise<Runni
           ? req.headers['mcp-session-id'].trim()
           : '';
 
+      const resolveActiveSession = async (sid: string): Promise<HttpSessionEntry | undefined> => {
+        const entry = sessions.get(sid);
+        if (!entry) return undefined;
+        if (Date.now() - entry.lastSeenAt > idleTtlMs) {
+          await closeAndRemoveSession(sid);
+          return undefined;
+        }
+        entry.lastSeenAt = Date.now();
+        return entry;
+      };
+
       if (req.method === 'POST') {
         const body = await readJsonRequestBody(req);
 
         if (sessionId) {
-          const existing = sessions.get(sessionId);
+          const existing = await resolveActiveSession(sessionId);
           if (!existing) {
             writeJsonResponse(res, 404, {
               jsonrpc: '2.0',
@@ -179,6 +249,7 @@ export async function startHttpMcpServer(config: McpServerConfig): Promise<Runni
             return;
           }
           await existing.transport.handleRequest(req, res, body);
+          existing.lastSeenAt = Date.now();
           return;
         }
 
@@ -194,12 +265,31 @@ export async function startHttpMcpServer(config: McpServerConfig): Promise<Runni
           return;
         }
 
-        const sessionServer = createFlowGraphMcpServer(bridge);
+        sweepIdleSessions();
+        await evictOldestIfAtCapacity();
+
+        const sessionServer = createFlowGraphMcpServer(bridge, {
+          transport: 'http',
+          allowedMediaDir: config.allowedMediaDir,
+        });
         const transport = new StreamableHTTPServerTransport({
           sessionIdGenerator: () => randomUUID(),
           enableJsonResponse: true,
           onsessioninitialized: (sid) => {
-            sessions.set(sid, { server: sessionServer, transport });
+            if (sessions.size >= maxSessions && !sessions.has(sid)) {
+              let oldestSid: string | null = null;
+              let oldestSeen = Number.POSITIVE_INFINITY;
+              for (const [k, v] of sessions.entries()) {
+                if (v.lastSeenAt < oldestSeen) {
+                  oldestSeen = v.lastSeenAt;
+                  oldestSid = k;
+                }
+              }
+              if (oldestSid) {
+                void closeAndRemoveSession(oldestSid);
+              }
+            }
+            sessions.set(sid, { server: sessionServer, transport, lastSeenAt: Date.now() });
           },
           onsessionclosed: (sid) => {
             sessions.delete(sid);
@@ -225,7 +315,7 @@ export async function startHttpMcpServer(config: McpServerConfig): Promise<Runni
           });
           return;
         }
-        const existing = sessions.get(sessionId);
+        const existing = await resolveActiveSession(sessionId);
         if (!existing) {
           writeJsonResponse(res, 404, {
             jsonrpc: '2.0',
@@ -236,7 +326,7 @@ export async function startHttpMcpServer(config: McpServerConfig): Promise<Runni
         }
         await existing.transport.handleRequest(req, res);
         if (req.method === 'DELETE') {
-          sessions.delete(sessionId);
+          await closeAndRemoveSession(sessionId);
         }
         return;
       }
@@ -283,8 +373,9 @@ export async function startHttpMcpServer(config: McpServerConfig): Promise<Runni
   const actualPort = typeof addr === 'object' && addr ? addr.port : config.httpPort;
 
   const close = async () => {
-    for (const entry of sessions.values()) {
-      await Promise.allSettled([entry.transport.close(), entry.server.close()]);
+    clearInterval(sweepTimer);
+    for (const sid of [...sessions.keys()]) {
+      await closeAndRemoveSession(sid);
     }
     sessions.clear();
     await bridge.close();
@@ -298,6 +389,7 @@ export async function startHttpMcpServer(config: McpServerConfig): Promise<Runni
     host: config.httpHost,
     mcpPath: config.httpPath,
     bridgePath: config.bridgePath,
+    getActiveSessionCount: () => sessions.size,
     close,
   };
 }

@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import {
   captureAndPersistCanvasPreview,
-  extractSafeCanvasPreview,
   isLegacyStockPreviewSrc,
   type TemplateSamplePackage,
 } from '../../src/ui/studio/templatePreviewMedia';
@@ -87,9 +86,6 @@ describe('Template sample preview capture, showcase UI, and live-run contracts',
       { id: 'e2', source: 'n-i2v', sourceHandle: 'video', target: 'n-concat', targetHandle: 'videos' },
       { id: 'e3', source: 'n-concat', sourceHandle: 'video', target: 'n-dl', targetHandle: 'media' },
     ];
-
-    // Synchronous extract must not hijack video workflow with the upstream T2I image
-    expect(extractSafeCanvasPreview(nodes)).toBeUndefined();
 
     const captured = await captureAndPersistCanvasPreview(nodes, 'terminal-video-test', edges);
     expect(captured).toBeDefined();

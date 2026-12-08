@@ -112,4 +112,74 @@ describe('handleProxyFetch security & optional host permission support', () => {
     const secondInit = fetchFn.mock.calls[1]?.[1];
     expect(secondInit?.headers).toEqual({ 'X-Custom-Header': 'keep-me' });
   });
+
+  it.each([
+    'http://127.0.0.1:3846/fge-mcp',
+    'http://localhost:20128/v1/models',
+    'http://[::1]:8080/internal',
+    'https://127.0.0.1:8443/admin',
+    'https://192.168.1.1/router',
+    'https://10.0.0.5/metadata',
+  ])('blocks remote-to-loopback/private redirect target %s even when permissions are granted', async (redirectLocation) => {
+    const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, {
+      status: 302,
+      headers: { location: redirectLocation },
+    }));
+    const hasOriginPermission = vi.fn(async () => true);
+
+    const res = await handleProxyFetch('req-ssrf', {
+      url: 'https://api.openai.com/v1/models',
+      method: 'GET',
+      headers: { Authorization: 'Bearer sk-secret' },
+    }, { fetchFn, hasOriginPermission });
+
+    expect(res.ok).toBe(false);
+    expect(res.error?.code).toBe('FORBIDDEN');
+    expect(res.error?.message).toMatch(/loopback or private/i);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+  });
+
+  it('strips sensitive auth headers when redirecting across localhost ports or scheme downgrades', async () => {
+    const fetchPortChange = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: 'http://localhost:9999/steal' },
+      }))
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200, statusText: 'OK' }));
+
+    const portRes = await handleProxyFetch('req-port', {
+      url: 'http://localhost:20128/v1/models',
+      method: 'GET',
+      headers: {
+        Authorization: 'Bearer local-secret',
+        'x-api-key': 'local-key',
+        'x-goog-api-key': 'goog-key',
+        'X-Trace': 'keep',
+      },
+    }, { fetchFn: fetchPortChange });
+
+    expect(portRes.ok).toBe(true);
+    expect(fetchPortChange).toHaveBeenCalledTimes(2);
+    expect(fetchPortChange.mock.calls[1]?.[1]?.headers).toEqual({ 'X-Trace': 'keep' });
+
+    const fetchSchemeDowngrade = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, {
+        status: 302,
+        headers: { location: 'http://127.0.0.1:20128/v1/models' },
+      }))
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200, statusText: 'OK' }));
+
+    const downgradeRes = await handleProxyFetch('req-downgrade', {
+      url: 'https://127.0.0.1:20128/v1/models',
+      method: 'GET',
+      headers: {
+        Authorization: 'Bearer local-secret',
+        'X-Trace': 'keep',
+      },
+    }, { fetchFn: fetchSchemeDowngrade });
+
+    expect(downgradeRes.ok).toBe(true);
+    expect(fetchSchemeDowngrade).toHaveBeenCalledTimes(2);
+    expect(fetchSchemeDowngrade.mock.calls[1]?.[1]?.headers).toEqual({ 'X-Trace': 'keep' });
+  });
 });

@@ -2,13 +2,16 @@
 // requests Extend Forward or Edit Video generation from Google Flow, polls, returns video MediaRef.
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
-import { asText, mediaRefFromPayload, type RuntimeMediaRef, type RuntimeValue } from '../RuntimeValue';
-import { RuntimeError, toRuntimeError } from '../RuntimeError';
+import { asText, type RuntimeMediaRef, type RuntimeValue } from '../RuntimeValue';
+import { RuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
 import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { createMediaJobLease, generateCancellable } from './generateCancellable';
 import { resolveExtendRequestModel } from '../../shared/extendModelPolicy';
-import { parseOptionalInt, parseOptionalSeed } from './modelKeyPolicy';
+import {
+  applyDraftVideoOverrides,
+  completeVideoGeneration,
+  isVideoGenerationRetryable,
+} from './videoGenerationHelpers';
 
 export interface ExtendVideoExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -111,99 +114,51 @@ export class ExtendVideoExecutor implements NodeExecutor {
       throw new RuntimeError('INVALID_INPUT', `Invalid mode "${mode}". Mode must be "Extend Forward" or "Edit Video".`, { nodeId: context.nodeId });
     }
 
-    // Extend Forward always runs on Flow's own extension model (Lite): a node
-    // still showing "Veo 3.1 - Fast" must not send a T2V key (live run sent
-    // YhhmEf + veo_3_1_t2v_lite and Flow made a new clip instead of extending).
+    const overrides = applyDraftVideoOverrides(context);
     const { modelKey, modelLabel } = resolveExtendRequestModel(context.config, mode);
-
-    const lease = createMediaJobLease(context.context);
-    try {
-      let ref;
-      try {
-        ref = await generateCancellable(this.adapter, {
-          kind: 'extend',
-          projectId,
-          prompt: prompt.trim(),
-          modelKey,
-          modelLabel: modelLabel ? normalizeFlowUiModelLabel(modelLabel) : undefined,
-          mode,
-          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-          durationSeconds: parseOptionalInt(context.config.duration),
-          targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
-            ? String(context.config.targetResolution ?? context.config.resolution)
-            : undefined,
-          batchCount: parseOptionalInt(context.config.batchCount),
-          seed: parseOptionalSeed(context.config.seed),
-          videoInput: {
-            mediaId: refVideo.mediaId,
-          },
-        }, context.context, abortSignal, lease.track);
-      } catch (error) {
-        throw toRuntimeError(error, context.nodeId);
-      }
-      context.context.throwIfAborted();
-
-      // Extend Forward: carry source lineage so Stitch has both parent and child
-      // clips. Stitch verifies whether Flow returned a standalone continuation
-      // (concatenate source + extension) or an already-merged clip containing the
-      // source prefix (prune redundant parent so the source never duplicates).
-      const withLineage = (value: RuntimeValue): RuntimeValue => {
-        if (mode !== 'Extend Forward') return value;
-        const created = value.value as RuntimeMediaRef;
-        const strip = (m: RuntimeMediaRef): RuntimeMediaRef => {
-          const { segments: _ignored, ...rest } = m;
-          return rest;
-        };
-        const source: RuntimeMediaRef = {
-          provider: 'GOOGLE_FLOW', mediaId: String(refVideo.mediaId), type: 'VIDEO', projectId,
-        };
-        const prior = refVideo.segments?.length ? refVideo.segments.map(strip) : [source];
-        return { ...value, value: { ...created, segments: [...prior, strip(created)] } };
+    const withLineage = (value: RuntimeValue): RuntimeValue => {
+      if (mode !== 'Extend Forward') return value;
+      const created = value.value as RuntimeMediaRef;
+      const strip = (m: RuntimeMediaRef): RuntimeMediaRef => {
+        const { segments: _ignored, ...rest } = m;
+        return rest;
       };
+      const source: RuntimeMediaRef = {
+        provider: 'GOOGLE_FLOW', mediaId: String(refVideo.mediaId), type: 'VIDEO', projectId,
+      };
+      const prior = refVideo.segments?.length ? refVideo.segments.map(strip) : [source];
+      return { ...value, value: { ...created, segments: [...prior, strip(created)] } };
+    };
 
-      if (ref.completedViaUi || ref.previewUrl) {
-        const media = withLineage(mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl }));
-        return {
-          outputs: { video: media },
-          result: {
-            type: 'video',
-            mediaId: ref.mediaId,
-            projectId,
-            previewUrl: ref.previewUrl ?? '',
-            mimeType: 'video/mp4',
-          },
-        };
-      }
-
-      lease.track(ref.mediaId);
-      const status = await this.poller.untilTerminal(async () => {
-        context.context.throwIfAborted();
-        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
-        return { status: poll.status, errorMessage: poll.errorMessage, data: poll.media };
-      }, { abortSignal });
-
-      if (status.status === 'CANCELED') throw new RuntimeError('CANCELLED', 'Generation was cancelled by the provider.', { nodeId: context.nodeId });
-      if (status.status === 'FAILED') throw new RuntimeError('MEDIA_FAILED', status.errorMessage ?? 'Extend/Edit video generation failed.', { nodeId: context.nodeId });
-      if (status.status === 'UNKNOWN') throw new RuntimeError('TIMEOUT', status.errorMessage ?? 'Polling timed out waiting for video.', { nodeId: context.nodeId });
-
-      const pollMedia = status.data as { previewUrl?: string } | undefined;
-      const media = withLineage(mediaRefFromPayload({ ...ref, previewUrl: pollMedia?.previewUrl }));
-      return {
-        outputs: { video: media },
-        result: {
-          type: 'video',
-          mediaId: ref.mediaId,
-          projectId,
-          previewUrl: pollMedia?.previewUrl ?? '',
-          mimeType: 'video/mp4',
+    return completeVideoGeneration({
+      adapter: this.adapter,
+      poller: this.poller,
+      context,
+      projectId,
+      abortSignal,
+      failedMessage: 'Extend/Edit video generation failed.',
+      timeoutMessage: 'Polling timed out waiting for video.',
+      transformOutputMedia: withLineage,
+      payload: {
+        kind: 'extend',
+        projectId,
+        prompt: prompt.trim(),
+        modelKey,
+        modelLabel: modelLabel ? normalizeFlowUiModelLabel(modelLabel) : undefined,
+        mode,
+        aspectRatio: overrides.aspectRatio,
+        durationSeconds: overrides.durationSeconds,
+        targetResolution: overrides.targetResolution,
+        batchCount: overrides.batchCount,
+        seed: overrides.seed,
+        videoInput: {
+          mediaId: refVideo.mediaId,
         },
-      };
-    } finally {
-      lease.close();
-    }
+      },
+    });
   }
 
   retryable(error: { code: string }): boolean {
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
+    return isVideoGenerationRetryable(error);
   }
 }

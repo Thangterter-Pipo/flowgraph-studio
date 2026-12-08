@@ -2,14 +2,16 @@
 // requests real Interpolation video generation from Google Flow, polls, returns video MediaRef.
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
-import { asMedia, asText, mediaRefFromPayload } from '../RuntimeValue';
-import { RuntimeError, toRuntimeError } from '../RuntimeError';
+import { asMedia, asText } from '../RuntimeValue';
+import { RuntimeError } from '../RuntimeError';
 import { PollManager } from '../PollManager';
-import { normalizeFlowUiModelLabel } from '../../shared/sync/SyncCapabilityRegistry';
-import { createMediaJobLease, generateCancellable } from './generateCancellable';
-import { parseOptionalInt, parseOptionalSeed } from './modelKeyPolicy';
-import { isImageArtifact } from '../image/ImageArtifactStore';
 import { resolveFlowUpscaleInput } from './ImageToVideoExecutor';
+import {
+  applyDraftVideoOverrides,
+  completeVideoGeneration,
+  isVideoGenerationRetryable,
+  resolveLocalOrProviderImageId,
+} from './videoGenerationHelpers';
 
 export interface InterpolationExecutorOptions {
   adapter: GoogleFlowAdapter;
@@ -78,85 +80,56 @@ export class InterpolationExecutor implements NodeExecutor {
       );
     }
 
-    const modelKey = String(context.config.usageKey ?? (String(context.config.model ?? '').includes('Quality') ? 'veo_3_1_quality' : 'veo_3_1_interpolation'));
-    const resolveImageId = async (mediaId: string): Promise<string> => {
-      if (!isImageArtifact(mediaId)) return mediaId;
-      if (!this.adapter.uploadImage) {
-        throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local upscale image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
-      }
-      return resolveFlowUpscaleInput(this.adapter, mediaId, projectId, context, abortSignal);
-    };
-    const startImageId = await resolveImageId(start.mediaId);
-    const endImageId = await resolveImageId(end.mediaId);
+    const overrides = applyDraftVideoOverrides(context);
+    const modelKey = String(
+      context.config.usageKey
+        ?? (String(context.config.model ?? '').includes('Quality') && !overrides.isDraft
+          ? 'veo_3_1_quality'
+          : 'veo_3_1_interpolation'),
+    );
+    const startImageId = await resolveLocalOrProviderImageId(
+      this.adapter,
+      start.mediaId,
+      projectId,
+      context,
+      resolveFlowUpscaleInput,
+      abortSignal,
+    );
+    const endImageId = await resolveLocalOrProviderImageId(
+      this.adapter,
+      end.mediaId,
+      projectId,
+      context,
+      resolveFlowUpscaleInput,
+      abortSignal,
+    );
 
-    const lease = createMediaJobLease(context.context);
-    try {
-      let ref;
-      try {
-        ref = await generateCancellable(this.adapter, {
-          kind: 'interpolation',
-          projectId,
-          prompt: prompt.trim(),
-          modelKey,
-          modelLabel: context.config.model ? normalizeFlowUiModelLabel(String(context.config.model)) : undefined,
-          aspectRatio: String(context.config.aspectRatio ?? '16:9 (Landscape)'),
-          durationSeconds: parseOptionalInt(context.config.duration),
-          targetResolution: context.config.targetResolution !== undefined || context.config.resolution !== undefined
-            ? String(context.config.targetResolution ?? context.config.resolution)
-            : undefined,
-          batchCount: parseOptionalInt(context.config.batchCount),
-          seed: parseOptionalSeed(context.config.seed),
-          startImage: { mediaId: startImageId },
-          endImage: { mediaId: endImageId },
-        }, context.context, abortSignal, lease.track);
-      } catch (error) {
-        throw toRuntimeError(error, context.nodeId);
-      }
-      context.context.throwIfAborted();
-
-      if (ref.completedViaUi || ref.previewUrl) {
-        const media = mediaRefFromPayload({ ...ref, previewUrl: ref.previewUrl });
-        return {
-          outputs: { video: media },
-          result: {
-            type: 'video',
-            mediaId: ref.mediaId,
-            projectId,
-            previewUrl: ref.previewUrl ?? '',
-            mimeType: 'video/mp4',
-          },
-        };
-      }
-
-      lease.track(ref.mediaId);
-      const status = await this.poller.untilTerminal(async () => {
-        context.context.throwIfAborted();
-        const poll = await this.adapter.waitForMedia({ projectId, mediaId: ref.mediaId, mediaType: 'VIDEO' });
-        return { status: poll.status, errorMessage: poll.errorMessage, data: poll.media };
-      }, { abortSignal });
-
-      if (status.status === 'CANCELED') throw new RuntimeError('CANCELLED', 'Generation was cancelled by the provider.', { nodeId: context.nodeId });
-      if (status.status === 'FAILED') throw new RuntimeError('MEDIA_FAILED', status.errorMessage ?? 'Video interpolation failed.', { nodeId: context.nodeId });
-      if (status.status === 'UNKNOWN') throw new RuntimeError('TIMEOUT', status.errorMessage ?? 'Polling timed out waiting for the interpolated video.', { nodeId: context.nodeId });
-
-      const pollMedia = status.data as { previewUrl?: string } | undefined;
-      const media = mediaRefFromPayload({ ...ref, previewUrl: pollMedia?.previewUrl });
-      return {
-        outputs: { video: media },
-        result: {
-          type: 'video',
-          mediaId: ref.mediaId,
-          projectId,
-          previewUrl: pollMedia?.previewUrl ?? '',
-          mimeType: 'video/mp4',
-        },
-      };
-    } finally {
-      lease.close();
-    }
+    return completeVideoGeneration({
+      adapter: this.adapter,
+      poller: this.poller,
+      context,
+      projectId,
+      abortSignal,
+      failedMessage: 'Video interpolation failed.',
+      timeoutMessage: 'Polling timed out waiting for the interpolated video.',
+      payload: {
+        kind: 'interpolation',
+        projectId,
+        prompt: prompt.trim(),
+        modelKey,
+        modelLabel: overrides.modelLabel,
+        aspectRatio: overrides.aspectRatio,
+        durationSeconds: overrides.durationSeconds,
+        targetResolution: overrides.targetResolution,
+        batchCount: overrides.batchCount,
+        seed: overrides.seed,
+        startImage: { mediaId: startImageId },
+        endImage: { mediaId: endImageId },
+      },
+    });
   }
 
   retryable(error: { code: string }): boolean {
-    return error.code === 'AUTH_EXPIRED' || error.code === 'CAPTCHA_REQUIRED';
+    return isVideoGenerationRetryable(error);
   }
 }

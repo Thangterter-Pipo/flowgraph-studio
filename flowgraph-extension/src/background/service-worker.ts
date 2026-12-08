@@ -55,7 +55,6 @@ installDiagnostics('service-worker');
 import {
   buildCancelRequest,
   // buildCreateProjectRequest moved to accountAndProjects
-  buildPollRequest,
   // buildUploadRequest unused in DOM upload flow
 } from '../shared/flowPayloads';
 // Generation request builders (buildT2iRequest, buildI2vRequest, …) and
@@ -146,7 +145,6 @@ import {
 // ─── Module: swConstants.ts ─────────────────────────────────────────────────
 // Constants are imported from a dedicated module to keep this file focused.
 import {
-  AISANDBOX_BASE,
   REQUEST_TIMEOUT_MS,
   SYNC_WRITE_TIMEOUT_MS,
   DOWNLOAD_TIMEOUT_MS,
@@ -165,7 +163,6 @@ import {
   isTargetProjectUrl,
   isUntrustedTabSender,
   focusTelemetryAction,
-  mapMediaStatus,
 } from './swHelpers';
 
 // ─── Module: swPayloadRouter.ts ─────────────────────────────────────────────
@@ -363,33 +360,6 @@ const flowBatch = createFlowBatchGenerate({
   cancelMedia: (projectId, mediaId) => handleCancel({ projectId, mediaId }),
   recordT2iBatchDiagnostic,
 });
-
-void pollOnce;
-async function pollOnce(payload: MediaStatusPayload, resolvePreview = false): Promise<MediaStatusData> {
-  const json = await aisandboxFetch('video:batchCheckAsyncVideoGenerationStatus', buildPollRequest(payload.mediaId, payload.projectId)) as AiSandboxResponse;
-  const item = json.media?.[0];
-  const rawStatus = String(item?.mediaMetadata?.mediaStatus?.mediaGenerationStatus ?? '');
-  const status = mapMediaStatus(rawStatus);
-  const data: MediaStatusData = {
-    status,
-    remainingCredits: json.remainingCredits,
-  };
-  if (status !== 'SUCCESSFUL') {
-    if (status === 'FAILED') data.errorMessage = rawStatus;
-    return data;
-  }
-  if (item && resolvePreview) {
-    const previewUrl = await resolveRedirectSafe(payload.mediaId, item.video ? 'VIDEO' : 'IMAGE');
-    data.media = {
-      mediaId: payload.mediaId,
-      type: item.video ? 'VIDEO' : 'IMAGE',
-      projectId: item.projectId ?? payload.projectId,
-      workflowId: item.workflowId,
-      previewUrl,
-    };
-  }
-  return data;
-}
 
 // ---------------------------------------------------------------------------
 // Media redirect resolution (content script uses page cookies — token never
@@ -1576,6 +1546,11 @@ configureMediaDownloadDeps({
   resolveMediaUrl,
   flowBatch,
 });
+const activeGenerationRequestIds = new Set<string>();
+function hasActiveGenerationFlights(): boolean {
+  return generationAdmissionGate.isBusy() || activeGenerationRequestIds.size > 0;
+}
+
 configureAccountAndProjectDeps({
   findFlowTab,
   ensureSession,
@@ -1588,6 +1563,7 @@ configureAccountAndProjectDeps({
   bridgeError,
   providerError,
   dismissFlowOnboardingPopup,
+  hasActiveGenerations: () => hasActiveGenerationFlights(),
 });
 
 type T2VPhase = 'pickerOnly' | 'all' | 'verify';
@@ -1606,8 +1582,11 @@ async function ensureT2VComposerClean(tab: chrome.tabs.Tab, projectId: string, p
 
 async function syncAndVerifyBeforeGenerate(
   tab: chrome.tabs.Tab,
-  payload: GeneratePayload,
+  payload: GeneratePayload & { requestId?: string },
+  explicitRequestId?: string,
 ): Promise<{ limitations: string[]; assertScalarReadyToSubmit: () => Promise<void> }> {
+  const requestId = explicitRequestId ?? payload.requestId;
+  if (requestId) throwIfGenerationAborted(requestId);
   if (tab.id === undefined) throw bridgeError('NO_FLOW_TAB', 'No Google Flow tab is open.', false);
   const tabProjectId = projectIdFromUrl(tab.url ?? '');
   if (!tabProjectId || tabProjectId !== payload.projectId) {
@@ -1692,6 +1671,7 @@ async function syncAndVerifyBeforeGenerate(
   };
   const applyWrites = async (writes: PreflightWrite[]): Promise<void> => {
     for (const write of writes) {
+      if (requestId) throwIfGenerationAborted(requestId);
       const syncId = `preflight-${write.field}-${crypto.randomUUID()}`;
       const startedAt = Date.now();
       if (write.type === 'FLOWGRAPH_SYNC_SET_MODEL') {
@@ -1761,13 +1741,18 @@ async function syncAndVerifyBeforeGenerate(
   // and fail-closed when the provider stayed on the old mode. The former
   // content-script write in front of it was not authoritative and only doubled
   // the work.
+  if (requestId) throwIfGenerationAborted(requestId);
   await bindRealtimeMode(tab, modeWrite.value);
   const pureT2i = payload.kind === 't2i' && !(payload.imageRefs && payload.imageRefs.length > 0);
   if (payload.kind === 't2v' || pureT2i) {
+    if (requestId) throwIfGenerationAborted(requestId);
     await ensureT2VComposerClean(tab,payload.projectId,'pickerOnly');
+    if (requestId) throwIfGenerationAborted(requestId);
     await clearRealtimeFrameBindings(tab,['startImage','endImage']);
+    if (requestId) throwIfGenerationAborted(requestId);
     await ensureT2VComposerClean(tab,payload.projectId,'all');
   } else if (payload.kind === 'i2v') {
+    if (requestId) throwIfGenerationAborted(requestId);
     await clearRealtimeFrameBindings(tab, ['endImage']);
   }
   if (payload.startImage?.mediaId) {
@@ -1776,10 +1761,12 @@ async function syncAndVerifyBeforeGenerate(
       // Bounded self-heal: a second full bind attempt (Escape closes any stray
       // menu first) before the binding is considered failed.
       for (let attempt = 1; ; attempt += 1) {
+        if (requestId) throwIfGenerationAborted(requestId);
         try {
           await bindRealtimeStartImage(tab, payload.startImage.mediaId);
           break;
         } catch (bindErr) {
+          if (requestId) throwIfGenerationAborted(requestId);
           if (attempt >= START_FRAME_BIND_ATTEMPTS) throw bindErr;
           console.info('[FlowGraph Sync] startImage bind retry', { attempt, error: String((bindErr as Error)?.message ?? bindErr) });
         }
@@ -1788,11 +1775,13 @@ async function syncAndVerifyBeforeGenerate(
         projectId: payload.projectId,
       });
     } catch (err) {
+      if (requestId) throwIfGenerationAborted(requestId);
       if (shouldFailClosedOnMediaBindFailure(payload.kind, 'startImage')) throw err;
       console.warn('[FlowGraph Sync] startImage preflight warning, proceeding with generation:', err);
     }
   }
   if (payload.endImage?.mediaId) {
+    if (requestId) throwIfGenerationAborted(requestId);
     const startedAt = Date.now();
     await bindRealtimeEndImage(tab, payload.endImage.mediaId);
     console.info(`[FlowGraph Sync] endImage PREFLIGHT SUCCESS ${Date.now() - startedAt}ms`, {
@@ -1800,11 +1789,13 @@ async function syncAndVerifyBeforeGenerate(
     });
   }
   if (payload.kind !== 'imageUpscale' && payload.imageRefs && payload.imageRefs.length > 0) {
+    if (requestId) throwIfGenerationAborted(requestId);
     const startedAt = Date.now();
     await bindRealtimeReferenceMedia(tab, payload.imageRefs.map((r) => ({ mediaId: r.mediaId })));
     // bindRealtimeReferenceMedia may reload the project route to hydrate /asb/
     // thumbnails for a freshly generated upstream image; re-confirm modality
     // (fast no-op when unchanged) so scalar/model writes apply to the right mode.
+    if (requestId) throwIfGenerationAborted(requestId);
     await bindRealtimeMode(tab, modeWrite.value);
     console.info(`[FlowGraph Sync] referenceMedia PREFLIGHT SUCCESS ${Date.now() - startedAt}ms`, {
       projectId: payload.projectId,
@@ -1812,6 +1803,7 @@ async function syncAndVerifyBeforeGenerate(
     });
   }
   if (payload.videoInput?.mediaId) {
+    if (requestId) throwIfGenerationAborted(requestId);
     const startedAt = Date.now();
     await bindRealtimeVideoInput(tab, payload.videoInput.mediaId, payload.mode);
     console.info(`[FlowGraph Sync] videoInput PREFLIGHT SUCCESS ${Date.now() - startedAt}ms`, {
@@ -1819,14 +1811,22 @@ async function syncAndVerifyBeforeGenerate(
       mediaId: payload.videoInput.mediaId,
     });
   }
+  if (requestId) throwIfGenerationAborted(requestId);
   await applyWrites(settingWrites);
   if (payload.kind === 't2v' || pureT2i) {
+    if (requestId) throwIfGenerationAborted(requestId);
     await ensureT2VComposerClean(tab,payload.projectId,'pickerOnly');
+    if (requestId) throwIfGenerationAborted(requestId);
     await clearRealtimeFrameBindings(tab,['startImage','endImage']);
+    if (requestId) throwIfGenerationAborted(requestId);
     await ensureT2VComposerClean(tab,payload.projectId,'all');
   }
-  if (promptWrite) await applyWrites([promptWrite]);
+  if (promptWrite) {
+    if (requestId) throwIfGenerationAborted(requestId);
+    await applyWrites([promptWrite]);
+  }
   const assertScalarReadyToSubmit = async () => {
+    if (requestId) throwIfGenerationAborted(requestId);
     // Read-back before Generate: the content-script writers compare the live
     // composer value first and only click when it differs, so this re-applies
     // only mismatches. The model is verified separately (and exactly) by
@@ -2276,7 +2276,6 @@ async function handleGenerate(payload: GeneratePayload, requestId?: string): Pro
       work,
       watch.lost.catch((error: Error) => {
         markGenerationTabLost(requestId, error);
-        if (requestId) markGenerationAborted(requestId);
         console.warn('[FlowGraph] Flow tab lost during generation:', error.message);
         throw error;
       }),
@@ -2562,6 +2561,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
   // Fail closed before the real Generate click. The content adapter verifies
   // each supported counterpart after applying it; fixed/absent optional UI
   // controls are reported as NO_UI_COUNTERPART and do not fabricate state.
+  if (requestId) payload = { ...payload, requestId } as GeneratePayload;
   const { assertScalarReadyToSubmit } = await syncAndVerifyBeforeGenerate(composerTab, { ...payload, prompt });
   throwIfGenerationAborted(requestId);
 
@@ -5275,36 +5275,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
   }
 }
 
-async function uploadImageViaFlowTab(body: Record<string, unknown>): Promise<unknown> {
-  const tab = await findFlowTab();
-  if (!tab || tab.id === undefined) throw bridgeError('NO_FLOW_TAB', 'Open Google Flow first.', false);
-  const results = await timeoutable(
-    chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      world: 'MAIN',
-      args: [`${AISANDBOX_BASE}/flow/uploadImage`, body],
-      func: async (url: string, payload: Record<string, unknown>) => {
-        const response = await fetch(url, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        const text = await response.text();
-        return { status: response.status, text };
-      },
-    }),
-    REQUEST_TIMEOUT_MS,
-  );
-  const reply = results[0]?.result as { status?: number; text?: string } | undefined;
-  if (!reply) throw bridgeError('PROVIDER_ERROR', 'Flow tab did not accept the upload.', true);
-  let json: unknown = null;
-  try { json = JSON.parse(reply.text || ''); } catch { /* non-JSON */ }
-  if (!reply.status || reply.status >= 400) throw providerError(reply.status || 0, json);
-  return json;
-}
-
-void uploadImageViaFlowTab;
+// Removed dead legacy upload helper: async function uploadImageViaFlowTab(
 async function handleMediaUpload(payload: MediaUploadPayload): Promise<NormalizedMediaRef> {
   // 1. Thử upload trực tiếp qua DOM tab Google Flow (đảm bảo ảnh xuất hiện 100% trong Gallery dự án)
   // DOM upload may already have submitted, or be awaiting user consent.
@@ -5345,8 +5316,72 @@ async function handleMediaUpload(payload: MediaUploadPayload): Promise<Normalize
   throw bridgeError('MEDIA_FAILED', 'DOM upload returned no verified media id; refusing an API resubmission.', false);
 }
 
-async function handleCancel(payload: { projectId: string; mediaId: string }): Promise<Record<string, unknown>> {
-  return aisandboxFetch('flowMedia:cancelGeneration', buildCancelRequest(payload.mediaId)) as Promise<Record<string, unknown>>;
+async function handleCancel(payload: {
+  projectId: string;
+  mediaId: string;
+  requestId?: string;
+}): Promise<Record<string, unknown>> {
+  const mediaId = String(payload?.mediaId ?? '').trim();
+  const projectId = String(payload?.projectId ?? '').trim();
+  const stoppedPollers = flowBatch.stopBatchPolling({
+    requestId: payload?.requestId,
+    projectId: projectId || undefined,
+    mediaId: mediaId || undefined,
+  });
+  const abortedRequestIds: string[] = [];
+  if (payload?.requestId) {
+    markGenerationAborted(payload.requestId);
+    abortedRequestIds.push(payload.requestId);
+  }
+  if (mediaId) {
+    for (const reqId of activeGenerationRequestIds) {
+      if (getGenerationMediaIds(reqId).includes(mediaId)) {
+        markGenerationAborted(reqId);
+        flowBatch.stopBatchPolling({ requestId: reqId, projectId: projectId || undefined, mediaId });
+        if (!abortedRequestIds.includes(reqId)) abortedRequestIds.push(reqId);
+      }
+    }
+  }
+  if (!mediaId) {
+    return {
+      ok: true,
+      providerCancelled: false,
+      localAborted: true,
+      stoppedPollers,
+      abortedRequestIds,
+      warning: 'No provider mediaId was recorded yet; aborted local request and stopped active pollers.',
+    };
+  }
+  const tab = await findFlowTab(projectId || undefined).catch(() => null);
+  if (!tab) {
+    return {
+      ok: false,
+      providerCancelled: false,
+      localAborted: true,
+      stoppedPollers,
+      abortedRequestIds,
+      warning: 'No active Google Flow tab was open to deliver provider cancellation.',
+    };
+  }
+  if (isFlowGoogleOrigin(tab.url)) {
+    const flowCancel = await flowSession.cancelFlowGoogleMedia(tab, projectId, mediaId);
+    return {
+      ...flowCancel,
+      localAborted: true,
+      stoppedPollers,
+      abortedRequestIds,
+    };
+  }
+  const legacy = (await aisandboxFetch('flowMedia:cancelGeneration', buildCancelRequest(mediaId))) as Record<string, unknown> | null;
+  return {
+    ...(legacy ?? {}),
+    ok: true,
+    origin: 'labs.google',
+    providerCancelled: true,
+    localAborted: true,
+    stoppedPollers,
+    abortedRequestIds,
+  };
 }
 
 // Share one in-flight library scan across Side Panel/Studio refresh requests.
@@ -5397,6 +5432,13 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
         return makeResponse(request.requestId, await handleProjectCreate(rawTitle));
       }
       case 'FLOWGRAPH_PROJECT_SELECT': {
+        if (hasActiveGenerationFlights()) {
+          throw bridgeError(
+            'GENERATION_IN_PROGRESS',
+            'Cannot switch Google Flow projects while a generation is in progress.',
+            false,
+          );
+        }
         const payload = request.payload as { projectId?: string };
         if (!payload?.projectId) throw bridgeError('INVALID_INPUT', 'projectId is required', false);
         // Select the real Flow tab before modifying remembered session state.
@@ -5482,24 +5524,51 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
         const targetId = abortPayload?.requestId || request.requestId;
         markGenerationAborted(targetId);
         const flight = getGenerationFlight(targetId);
+        const stoppedPollers = flowBatch.stopBatchPolling({
+          requestId: targetId,
+          projectId: flight?.projectId || undefined,
+        });
+        let providerCancelled = false;
+        const warnings: string[] = [];
         if (flight?.projectId) {
           for (const mediaId of getGenerationMediaIds(targetId)) {
             if (claimGenerationMediaCancellation(targetId, mediaId)) {
-              await handleCancel({ projectId: flight.projectId, mediaId }).catch(() => undefined);
+              const res = await handleCancel({
+                projectId: flight.projectId,
+                mediaId,
+                requestId: targetId,
+              }).catch((err: unknown) => ({
+                providerCancelled: false,
+                warning: err instanceof Error ? err.message : String(err),
+              }));
+              if (res.providerCancelled === true) providerCancelled = true;
+              if (typeof res.warning === 'string' && res.warning) warnings.push(res.warning);
             }
           }
         }
-        return makeResponse(request.requestId, { aborted: true, requestId: targetId });
+        return makeResponse(request.requestId, {
+          aborted: true,
+          requestId: targetId,
+          stoppedPollers,
+          providerCancelled,
+          ...(warnings.length ? { warning: warnings[0] } : {}),
+        });
       }
       case 'FLOWGRAPH_GENERATE_PROGRESS':
         return makeResponse(request.requestId, { ok: true });
       case 'FLOWGRAPH_GENERATE_BATCH': {
         const payload = request.payload as GeneratePayload;
-        return makeResponse(request.requestId, await dispatchT2iBatch(payload, request.requestId));
+        activeGenerationRequestIds.add(request.requestId);
+        try {
+          return makeResponse(request.requestId, await dispatchT2iBatch(payload, request.requestId));
+        } finally {
+          activeGenerationRequestIds.delete(request.requestId);
+        }
       }
       case 'FLOWGRAPH_GENERATE': {
         const genPayload = request.payload as GeneratePayload;
         // Route videoUpscale through handleGenerate so admission and project gates apply.
+        activeGenerationRequestIds.add(request.requestId);
         trackGenerationStart(request.requestId, genPayload.projectId);
         try {
           if (isGenerationAborted(request.requestId)) {
@@ -5510,13 +5579,29 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
           // end handleGenerate dispatch
           if (data?.mediaId) emitGenerateProgress(request.requestId, data.mediaId);
           if (isGenerationAborted(request.requestId)) {
-            if (data?.mediaId) {
-              await handleCancel({ projectId: genPayload.projectId, mediaId: data.mediaId }).catch(() => undefined);
+            flowBatch.stopBatchPolling({
+              requestId: request.requestId,
+              projectId: genPayload.projectId,
+              mediaId: data?.mediaId,
+            });
+            if (data?.mediaId && claimGenerationMediaCancellation(request.requestId, data.mediaId)) {
+              const cancelOutcome = await handleCancel({
+                projectId: genPayload.projectId,
+                mediaId: data.mediaId,
+                requestId: request.requestId,
+              }).catch((err: unknown) => ({
+                providerCancelled: false,
+                warning: err instanceof Error ? err.message : String(err),
+              }));
+              if (cancelOutcome.providerCancelled === false && typeof cancelOutcome.warning === 'string') {
+                console.warn('[FlowGraph] Late generation abort provider warning:', cancelOutcome.warning);
+              }
             }
             return makeError(request.requestId, 'CANCELLED', 'Generation aborted', false);
           }
           return makeResponse(request.requestId, data);
         } finally {
+          activeGenerationRequestIds.delete(request.requestId);
           endGeneration(request.requestId);
         }
       }

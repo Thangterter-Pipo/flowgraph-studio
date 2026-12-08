@@ -104,51 +104,6 @@ export async function loadResolvedPreviewUrl(src: string): Promise<string> {
   return resolveBundledPreviewUrl(src);
 }
 
-export function extractSafeCanvasPreview(nodes: readonly FlowNode[]): TemplatePreviewMedia | undefined {
-  const hasVideoOutput = nodes.some(
-    (n) =>
-      n.data?.result?.type === 'video' ||
-      (VIDEO_PREVIEW_NODE_KINDS.has(n.data?.kind) &&
-        Boolean(
-          n.data?.result?.previewUrl ||
-            n.data?.result?.mediaId ||
-            n.data?.config?.mediaId ||
-            n.data?.config?.previewDataUrl ||
-            n.data?.config?.localDataUrl,
-        )),
-  );
-  // Video workflows must run async capture so terminal playable video + poster are persisted
-  // instead of short-circuiting on an upstream T2I intermediate image.
-  if (hasVideoOutput) return undefined;
-
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    const node = nodes[i];
-    const hasDeferredTerminalMedia = Boolean(
-      node.data?.result?.mediaId ||
-        (typeof node.data?.result?.previewUrl === 'string' &&
-          /^(?:blob:|https?:)/i.test(node.data.result.previewUrl.trim())),
-    );
-    const candidates = [
-      node.data?.result?.previewUrl,
-      node.data?.config?.previewDataUrl,
-    ];
-    for (const candidate of candidates) {
-      if (typeof candidate === 'string' && candidate.trim().startsWith('data:image/')) {
-        return {
-          kind: 'image',
-          src: candidate.trim(),
-          alt: node.data?.title ? `Ảnh mẫu từ ${node.data.title}` : 'Ảnh mẫu chụp từ canvas',
-          aspect: inferAspectFromNode(node),
-        };
-      }
-    }
-    if (hasDeferredTerminalMedia && i === nodes.length - 1) {
-      return undefined;
-    }
-  }
-  return undefined;
-}
-
 export const LEGACY_STOCK_PREVIEW_SRCS = new Set<string>();
 
 export function isLegacyStockPreviewSrc(src?: string): boolean {
@@ -515,7 +470,7 @@ async function persistPreviewBlob(key: string, dataUrl: string): Promise<string>
     await setMediaBlob(key, dataUrl);
     return `idb:${key}`;
   }
-  return dataUrl;
+  return dataUrl.length > 64_000 ? '' : dataUrl;
 }
 
 export async function saveUploadedTemplatePreview(

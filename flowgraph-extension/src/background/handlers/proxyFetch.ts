@@ -16,7 +16,46 @@ const MAX_PROXY_RESPONSE_BYTES = 8 * 1024 * 1024;
 const PROXY_TIMEOUT_MS = 180_000;
 const ALLOWED_METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD']);
 const BLOCKED_REQUEST_HEADERS = new Set(['cookie', 'host', 'origin', 'referer']);
-const REDIRECT_SENSITIVE_HEADERS = new Set(['authorization', 'x-api-key', 'x-goog-api-key']);
+const REDIRECT_SENSITIVE_HEADERS = new Set([
+  'authorization',
+  'proxy-authorization',
+  'x-api-key',
+  'x-goog-api-key',
+  'api-key',
+  'x-auth-token',
+]);
+
+function isLoopbackHost(rawHostname: string): boolean {
+  const host = rawHostname.toLowerCase();
+  return host === 'localhost'
+    || host === '127.0.0.1'
+    || host === '[::1]'
+    || host === '::1'
+    || host.endsWith('.localhost');
+}
+
+function isLoopbackOrPrivateHost(rawHostname: string): boolean {
+  const host = rawHostname.toLowerCase();
+  if (isLoopbackHost(host) || host === '0.0.0.0') return true;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  const bareIpv6 = host.replace(/^\[|\]$/g, '');
+  if (
+    bareIpv6 === '::1'
+    || bareIpv6 === '::'
+    || /^f[cd][0-9a-f]{2}:/i.test(bareIpv6)
+    || /^fe[89ab][0-9a-f]:/i.test(bareIpv6)
+    || /^::ffff:(?:127\.|10\.|192\.168\.|169\.254\.|0\.|172\.(?:1[6-9]|2\d|3[01])\.)/i.test(bareIpv6)
+    || /^::ffff:(?:7f[0-9a-f]{2}:|0a[0-9a-f]{2}:|c0a8:|a9fe:|ac1[0-9a-f]:)/i.test(bareIpv6)
+  ) {
+    return true;
+  }
+  return false;
+}
 
 async function defaultHasOriginPermission(originPattern: string): Promise<boolean> {
   if (typeof chrome === 'undefined' || !chrome.permissions?.contains) return false;
@@ -42,7 +81,7 @@ export async function validateProxyTarget(
     return { ok: false, code: 'FORBIDDEN', message: 'Proxy fetch blocked: embedded URL credentials are not allowed.' };
   }
   const host = parsed.hostname.toLowerCase();
-  const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.localhost');
+  const isLocal = isLoopbackHost(host);
   if (isLocal) {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       return { ok: false, code: 'FORBIDDEN', message: `Proxy fetch blocked for unsupported scheme: ${parsed.protocol}` };
@@ -124,11 +163,25 @@ export async function handleProxyFetch(
         if (!location || hop === 2) {
           return makeError(requestId, 'FORBIDDEN', 'Proxy fetch blocked unsafe or excessive redirect.', false);
         }
+        let redirectCandidate: URL;
+        try {
+          redirectCandidate = new URL(location, currentUrl);
+        } catch {
+          return makeError(requestId, 'INVALID_INPUT', 'Proxy fetch URL is invalid.', false);
+        }
+        if (!isLoopbackHost(currentUrl.hostname) && isLoopbackOrPrivateHost(redirectCandidate.hostname)) {
+          return makeError(
+            requestId,
+            'FORBIDDEN',
+            'Proxy fetch blocked redirect from remote host to loopback or private target.',
+            false,
+          );
+        }
         const nextCheck = await validateProxyTarget(location, currentUrl, hasOriginPermission);
         if (!nextCheck.ok) {
           return makeError(requestId, nextCheck.code, nextCheck.message, false);
         }
-        if (nextCheck.url.hostname.toLowerCase() !== currentUrl.hostname.toLowerCase()) {
+        if (nextCheck.url.origin !== currentUrl.origin) {
           const stripped: Record<string, string> = {};
           for (const [k, v] of Object.entries(currentHeaders)) {
             if (REDIRECT_SENSITIVE_HEADERS.has(k.toLowerCase())) continue;

@@ -58,8 +58,8 @@ import {
   type VerifiedGraphMedia,
 } from './mediaInputUi';
 import { isLocalMediaKey } from '../../runtime/mediaProvenance';
-import { isImageArtifact, imageArtifactUrl } from '../../runtime/image/ImageArtifactStore';
-import { isStitchArtifact, stitchArtifactUrl } from '../../runtime/stitch/StitchArtifactStore';
+import { isImageArtifact, acquireImageArtifactUrl } from '../../runtime/image/ImageArtifactStore';
+import { isStitchArtifact, acquireStitchArtifactUrl } from '../../runtime/stitch/StitchArtifactStore';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { playVerified, recoverExactVideoShared, shouldRecoverVideoSource } from './videoPlaybackRecovery';
 import { friendlyError, type ErrorAction } from './errorCopy';
@@ -431,6 +431,42 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const currentPlaybackSourceToken = React.useRef('');
   const lastTimeRef = React.useRef(0);
   const recoveryStatusRef = React.useRef<'idle' | 'recovering' | 'recovered' | 'failed'>('idle');
+  const isMountedRef = React.useRef(true);
+  const stitchLeaseRef = React.useRef<{ release: () => void } | null>(null);
+  const leasedImageUrlRef = React.useRef('');
+  React.useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      stitchLeaseRef.current?.release();
+      stitchLeaseRef.current = null;
+    };
+  }, []);
+  React.useEffect(() => {
+    const mediaId = result?.mediaId || '';
+    const projectId = result?.projectId || data.config.projectId || '';
+    leasedImageUrlRef.current = '';
+    if (!isImageArtifact(mediaId) || !projectId) return;
+    let active = true;
+    let currentLease: { url: string; release: () => void } | null = null;
+    void acquireImageArtifactUrl(mediaId, projectId, `workflow-node:${id}`)
+      .then((lease) => {
+        if (!active || !isMountedRef.current) {
+          lease.release();
+          return;
+        }
+        currentLease = lease;
+        leasedImageUrlRef.current = lease.url;
+      })
+      .catch(() => {
+        if (active) leasedImageUrlRef.current = '';
+      });
+    return () => {
+      active = false;
+      leasedImageUrlRef.current = '';
+      currentLease?.release();
+    };
+  }, [id, result?.mediaId, result?.projectId, data.config.projectId]);
   React.useEffect(() => { recoveryStatusRef.current = recoveryStatus; }, [recoveryStatus]);
   const playbackIdentity = `${result?.projectId || ''}:${result?.mediaId || ''}:${result?.previewUrl || ''}`;
   const recoveredVideoUrl = recoveredVideoSource?.identity === playbackIdentity ? recoveredVideoSource.url : '';
@@ -440,6 +476,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const playbackSourceToken = `${playbackIdentity}:${playbackSourceGeneration}:${recoveredVideoUrl ? 'recovered' : 'initial'}`;
   currentPlaybackSourceToken.current = playbackSourceToken;
   React.useEffect(() => {
+    stitchLeaseRef.current?.release();
+    stitchLeaseRef.current = null;
     currentPlaybackIdentity.current = playbackIdentity;
     setRecoveredVideoSource(null);
     setIsPlaying(false);
@@ -450,6 +488,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     recoveryGeneration.current = 0;
     playAttemptGeneration.current += 1;
     lastTimeRef.current = 0;
+    return () => {
+      stitchLeaseRef.current?.release();
+      stitchLeaseRef.current = null;
+    };
   }, [playbackIdentity]);
   const [activePortMenu, setActivePortMenu] = useState<{ side: 'in' | 'out'; portId: string } | null>(null);
   const [portMenuPos, setPortMenuPos] = useState<{ x: number; y: number } | null>(null);
@@ -485,9 +527,14 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     setPlaybackMessage(refresh ? PLAYBACK_REFRESHING : PLAYBACK_RECOVERING);
     try {
       if (isStitchArtifact(result.mediaId)) {
-        const stitchUrl = await stitchArtifactUrl(result.mediaId, result.projectId);
-        if (recoveryGeneration.current !== gen || currentPlaybackIdentity.current !== identity) return;
-        setRecoveredVideoSource({ identity, url: stitchUrl, generation: gen });
+        const lease = await acquireStitchArtifactUrl(result.mediaId, result.projectId, `workflow-node:${id}`);
+        if (!isMountedRef.current || recoveryGeneration.current !== gen || currentPlaybackIdentity.current !== identity) {
+          lease.release();
+          return;
+        }
+        stitchLeaseRef.current?.release();
+        stitchLeaseRef.current = lease;
+        setRecoveredVideoSource({ identity, url: lease.url, generation: gen });
         recoveryStatusRef.current = 'recovered';
         setRecoveryStatus('recovered');
         setPlaybackMessage(PLAYBACK_READY);
@@ -722,56 +769,69 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       const activeProject = storedActiveProject?.projectId || '';
       const projectName = storedActiveProject?.projectName || '';
       const projectId = result?.projectId || data.config.projectId || activeProject;
-      let url = recoveredVideoUrl || result?.previewUrl || '';
-      if (!url && isImageArtifact(mediaId) && projectId) {
-        try { url = await imageArtifactUrl(mediaId, projectId); }
-        catch { /* leave download unavailable when exact local image is missing */ }
+      let url = recoveredVideoUrl || leasedImageUrlRef.current || result?.previewUrl || '';
+      let ephemeralDownloadLease: { url: string; release: () => void } | null = null;
+      try {
+        if (!url && isImageArtifact(mediaId) && projectId) {
+          try {
+            ephemeralDownloadLease = await acquireImageArtifactUrl(mediaId, projectId, `workflow-node-dl:${id}`);
+            url = ephemeralDownloadLease.url;
+          } catch { /* leave download unavailable when exact local image is missing */ }
+        }
+        if (!url && isStitchArtifact(mediaId) && projectId) {
+          try {
+            ephemeralDownloadLease = await acquireStitchArtifactUrl(mediaId, projectId, `workflow-node-dl:${id}`);
+            url = ephemeralDownloadLease.url;
+          } catch { /* leave download unavailable when exact local stitch video is missing */ }
+        }
+        if (!url && result?.type === 'image' && mediaId && projectId && !isImageArtifact(mediaId)) {
+          try {
+            const response = await new RealGoogleFlowAdapter().waitForMedia({ mediaId, projectId, mediaType: 'IMAGE' });
+            const image = response.media;
+            if (response.status === 'SUCCESSFUL' && image && image.mediaId === mediaId
+              && image.projectId === projectId && image.type === 'IMAGE'
+              && typeof image.previewUrl === 'string' && /^https:\/\//i.test(image.previewUrl)) {
+              url = image.previewUrl;
+            }
+          } catch { /* The provider status endpoint may be unavailable after UI generation. */ }
+        }
+        if (!url && result?.type === 'image' && mediaId) {
+          // The exact node's ImagePreview may already hold verified image bytes
+          // as an extension-owned blob URL, even when provider metadata is stale.
+          const img = nodeRootRef.current?.querySelector('img');
+          const displayed = img?.complete && img.naturalWidth > 0 ? img.currentSrc || img.src : '';
+          if (/^(?:blob:|https:\/\/)/i.test(displayed)) url = displayed;
+        }
+        const needsFresh = !isStitchArtifact(mediaId) && (!url || url.startsWith('blob:') || mediaId.startsWith('stitch-'));
+        if (needsFresh && mediaId && projectId && result?.type !== 'image') {
+          try {
+            const adapter = new RealGoogleFlowAdapter();
+            url = await recoverExactVideoShared(mediaId, projectId, (payload) => adapter.waitForMedia(payload), false);
+          } catch { /* keep whatever source we had */ }
+        }
+        const configName = typeof data.config.fileName === 'string' ? data.config.fileName.trim() : '';
+        const filename = downloadFileName({
+          base: result?.fileName || configName || `flowgraph-${result?.type || 'media'}`,
+          type: result?.type,
+          mimeType: result?.mimeType,
+          mediaId,
+        });
+        const category = data.kind === 'videoConcat'
+          ? 'master'
+          : result?.type === 'image'
+            ? 'keyframes'
+            : 'scenes';
+        const saved = await saveMediaToDisk({
+          url,
+          filename,
+          projectId: projectId || undefined,
+          projectName: projectName || undefined,
+          category,
+        });
+        console.info('[FlowGraph] download', JSON.stringify(saved.ok ? { ok: true, file: saved.filename } : { ok: false, reason: saved.error }));
+      } finally {
+        ephemeralDownloadLease?.release();
       }
-      if (!url && result?.type === 'image' && mediaId && projectId && !isImageArtifact(mediaId)) {
-        try {
-          const response = await new RealGoogleFlowAdapter().waitForMedia({ mediaId, projectId, mediaType: 'IMAGE' });
-          const image = response.media;
-          if (response.status === 'SUCCESSFUL' && image && image.mediaId === mediaId
-            && image.projectId === projectId && image.type === 'IMAGE'
-            && typeof image.previewUrl === 'string' && /^https:\/\//i.test(image.previewUrl)) {
-            url = image.previewUrl;
-          }
-        } catch { /* The provider status endpoint may be unavailable after UI generation. */ }
-      }
-      if (!url && result?.type === 'image' && mediaId) {
-        // The exact node's ImagePreview may already hold verified image bytes
-        // as an extension-owned blob URL, even when provider metadata is stale.
-        const img = nodeRootRef.current?.querySelector('img');
-        const displayed = img?.complete && img.naturalWidth > 0 ? img.currentSrc || img.src : '';
-        if (/^(?:blob:|https:\/\/)/i.test(displayed)) url = displayed;
-      }
-      const needsFresh = !url || url.startsWith('blob:') || mediaId.startsWith('stitch-');
-      if (needsFresh && mediaId && projectId && result?.type !== 'image') {
-        try {
-          const adapter = new RealGoogleFlowAdapter();
-          url = await recoverExactVideoShared(mediaId, projectId, (payload) => adapter.waitForMedia(payload), false);
-        } catch { /* keep whatever source we had */ }
-      }
-      const configName = typeof data.config.fileName === 'string' ? data.config.fileName.trim() : '';
-      const filename = downloadFileName({
-        base: result?.fileName || configName || `flowgraph-${result?.type || 'media'}`,
-        type: result?.type,
-        mimeType: result?.mimeType,
-        mediaId,
-      });
-      const category = data.kind === 'videoConcat'
-        ? 'master'
-        : result?.type === 'image'
-          ? 'keyframes'
-          : 'scenes';
-      const saved = await saveMediaToDisk({
-        url,
-        filename,
-        projectId: projectId || undefined,
-        projectName: projectName || undefined,
-        category,
-      });
-      console.info('[FlowGraph] download', JSON.stringify(saved.ok ? { ok: true, file: saved.filename } : { ok: false, reason: saved.error }));
     })();
   };
   const handleOpenClick = (e: React.MouseEvent) => {

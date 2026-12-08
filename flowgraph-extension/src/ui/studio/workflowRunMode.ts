@@ -29,7 +29,12 @@ const PROVIDER_TIER_SENSITIVE_KINDS = new Set([
 
 // URL refreshes and canvas presentation are not execution changes. Edge order is
 // retained: multi-input executors (notably concat) consume that order.
-export function runNodeSignatures(nodes: FlowNode[], edges: FlowEdge[], projectId: string): Map<string, string> {
+export function runNodeSignatures(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  projectId: string,
+  qualityMode: 'DRAFT' | 'MASTER' = 'MASTER',
+): Map<string, string> {
   return new Map(nodes.map((node) => [node.id, JSON.stringify({
     projectId,
     kind: node.data.kind,
@@ -40,12 +45,19 @@ export function runNodeSignatures(nodes: FlowNode[], edges: FlowEdge[], projectI
     incoming: edges.filter((edge) => edge.target === node.id).map((edge) => [
       edge.source, edge.sourceHandle ?? '', edge.targetHandle ?? '',
     ]),
+    qualityMode,
   })]));
 }
 
 function normalizeLegacyExecutionSignature(sig: string): string {
   try {
-    const parsed = JSON.parse(sig) as { kind?: string; config?: Record<string, unknown> };
+    const parsed = JSON.parse(sig) as {
+      projectId?: string;
+      kind?: string;
+      config?: Record<string, unknown>;
+      incoming?: unknown;
+      qualityMode?: 'DRAFT' | 'MASTER';
+    };
     if (!parsed?.config) return sig;
     let changed = false;
     if (Object.prototype.hasOwnProperty.call(parsed.config, 'flowMode')) {
@@ -58,6 +70,10 @@ function normalizeLegacyExecutionSignature(sig: string): string {
       && Object.prototype.hasOwnProperty.call(parsed.config, 'serviceTier')
     ) {
       delete parsed.config.serviceTier;
+      changed = true;
+    }
+    if (parsed.qualityMode === undefined) {
+      parsed.qualityMode = 'MASTER';
       changed = true;
     }
     return changed ? JSON.stringify(parsed) : sig;
@@ -189,12 +205,12 @@ export function buildRunModePlan(
   nodes: FlowNode[],
   edges: FlowEdge[],
   projectId: string,
-  options?: { verifiedLocalArtifactIds?: ReadonlySet<string> },
+  options?: { verifiedLocalArtifactIds?: ReadonlySet<string>; qualityMode?: 'DRAFT' | 'MASTER' },
 ) {
   const graph = planGraph(nodes.map((node) => ({ id: node.id, kind: node.data.kind })), edges.map((edge) => ({
     ...edge, sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined,
   })));
-  const signatures = runNodeSignatures(nodes, edges, projectId);
+  const signatures = runNodeSignatures(nodes, edges, projectId, options?.qualityMode ?? 'MASTER');
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const run: string[] = [];
   const reuse: string[] = [];

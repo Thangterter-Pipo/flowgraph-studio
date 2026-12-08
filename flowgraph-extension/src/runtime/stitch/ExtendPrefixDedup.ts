@@ -20,6 +20,7 @@ import type { RuntimeMediaRef } from '../RuntimeValue';
 
 export const EXTEND_LINEAGE_CONFIG_KEY = '__extendContinuationIndices';
 export const EXTEND_PRUNED_INDICES_KEY = '__prunedExtendParentIndices';
+export const EXTEND_DEDUP_DONE_KEY = '__onExtendDedupCompleted';
 
 export const PREFIX_PROBE_WIDTH = 32;
 export const PREFIX_PROBE_HEIGHT = 18;

@@ -38,7 +38,10 @@ export async function runStdioTransport(config: McpServerConfig): Promise<void> 
     }
   }
 
-  const mcpServer = createFlowGraphMcpServer(backend);
+  const mcpServer = createFlowGraphMcpServer(backend, {
+    transport: 'stdio',
+    allowedMediaDir: config.allowedMediaDir,
+  });
   const transport = new StdioServerTransport();
 
   let closing = false;

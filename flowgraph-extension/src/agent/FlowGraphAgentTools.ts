@@ -4,7 +4,7 @@ import { WorkflowReconciler, type WorkflowSnapshot } from '../engine/WorkflowRec
 import { checkNodeConnectionSemantics, nodePortCatalog, portTypesCompatible } from '../ui/studio/ports';
 import { validateGraph, type NodeSpecForValidation, type ValidationReport } from '../runtime/GraphValidator';
 import { estimateCreditConsumption } from '../engine/WorkflowPreflightEngine';
-import { APPROVAL_TTL_MS } from '../runtime/approval/ApprovalGate';
+import { APPROVAL_TTL_MS } from '../shared/approval-types';
 import { deriveRegistryConfig } from '../ui/studio/flowModelRegistry';
 import { calculateAutoLayout, calculateAutoLayoutResult } from '../ui/studio/autoLayout';
 import { registryModelResolver } from '../runtime/registryModelResolver';
@@ -671,12 +671,21 @@ export class FlowGraphAgentToolRunner {
   }
 
   /**
-   * Resets per-turn agent planning lock before dispatching a standalone MCP tool call,
-   * while preserving compiled director plans across consecutive MCP invocations.
+   * Resets per-turn agent planning lock and per-call budgets before dispatching a standalone MCP tool call,
+   * while preserving pending compiled director plans across consecutive MCP invocations.
    */
   public prepareForMcpCall(toolName: string): void {
     if (toolName !== 'build_workflow') {
       this.planAttempted = false;
+    }
+    if (toolName !== 'plan_video_workflow') {
+      this.planPassCount = 0;
+    }
+    this.appliedPlan = undefined;
+    this.directorSkills.clear();
+    this.directorSkillChars = 0;
+    if (!this.qcState.qcInFlight) {
+      this.qcState.qcRequested = 0;
     }
   }
 
@@ -688,7 +697,7 @@ export class FlowGraphAgentToolRunner {
     if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
     if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
     if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
-    if (this.planAttempted && ['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
+    if (this.planAttempted && ['add_node', 'import_chat_image', 'generate_reference_image', 'upload_media_to_canvas', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
     if (this.planAttempted && !this.directorPlan && !this.appliedPlan && name === 'build_workflow') return { success: false, error: 'COMPILED_PLAN_REQUIRED', message: 'Repair the failed video plan before applying any workflow. ' + (this.planFailure ?? '') };
     if (['build_workflow', 'build_planned_video', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
       'remove_node', 'clear_canvas', 'auto_layout'].includes(name)) this.approvedRender = null;
@@ -1167,6 +1176,14 @@ export class FlowGraphAgentToolRunner {
     if (!spec) {
       throw new Error(`Loại node "${String(args.kind)}" không tồn tại trong hệ thống.`);
     }
+    const runtimeRow = runtimeCapabilityMatrix.find((row) => row.kind === kind);
+    if (!runtimeRow?.executor || spec.paletteDisabled || capabilityFor(kind).maturity === 'COMING_SOON') {
+      return {
+        success: false,
+        error: 'UNSUPPORTED_NODE_KIND',
+        message: `Node "${kind}" chưa có executor hoạt động trong runtime hiện tại. Hãy chọn node runnable từ get_available_nodes.`,
+      };
+    }
     const parsedConfig = sanitizeNodeConfig(args.config, true, kind);
     if (!parsedConfig.ok) {
       return { success: false, error: parsedConfig.error, message: parsedConfig.message };
@@ -1360,6 +1377,7 @@ export class FlowGraphAgentToolRunner {
       this.ctx.registerAudioAttachment({ id: rawAttId, file });
       return {
         success: true,
+        changed: false,
         mediaKind: 'audio',
         attachmentId: rawAttId,
         fileName: rawFileName,
@@ -1398,33 +1416,44 @@ export class FlowGraphAgentToolRunner {
       : (fileName.length > 28 ? `${fileName.slice(0, 26)}…` : fileName);
 
     if (existingTarget && (existingTarget.data.kind === 'uploadImage' || existingTarget.data.kind === 'imageInput')) {
+      const downstream = collectDownstreamNodeIds([existingTarget.id], this.ctx.getEdges());
+      downstream.delete(existingTarget.id);
       this.ctx.onBeforeGraphMutation?.(mutationKind);
-      this.ctx.setNodes((prev) => prev.map((n) => (
-        n.id !== existingTarget.id
-          ? n
-          : {
-              ...n,
-              data: {
-                ...n.data,
-                title: displayTitle,
-                status: 'idle',
-                config: {
-                  ...n.data.config,
-                  source: fileName,
-                  fileName,
-                  mediaId: localMediaId,
-                  mediaType: 'IMAGE',
+      this.ctx.setNodes((prev) => {
+        const patched = prev.map((n) => (
+          n.id !== existingTarget.id
+            ? n
+            : {
+                ...n,
+                data: {
+                  ...n.data,
+                  title: displayTitle,
+                  status: 'idle' as const,
+                  runReceipt: undefined,
+                  cacheHit: false,
+                  errorMessage: undefined,
+                  errorCode: undefined,
+                  errorRetryable: undefined,
+                  diagnosticId: undefined,
+                  config: {
+                    ...n.data.config,
+                    source: fileName,
+                    fileName,
+                    mediaId: localMediaId,
+                    mediaType: 'IMAGE',
+                  },
+                  result: {
+                    type: 'image' as const,
+                    mediaId: localMediaId,
+                    previewUrl: dataUrl,
+                    fileName,
+                    mimeType,
+                  },
                 },
-                result: {
-                  type: 'image',
-                  mediaId: localMediaId,
-                  previewUrl: dataUrl,
-                  fileName,
-                  mimeType,
-                },
-              },
-            }
-      )));
+              }
+        ));
+        return downstream.size > 0 ? resetRuntimeStateForNodes(patched, downstream) : patched;
+      });
       return {
         success: true,
         updatedExisting: true,
@@ -1558,6 +1587,7 @@ export class FlowGraphAgentToolRunner {
     if (settings.autoImportRefImages === false) {
       return {
         success: true,
+        changed: false,
         importedToCanvas: false,
         mediaId: localMediaId,
         model: generated.model,
@@ -1825,11 +1855,17 @@ export class FlowGraphAgentToolRunner {
       style: { stroke: strokeColor },
     };
 
+    const nextEdges = [...existingEdges.filter((e) => e.id !== edgeId), newEdge];
+    const affected = collectDownstreamNodeIds([targetNodeId], nextEdges);
+
     this.ctx.onBeforeGraphMutation?.('connect_nodes');
     this.ctx.setEdges((prev) => {
       const filtered = prev.filter((e) => e.id !== edgeId);
       return [...filtered, newEdge];
     });
+    if (affected.size > 0) {
+      this.ctx.setNodes((prev) => resetRuntimeStateForNodes(prev, affected));
+    }
 
     return {
       success: true,
@@ -1839,15 +1875,29 @@ export class FlowGraphAgentToolRunner {
 
   private toolDisconnectEdge(args: Record<string, unknown>): DisconnectEdgeResult {
     const edgeId = typeof args.edgeId === 'string' ? args.edgeId : '';
+    const currentEdges = this.ctx.getEdges();
+    const targetEdge = currentEdges.find((e) => e.id === edgeId);
+    const affected = targetEdge
+      ? collectDownstreamNodeIds([targetEdge.target], currentEdges)
+      : new Set<string>();
     this.ctx.onBeforeGraphMutation?.('disconnect_edge');
     this.ctx.setEdges((prev) => prev.filter((e) => e.id !== edgeId));
+    if (affected.size > 0) {
+      this.ctx.setNodes((prev) => resetRuntimeStateForNodes(prev, affected));
+    }
     return { success: true, removedEdgeId: edgeId };
   }
 
   private toolRemoveNode(args: Record<string, unknown>): RemoveNodeResult {
     const nodeId = typeof args.nodeId === 'string' ? args.nodeId : '';
+    const currentEdges = this.ctx.getEdges();
+    const affected = collectDownstreamNodeIds([nodeId], currentEdges);
+    affected.delete(nodeId);
     this.ctx.onBeforeGraphMutation?.('remove_node');
-    this.ctx.setNodes((prev) => prev.filter((n) => n.id !== nodeId));
+    this.ctx.setNodes((prev) => {
+      const remaining = prev.filter((n) => n.id !== nodeId);
+      return affected.size > 0 ? resetRuntimeStateForNodes(remaining, affected) : remaining;
+    });
     this.ctx.setEdges((prev) => prev.filter((e) => e.source !== nodeId && e.target !== nodeId));
     return { success: true, removedNodeId: nodeId };
   }
@@ -1967,9 +2017,15 @@ export class FlowGraphAgentToolRunner {
     const edges = this.ctx.getEdges();
     const activeProject = this.ctx.getActiveProject();
     const nodeSpecs = this.buildNodeSpecsForValidation(nodes);
+    const supportedKinds = new Set(
+      palette
+        .filter((p) => !p.paletteDisabled && runtimeCapabilityMatrix.some((row) => row.kind === p.kind && row.executor))
+        .map((p) => p.kind),
+    );
 
     return validateGraph(nodeSpecs, edges, {
-      activeProject: activeProject || { projectId: 'preview-project' },
+      activeProject,
+      supportedKinds,
       modelResolver: registryModelResolver,
     });
   }

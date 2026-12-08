@@ -1,4 +1,5 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { MediaLoadOptions } from '../adapter/mediaLoader.js';
 import type { StudioBridgeBackend } from '../adapter/studioBridgeTypes.js';
 import { registerStudioPrompts } from './registerPrompts.js';
 import { registerStudioResources } from './registerResources.js';
@@ -7,7 +8,10 @@ import { registerStudioTools } from './registerTools.js';
 export const MCP_SERVER_NAME = 'flowgraph-studio-mcp';
 export const MCP_SERVER_VERSION = '1.0.0';
 
-export function createFlowGraphMcpServer(bridge: StudioBridgeBackend): McpServer {
+export function createFlowGraphMcpServer(
+  bridge: StudioBridgeBackend,
+  mediaOptions?: Pick<MediaLoadOptions, 'transport' | 'allowedMediaDir'>,
+): McpServer {
   const server = new McpServer(
     {
       name: MCP_SERVER_NAME,
@@ -24,7 +28,7 @@ export function createFlowGraphMcpServer(bridge: StudioBridgeBackend): McpServer
     },
   );
 
-  registerStudioTools(server, bridge);
+  registerStudioTools(server, bridge, mediaOptions);
   registerStudioResources(server, bridge);
   registerStudioPrompts(server);
 

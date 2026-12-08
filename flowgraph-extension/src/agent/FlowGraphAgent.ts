@@ -49,6 +49,9 @@ function errorMessage(error: unknown, fallback: string): string {
 
 const GRAPH_EDIT_TOOLS = new Set([
   'add_node',
+  'import_chat_image',
+  'generate_reference_image',
+  'upload_media_to_canvas',
   'update_node_config',
   'connect_nodes',
   'disconnect_edge',
