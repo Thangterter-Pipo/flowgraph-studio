@@ -5,7 +5,7 @@ export type StateChange={key:string;before:string;after:string};
 export const SHOT_SCALES=['extreme wide','wide','medium full','medium','medium close-up','close-up','extreme close-up','insert'] as const;
 export const CAMERA_MOVES=['static','pan','tilt','dolly in','dolly out','tracking','orbit','crane','handheld','zoom'] as const;
 export type Cinematography={scale:typeof SHOT_SCALES[number];movement:typeof CAMERA_MOVES[number];angle?:string;framing?:string;focus?:string;lighting?:string};
-export type ActionBeat={action:string;minimumSeconds:number};
+export type ActionBeat={action:string;minimumSeconds:number;repetitions?:number;secondsPerRepetition?:number};
 export type ScriptShot={actionBeats?:ActionBeat[];shotId:string;sceneId:string;beatIds:string[];purpose:string;preconditions:StateFact[];changes:StateChange[];acceptanceCriteria:string[];timeJump?:string;emotionalPurpose?:string;visualStart?:string;visualEnd?:string;cinematography?:Cinematography};
 export type Screenplay={version:1;brief:string;audience:string;message:string;initialState:StateFact[];finalState:StateFact[];shots:ScriptShot[]};
 export type ScriptIssue={code:string;detail:string;severity:'error'|'warning';shotId?:string};
@@ -22,7 +22,10 @@ const optional=(v:unknown,max=600)=>v===undefined||txt(v,max);
 // Tool clients may serialize an omitted optional string as an empty string or a no-jump sentinel.
 const validTimeJump=(v:unknown):v is string|undefined=>v===undefined||(typeof v==='string'&&v.length<=600);
 const hasTimeJump=(v:string|undefined)=>v!==undefined&&!['','none','continuous','no jump','no time jump'].includes(v.trim().toLowerCase());
-const actionBeats=(v:unknown):v is ActionBeat[]=>Array.isArray(v)&&v.length>=1&&v.length<=12&&v.every(b=>rec(b)&&exact(b,['action','minimumSeconds'])&&txt(b.action,240)&&typeof b.minimumSeconds==='number'&&Number.isFinite(b.minimumSeconds)&&b.minimumSeconds>=0.25&&b.minimumSeconds<=15);
+const actionBeats=(v:unknown):v is ActionBeat[]=>Array.isArray(v)&&v.length>=1&&v.length<=12&&v.every(b=>rec(b)&&exact(b,['action','minimumSeconds','repetitions','secondsPerRepetition'])&&txt(b.action,240)&&typeof b.minimumSeconds==='number'&&Number.isFinite(b.minimumSeconds)&&b.minimumSeconds>=0.25&&b.minimumSeconds<=15&&(
+ (b.repetitions===undefined&&b.secondsPerRepetition===undefined)||
+ (typeof b.repetitions==='number'&&Number.isInteger(b.repetitions)&&b.repetitions>=1&&b.repetitions<=100&&typeof b.secondsPerRepetition==='number'&&Number.isFinite(b.secondsPerRepetition)&&b.secondsPerRepetition>=0.25&&b.secondsPerRepetition<=15)
+));
 const cinema=(v:unknown):v is Cinematography=>rec(v)&&exact(v,['scale','movement','angle','framing','focus','lighting'])&&(SHOT_SCALES as readonly unknown[]).includes(v.scale)&&(CAMERA_MOVES as readonly unknown[]).includes(v.movement)&&['angle','framing','focus','lighting'].every(k=>optional(v[k],200));
 export function cinematicDirection(c:Cinematography){return {camera:[c.scale+' shot',c.movement==='static'?'locked-off camera':c.movement,c.angle,c.framing,c.focus].filter(Boolean).join(', '),lighting:c.lighting};}
 export function evaluateScript(intent:Intent,input:unknown,story?:UniversalStoryDna,warnings:readonly string[]=[]):ScriptReport{
@@ -46,7 +49,8 @@ export function evaluateScript(intent:Intent,input:unknown,story?:UniversalStory
   if(raw.actionBeats!==undefined){
    if(!actionBeats(raw.actionBeats))add('INVALID_ACTION_BEATS','Declare sequential visible actions and positive minimum seconds.',shot.id);
    else{
-    const needed=raw.actionBeats.reduce((sum,b)=>sum+b.minimumSeconds,0);
+    // Do not let a low aggregate estimate erase the cost of repeated visible operations.
+    const needed=raw.actionBeats.reduce((sum,b)=>sum+Math.max(b.minimumSeconds,(b.repetitions??0)*(b.secondsPerRepetition??0)),0);
     if(needed>shot.durationSeconds+0.001)add('SHOT_ACTION_BUDGET_EXCEEDED','Declared action minimum '+needed.toFixed(2)+'s exceeds '+shot.durationSeconds+'s. Split into supported clips or increase duration; do not speed up physical actions.',shot.id);
    }
   }
