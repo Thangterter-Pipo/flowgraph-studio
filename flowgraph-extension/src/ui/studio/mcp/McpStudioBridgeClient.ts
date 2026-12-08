@@ -197,13 +197,14 @@ export class McpStudioBridgeClient {
       }
       const info = this.opts.getProjectInfo();
       const currentAuth = this.opts.getAuthConfig();
+      const trimmedToken = currentAuth.token.trim();
       this.sendMessage({
         type: 'bridge:hello',
         protocolVersion: MCP_BRIDGE_PROTOCOL_VERSION,
         projectId: info.projectId,
         projectName: info.projectName,
         toolCount: this.opts.toolCount,
-        ...(currentAuth.enabled && currentAuth.token.trim() ? { authToken: currentAuth.token.trim() } : {}),
+        ...(trimmedToken.length > 0 ? { authToken: trimmedToken } : {}),
         capabilities: {
           controlMode: 'mcp',
         },

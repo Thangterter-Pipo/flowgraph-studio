@@ -678,4 +678,79 @@ describe('FlowGraph Studio MCP Settings, Secret Isolation, and ChatAI/MCP Mutual
       expect(connectRes?.errorCode).toBe('STORYBOARD_REQUIRES_UPSCALE');
     });
   });
+
+  it('auto-enables mcpAuthEnabled when pasting a non-empty MCP token, preserves toggle when cleared, and always sends non-empty stored authToken in bridge:hello', async () => {
+    const onSave = vi.fn();
+    render(
+      <SettingsModalDialog
+        open={true}
+        settings={loadSettings()}
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    const authToggle = screen.getByLabelText(/Bật xác thực Bearer Token cho MCP Server/i) as HTMLInputElement;
+    const tokenInput = screen.getByLabelText('MCP Auth Token') as HTMLInputElement;
+    expect(authToggle.checked).toBe(false);
+
+    // Pasting a non-empty token auto-enables mcpAuthEnabled: true
+    fireEvent.change(tokenInput, { target: { value: 'fgmcp_pasted_live_token_123' } });
+    expect(tokenInput.value).toBe('fgmcp_pasted_live_token_123');
+    expect(authToggle.checked).toBe(true);
+    expect(loadSettings().mcpAuthEnabled).toBe(true);
+    expect(loadSettings().mcpAuthToken).toBe('fgmcp_pasted_live_token_123');
+
+    // Clearing the token leaves mcpAuthEnabled untouched so the explicit toggle controls it
+    fireEvent.change(tokenInput, { target: { value: '' } });
+    expect(tokenInput.value).toBe('');
+    expect(authToggle.checked).toBe(true);
+
+    cleanup();
+
+    // If mcpAuthEnabled is true with an empty token, bridge blocks before opening WebSocket
+    render(
+      <FloatingCopilotDock
+        nodes={[]}
+        edges={[]}
+        setNodes={vi.fn()}
+        setEdges={vi.fn()}
+        activeProject={{ projectId: 'proj-auth-empty-block', projectName: 'Auth Block' }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'MCP' }));
+    expect(MockWebSocket.instances).toHaveLength(0);
+    cleanup();
+
+    // Even if mcpAuthEnabled was stored as false while a valid token exists in chrome.storage.local,
+    // bridge:hello MUST still send authToken so auth-enabled MCP servers never reject silently!
+    localStorage.removeItem(CONTROL_MODE_STORAGE_KEY);
+    saveSettings({
+      ...DEFAULT_SETTINGS,
+      mcpBridgeUrl: 'ws://127.0.0.1:3846/fge-mcp',
+      mcpAuthEnabled: false,
+      mcpAuthToken: '  fgmcp_stored_token_always_sent  ',
+    });
+
+    render(
+      <FloatingCopilotDock
+        nodes={[]}
+        edges={[]}
+        setNodes={vi.fn()}
+        setEdges={vi.fn()}
+        activeProject={{ projectId: 'proj-auth-always-send', projectName: 'Auth Token Send' }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'MCP' }));
+    expect(MockWebSocket.instances).toHaveLength(1);
+    const socket = MockWebSocket.instances[0]!;
+    await act(async () => {
+      socket.triggerOpen();
+    });
+    expect(socket.sentMessages[0]).toMatchObject({
+      type: 'bridge:hello',
+      projectId: 'proj-auth-always-send',
+      authToken: 'fgmcp_stored_token_always_sent',
+    });
+  });
 });

@@ -700,7 +700,20 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                         type={showMcpToken ? 'text' : 'password'}
                         className="form-input"
                         value={form.mcpAuthToken}
-                        onChange={(e) => update('mcpAuthToken', e.target.value)}
+                        onChange={(e) => {
+                          const nextToken = e.target.value;
+                          const shouldAutoEnable =
+                            nextToken.trim().length > 0 &&
+                            (!form.mcpAuthToken.trim() || form.mcpAuthEnabled !== true);
+                          const updated: FlowGraphSettings = {
+                            ...form,
+                            mcpAuthToken: nextToken,
+                            ...(shouldAutoEnable ? { mcpAuthEnabled: true } : {}),
+                          };
+                          setForm(updated);
+                          saveSettings(updated);
+                          onSave(updated);
+                        }}
                         placeholder={form.mcpAuthEnabled ? 'Nhập hoặc tạo ngẫu nhiên Token bảo mật…' : 'Tùy chọn khi tắt xác thực local'}
                         aria-label="MCP Auth Token"
                         autoComplete="off"

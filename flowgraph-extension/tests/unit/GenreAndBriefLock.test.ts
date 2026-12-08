@@ -475,4 +475,59 @@ describe('Section 7 — Creative Brief & User Intent Lock', () => {
     expect(readCreativeBriefLock('agent-brief-proj')?.lockedWardrobeColors.apron).toBe('red');
     expect(chatSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('strips parenthetical/colon negations before positive wardrobe & medium extraction, stops enNegationRe at "and <verb>", and honors hyphenated negations ("non-clay", "clay-free")', () => {
+    const craftLock = extractCreativeBriefLock(
+      'Photorealistic live-action macro video (never black gloves, no claymation, never 3D anime): hands in white gloves fold sheet with zero V-gap and places flat inside box; no clay.',
+    );
+
+    // 1. "(never black gloves)" MUST NOT become lockedWardrobeColors.gloves = 'black'; positive "white gloves" wins
+    expect(craftLock.lockedWardrobeColors.gloves).toBe('white');
+    expect(craftLock.forbiddenElements).toContain('black gloves');
+
+    // 2. "(no claymation, never 3D anime)" MUST NOT hijack detectMedium away from "photorealistic live-action"
+    expect(craftLock.lockedMedium).toBe('photorealistic live-action');
+
+    // 3. "zero V-gap and places flat inside box" MUST ONLY forbid "v-gap", never bleeding into "places flat inside box"
+    expect(craftLock.forbiddenElements).toContain('v-gap');
+    expect(craftLock.forbiddenElements.some((f) => f.includes('places'))).toBe(false);
+    expect(craftLock.forbiddenElements).toContain('clay');
+
+    // 4. Colon-prefixed purely negated wardrobe ("Wardrobe: no black gloves") MUST NOT extract positive black gloves lock
+    const colonNegLock = extractCreativeBriefLock('Product demo in 16:9 — Wardrobe: no black gloves; Style: clay-free realism, non-clay');
+    expect(colonNegLock.lockedWardrobeColors.gloves).toBeUndefined();
+    expect(colonNegLock.forbiddenElements).toContain('black gloves');
+
+    // 5. findForbiddenMatch MUST accept "non-clay" and "clay-free realism" without false-flagging forbidden "clay",
+    //    AND must not falsely reject "places flat inside box"!
+    const validHyphenNegated = validateCanonAgainstIntentLock(craftLock, {
+      prompts: [
+        {
+          id: 'shot1',
+          text: 'Photorealistic live-action macro shot in clay-free realism, strictly non-clay texture: hands in white gloves fold paper with zero V-gap and places flat inside box, never black gloves.',
+        },
+      ],
+    });
+    expect(validHyphenNegated.valid, JSON.stringify(validHyphenNegated.violations)).toBe(true);
+    expect(validHyphenNegated.violations).toEqual([]);
+
+    // 6. Actual unnegated "clay" violation is STILL caught even when "clay-free" also appears earlier in the prompt!
+    const actualClayLeak = validateCanonAgainstIntentLock(craftLock, {
+      prompts: [
+        {
+          id: 'shot2',
+          text: 'Photorealistic live-action shot with clay-free background where white gloves mold wet clay on the table.',
+        },
+      ],
+    });
+    expect(actualClayLeak.valid).toBe(false);
+    expect(actualClayLeak.violations).toContainEqual(
+      expect.objectContaining({
+        code: 'FORBIDDEN_ELEMENT_INTRODUCED',
+        expected: 'no clay',
+        observed: 'clay',
+        location: 'prompts[shot2]',
+      }),
+    );
+  });
 });

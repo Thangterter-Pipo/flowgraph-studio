@@ -541,9 +541,11 @@ export function extractCreativeBriefLock(
     }
   }
 
-  // Split into clauses so colors/materials never bleed across commas or sentences
-  const rawClauses = rawPrompt.slice(0, 6000).split(/[,;.\n!?]+/);
-  const foldedClauses = foldedAll.split(/[,;.\n!?]+/);
+  // Split into clauses (including parentheticals & non-numeric colons so "(never black gloves)" or "Wardrobe: no black gloves"
+  // are isolated cleanly without breaking "16:9" / "9:16" / "1:1" aspect ratios)
+  const CLAUSE_SPLIT_RE = /[,;.\n!?()[\]]+|(?<!\d):(?!\d)/;
+  const rawClauses = rawPrompt.slice(0, 6000).split(CLAUSE_SPLIT_RE);
+  const foldedClauses = foldedAll.split(CLAUSE_SPLIT_RE);
 
   const enWardrobeRe = new RegExp(
     `\\b(${EN_COLORS_PAT})(?:\\s+[a-z-]{2,16}){0,2}\\s+(${EN_GARMENTS_PAT})\\b`,
@@ -580,20 +582,26 @@ export function extractCreativeBriefLock(
     'g',
   );
 
-  const enNegationRe =
-    /\b(?:no|without|never|zero|free\s+of|do\s+not\s+(?:include|show|use)|don'?t\s+(?:include|show|use))\s+([a-z0-9][a-z0-9\s'-]{1,42})/g;
+  const EN_AND_VERB_BOUNDARY_PAT =
+    `\\band\\s+(?:` +
+    `no\\b|not\\b|never\\b|without\\b|zero\\b|` +
+    `(?:places?|placed|placing|folds?|folded|folding|press(?:es|ed|ing)?|tucks?|tucked|tucking|creases?|creased|creasing|aligns?|aligned|aligning|rests?|rested|resting|sits?|sitting|lies?|lying|stands?|standing|stays?|stayed|staying|remains?|remained|remaining|keeps?|kept|keeping|maintains?|maintained|maintaining|holds?|holding|lifts?|lifted|lifting|lowers?|lowered|lowering|drops?|dropped|dropping|sets?|setting|puts?|putting|slides?|sliding|glides?|glided|gliding|push(?:es|ed|ing)?|pulls?|pulled|pulling|turns?|turned|turning|rotates?|rotated|rotating|flips?|flipped|flipping|opens?|opened|opening|closes?|closed|closing|seals?|sealed|sealing|locks?|locked|locking|snaps?|snapped|snapping|pours?|poured|pouring|stirs?|stirred|stirring|mix(?:es|ed|ing)?|cuts?|cutting|slices?|sliced|slicing|chops?|chopped|chopping|wears?|wearing|uses?|used|using|moves?|moved|moving|walks?|walked|walking|steps?|stepped|stepping|looks?|looked|looking|smiles?|smiled|smiling|nods?|nodded|nodding|speaks?|speaking|talks?|talked|talking|sips?|sipped|sipping|drinks?|drinking|eats?|eating|serves?|served|serving|hands?|handed|handing|picks?|picked|picking|grabs?|grabbed|grabbing|grasps?|grasped|grasping|releases?|released|releasing|smooths?|smoothed|smoothing|flattens?|flattened|flattening|centers?|centered|centering|nestles?|nestled|nestling|fits?|fitted|fitting|fills?|filled|filling|coats?|coated|coating|reveals?|revealed|revealing|shows?|shown|showing|begins?|beginning|ends?|ended|ending|finish(?:es|ed|ing)?|starts?|started|starting|continues?|continued|continuing|is|are|was|were|has|have)\\b|` +
+    `[a-z0-9'-]+\\s+(?:the|a|an|it|its|this|that|into|inside|onto|on|in|at|to|from|with|by|for|across|along|over|under|down|up|out|off|flat|upright|still|shut|cleanly|smoothly|gently|firmly|neatly|evenly|slowly|carefully|quietly|directly|completely|fully|[a-z]{3,}ly)\\b` +
+    `)`;
+  const EN_NEG_CLAUSE_STOP_PAT =
+    `(?=$|\\b(?:no|without|never|zero|free\\s+of|while|whilst|when|where|as|before|after|until|then|but|so|because|with|wearing|using|holding|keeping|leaving|making|ensuring)\\b|${EN_AND_VERB_BOUNDARY_PAT})`;
+  const enNegationRe = new RegExp(
+    `\\b(?:no|without|never|zero|free\\s+of|do\\s+not\\s+(?:include|show|use)|don'?t\\s+(?:include|show|use))\\s+([a-z0-9][a-z0-9\\s'-]{0,41}?)(?:\\s*${EN_NEG_CLAUSE_STOP_PAT})`,
+    'g',
+  );
   const vnNegationRe =
-    /\b(?:tuyet\s+doi\s+khong\s+co|khong\s+co|khong\s+xuat\s+hien|khong\s+dung)\s+([a-z0-9][a-z0-9\s]{1,42})/g;
-  const rawVnForbidRe = /\bcấm(?:\s+có)?\s+([^,.;!\n]{2,42})/gi;
+    /\b(?:tuyet\s+doi\s+khong\s+co|khong\s+co|khong\s+xuat\s+hien|khong\s+dung)\s+([a-z0-9][a-z0-9\s]{0,41}?)(?=\s*(?:$|\b(?:tuyet\s+doi\s+khong|khong\s+co|khong\s+xuat\s+hien|khong\s+dung|nhung|khi|trong\s+khi)\b|\bva\s+(?:khong|dat|gap|ep|giu|de|cho|rot|khuay|cat|mo|dong)\b))/g;
+  const rawVnForbidRe = /\bcấm(?:\s+có)?\s+([^,.;!\n()]{2,42})/gi;
 
   for (let i = 0; i < foldedClauses.length; i++) {
     const clause = foldedClauses[i].trim();
     const rawClause = (rawClauses[i] || clause).trim();
     if (!clause) continue;
-
-    const isNegatedClause =
-      /\b(?:no|without|never|khong\s+co|khong\s+xuat\s+hien)\b/.test(clause) ||
-      /\bcấm\b/i.test(rawClause.normalize('NFC'));
 
     // A) Forbidden elements
     for (const m of clause.matchAll(enNegationRe)) {
@@ -630,18 +638,17 @@ export function extractCreativeBriefLock(
       }
     }
 
-    // Skip positive wardrobe/actor/material extraction inside purely negated clauses (e.g. "no human in blue shirt")
-    if (
-      isNegatedClause &&
-      (/^(?:no|without|never|khong|tuyet\s+doi\s+khong)\b/.test(clause) || /^cấm\b/i.test(rawClause.normalize('NFC')))
-    ) {
+    // Strip any negated spans BEFORE scanning positive wardrobe/material/character locks
+    // so e.g. "(never black gloves)" or "white gloves with no black gloves" never locks "black gloves".
+    const positiveClause = stripNegatedGuards(rawClause).trim();
+    if (!positiveClause) {
       continue;
     }
 
     // B) Wardrobe + color locks (EN & VN)
     for (const m of [
-      ...clause.matchAll(enWardrobeRe),
-      ...clause.matchAll(enWardrobeKeyValRe),
+      ...positiveClause.matchAll(enWardrobeRe),
+      ...positiveClause.matchAll(enWardrobeKeyValRe),
     ]) {
       const firstIsGarment = lookupCanonical(GARMENT_LEXICON, m[1]);
       const garment = firstIsGarment ?? lookupCanonical(GARMENT_LEXICON, m[2]);
@@ -663,7 +670,7 @@ export function extractCreativeBriefLock(
         });
       }
     }
-    for (const m of clause.matchAll(vnWardrobeRe)) {
+    for (const m of positiveClause.matchAll(vnWardrobeRe)) {
       const garment = lookupCanonical(GARMENT_LEXICON, m[1]);
       const color = lookupCanonical(COLOR_LEXICON, m[2]);
       if (garment && color && !overriddenSubjects.has(`wardrobe:${garment}`)) {
@@ -683,7 +690,7 @@ export function extractCreativeBriefLock(
     }
 
     // C) Vessel/Object + Material locks (EN & VN)
-    for (const m of clause.matchAll(enMaterialRe)) {
+    for (const m of positiveClause.matchAll(enMaterialRe)) {
       const mat = lookupCanonical(MATERIAL_LEXICON, m[1]);
       const vessel = lookupCanonical(OBJECT_VESSEL_LEXICON, m[2]);
       if (mat && vessel && !overriddenSubjects.has(`material:${vessel}`)) {
@@ -701,7 +708,7 @@ export function extractCreativeBriefLock(
         });
       }
     }
-    for (const m of clause.matchAll(vnMaterialRe)) {
+    for (const m of positiveClause.matchAll(vnMaterialRe)) {
       const vessel = lookupCanonical(OBJECT_VESSEL_LEXICON, m[1]);
       const mat = lookupCanonical(MATERIAL_LEXICON, m[2]);
       if (vessel && mat && !overriddenSubjects.has(`material:${vessel}`)) {
@@ -722,7 +729,7 @@ export function extractCreativeBriefLock(
 
     // D) Character + color/species locks (EN & VN)
     const matchedSpeciesInClause = new Set<string>();
-    for (const m of clause.matchAll(enColoredActorRe)) {
+    for (const m of positiveClause.matchAll(enColoredActorRe)) {
       const color = lookupCanonical(COLOR_LEXICON, m[1]);
       const species = lookupCanonical(ACTOR_SPECIES_LEXICON, m[2]);
       if (color && species && !overriddenSubjects.has(`character:${species}`)) {
@@ -740,7 +747,7 @@ export function extractCreativeBriefLock(
         });
       }
     }
-    for (const m of clause.matchAll(vnColoredActorRe)) {
+    for (const m of positiveClause.matchAll(vnColoredActorRe)) {
       const species = lookupCanonical(ACTOR_SPECIES_LEXICON, m[1]);
       const color = lookupCanonical(COLOR_LEXICON, m[2]);
       if (color && species && !overriddenSubjects.has(`character:${species}`)) {
@@ -758,7 +765,7 @@ export function extractCreativeBriefLock(
         });
       }
     }
-    for (const m of clause.matchAll(plainActorRe)) {
+    for (const m of positiveClause.matchAll(plainActorRe)) {
       const species = lookupCanonical(ACTOR_SPECIES_LEXICON, m[1]);
       if (
         species &&
@@ -779,9 +786,10 @@ export function extractCreativeBriefLock(
     }
   }
 
-  // E) Medium / Visual Style lock
+  // E) Medium / Visual Style lock (scan ONLY positive text after stripping negated spans!)
+  const positiveFoldedAll = stripNegatedGuards(rawPrompt);
   if (!overriddenSubjects.has('medium_style:medium')) {
-    const detectedMedium = detectMedium(foldedAll);
+    const detectedMedium = detectMedium(positiveFoldedAll);
     if (detectedMedium && !lockedMedium) {
       lockedMedium = detectedMedium.canonical;
       upsertConstraint({
@@ -952,13 +960,21 @@ function stripNegatedGuards(text: string): string {
   const preCleaned = (text || '')
     .slice(0, 6000)
     .normalize('NFC')
-    .replace(/\b(?:cấm|tránh)\s+[^,.;!\n]{1,48}/gi, ' ');
+    .replace(/\b(?:cấm|tránh)\s+[^,.;!\n()[\]]{1,48}/gi, ' ');
   return foldText(preCleaned)
-    .replace(/\banti[- ]?drift\s*:[^.;\n]*/g, ' ')
-    .replace(/\bforbidden(?:drift)?\s*:[^.;\n]*/g, ' ')
-    .replace(/\bnegative\s+constraints?\s*:[^.;\n]*/g, ' ')
-    .replace(/\b(?:no|not|never|without|zero|free\s+of|avoid|non-)\s+[a-z0-9\s'-]{1,48}?(?=[,.;!\n]|$|\b(?:no|without|never|and|or|while|with)\b)/g, ' ')
-    .replace(/\b(?:tuyet\s+doi\s+khong(?:\s+co)?|khong\s+co|khong\s+dung|khong\s+xuat\s+hien|khong)\s+[a-z0-9\s]{1,48}?(?=[,.;!\n]|$|\b(?:khong|va|nhung)\b)/g, ' ');
+    .replace(/\banti[- ]?drift\s*:[^.;\n)]*/g, ' ')
+    .replace(/\bforbidden(?:drift)?\s*:[^.;\n)]*/g, ' ')
+    .replace(/\bnegative\s+constraints?\s*:[^.;\n)]*/g, ' ')
+    .replace(/\b(?:non|anti|zero|no)-[a-z0-9-]+(?:\s+(?:anime|animation|cartoon|motion|art|cgi|3d|2d))?\b/g, ' ')
+    .replace(/\b[a-z0-9-]+-free\b/g, ' ')
+    .replace(
+      /\b(?:no|not|never|without|zero|free\s+of|avoid|do\s+not\s+(?:include|show|use)|don'?t\s+(?:include|show|use))\s+[a-z0-9\s'-]{1,48}?(?=[,.;!\n()[\]]|$|\b(?:no|not|without|never|zero|and|or|while|with|but)\b)/g,
+      ' ',
+    )
+    .replace(
+      /\b(?:tuyet\s+doi\s+khong(?:\s+co)?|khong\s+co|khong\s+dung|khong\s+xuat\s+hien|khong)\s+[a-z0-9\s]{1,48}?(?=[,.;!\n()[\]]|$|\b(?:khong|va|nhung)\b)/g,
+      ' ',
+    );
 }
 
 function areMaterialsCompatible(expectedCanonical: string, observedCanonical: string): boolean {
@@ -967,40 +983,57 @@ function areMaterialsCompatible(expectedCanonical: string, observedCanonical: st
   return false;
 }
 
+function isHyphenOrAffixNegatedMatch(text: string, matchIndex: number, matchedText: string): boolean {
+  const prefix = text.slice(Math.max(0, matchIndex - 24), matchIndex);
+  if (/(?:^|[\s,;.(])(?:non|no|not|never|without|zero|anti|free\s+of)[-\s]+$/i.test(prefix)) {
+    return true;
+  }
+  const suffix = text.slice(matchIndex + matchedText.length, matchIndex + matchedText.length + 16);
+  if (/^(?:[-\s]+free|less)\b/i.test(suffix)) {
+    return true;
+  }
+  return false;
+}
+
 function findForbiddenMatch(positiveText: string, forbiddenSubject: string): string | null {
   const s = foldText(forbiddenSubject);
   const checks: Array<[string, RegExp]> = [];
   if (s === 'human hands') {
     checks.push(
-      ['human hands', /\b(?:human\s+hands?|person'?s?\s+hands?|man'?s?\s+hands?|woman'?s?\s+hands?|ban\s+tay\s+nguoi|tay\s+nguoi)\b/],
+      ['human hands', /\b(?:human\s+hands?|person'?s?\s+hands?|man'?s?\s+hands?|woman'?s?\s+hands?|ban\s+tay\s+nguoi|tay\s+nguoi)\b/g],
     );
   } else if (s === 'humans') {
     checks.push(
-      ['humans', /\b(?:humans?|persons?|people|man|woman|boy|girl|human\s+hands?|con\s+nguoi|nguoi\s+dan\s+ong|nguoi\s+phu\s+nu|ban\s+tay\s+nguoi|tay\s+nguoi)\b/],
+      ['humans', /\b(?:humans?|persons?|people|man|woman|boy|girl|human\s+hands?|con\s+nguoi|nguoi\s+dan\s+ong|nguoi\s+phu\s+nu|ban\s+tay\s+nguoi|tay\s+nguoi)\b/g],
     );
   } else if (s === 'background music') {
     checks.push(
-      ['background music', /\b(?:background\s+music|bgm|soundtrack|music\s+melody|piano\s+music|lofi\s+music|nhac\s+nen)\b/],
+      ['background music', /\b(?:background\s+music|bgm|soundtrack|music\s+melody|piano\s+music|lofi\s+music|nhac\s+nen)\b/g],
     );
   } else if (s === 'voiceover') {
     checks.push(
-      ['voiceover', /\b(?:voice[- ]?over|narrator|narration|long\s+tieng|giong\s+doc)\b/],
+      ['voiceover', /\b(?:voice[- ]?over|narrator|narration|long\s+tieng|giong\s+doc)\b/g],
     );
   } else if (s === 'dialogue') {
     checks.push(
-      ['dialogue', /\b(?:speaks?\s+aloud|lip[- ]?sync|spoken\s+dialogue|talking\s+aloud|noi\s+loi\s+thoai)\b/],
+      ['dialogue', /\b(?:speaks?\s+aloud|lip[- ]?sync|spoken\s+dialogue|talking\s+aloud|noi\s+loi\s+thoai)\b/g],
     );
   } else if (s === 'text overlay') {
     checks.push(
-      ['text overlay', /\b(?:subtitles?|text\s+overlay|caption\s+overlay|title\s+card|phu\s+de|chu\s+tren\s+man\s+hinh)\b/],
+      ['text overlay', /\b(?:subtitles?|text\s+overlay|caption\s+overlay|title\s+card|phu\s+de|chu\s+tren\s+man\s+hinh)\b/g],
     );
   } else if (s) {
-    checks.push([s, new RegExp(`\\b${escapeRegex(s).replace(/\s+/g, '\\s+')}\\b`)]);
+    checks.push([s, new RegExp(`\\b${escapeRegex(s).replace(/\s+/g, '\\s+')}\\b`, 'g')]);
   }
 
   for (const [, re] of checks) {
-    const m = positiveText.match(re);
-    if (m) return m[0];
+    for (const m of positiveText.matchAll(re)) {
+      const hit = m[0];
+      const idx = m.index ?? 0;
+      if (!isHyphenOrAffixNegatedMatch(positiveText, idx, hit)) {
+        return hit;
+      }
+    }
   }
   return null;
 }

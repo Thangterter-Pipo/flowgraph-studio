@@ -546,6 +546,96 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
     /^(?:no|never|without)\s+(?:blue|red|green|yellow|orange|pink|purple|black|white|brown|grey|gray)$/i;
   const PROP_NOUN_RE =
     /\b(bowl|cup|mug|jar|dish|plate|tray|board|wok|pan|skillet|pot|basket|box|spoon|knife|fork|spatula|whisk)\b/i;
+  const GARMENT_NOUN_RE =
+    /\b(apron|coat|jacket|shirt|blouse|hat|cap|beret|beanie|toque|helmet|dress|gown|scarf|gloves?|mittens?|hoodie|sweater|sweatshirt|pants|jeans|trousers|suit|tuxedo|uniform|armor|vest|tie|glasses|spectacles|cape|cloak|tạp\s+dề|áo|mũ|nón|khăn|găng\s+tay|váy|quần)\b/i;
+  const DNA_FACET_ID_SET = new Set([
+    'identity',
+    'age / role',
+    'face',
+    'hair / fur',
+    'wardrobe',
+    'proportions',
+    'accessories',
+    'expression',
+    'voice',
+    'anti-drift',
+  ]);
+  const CHARACTER_SPECIES_RULES: ReadonlyArray<{ canonical: string; re: RegExp }> = [
+    { canonical: 'cat', re: /\b(?:cats?|kittens?|felines?|mèo|meo)\b/i },
+    { canonical: 'dog', re: /\b(?:dogs?|pupp(?:y|ies)|canines?|beagles?|retrievers?|chó|cún)\b/i },
+    { canonical: 'fox', re: /\b(?:fox(?:es)?|cáo)\b/i },
+    { canonical: 'owl', re: /\b(?:owls?|chim\s+cú|cú\s+mèo)\b/i },
+    { canonical: 'bird', re: /\b(?:birds?|crows?|ravens?|eagles?|sparrows?|parrots?|chim)\b/i },
+    { canonical: 'rabbit', re: /\b(?:rabbits?|bunn(?:y|ies)|thỏ)\b/i },
+    { canonical: 'panda', re: /\b(?:pandas?|gấu\s+trúc)\b/i },
+    { canonical: 'bear', re: /\b(?:bears?|gấu)\b/i },
+    { canonical: 'hamster', re: /\b(?:hamsters?)\b/i },
+    { canonical: 'rodent', re: /\b(?:mouse|mice|rats?|squirrels?|chuột|sóc)\b/i },
+    { canonical: 'duck', re: /\b(?:ducks?|ducklings?|vịt)\b/i },
+    { canonical: 'penguin', re: /\b(?:penguins?|chim\s+cánh\s+cụt)\b/i },
+    { canonical: 'wolf', re: /\b(?:wolf|wolves|sói)\b/i },
+    { canonical: 'deer', re: /\b(?:deer|hươu|nai)\b/i },
+    { canonical: 'big_cat', re: /\b(?:tigers?|lions?|hổ|sư\s+tử)\b/i },
+    { canonical: 'frog', re: /\b(?:frogs?|toads?|ếch)\b/i },
+    { canonical: 'turtle', re: /\b(?:turtles?|tortoises?|rùa)\b/i },
+    { canonical: 'dragon', re: /\b(?:dragons?|rồng)\b/i },
+    { canonical: 'robot', re: /\b(?:robots?|androids?|mechs?|người\s+máy)\b/i },
+    { canonical: 'human', re: /\b(?:humans?|men|man|women|woman|boys?|girls?|child(?:ren)?|kids?|persons?|people)\b/i },
+  ];
+  const GENERIC_ACTOR_ROLE_RE =
+    /\b(?:chef|barista|guest|detective|samurai|astronaut|knight|wizard|witch|warrior|soldier|doctor|nurse|teacher|student|artist|musician|driver|pilot|farmer|baker|merchant|monk|protagonist|hero|speaker|đầu\s+bếp|thám\s+tử|võ\s+sĩ|phi\s+hành\s+gia)\b/i;
+  const COLOR_STOPWORD_SET = new Set([
+    'blue', 'navy', 'cobalt', 'cyan', 'azure', 'indigo',
+    'red', 'crimson', 'scarlet', 'burgundy', 'maroon',
+    'green', 'emerald', 'olive', 'mint', 'sage', 'forest', 'lime',
+    'yellow', 'golden', 'mustard', 'orange', 'ginger', 'amber', 'tangerine',
+    'pink', 'rose', 'magenta', 'purple', 'lavender', 'violet',
+    'black', 'white', 'ivory', 'brown', 'khaki', 'beige', 'tan',
+    'grey', 'gray', 'silver', 'tabby', 'cartoon', 'chibi', 'little', 'small', 'fat', 'fluffy', 'cute',
+  ]);
+
+  const extractSpeciesSet = (probe: string): string[] => {
+    const found: string[] = [];
+    for (const rule of CHARACTER_SPECIES_RULES) {
+      if (rule.re.test(probe)) found.push(rule.canonical);
+    }
+    return found;
+  };
+
+  const extractActorHeadTokens = (phrase: string): string[] =>
+    phrase
+      .toLowerCase()
+      .split(/[^a-z0-9\u00C0-\u024F\u1E00-\u1EFF]+/i)
+      .filter((t) => t.length >= 3 && !COLOR_STOPWORD_SET.has(t));
+
+  const stripAntiDriftAndNegations = (raw: string): string =>
+    raw
+      .replace(/;\s*anti[- ]?drift\s*:[^.;\n]*/gi, ' ')
+      .replace(/\banti[- ]?drift\s*:[^.;\n]*/gi, ' ')
+      .replace(/\b(?:no|not|never|without|zero|avoid)\s+[^,.;!\n()]{1,42}/gi, ' ')
+      .toLowerCase();
+
+  const parsedCharLocks: Array<{ val: string; species: string[]; headTokens: string[] }> = [];
+  const parsedWardrobeLocks: Array<{ val: string; garment?: string }> = [];
+  for (const rawHc of hardConstraints) {
+    const m = BRIEF_LOCK_PREFIX_RE.exec(rawHc.trim());
+    if (!m) continue;
+    const cat = m[1].toLowerCase();
+    const v = m[2].trim();
+    if (!v || BARE_FORBIDDEN_COLOR_RE.test(v)) continue;
+    if (cat === 'character') {
+      parsedCharLocks.push({
+        val: v,
+        species: extractSpeciesSet(v),
+        headTokens: extractActorHeadTokens(v),
+      });
+    } else if (cat === 'wardrobe') {
+      parsedWardrobeLocks.push({
+        val: v,
+        garment: GARMENT_NOUN_RE.exec(v)?.[1]?.toLowerCase(),
+      });
+    }
+  }
 
   const isTokenSatisfied = (haystackLower: string, phrase: string): boolean => {
     const cleanPhrase = phrase.toLowerCase().trim();
@@ -557,9 +647,46 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
     return tokens.length > 0 && tokens.every((t) => haystackLower.includes(t));
   };
 
-  const buildMissingHardLocksClause = (draftWithoutExtraLocks: string): string => {
+  const buildMissingHardLocksClause = (
+    draftWithoutExtraLocks: string,
+    activeEnts: Array<{ id: string; description: string }>,
+  ): string => {
     if (hardConstraints.length === 0) return '';
     const lower = draftWithoutExtraLocks.toLowerCase();
+    const realEnts = activeEnts.filter((e) => !DNA_FACET_ID_SET.has(e.id.toLowerCase().trim()));
+    const positiveSubjectProbe = stripAntiDriftAndNegations(
+      [
+        startingState,
+        ...coreParts,
+        endingState,
+        ...activeEnts
+          .filter((e) => e.id.toLowerCase().trim() !== 'anti-drift')
+          .map((e) => `${e.id.replace(/[_-]+/g, ' ')} ${e.description}`),
+      ]
+        .filter(Boolean)
+        .join(' . '),
+    );
+    const promptSpecies = extractSpeciesSet(positiveSubjectProbe);
+    const hasGenericActor = GENERIC_ACTOR_ROLE_RE.test(positiveSubjectProbe);
+
+    const mentionsCharLock = (cl: { species: string[]; headTokens: string[] }): boolean => {
+      if (cl.species.length > 0) {
+        return cl.species.some((sp) => promptSpecies.includes(sp));
+      }
+      return cl.headTokens.some((tok) => {
+        const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`\\b${esc}s?\\b`, 'i').test(positiveSubjectProbe);
+      });
+    };
+
+    const activeMatchedChars = parsedCharLocks.filter(mentionsCharLock);
+    const isSingleMatchingProtagonistFallback =
+      parsedCharLocks.length === 1 &&
+      activeMatchedChars.length === 0 &&
+      promptSpecies.length === 0 &&
+      role !== 'reference' &&
+      (realEnts.length === 1 || (realEnts.length === 0 && hasGenericActor));
+
     const missing: string[] = [];
     for (const rawHc of hardConstraints) {
       const trimmed = rawHc.trim();
@@ -585,6 +712,49 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
         const propMatch = PROP_NOUN_RE.exec(val);
         if (propMatch && !lower.includes(propMatch[1].toLowerCase())) {
           continue;
+        }
+      }
+      if (category === 'character') {
+        const thisChar = {
+          species: extractSpeciesSet(val),
+          headTokens: extractActorHeadTokens(val),
+        };
+        if (!mentionsCharLock(thisChar) && !isSingleMatchingProtagonistFallback) {
+          continue;
+        }
+      }
+      if (category === 'wardrobe') {
+        const garmentNoun = GARMENT_NOUN_RE.exec(val)?.[1]?.toLowerCase();
+        const garmentMentioned = Boolean(
+          garmentNoun &&
+            new RegExp(`\\b${garmentNoun.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}s?\\b`, 'i').test(
+              positiveSubjectProbe,
+            ),
+        );
+        if (!garmentMentioned) {
+          if (parsedCharLocks.length === 1) {
+            if (activeMatchedChars.length === 0 && !isSingleMatchingProtagonistFallback) {
+              continue;
+            }
+          } else if (parsedCharLocks.length >= 2) {
+            if (activeMatchedChars.length < parsedCharLocks.length) {
+              continue;
+            }
+          } else {
+            const hasAnyCharacterInPrompt =
+              realEnts.length === 1 || promptSpecies.length > 0 || hasGenericActor;
+            const hasExplicitOtherWardrobeFacet =
+              role === 'reference' &&
+              activeEnts.some((e) => e.id.toLowerCase().trim() === 'wardrobe' && e.description.trim().length > 0);
+            const satisfiesAnotherWardrobeLock =
+              parsedWardrobeLocks.length >= 2 &&
+              parsedWardrobeLocks.some(
+                (wl) => wl.val.toLowerCase() !== val.toLowerCase() && isTokenSatisfied(positiveSubjectProbe, wl.val),
+              );
+            if (!hasAnyCharacterInPrompt || hasExplicitOtherWardrobeFacet || satisfiesAnotherWardrobeLock) {
+              continue;
+            }
+          }
         }
       }
       if (category === 'actor_ownership') {
@@ -639,7 +809,7 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
     ].filter(Boolean);
 
     const draft = segments.join(' ').replace(/\s+/g, ' ').trim();
-    const missingHard = buildMissingHardLocksClause(draft);
+    const missingHard = buildMissingHardLocksClause(draft, ents);
     if (!missingHard) return draft;
     return [...segments, ensureClause(missingHard)].join(' ').replace(/\s+/g, ' ').trim();
   };
@@ -742,10 +912,9 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
     nextSpatial = clipPreservingProtected(nextSpatial, spatialBudget, hardConstraints);
   }
 
-  // Stage 4: Proportionally compact ONLY soft entity descriptions while NEVER truncating
-  // entity IDs, Anti-drift locks, wardrobe colors, vessel materials, or hardConstraints.
-  if (nextEntities.length > 0 && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
-    // If soft environment/lighting/style remain and protected entity locks need space, drop remaining non-protected env/lighting/style fluff first.
+  // Stage 4: Fallback soft-slot compaction (runs for BOTH 0-entity object/hands-only workflows and multi-entity workflows)
+  // followed by proportional soft entity compaction while NEVER truncating entity IDs, Anti-drift locks, or hardConstraints.
+  if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
     const protectedOnlyEntities = nextEntities.map((e) => {
       if (e.id === 'Anti-drift') return e;
       const locks = extractProtectedPhrases(e.description, hardConstraints);
@@ -757,7 +926,21 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
       nextStyle = clipPreservingProtected(nextStyle, 24, hardConstraints, mediumLock);
       nextSpatial = extractProtectedPhrases(nextSpatial, hardConstraints).join('; ');
     }
+    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
+      nextStyle = mediumLock || extractProtectedPhrases(nextStyle, hardConstraints).join('; ');
+    }
+    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
+      nextLighting = '';
+    }
+    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
+      nextEnv = '';
+    }
+    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
+      nextSpatial = '';
+    }
+  }
 
+  if (nextEntities.length > 0 && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
     const fixedLen = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, []).length;
     const overheadPerEntity = 4; // space + ': ' + trailing '.'
     const idsLen = nextEntities.reduce((sum, e) => sum + e.id.length + overheadPerEntity, 0);

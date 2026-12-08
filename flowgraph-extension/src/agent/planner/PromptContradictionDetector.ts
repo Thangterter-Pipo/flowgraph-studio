@@ -50,6 +50,13 @@ export function isNegatedAt(fullText: string, matchIndex: number, matchedText = 
   if (/\b(?:non|anti)[- ]$/i.test(immediatePrefix)) {
     return true;
   }
+  const immediateSuffix = fullText.slice(
+    matchIndex + matchedText.length,
+    matchIndex + matchedText.length + 8,
+  );
+  if (/^(?:[- ]free|less)\b/i.test(immediateSuffix)) {
+    return true;
+  }
 
   let boundary = Math.max(
     fullText.lastIndexOf('.', matchIndex - 1),
@@ -544,6 +551,7 @@ function detectHardConstraintViolations(
           continue;
         }
       }
+      continue;
     }
 
     // 2. Stylized medium hard constraint vs un-negated photorealistic

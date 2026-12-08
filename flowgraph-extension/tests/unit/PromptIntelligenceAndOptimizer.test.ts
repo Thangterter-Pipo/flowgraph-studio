@@ -541,6 +541,129 @@ describe('Section 12 — PromptContradictionDetector & promptRules.ts Upgrades',
     );
     expect(actualDriftedWoodenBowl.some((c) => c.code === 'HARD_CONSTRAINT_VIOLATION')).toBe(true);
   });
+
+  it('prevents negative garment hardConstraints ("no black gloves") from falling through as positive color locks and recognizes "-free" negations', () => {
+    // Compliant prompt wearing white gloves under "no black gloves" MUST NOT trigger positive color-drift false positive!
+    const compliantWhiteGloves = detectPromptContradictions(
+      'Artisan hands wearing crisp white cotton gloves fold ivory paper in clay-free realism; no black gloves.',
+      {
+        hardConstraints: ['forbidden: no black gloves', 'no black gloves', 'forbidden: no clay'],
+      },
+    );
+    expect(compliantWhiteGloves).toEqual([]);
+
+    // Actual violation introducing black gloves MUST still trigger HARD_CONSTRAINT_VIOLATION
+    const violatedBlackGloves = detectPromptContradictions(
+      'Artisan hands wearing matte black gloves fold ivory paper on the desk.',
+      {
+        hardConstraints: ['forbidden: no black gloves'],
+      },
+    );
+    expect(violatedBlackGloves.some((c) => c.code === 'HARD_CONSTRAINT_VIOLATION')).toBe(true);
+  });
+
+  it('scopes project-wide character: and wardrobe: hard locks to active characters so Character A locks never leak onto Character B solo prompts while preserving single-protagonist locks and compacting 0-entity shots', () => {
+    const multiCharProjectLocks = [
+      'character: red fox',
+      'wardrobe: red scarf',
+      'medium_style: 3D animation',
+      'forbidden: no subtitles',
+    ];
+
+    // 1. Character B (owl_guest) solo DNA sheet MUST NOT receive Character A's "red fox" or "red scarf"
+    const owlDnaSheet = compileShotPrompt({
+      core: ['Wise snowy white owl guest with round brass spectacles and brown tweed vest'],
+      entities: [
+        { id: 'Face', description: 'Large amber owl eyes behind round brass spectacles' },
+        { id: 'Wardrobe', description: 'Brown tweed vest' },
+        { id: 'Anti-drift', description: 'never human hands' },
+      ],
+      style: '3D animation studio character turnaround',
+      mediumLock: '3D animation',
+      hardConstraints: multiCharProjectLocks,
+      promptRole: 'reference',
+      isStillKeyframe: true,
+    });
+    expect(owlDnaSheet.text.toLowerCase()).toContain('owl');
+    expect(owlDnaSheet.text.toLowerCase()).not.toContain('fox');
+    expect(owlDnaSheet.text.toLowerCase()).not.toContain('red scarf');
+
+    // 2. Character B (owl_guest) solo keyframe MUST NOT receive Character A's "red fox" or "red scarf"
+    const owlSoloKeyframe = compileShotPrompt({
+      camera: 'Medium close-up',
+      startingState: 'Owl guest sits calmly at the corner oak table holding a porcelain teacup',
+      entities: [
+        {
+          id: 'owl_guest',
+          description: 'Wise snowy white owl guest wearing brown tweed vest',
+        },
+      ],
+      mediumLock: '3D animation',
+      hardConstraints: multiCharProjectLocks,
+      promptRole: 'start_frame',
+      isStillKeyframe: true,
+    });
+    expect(owlSoloKeyframe.text.toLowerCase()).toContain('owl_guest');
+    expect(owlSoloKeyframe.text.toLowerCase()).not.toContain('fox');
+    expect(owlSoloKeyframe.text.toLowerCase()).not.toContain('red scarf');
+
+    // 3. Character A (fox_barista) solo shot where LLM omitted "red scarf" MUST still preserve "red scarf"!
+    const foxSoloShot = compileShotPrompt({
+      camera: 'Medium shot',
+      core: ['Fox barista steams milk behind the espresso counter'],
+      entities: [{ id: 'fox_barista', description: 'Friendly red fox barista' }],
+      mediumLock: '3D animation',
+      hardConstraints: multiCharProjectLocks,
+      promptRole: 'video',
+    });
+    expect(foxSoloShot.text.toLowerCase()).toContain('red fox');
+    expect(foxSoloShot.text.toLowerCase()).toContain('red scarf');
+
+    // 4. 0-entity object/hands-only workflow ("fold_and_place" / "product_demo") triggers Stage-4 soft-slot fallback compaction cleanly <= 1150 chars
+    const zeroEntityCompacted = compileShotPrompt({
+      camera: 'Locked-off overhead 90-degree macro close-up',
+      startingState:
+        'Unfolded crisp white square origami sheet lies centered flat on matte walnut workbench beside open kraft gift box',
+      core: [
+        'Gloved hands fold diagonal valley creases with razor-sharp symmetry, tuck wing flaps inward with zero V-gap, and place finished paper crane flat inside kraft gift box',
+      ],
+      actionChronology: [
+        '0-2s fingertips align bottom corner to top corner and press crisp diagonal crease',
+        '2-4s fold left and right edges symmetrically to center crease line with zero V-gap',
+        '4-6s lift finished white paper crane cleanly and set flat inside open kraft gift box',
+      ],
+      endingState:
+        'Finished white paper crane rests flat and centered inside open kraft gift box on empty walnut workbench',
+      spatial:
+        'Center: matte walnut craft area; Right: open kraft gift box with clean inner liner; Background: softly blurred minimalist studio shelf props and warm rim highlights '.repeat(
+          3,
+        ),
+      environment:
+        'Very remarkably atmospheric quiet Japanese craft workshop interior with warm wooden textures, floating volumetric dust motes, and gentle ambient studio depth '.repeat(
+          3,
+        ),
+      lighting:
+        'Soft diffused overhead key light with warm tungsten edge rim, subtle falloff, and remarkably atmospheric natural shadow gradients '.repeat(
+          2,
+        ),
+      style:
+        'Photorealistic live-action macro product cinematography with ultra-crisp paper fiber micro-texture, shallow depth of field, and natural filmic contrast '.repeat(
+          3,
+        ),
+      mediumLock: 'photorealistic live-action',
+      audio: 'Crisp paper fold crease and gentle box placement foley only, NO background music, NO voiceover',
+      continuity: 'Full-bleed edge-to-edge frame, no subtitles, no text overlay',
+      entities: [],
+      hardConstraints: ['forbidden: no black gloves', 'forbidden: no v-gap', 'medium_style: photorealistic live-action'],
+      maxChars: 1150,
+      promptRole: 'video',
+    });
+    expect(zeroEntityCompacted.compacted).toBe(true);
+    expect(zeroEntityCompacted.text.length).toBeLessThanOrEqual(1150);
+    expect(zeroEntityCompacted.text.toLowerCase()).toContain('photorealistic live-action');
+    expect(zeroEntityCompacted.text.toLowerCase()).toContain('no black gloves');
+    expect(zeroEntityCompacted.text.toLowerCase()).not.toContain('red scarf');
+  });
 });
 
 describe('Sections 13 & 14 — WorkflowConfigOptimizer & Real Registry Capability Alignment', () => {
