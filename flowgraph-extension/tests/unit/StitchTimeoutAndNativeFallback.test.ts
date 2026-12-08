@@ -81,6 +81,7 @@ describe('computeBrowserStitchTimeoutMs dynamic scaling (#126)', () => {
 describe('nativeCompatible and NativeStitchBridge validation (#126)', () => {
   it('accepts plain cut-only MP4 stitches and rejects trims, audio crossfades, and LUFS normalization', () => {
     expect(nativeCompatible({ transition: 'cut', fps: '24' })).toBe(true);
+    expect(nativeCompatible({ transition: 'cut', fps: '60' })).toBe(false);
     expect(nativeCompatible({ transition: 'cut', fps: 24, outputFormat: 'mp4', audioCrossfadeSeconds: '0', normalizeAudioLoudness: 'false' })).toBe(true);
     expect(nativeCompatible({ transition: 'cut', fps: '24', audioCrossfadeSeconds: '0ms' })).toBe(true);
 

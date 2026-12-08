@@ -174,6 +174,7 @@ const GEMINI_STYLE_OPTIONS = [
   { value: 'ANIME', label: 'Anime / Manga' },
   { value: 'PHOTOREALISTIC', label: 'Ảnh chụp thật' },
 ];
+const CONCAT_FPS_OPTIONS = [24, 25, 30, 60].map(fps => ({ value: String(fps), label: fps + ' FPS' }));
 const CONCAT_TRANSITION_OPTIONS = [
   { value: 'crossfade', label: 'Mờ chồng (0.5s)' },
   { value: 'crossfade_1s', label: 'Mờ chồng (1.0s)' },
@@ -1718,6 +1719,18 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 value={data.config.transition || 'crossfade'}
                 options={CONCAT_TRANSITION_OPTIONS}
                 onChange={(val) => dispatchUpdate('transition', val)}
+              />
+              <CustomCombobox
+                id={id + '-fps'}
+                activeId={activeComboboxId}
+                onToggle={setGlobalComboboxId}
+                wrapClass="res-wrap"
+                title="Tốc độ khung hình xuất trong Chrome; 60 FPS lấy mẫu lại khung hình nguồn, không nội suy AI"
+                label="FPS đầu ra"
+                icon={<Maximize2 size={10} aria-hidden="true" />}
+                value={String(data.config.fps || '30')}
+                options={CONCAT_FPS_OPTIONS}
+                onChange={(val) => dispatchUpdate('fps', val)}
               />
             </div>
           ) : data.kind === 'storyboardSplit' ? (

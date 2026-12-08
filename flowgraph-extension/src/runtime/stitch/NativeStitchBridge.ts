@@ -35,7 +35,8 @@ function hasRequestedClipTrim(raw: unknown): boolean {
 export function nativeCompatible(config: ConcatConfig): boolean {
   if ((config.transition ?? 'cut') !== 'cut') return false;
   if (config.outputFormat !== undefined && config.outputFormat !== '' && config.outputFormat !== 'mp4') return false;
-  if (![24, 25, 30, 60].includes(Number(config.fps ?? 30))) return false;
+  // 60 FPS conversion is browser-only; native stream-copy cannot resample frames.
+  if (![24, 25, 30].includes(Number(config.fps ?? 30))) return false;
   // The native host (`native_stitch_host.py`) is stream-copy (`-c copy`) only:
   // it rejects trimmed `clipDurationsSeconds` and cannot apply audio crossfades
   // or LUFS loudness normalization. Keep those strictly on Browser Stitch.

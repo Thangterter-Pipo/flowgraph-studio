@@ -490,6 +490,15 @@ describe('Wave 2 — Selective Retry & 100% Vietnamese Localization', () => {
     fireEvent.click(transitionCombo);
     expect(screen.getByRole('option', { name: 'Mờ chồng (0.5s)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'Cắt thẳng' })).toBeInTheDocument();
+    fireEvent.click(transitionCombo);
+    const fpsCombo = screen.getByRole('combobox', { name: 'FPS đầu ra' });
+    fireEvent.click(fpsCombo);
+    const fpsUpdate = vi.fn();
+    window.addEventListener('flowgraph:update-config', fpsUpdate);
+    try {
+      fireEvent.click(screen.getByRole('option', { name: '60 FPS' }));
+      expect(fpsUpdate).toHaveBeenCalledWith(expect.objectContaining({ detail: { nodeId: concat.id, key: 'fps', value: '60' } }));
+    } finally { window.removeEventListener('flowgraph:update-config', fpsUpdate); }
     cleanup();
 
     const cancelNode = node('x1', 'cancelGeneration', 0, 0);

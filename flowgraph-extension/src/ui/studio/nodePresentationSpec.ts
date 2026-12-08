@@ -46,7 +46,7 @@ export interface NodePresentationSpec {
   defaultTone: 'purple' | 'blue' | 'green' | 'orange';
   isMediaHolder: boolean;
   isVideoMedia: boolean;
-  controls: Array<'model' | 'duration' | 'resolution' | 'aspectRatio' | 'batch' | 'style' | 'targetResolution' | 'delay' | 'transition'>;
+  controls: Array<'model' | 'duration' | 'resolution' | 'aspectRatio' | 'batch' | 'style' | 'targetResolution' | 'delay' | 'transition' | 'fps'>;
   width?: number;
   height?: number;
 }
@@ -267,7 +267,7 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
     defaultTone: 'green',
     isMediaHolder: true,
     isVideoMedia: true,
-    controls: ['transition'],
+    controls: ['transition', 'fps'],
   },
 
   // 5. CHARACTER
