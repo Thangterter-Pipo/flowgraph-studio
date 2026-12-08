@@ -131,7 +131,7 @@ export class FlowGraphAgent {
 
     const projectId = this.toolRunner.getActiveProjectId();
     const bibleContext = projectId ? directorBibleContext(readFilmBible(projectId)) : '';
-    const directorContext = composeDirectorContext((currentUserRequest || promptText).trim(), mediaParts.length > 0);
+    const directorContext = composeDirectorContext((currentUserRequest || promptText).trim(), mediaParts.length > 0, projectId);
     const effectiveUserRequest = directorContext.cleanPrompt || (currentUserRequest || promptText).trim();
     const systemPrompt = directorContext.systemPrompt;
     const savedProduction = directorContext.route==='chat'&&!/tiếp tục|tiep tuc|continue|resume|tiến độ|progress/i.test(effectiveUserRequest) ? '' : this.toolRunner.getProductionContext();
@@ -430,7 +430,7 @@ export class FlowGraphAgent {
             completion.observe(call.function.name,result);
             const resultObj = isPlainObject(result) ? result : undefined;
             if(resultObj?.success===true&&!resultObj.error){
-              if(call.function.name==='plan_video_workflow')plannerError='';
+              if(call.function.name==='plan_video_workflow')plannerError=resultObj.buildable===false?'SCRIPT_QUALITY_GATE_BLOCKED: revise screenplay before building':'';
               if(unresolvedError&&unresolvedErrorTool===call.function.name){unresolvedError='';unresolvedErrorTool='';}
               if(isBuildTool(call.function.name)&&resultObj.changed===true&&resultObj.validated===true){
                 const compiled=call.function.name==='build_planned_video'||resultObj.recovery==='COMPILED_PLAN_APPLIED';

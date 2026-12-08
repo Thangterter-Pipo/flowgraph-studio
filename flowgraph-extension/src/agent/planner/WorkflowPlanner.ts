@@ -162,7 +162,7 @@ function boundaryContinuityCue(boundary:string,nextBoundary?:string):string|unde
  return cues.length?cues.join(' '):undefined;
 }
 
-export function compileVideoIntent(input:unknown,projectId:string,existing:FlowNode[]=[],existingEdges:FlowEdge[]=[],options:{allowMissingReferenceFallback?:boolean;allowPendingReferenceSource?:boolean}={}){
+export function compileVideoIntent(input:unknown,projectId:string,existing:FlowNode[]=[],existingEdges:FlowEdge[]=[],options:{allowMissingReferenceFallback?:boolean;allowPendingReferenceSource?:boolean;shotVisuals?:ReadonlyMap<string,{visualStart?:string;visualEnd?:string}>}={}){
  requireOk(projectId,'PROJECT_REQUIRED');
  const intent=parseVideoIntent(input),tier=intent.serviceTier??'SERVICE_TIER_INTERMEDIATE',qualityTarget=intent.qualityTarget??'standard';
  const isSquareRequested=intent.aspectRatio==='1:1';
@@ -353,7 +353,9 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
        ?s.audio
        :[s.audio,hasDialogue?'Consistent quiet natural room ambience and clean spoken dialogue only, NO background music, NO sudden stock laughter.':'Consistent quiet natural room ambience and diegetic sound only, NO background music, NO sudden stock laughter.'].filter(Boolean).join(' '))
      :s.audio;
-  const shotContinuity=[transitionCue,squareSafeCue,cookingFrameGuard,cleanFrameDialogueGuard].filter(Boolean).join(' ')||undefined;
+  const visual=options.shotVisuals?.get(s.id);
+  const stateCue=[visual?.visualStart?'Opening visible state: '+visual.visualStart:undefined,visual?.visualEnd?'Ending visible state: '+visual.visualEnd:undefined].filter(Boolean).join('. ');
+  const shotContinuity=[transitionCue,squareSafeCue,cookingFrameGuard,cleanFrameDialogueGuard,stateCue].filter(Boolean).join(' ')||undefined;
   const compiledShot=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({
    camera:s.camera,
    core:[s.action],
@@ -373,8 +375,8 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
    method='interpolation';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);
    requireOk(c,'INTERPOLATION_DURATION_UNSUPPORTED');
    const morphCue=[squareSafeCue,'Full-bleed edge-to-edge frame with no white borders, letterbox bars, decorative frames, or text.'].filter(Boolean).join(' ');
-   const startRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,core:[s.startFrame],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:shotEntities,continuity:morphCue,isStillKeyframe:true}));
-   const endRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,core:[s.endFrame],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:shotEntities,continuity:morphCue,isStillKeyframe:true}));
+   const startRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,core:[s.startFrame,visual?.visualStart],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:shotEntities,continuity:morphCue,isStillKeyframe:true}));
+   const endRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,core:[s.endFrame,visual?.visualEnd],spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,entities:shotEntities,continuity:morphCue,isStillKeyframe:true}));
    start=image(a+'start',startRes.text,x-330,y,keyframeAnchors);
    end=image(a+'end',endRes.text,x-330,y+165,keyframeAnchors.length?keyframeAnchors:[start]);
   }else if(s.boundary==='extend'){
@@ -398,7 +400,7 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
    method='i2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'KEYFRAME_I2V_UNSUPPORTED');
    const keyPrompt=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({
     camera:s.camera,
-    core:[s.action],
+    core:[visual?.visualStart??s.action],
     spatial:s.spatial,
     environment:s.environment,
     lighting:s.lighting,
@@ -420,7 +422,7 @@ export function compileVideoIntent(input:unknown,projectId:string,existing:FlowN
     method='i2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'STRICT_IDENTITY_UNSUPPORTED');
     const keyPrompt=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({
      camera:s.camera,
-     core:[s.action],
+     core:[visual?.visualStart??s.action],
      spatial:s.spatial,
      environment:s.environment,
      lighting:s.lighting,

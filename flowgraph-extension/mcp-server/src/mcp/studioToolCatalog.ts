@@ -180,6 +180,7 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
   },
 };
 
+const SCRIPT_FACTS_SCHEMA: JsonSchemaNode = {type:'array',maxItems:80,items:{type:'object',additionalProperties:false,required:['key','value'],properties:{key:{type:'string',maxLength:80},value:{type:'string',maxLength:600}}}};
 export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
   // === Graph & Workflow Planning Tools (15) ===
   {
@@ -195,8 +196,29 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     annotations: { readOnlyHint: true, openWorldHint: false },
     parameters: {
       type: 'object',
-      properties: { intent: VIDEO_INTENT_JSON_SCHEMA },
-      required: ['intent'],
+      properties: {
+        intent: VIDEO_INTENT_JSON_SCHEMA,
+        storyDnaId: {type:'string',minLength:1,maxLength:128,description:'Saved Story DNA ID scoped to active project. Omit intent to compile a draft directly, or supply refined intent.'},
+        screenplay: {type:'object',additionalProperties:false,required:['version','brief','audience','message','initialState','finalState','shots'],properties:{
+          version:{type:'integer',enum:[1]},brief:{type:'string',maxLength:2000},audience:{type:'string',maxLength:600},message:{type:'string',maxLength:600},
+          initialState:SCRIPT_FACTS_SCHEMA,finalState:SCRIPT_FACTS_SCHEMA,
+          shots:{type:'array',minItems:1,maxItems:24,items:{type:'object',additionalProperties:false,required:['shotId','sceneId','beatIds','purpose','preconditions','changes','acceptanceCriteria'],properties:{
+            shotId:{type:'string'},sceneId:{type:'string'},beatIds:{type:'array',maxItems:24,items:{type:'string'}},purpose:{type:'string',maxLength:600},
+            emotionalPurpose:{type:'string',maxLength:600},timeJump:{type:'string',maxLength:600},
+            visualStart:{type:'string',maxLength:240,description:'Visible starting state for still keyframe and motion prompt.'},
+            visualEnd:{type:'string',maxLength:240,description:'Visible ending state for motion prompt.'},
+            cinematography:{type:'object',additionalProperties:false,required:['scale','movement'],properties:{
+              scale:{type:'string',enum:['extreme wide','wide','medium full','medium','medium close-up','close-up','extreme close-up','insert']},
+              movement:{type:'string',enum:['static','pan','tilt','dolly in','dolly out','tracking','orbit','crane','handheld','zoom']},
+              angle:{type:'string',maxLength:200},framing:{type:'string',maxLength:200},focus:{type:'string',maxLength:200},lighting:{type:'string',maxLength:200}
+            }},
+            preconditions:SCRIPT_FACTS_SCHEMA,
+            changes:{type:'array',maxItems:40,items:{type:'object',additionalProperties:false,required:['key','before','after'],properties:{key:{type:'string',maxLength:80},before:{type:'string',maxLength:600},after:{type:'string',maxLength:600}}}},
+            acceptanceCriteria:{type:'array',minItems:1,maxItems:12,items:{type:'string',maxLength:600}}
+          }}}
+        }}
+      },
+      required: [],
       additionalProperties: false,
     },
   },
@@ -206,7 +228,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     category: 'graph',
     description: formatMcpDoc({
       what: 'Materializes a previously compiled planId from plan_video_workflow onto the live FlowGraph Studio canvas.',
-      when: 'Call immediately after plan_video_workflow succeeds; run validate_graph afterwards. Never renders automatically.',
+      when: 'Call after screenplay quality is PASS (or legacy manual plan is UNVERIFIED). Resolve BLOCKED or REVIEW_REQUIRED first; run validate_graph afterwards. Never renders automatically.',
       params: 'planId (string, required) from plan_video_workflow; mode ("reconcile"|"append"|"replace", optional, default reconcile).',
       returns: 'JSON summary with applied nodes, edges, and validation result.',
     }),

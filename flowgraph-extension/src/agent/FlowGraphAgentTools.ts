@@ -16,6 +16,10 @@ import { collectDownstreamNodeIds, resetRuntimeStateForNodes } from '../ui/studi
 
 import type { SkillId } from './skills/registry';
 import { compileVideoIntent } from './planner/WorkflowPlanner';
+import { parseVideoIntent } from './planner/workflowIntentParser';
+import { compileStoryDnaToVideoIntent, loadStoryDnas } from './story/UniversalStoryEngine';
+import { cinematicDirection, evaluateScript, type Screenplay, type ScriptReport } from './screenplay/ScriptQualityGate';
+import { reviewCreativeDepartments, type CreativeDepartmentReport } from './screenplay/CreativeDepartments';
 import {
   validateWorkflowDefinitions,
   validateNewRequiredInputs,
@@ -533,11 +537,13 @@ export class FlowGraphAgentToolRunner {
   private renderDispatchInFlight = false;
   private directorSkills = new Set<SkillId>();
   private directorSkillChars = 0;
-  private directorPlan?: { id: string; graph: string; plan: ReturnType<typeof compileVideoIntent> };
+  private directorPlan?: { id: string; graph: string; plan: ReturnType<typeof compileVideoIntent>; scriptReport: ScriptReport; storyIdentity?: {id:string;snapshot:string;updatedAt:string}; bibleRevision:number; screenplay?:Screenplay; departments:CreativeDepartmentReport };
   private qcState: QcRepairState = { qcInFlight: false, qcRequested: 0, directorPlanSequence: 0 };
   private workflowBuildInFlight = false;
   private planAttempted = false;
   private planPassCount = 0;
+  private authoredScreenplayRequired = false;
+  private selectedStoryId?:string;
   private planFailure?: string;
   private appliedPlan?: { id: string; graph: string; mode: 'reconcile' | 'append' | 'replace'; plan: ReturnType<typeof compileVideoIntent> };
   private masterSignoff?: { identity: string; id: string };
@@ -577,6 +583,8 @@ export class FlowGraphAgentToolRunner {
     this.appliedPlan = undefined;
     this.planAttempted = false;
     this.planPassCount = 0;
+    this.authoredScreenplayRequired = false;
+    this.selectedStoryId = undefined;
     this.planFailure = undefined;
     this.qcState.selectiveRepair = undefined;
     this.qcState.qcRequested = 0;
@@ -698,6 +706,10 @@ export class FlowGraphAgentToolRunner {
     if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
     if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
     if (this.planAttempted && ['add_node', 'import_chat_image', 'generate_reference_image', 'upload_media_to_canvas', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
+    if (this.authoredScreenplayRequired && !this.directorPlan && !this.appliedPlan && ['build_workflow','add_node','update_node_config','connect_nodes','request_render_approval','trigger_render'].includes(name))
+      return {success:false,error:'AUTHORED_SCREENPLAY_PLAN_REQUIRED'};
+    if (this.directorPlan && ['request_render_approval','trigger_render'].includes(name) && this.directorPlan.scriptReport.status!=='UNVERIFIED')
+      return {success:false,error:'BUILD_VALIDATED_SCREENPLAY_FIRST'};
     if (this.planAttempted && !this.directorPlan && !this.appliedPlan && name === 'build_workflow') return { success: false, error: 'COMPILED_PLAN_REQUIRED', message: 'Repair the failed video plan before applying any workflow. ' + (this.planFailure ?? '') };
     if (['build_workflow', 'build_planned_video', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
       'remove_node', 'clear_canvas', 'auto_layout'].includes(name)) this.approvedRender = null;
@@ -729,7 +741,17 @@ export class FlowGraphAgentToolRunner {
       case 'clone_story_variation':
       case 'get_film_bible':
       case 'update_film_bible':
-        return executeBibleTool(name, args, { getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), directorSkills: this.directorSkills, getDirectorSkillChars: () => this.directorSkillChars, addDirectorSkillChars: (d) => { this.directorSkillChars += d; }, signal });
+        {
+          const result = await executeBibleTool(name, args, { getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), directorSkills: this.directorSkills, getDirectorSkillChars: () => this.directorSkillChars, addDirectorSkillChars: (d) => { this.directorSkillChars += d; }, signal });
+          if(result?.success && (name==='save_story_dna'||name==='clone_story_variation')){
+            this.authoredScreenplayRequired=true;
+            this.selectedStoryId=typeof result.dna?.id==='string'?result.dna.id:undefined;
+            this.directorPlan=undefined;
+            this.appliedPlan=undefined;
+            this.approvedRender=null;
+          }
+          return result;
+        }
       case 'plan_video_workflow': {
         this.planAttempted = true;
         this.planFailure = undefined;
@@ -739,16 +761,43 @@ export class FlowGraphAgentToolRunner {
         if (!projectId || projectId !== this.initialProjectId) return { success: false, error: 'PROJECT_REQUIRED_OR_CHANGED' };
         try {
           const effectiveTier = this.getValidEffectiveServiceTier();
-          const planIntent = effectiveTier && isPlainObject(args.intent) && !args.intent.serviceTier
-            ? { ...args.intent, serviceTier: effectiveTier }
-            : args.intent;
-          const plan = compileVideoIntent(planIntent, projectId, this.ctx.getNodes(), this.ctx.getEdges(), { allowMissingReferenceFallback: true, allowPendingReferenceSource: true });
+          if(args.storyDnaId!==undefined||args.screenplay!==undefined)this.authoredScreenplayRequired=true;
+          const storyId = args.storyDnaId ?? this.selectedStoryId;
+          if(this.authoredScreenplayRequired&&args.screenplay===undefined&&storyId===undefined)throw new Error('AUTHORED_SCREENPLAY_REQUIRED');
+          if(this.selectedStoryId&&storyId!==this.selectedStoryId)throw new Error('STORY_DNA_SELECTION_CHANGED');
+          if(storyId===undefined&&this.authoredScreenplayRequired&&args.screenplay===undefined)throw new Error('STORY_DNA_SELECTION_REQUIRED');
+          if (storyId !== undefined && (typeof storyId !== 'string' || !storyId.trim())) throw new Error('INVALID_STORY_DNA_ID');
+          const story = storyId === undefined ? undefined : loadStoryDnas(projectId).find(d => d.id === storyId && d.projectId === projectId);
+          if (storyId !== undefined && !story) throw new Error('STORY_DNA_NOT_FOUND_IN_PROJECT');
+          const sourceIntent = args.intent ?? (story ? compileStoryDnaToVideoIntent(story) : undefined);
+          const planIntent = effectiveTier && isPlainObject(sourceIntent) && !sourceIntent.serviceTier
+            ? { ...sourceIntent, serviceTier: effectiveTier }
+            : sourceIntent;
+          const parsedIntent = parseVideoIntent(planIntent);
+          const draftReport=evaluateScript(parsedIntent,args.screenplay,story);
+          const screenplay=draftReport.status==='PASS'||draftReport.status==='REVIEW_REQUIRED'?structuredClone(args.screenplay as Screenplay):undefined;
+          const visuals=new Map(screenplay?.shots.map(s=>[s.shotId,{visualStart:s.visualStart,visualEnd:s.visualEnd}]));
+          const effectiveIntent={...parsedIntent,shots:parsedIntent.shots.map(s=>{
+            const c=screenplay?.shots.find(x=>x.shotId===s.id)?.cinematography;
+            if(!c)return s;
+            const direction=cinematicDirection(c);
+            return {...s,camera:direction.camera,...(direction.lighting?{lighting:direction.lighting}:{})};
+          })};
+          const plan = compileVideoIntent(effectiveIntent, projectId, this.ctx.getNodes(), this.ctx.getEdges(), { allowMissingReferenceFallback: true, allowPendingReferenceSource: true,shotVisuals:visuals });
           const id = 'director-plan-' + (++this.qcState.directorPlanSequence);
           this.planPassCount += 1;
           const actionableWarnings = classifyActionablePlanWarnings(plan.warnings);
-          const selfReviewRequired = actionableWarnings.length > 0 && this.planPassCount < 3;
-          this.directorPlan = { id, graph: this.planEvidenceIdentity(), plan };
-          const note = selfReviewRequired
+          const scriptReport = evaluateScript(effectiveIntent, args.screenplay, story, actionableWarnings);
+          const departments=reviewCreativeDepartments(effectiveIntent,screenplay,scriptReport,story);
+          const buildable=scriptReport.status==='PASS'||scriptReport.status==='UNVERIFIED';
+          const selfReviewRequired = scriptReport.status === 'BLOCKED' || scriptReport.status === 'REVIEW_REQUIRED' || actionableWarnings.length > 0;
+          this.directorPlan = { id, graph: this.planEvidenceIdentity(), plan, scriptReport,
+            ...(story ? {storyIdentity:{id:story.id,snapshot:JSON.stringify(story),updatedAt:story.updatedAt}} : {}),
+            ...(screenplay?{screenplay}:{}),departments,bibleRevision: readFilmBible(projectId).revision };
+          if(story)this.selectedStoryId=story.id;
+          const note = selfReviewRequired && this.planPassCount >= 3
+            ? 'REVIEW LIMIT REACHED. Unresolved issues remain; do not claim quality PASS. Correct issues or report blockers.'
+            : selfReviewRequired
             ? `PLANNED (draft pass ${this.planPassCount}/3) with ${actionableWarnings.length} actionable quality warning(s). Run a professional Director/DOP self-review pass (hook & emotional arc, Character DNA & continuity, shot-scale variety & pacing, lip-sync/voice/audio hygiene, transitions), fix every actionable warning, and re-call plan_video_workflow (max 2 refinement passes, 0 credits) BEFORE calling build_planned_video(planId, mode) + validate_graph.`
             : 'PLANNED and passed pre-commit checks. For open-ended AI-authored prompts, if you spot any remaining creative/continuity gap on pass 1 you may run 1 optional refinement pass; otherwise immediately call build_planned_video(planId, mode) in one atomic step, then validate_graph, and include a brief professional self-review summary in your reply. Do NOT call update_node_config or add_node in this turn.';
           return {
@@ -763,6 +812,8 @@ export class FlowGraphAgentToolRunner {
             warnings: plan.warnings,
             actionableWarnings,
             selfReviewRequired,
+            scriptReport,buildable,departments,
+            ...(story ? {storyDnaId:story.id,storyUpdatedAt:story.updatedAt,compiledIntent:effectiveIntent} : {}),
             graph: plan,
             atomic: plan.atomic,
             note,
@@ -780,6 +831,19 @@ export class FlowGraphAgentToolRunner {
         const saved = this.directorPlan;
         if (!saved || saved.id !== args.planId || saved.graph !== this.planEvidenceIdentity() || this.getActiveProjectId() !== this.initialProjectId)
           return { success: false, error: 'STALE_OR_MISSING_DIRECTOR_PLAN' };
+        if (saved.scriptReport.status === 'BLOCKED' || saved.scriptReport.status === 'REVIEW_REQUIRED')
+          return {success:false,error:'SCRIPT_QUALITY_GATE_BLOCKED',scriptReport:saved.scriptReport};
+        const validateCreativeSource=()=>{
+          if(saved.storyIdentity){
+            const current=loadStoryDnas(this.initialProjectId).find(d=>d.id===saved.storyIdentity!.id&&d.projectId===this.initialProjectId);
+            if(!current||JSON.stringify(current)!==saved.storyIdentity.snapshot)return 'STALE_STORY_DNA_REPLAN_REQUIRED';
+          }
+          if(saved.scriptReport.status!=='UNVERIFIED'&&this.initialProjectId&&readFilmBible(this.initialProjectId).revision!==saved.bibleRevision)return 'STALE_FILM_BIBLE_REPLAN_REQUIRED';
+          if(this.directorPlan!==saved)return 'STALE_SCRIPT_PLAN';
+          return undefined;
+        };
+        const creativeError=validateCreativeSource();
+        if(creativeError)return {success:false,error:creativeError};
         if (args.mode !== undefined && args.mode !== 'reconcile' && args.mode !== 'append' && args.mode !== 'replace') return { success: false, error: 'INVALID_BUILD_MODE' };
         const mode = args.mode ?? 'reconcile';
         if (mode === 'replace' && saved.plan.edges.some(e => e.source.startsWith('existing:'))) return { success: false, error: 'REPLACE_REQUIRES_SELF_CONTAINED_PLAN', message: 'Plan uses existing sources; use append or replan without those references.' };
@@ -787,11 +851,16 @@ export class FlowGraphAgentToolRunner {
         const offsetY = mode === 'append' && old.length ? Math.max(...old.map(n => n.position.y)) + 600 : 0;
         this.workflowBuildInFlight = true;
         try {
-          const result = await this.toolBuildWorkflow({ mode, nodes: saved.plan.nodes.map(n => ({ ...n, y: n.y + offsetY })), edges: saved.plan.edges }, saved.graph, saved.plan.descriptor, signal);
+          const descriptor:ProductionDescriptor={...saved.plan.descriptor,...(saved.screenplay&&saved.scriptReport.status==='PASS'?{creative:{
+            screenplay:saved.screenplay,report:saved.scriptReport,departments:saved.departments,bibleRevision:saved.bibleRevision,
+            ...(saved.storyIdentity?{storyDnaId:saved.storyIdentity.id,storyUpdatedAt:saved.storyIdentity.updatedAt}:{})
+          }}:{})};
+          const result = await this.toolBuildWorkflow({ mode, nodes: saved.plan.nodes.map(n => ({ ...n, y: n.y + offsetY })), edges: saved.plan.edges }, saved.graph, descriptor, signal,validateCreativeSource);
           if (result.success === true && result.changed === true) { this.directorPlan = undefined; this.appliedPlan = { id: saved.id, graph: this.planEvidenceIdentity(), mode, plan: saved.plan }; }
           return {
             ...result,
             planId: saved.id,
+            scriptReport:saved.scriptReport,
             atomic: result.success === true,
             ...(result.success === true ? { note: 'Compiled DAG committed atomically with complete prompts. Do NOT call update_node_config/add_node/connect_nodes in this turn (blocked by atomic plan guard); run auto_layout (optional) and validate_graph, then report the summary.' } : {}),
           };
@@ -914,6 +983,7 @@ export class FlowGraphAgentToolRunner {
     expectedPlanEvidence?: string,
     productionDescriptor?: ProductionDescriptor,
     signal?: AbortSignal,
+    validateCreativeSource?:()=>string|undefined,
   ): Promise<BuildWorkflowResult> {
     if (this.getActiveProjectId() !== this.initialProjectId) return { success: false, error: 'PROJECT_CHANGED' };
     if (this.ctx.getRunStatus?.() === 'running' || this.ctx.getNodes().some(n => n.data.status === 'running' || n.data.status === 'queued')) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY' };
@@ -1107,6 +1177,8 @@ export class FlowGraphAgentToolRunner {
     if (this.getActiveProjectId() !== this.initialProjectId || this.graphIdentity() !== originalIdentity || this.planEvidenceIdentity() !== originalEvidence) return { success: false, error: 'STALE_GRAPH', message: 'Canvas changed before commit; replan.' };
     if (expectedPlanEvidence !== undefined && expectedPlanEvidence !== this.planEvidenceIdentity())
       return { success: false, reason: 'STALE_PLAN_EVIDENCE', message: 'Media or graph changed before commit; replan.' };
+    const creativeError=validateCreativeSource?.();
+    if(creativeError)return {success:false,error:creativeError};
     this.ctx.onBeforeGraphMutation?.('build_workflow');
     if (mode === 'replace' || previousNodes.length === 0) {
       candidateNodes = calculateAutoLayout(candidateNodes, candidateEdges, { strategy: 'pipeline' });
