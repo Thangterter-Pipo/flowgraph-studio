@@ -10,9 +10,23 @@ import {
   defaultPreviewForTemplate,
   extractSafeCanvasPreview,
   type TemplatePreviewMedia,
+  type TemplateSampleAsset,
+  type TemplateSampleAssetRole,
+  type TemplateSampleCompare,
+  type TemplateSampleCompareMode,
+  type TemplateSampleMetadata,
+  type TemplateSamplePackage,
 } from './templatePreviewMedia';
 
-export type { TemplatePreviewMedia };
+export type {
+  TemplatePreviewMedia,
+  TemplateSampleAsset,
+  TemplateSampleAssetRole,
+  TemplateSampleCompare,
+  TemplateSampleCompareMode,
+  TemplateSampleMetadata,
+  TemplateSamplePackage,
+};
 
 export interface SampleCharacterOutputSpec {
   characterName: string;
@@ -62,6 +76,7 @@ export interface WorkflowTemplate {
   promptTemplate?: string;
   blueprintSections?: readonly TemplateBlueprintSection[];
   preview?: TemplatePreviewMedia;
+  sample?: TemplateSamplePackage;
   sampleCharacterOutput?: SampleCharacterOutputSpec;
   durationSpec?: StandardFlowDurationSpec;
   durationFormula?: WorkflowDurationFormulaSpec;
@@ -337,7 +352,7 @@ export function saveCustomTemplate(
     console.warn('Failed to save custom template:', err);
   }
   if (persisted && !syncCanvasPreview && template.nodes.length > 0) {
-    void captureAndPersistCanvasPreview(template.nodes, template.title)
+    void captureAndPersistCanvasPreview(template.nodes, template.title, template.edges)
       .then((captured) => {
         if (captured) updateCustomTemplate(id, { preview: captured }, storage);
       })

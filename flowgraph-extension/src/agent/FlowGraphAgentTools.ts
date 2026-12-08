@@ -59,6 +59,7 @@ export interface DirectorImageAttachment {
 
 export interface ToolExecutionContext {
   getAudioAttachments?: () => readonly DirectorAudioAttachment[];
+  registerAudioAttachment?: (attachment: DirectorAudioAttachment) => void;
   getImageAttachments?: () => readonly DirectorImageAttachment[];
   getNodes: () => FlowNode[];
   setNodes: (updater: (prev: FlowNode[]) => FlowNode[]) => void;
@@ -68,6 +69,7 @@ export interface ToolExecutionContext {
   commitGraph?: (nodes: FlowNode[], edges: FlowEdge[]) => boolean;
   getActiveProject: () => { projectId: string } | null;
   getEffectiveServiceTier?: () => string | undefined;
+  fullAccess?: () => boolean;
   onRequestApproval: (request: AgentApprovalRequest) => Promise<boolean>;
   /** Called once by the UI before the first graph mutation in an Agent run. */
   onBeforeGraphMutation?: (kind: string) => void;
@@ -333,6 +335,12 @@ interface AvailableNodesResult {
   practicalRules: string[];
 }
 
+function sanitizeNodeErrorMessage(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/\bhttps?:\/\/[^\s?#]+\?[^\s)]+/gi, (url) => url.split('?')[0]).trim();
+  return cleaned ? cleaned.slice(0, 500) : undefined;
+}
+
 interface CurrentGraphResult {
   nodeCount: number;
   edgeCount: number;
@@ -343,6 +351,10 @@ interface CurrentGraphResult {
     position: FlowNode['position'];
     config: Record<string, string>;
     status: string;
+    errorCode?: string;
+    errorMessage?: string;
+    errorRetryable?: boolean;
+    diagnosticId?: string;
   }>;
   edges: Array<{
     id: string;
@@ -416,8 +428,17 @@ interface RenderApprovalResult {
   nodeIds?: string[];
   approvalCompleted: boolean;
   approved: boolean;
+  graphValid?: boolean;
+  validationErrorCount?: number;
+  validationErrors?: ValidationReport['errors'];
   mode?: 'continue' | 'restart';
   message: string;
+}
+
+function codedError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
 }
 
 interface TriggerRenderResult {
@@ -441,6 +462,14 @@ interface RunStatusResult {
     success: number;
     error: number;
   };
+  failedNodes?: Array<{
+    id: string;
+    title: string;
+    errorCode?: string;
+    errorMessage?: string;
+    errorRetryable?: boolean;
+    diagnosticId?: string;
+  }>;
 }
 
 interface CancelRenderResult {
@@ -642,16 +671,26 @@ export class FlowGraphAgentToolRunner {
   }
 
   /**
-   * Dynamic 37-tool JSON-RPC dispatcher. Uses `Promise<any>` at this boundary
+   * Resets per-turn agent planning lock before dispatching a standalone MCP tool call,
+   * while preserving compiled director plans across consecutive MCP invocations.
+   */
+  public prepareForMcpCall(toolName: string): void {
+    if (toolName !== 'build_workflow') {
+      this.planAttempted = false;
+    }
+  }
+
+  /**
+   * Dynamic tool JSON-RPC dispatcher. Uses `Promise<any>` at this boundary
    * because legacy unit tests access variant fields directly without narrowing.
    */
   public async executeTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
     if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
-    if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
-    if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
+    if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
+    if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
     if (this.planAttempted && ['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
     if (this.planAttempted && !this.directorPlan && !this.appliedPlan && name === 'build_workflow') return { success: false, error: 'COMPILED_PLAN_REQUIRED', message: 'Repair the failed video plan before applying any workflow. ' + (this.planFailure ?? '') };
-    if (['build_workflow', 'build_planned_video', 'add_node', 'import_chat_image', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
+    if (['build_workflow', 'build_planned_video', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
       'remove_node', 'clear_canvas', 'auto_layout'].includes(name)) this.approvedRender = null;
     switch (name) {
       case 'get_master_sources':
@@ -779,6 +818,8 @@ export class FlowGraphAgentToolRunner {
         return this.toolAddNode(args);
       case 'import_chat_image':
         return await this.toolImportChatImage(args);
+      case 'upload_media_to_canvas':
+        return await this.toolUploadExternalMedia(args);
       case 'generate_reference_image':
         return await this.toolGenerateReferenceImage(args, signal);
       case 'update_node_config':
@@ -1090,6 +1131,7 @@ export class FlowGraphAgentToolRunner {
   private toolGetCurrentGraph(): CurrentGraphResult {
     const nodes = this.ctx.getNodes().map((n) => {
       const imageMeta = readImageDimensionsFromDataUrl(n.data.result?.previewUrl);
+      const errorMessage = sanitizeNodeErrorMessage(n.data.errorMessage);
       return {
         id: n.id,
         kind: n.data.kind,
@@ -1097,6 +1139,10 @@ export class FlowGraphAgentToolRunner {
         position: n.position,
         config: n.data.config,
         status: n.data.status,
+        ...(n.data.errorCode ? { errorCode: n.data.errorCode } : {}),
+        ...(errorMessage ? { errorMessage } : {}),
+        ...(typeof n.data.errorRetryable === 'boolean' ? { errorRetryable: n.data.errorRetryable } : {}),
+        ...(n.data.diagnosticId ? { diagnosticId: n.data.diagnosticId } : {}),
         ...(imageMeta ? { imageMeta } : {}),
       };
     });
@@ -1202,19 +1248,157 @@ export class FlowGraphAgentToolRunner {
     }
 
     const dataUrl = await this.fileToDataUrl(selected.file, selected.mimeType || 'image/png');
-    const localMediaId = `local-chat-${crypto.randomUUID().slice(0, 12)}`;
+    const mimeType = selected.mimeType || selected.file.type || 'image/png';
+    return this.stageImageDataUrlToCanvas({
+      dataUrl,
+      mimeType,
+      fileName: selected.name,
+      mediaIdPrefix: 'local-chat-',
+      mutationKind: 'import_chat_image',
+      args,
+    });
+  }
+
+  private async toolUploadExternalMedia(args: Record<string, unknown>) {
+    const rawDataUrl = typeof args.dataUrl === 'string' ? args.dataUrl.trim() : '';
+    const match = /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/i.exec(rawDataUrl);
+    if (!match?.[1] || !match[2]) {
+      return {
+        success: false,
+        error: 'INVALID_EXTERNAL_MEDIA_PAYLOAD',
+        message: 'Thiếu payload data:mimeType;base64 hợp lệ để nạp media vào Studio.',
+      };
+    }
+
+    const declaredMime = match[1].trim().toLowerCase();
+    const cleanBase64 = match[2].replace(/\s+/g, '');
+    let decoded: Uint8Array;
+    try {
+      const binary = atob(cleanBase64);
+      decoded = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) {
+        decoded[i] = binary.charCodeAt(i);
+      }
+    } catch {
+      return {
+        success: false,
+        error: 'INVALID_BASE64_MEDIA',
+        message: 'Không thể giải mã base64 media payload.',
+      };
+    }
+
+    if (decoded.byteLength === 0) {
+      return {
+        success: false,
+        error: 'EMPTY_MEDIA_PAYLOAD',
+        message: 'Tệp media rỗng (0 byte).',
+      };
+    }
+
+    const rawFileName =
+      typeof args.fileName === 'string' && args.fileName.trim()
+        ? args.fileName.trim().slice(0, 120)
+        : declaredMime.startsWith('audio/')
+          ? `mcp-audio-${Date.now()}.mp3`
+          : `mcp-image-${Date.now()}.png`;
+    const mimeType =
+      typeof args.mimeType === 'string' && args.mimeType.trim()
+        ? args.mimeType.trim().toLowerCase()
+        : declaredMime;
+    const normalizedDataUrl = `data:${mimeType};base64,${cleanBase64}`;
+
+    if (
+      mimeType === 'image/png'
+      || mimeType === 'image/jpeg'
+      || mimeType === 'image/webp'
+      || mimeType === 'image/gif'
+    ) {
+      if (decoded.byteLength > 20 * 1024 * 1024) {
+        return {
+          success: false,
+          error: 'MEDIA_SIZE_LIMIT_EXCEEDED',
+          message: 'Ảnh vượt giới hạn 20 MB khi nạp vào Canvas.',
+        };
+      }
+      const staged = await this.stageImageDataUrlToCanvas({
+        dataUrl: normalizedDataUrl,
+        mimeType,
+        fileName: rawFileName,
+        mediaIdPrefix: 'local-mcp-',
+        mutationKind: 'upload_media_to_canvas',
+        args,
+      });
+      return {
+        ...staged,
+        mediaKind: 'image',
+        byteSize: decoded.byteLength,
+      };
+    }
+
+    if (mimeType.startsWith('audio/')) {
+      if (decoded.byteLength > 35 * 1024 * 1024) {
+        return {
+          success: false,
+          error: 'MEDIA_SIZE_LIMIT_EXCEEDED',
+          message: 'Tệp âm thanh vượt giới hạn 35 MB.',
+        };
+      }
+      if (!this.ctx.registerAudioAttachment) {
+        return {
+          success: false,
+          error: 'AUDIO_STAGING_UNAVAILABLE',
+          message: 'Phiên Studio hiện tại chưa hỗ trợ nạp audio stem trực tiếp qua MCP.',
+        };
+      }
+      const rawAttId =
+        typeof args.attachmentId === 'string' && args.attachmentId.trim()
+          ? args.attachmentId.trim().slice(0, 80)
+          : `mcp-audio-${crypto.randomUUID().slice(0, 10)}`;
+      const audioBytes = new Uint8Array(decoded.byteLength);
+      audioBytes.set(decoded);
+      const file = new File([audioBytes], rawFileName, { type: mimeType });
+      this.ctx.registerAudioAttachment({ id: rawAttId, file });
+      return {
+        success: true,
+        mediaKind: 'audio',
+        attachmentId: rawAttId,
+        fileName: rawFileName,
+        mimeType,
+        byteSize: decoded.byteLength,
+        message:
+          `Đã nạp audio stem "${rawFileName}" vào Studio với attachmentId="${rawAttId}". Hãy gọi get_master_sources để kiểm tra hoặc prepare_master để trộn master.`,
+      };
+    }
+
+    return {
+      success: false,
+      error: 'UNSUPPORTED_EXTERNAL_MEDIA_TYPE',
+      message:
+        `Không hỗ trợ định dạng "${mimeType}". Hỗ trợ ảnh PNG/JPEG/WEBP/GIF (vào Canvas) hoặc audio MP3/WAV/OGG/M4A/AAC/FLAC (làm stem hậu kỳ).`,
+    };
+  }
+
+  private async stageImageDataUrlToCanvas(params: {
+    dataUrl: string;
+    mimeType: string;
+    fileName: string;
+    mediaIdPrefix: 'local-chat-' | 'local-mcp-';
+    mutationKind: string;
+    args: Record<string, unknown>;
+  }) {
+    const { dataUrl, mimeType, fileName, mediaIdPrefix, mutationKind, args } = params;
+    const localMediaId = `${mediaIdPrefix}${crypto.randomUUID().slice(0, 12)}`;
     await setMediaBlob(localMediaId, dataUrl);
 
     const currentNodes = this.ctx.getNodes();
     const targetNodeId = typeof args.targetNodeId === 'string' ? args.targetNodeId.trim() : '';
     const existingTarget = targetNodeId ? currentNodes.find((n) => n.id === targetNodeId) : undefined;
-    const mimeType = selected.mimeType || selected.file.type || 'image/png';
     const displayTitle = (typeof args.title === 'string' && args.title.trim())
       ? args.title.trim().slice(0, 120)
-      : (selected.name.length > 28 ? `${selected.name.slice(0, 26)}…` : selected.name);
+      : (fileName.length > 28 ? `${fileName.slice(0, 26)}…` : fileName);
 
     if (existingTarget && (existingTarget.data.kind === 'uploadImage' || existingTarget.data.kind === 'imageInput')) {
-      this.ctx.onBeforeGraphMutation?.('import_chat_image');
+      this.ctx.onBeforeGraphMutation?.(mutationKind);
       this.ctx.setNodes((prev) => prev.map((n) => (
         n.id !== existingTarget.id
           ? n
@@ -1226,8 +1410,8 @@ export class FlowGraphAgentToolRunner {
                 status: 'idle',
                 config: {
                   ...n.data.config,
-                  source: selected.name,
-                  fileName: selected.name,
+                  source: fileName,
+                  fileName,
                   mediaId: localMediaId,
                   mediaType: 'IMAGE',
                 },
@@ -1235,7 +1419,7 @@ export class FlowGraphAgentToolRunner {
                   type: 'image',
                   mediaId: localMediaId,
                   previewUrl: dataUrl,
-                  fileName: selected.name,
+                  fileName,
                   mimeType,
                 },
               },
@@ -1248,7 +1432,8 @@ export class FlowGraphAgentToolRunner {
         kind: existingTarget.data.kind,
         title: displayTitle,
         mediaId: localMediaId,
-        fileName: selected.name,
+        fileName,
+        mimeType,
       };
     }
 
@@ -1263,8 +1448,8 @@ export class FlowGraphAgentToolRunner {
       title: displayTitle,
       status: 'idle',
       config: {
-        source: selected.name,
-        fileName: selected.name,
+        source: fileName,
+        fileName,
         mediaId: localMediaId,
         mediaType: 'IMAGE',
       },
@@ -1272,12 +1457,12 @@ export class FlowGraphAgentToolRunner {
         type: 'image',
         mediaId: localMediaId,
         previewUrl: dataUrl,
-        fileName: selected.name,
+        fileName,
         mimeType,
       },
     }));
 
-    this.ctx.onBeforeGraphMutation?.('import_chat_image');
+    this.ctx.onBeforeGraphMutation?.(mutationKind);
     this.ctx.setNodes((prev) => [...prev, newNode]);
 
     let connectedTo: { nodeId: string; handle: string } | undefined;
@@ -1313,7 +1498,8 @@ export class FlowGraphAgentToolRunner {
       kind: newNode.data.kind,
       title: newNode.data.title,
       mediaId: localMediaId,
-      fileName: selected.name,
+      fileName,
+      mimeType,
       ...(connectedTo ? { connectedTo } : {}),
     };
   }
@@ -1544,35 +1730,35 @@ export class FlowGraphAgentToolRunner {
     const sourceNode = nodes.find((n) => n.id === sourceNodeId);
     const targetNode = nodes.find((n) => n.id === targetNodeId);
 
-    if (!sourceNode) throw new Error(`Node nguồn ID "${String(args.sourceNodeId)}" không tồn tại.`);
-    if (!targetNode) throw new Error(`Node đích ID "${String(args.targetNodeId)}" không tồn tại.`);
+    if (!sourceNode) throw codedError('NODE_NOT_FOUND', `Node nguồn ID "${String(args.sourceNodeId)}" không tồn tại.`);
+    if (!targetNode) throw codedError('NODE_NOT_FOUND', `Node đích ID "${String(args.targetNodeId)}" không tồn tại.`);
 
     const sourceSpec = nodePortCatalog[sourceNode.data.kind];
     const targetSpec = nodePortCatalog[targetNode.data.kind];
 
-    if (!sourceSpec) throw new Error(`Không tìm thấy cấu hình cổng cho loại node "${sourceNode.data.kind}".`);
-    if (!targetSpec) throw new Error(`Không tìm thấy cấu hình cổng cho loại node "${targetNode.data.kind}".`);
+    if (!sourceSpec) throw codedError('PORT_SPEC_NOT_FOUND', `Không tìm thấy cấu hình cổng cho loại node "${sourceNode.data.kind}".`);
+    if (!targetSpec) throw codedError('PORT_SPEC_NOT_FOUND', `Không tìm thấy cấu hình cổng cho loại node "${targetNode.data.kind}".`);
 
     const sourcePort = sourceSpec.outputs.find((p) => p.id === sourceHandle && p.connectable !== false);
     const targetPort = targetSpec.inputs.find((p) => p.id === targetHandle && p.connectable !== false);
 
     if (!sourcePort) {
-      throw new Error(`Cổng ra "${sourceHandle}" không hợp lệ hoặc không thể nối trên node "${sourceNode.data.title}" (${sourceNode.data.kind}). Các cổng ra hợp lệ: ${sourceSpec.outputs.filter((p) => p.connectable !== false).map((p) => p.id).join(', ')}`);
+      throw codedError('INVALID_PORT_HANDLE', `Cổng ra "${sourceHandle}" không hợp lệ hoặc không thể nối trên node "${sourceNode.data.title}" (${sourceNode.data.kind}). Các cổng ra hợp lệ: ${sourceSpec.outputs.filter((p) => p.connectable !== false).map((p) => p.id).join(', ')}`);
     }
     if (!targetPort) {
-      throw new Error(`Cổng vào "${targetHandle}" không hợp lệ hoặc không thể nối trên node "${targetNode.data.title}" (${targetNode.data.kind}). Các cổng vào hợp lệ: ${targetSpec.inputs.filter((p) => p.connectable !== false).map((p) => p.id).join(', ')}`);
+      throw codedError('INVALID_PORT_HANDLE', `Cổng vào "${targetHandle}" không hợp lệ hoặc không thể nối trên node "${targetNode.data.title}" (${targetNode.data.kind}). Các cổng vào hợp lệ: ${targetSpec.inputs.filter((p) => p.connectable !== false).map((p) => p.id).join(', ')}`);
     }
 
     if (sourceNodeId === targetNodeId) {
-      throw new Error('Không thể nối một node vào chính nó.');
+      throw codedError('SELF_CONNECTION_FORBIDDEN', 'Không thể nối một node vào chính nó.');
     }
 
     const portIssue = validateSourcePortForConfig(sourceNode.data.kind, sourceNode.data.config, sourceHandle);
     if (portIssue?.code === 'BATCH_OUTPUT_PORT_MISMATCH') {
-      throw new Error(`T2I batchCount=${portIssue.batchCount} chỉ xuất cổng "${portIssue.validHandle}", không thể nối "${sourceHandle}".`);
+      throw codedError(portIssue.code, `T2I batchCount=${portIssue.batchCount} chỉ xuất cổng "${portIssue.validHandle}", không thể nối "${sourceHandle}".`);
     }
     if (portIssue?.code === 'STORYBOARD_2X2_HANDLE_UNSUPPORTED') {
-      throw new Error(`Storyboard 2x2 chỉ có shot1..shot4, không có cổng "${sourceHandle}".`);
+      throw codedError(portIssue.code, `Storyboard 2x2 chỉ có shot1..shot4, không có cổng "${sourceHandle}".`);
     }
 
     const existingEdges = this.ctx.getEdges();
@@ -1585,21 +1771,21 @@ export class FlowGraphAgentToolRunner {
           e.targetHandle === targetHandle,
       )
     ) {
-      throw new Error('Đường nối này đã tồn tại giữa hai cổng đã chọn.');
+      throw codedError('DUPLICATE_EDGE', 'Đường nối này đã tồn tại giữa hai cổng đã chọn.');
     }
     if (!targetPort.multiple && existingEdges.some((e) => e.target === targetNodeId && e.targetHandle === targetHandle)) {
-      throw new Error(`Cổng vào "${targetHandle}" của node "${targetNode.data.title}" chỉ nhận 1 dây nối và đã được kết nối.`);
+      throw codedError('SINGLE_PORT_OCCUPIED', `Cổng vào "${targetHandle}" của node "${targetNode.data.title}" chỉ nhận 1 dây nối và đã được kết nối.`);
     }
     if (targetNode.data.kind === 'reference' && targetHandle === 'references'
       && existingEdges.filter((e) => e.target === targetNodeId && e.targetHandle === 'references').length >= 3) {
-      throw new Error('Reference Video chỉ nhận tối đa 3 ảnh tham chiếu.');
+      throw codedError('REFERENCE_LIMIT_EXCEEDED', 'Reference Video chỉ nhận tối đa 3 ảnh tham chiếu.');
     }
     const seen = new Set<string>([targetNodeId]);
     const queue = [targetNodeId];
     while (queue.length > 0) {
       const cur = queue.shift()!;
       if (cur === sourceNodeId) {
-        throw new Error('Kết nối này tạo vòng lặp (cycle) trong workflow.');
+        throw codedError('CYCLE_DETECTED', 'Kết nối này tạo vòng lặp (cycle) trong workflow.');
       }
       for (const e of existingEdges) {
         if (e.source === cur && !seen.has(e.target)) {
@@ -1610,11 +1796,11 @@ export class FlowGraphAgentToolRunner {
     }
 
     if (!portTypesCompatible(sourcePort.type, targetPort.type)) {
-      throw new Error(`Không tương thích kiểu dữ liệu: Cổng ra "${sourceHandle}" (${sourcePort.type}) không thể nối vào cổng vào "${targetHandle}" (${targetPort.type}).`);
+      throw codedError('PORT_TYPE_MISMATCH', `Không tương thích kiểu dữ liệu: Cổng ra "${sourceHandle}" (${sourcePort.type}) không thể nối vào cổng vào "${targetHandle}" (${targetPort.type}).`);
     }
     const semantic = checkNodeConnectionSemantics(sourceNode.data, targetNode.data);
     if (!semantic.compatible) {
-      throw new Error(semantic.reason ?? `Không thể nối "${sourceNode.data.kind}" → "${targetNode.data.kind}".`);
+      throw codedError(semantic.code || 'INCOMPATIBLE_NODE_CONNECTION', semantic.reason ?? `Không thể nối "${sourceNode.data.kind}" → "${targetNode.data.kind}".`);
     }
 
     const strokeColor =
@@ -1876,6 +2062,9 @@ export class FlowGraphAgentToolRunner {
     return {
       approvalCompleted: true,
       approved: isApproved && graphUnchanged,
+      graphValid: validation.valid,
+      validationErrorCount: validation.errors.length,
+      ...(validation.errors.length > 0 ? { validationErrors: validation.errors } : {}),
       mode,
       message: !graphUnchanged
         ? 'Canvas hoặc project đã thay đổi trong lúc duyệt; phải kiểm tra và duyệt lại.'
@@ -1891,13 +2080,18 @@ export class FlowGraphAgentToolRunner {
     if (this.renderDispatchInFlight) {
       return { success: false, message: 'Đã có yêu cầu render đang được gửi.' };
     }
-    if (!this.approvedRender || this.approvedRender.graph !== identity || this.approvedRender.mode !== mode) {
+    const hasFullAccess = this.ctx.fullAccess?.() === true;
+    const hasMatchingApproval =
+      Boolean(this.approvedRender)
+      && this.approvedRender!.graph === identity
+      && this.approvedRender!.mode === mode;
+    if (!hasFullAccess && !hasMatchingApproval) {
       return {
         success: false, requiresApproval: true,
         message: 'Render cần được phê duyệt riêng cho đúng project, workflow và chế độ chạy.'
       };
     }
-    if (Date.now() >= this.approvedRender.expiresAt) {
+    if (!hasFullAccess && this.approvedRender && Date.now() >= this.approvedRender.expiresAt) {
       this.approvedRender = null;
       return {
         success: false, requiresApproval: true,
@@ -1911,8 +2105,10 @@ export class FlowGraphAgentToolRunner {
     const report = this.toolValidateGraph();
     if (!report.valid) {
       return {
-        success: false, message: 'Không thể render: workflow chưa hợp lệ.',
-        errors: report.errors
+        success: false,
+        error: 'WORKFLOW_VALIDATION_FAILED',
+        message: 'Không thể render: workflow chưa hợp lệ.',
+        errors: report.errors,
       };
     }
     if (!this.ctx.onRunWorkflow) {
@@ -1935,17 +2131,32 @@ export class FlowGraphAgentToolRunner {
     const status = this.ctx.getRunStatus?.() || 'idle';
     const feedback = this.ctx.getRunFeedback?.() || '';
     const nodes = this.ctx.getNodes();
+    const failed = nodes.filter((n) => n.data.status === 'failed');
     const stats = {
       total: nodes.length,
       idle: nodes.filter((n) => !n.data.status || n.data.status === 'idle').length,
       running: nodes.filter((n) => n.data.status === 'running').length,
       success: nodes.filter((n) => n.data.status === 'success').length,
-      error: nodes.filter((n) => n.data.status === 'failed').length,
+      error: failed.length,
     };
+    const failedNodes = failed.length
+      ? failed.map((n) => {
+          const errorMessage = sanitizeNodeErrorMessage(n.data.errorMessage);
+          return {
+            id: n.id,
+            title: n.data.title,
+            ...(n.data.errorCode ? { errorCode: n.data.errorCode } : {}),
+            ...(errorMessage ? { errorMessage } : {}),
+            ...(typeof n.data.errorRetryable === 'boolean' ? { errorRetryable: n.data.errorRetryable } : {}),
+            ...(n.data.diagnosticId ? { diagnosticId: n.data.diagnosticId } : {}),
+          };
+        })
+      : undefined;
     return {
       status,
       feedback,
       stats,
+      ...(failedNodes ? { failedNodes } : {}),
     };
   }
 

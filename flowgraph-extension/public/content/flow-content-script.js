@@ -1416,12 +1416,26 @@
     }
     suppressEcho('aspectRatio', requested);
 
-    // Find the toggle button specifically containing this ratio
-    const btns = Array.from(opened.menu.querySelectorAll('button.mat-button-toggle-button, [role="radio"], button'));
-    const btn = btns.find((b) => {
+    // New Flow IMAGE-mode composer (live 2026-12-06): aspect ratio is a nested
+    // mat-menu trigger (aria-label "Tỷ lệ khung hình: 16:9", aria-haspopup=menu)
+    // that opens an .aspect-ratio-menu-panel of [role=menuitemradio] items
+    // ("16:9 Màn hình rộng", "9:16 Tin bài", ...). VIDEO mode still uses the
+    // legacy mat-button-toggle group handled below.
+    const nestedTrigger = findNestedAspectRatioTrigger(opened.menu);
+    if (nestedTrigger) {
+      return writeNestedAspectRatio(requested, opened.menu, originEventId);
+    }
+
+    // Find the toggle button specifically containing this ratio. Never treat a
+    // submenu trigger (aria-haspopup) as a ratio toggle.
+    const isLegacyRatioToggle = (b) => {
+      const popup = b.getAttribute('aria-haspopup');
+      if (popup && popup !== 'false') return false;
       const text = normalizeSettingText(b.innerText || '').toLowerCase();
       return text.split(/\s+/).includes(requested.toLowerCase()) || text.includes(requested.toLowerCase());
-    });
+    };
+    const btns = Array.from(opened.menu.querySelectorAll('button.mat-button-toggle-button, [role="radio"], button'));
+    const btn = btns.find(isLegacyRatioToggle);
 
     if (!btn) {
       echoSuppression.delete('aspectRatio');
@@ -1440,10 +1454,7 @@
       if (clickAttempt > 0) {
         const retryMenu = await openComposerSettings();
         if (!retryMenu.ok) break;
-        const retryBtn = Array.from(retryMenu.menu.querySelectorAll('button.mat-button-toggle-button, [role="radio"], button')).find((b) => {
-          const text = normalizeSettingText(b.innerText || '').toLowerCase();
-          return text.split(/\s+/).includes(requested.toLowerCase()) || text.includes(requested.toLowerCase());
-        });
+        const retryBtn = Array.from(retryMenu.menu.querySelectorAll('button.mat-button-toggle-button, [role="radio"], button')).find(isLegacyRatioToggle);
         if (!retryBtn) break;
         clickMenuItemLike(retryBtn);
       } else {
@@ -1495,6 +1506,134 @@
       if (ratio) return ratio;
     }
     return null;
+  }
+
+  // ---- Nested aspect-ratio dropdown (new Flow IMAGE-mode composer) ----
+  const ASPECT_RATIO_TRIGGER_ARIA_RE = /t[ỷỉ]\s*lệ\s*khung\s*hình|aspect\s*ratio/i;
+
+  function findNestedAspectRatioTrigger(menu) {
+    if (!menu) return null;
+    return Array.from(menu.querySelectorAll('[aria-haspopup]')).find((el) => {
+      const popup = el.getAttribute('aria-haspopup');
+      if (!popup || popup === 'false') return false;
+      return ASPECT_RATIO_TRIGGER_ARIA_RE.test((el.getAttribute('aria-label') || '').normalize('NFC'));
+    }) || null;
+  }
+
+  function aspectRatioFromNestedTrigger(trigger) {
+    if (!trigger) return null;
+    const aria = (trigger.getAttribute('aria-label') || '').normalize('NFC');
+    const fromAria = aria.match(/\b(\d{1,2}:\d{1,2})\b/);
+    if (fromAria) return fromAria[1];
+    const fromText = normalizeSettingText(trigger.innerText || trigger.textContent || '').match(/\b(\d{1,2}:\d{1,2})\b/);
+    return fromText ? fromText[1] : null;
+  }
+
+  // Only icons/text that name a ratio exactly; crop_landscape/crop_portrait are
+  // ambiguous in the new multi-ratio menu and must not veto the trigger value.
+  function strictAspectRatioFromChip(chip) {
+    if (!chip) return null;
+    const icon = Array.from(chip.querySelectorAll('i.google-symbols, .google-symbols, mat-icon'))
+      .map((candidate) => normalizeSettingText(candidate.textContent).toLowerCase())
+      .find((text) => /^crop_/.test(text));
+    if (icon === 'crop_16_9') return '16:9';
+    if (icon === 'crop_9_16') return '9:16';
+    if (icon === 'crop_square') return '1:1';
+    if (icon && /^crop_\d+_\d+$/.test(icon)) return icon.replace(/^crop_/, '').replace('_', ':');
+    const match = normalizeSettingText(chip.innerText || chip.textContent || '').match(/\b(\d{1,2}:\d{1,2})\b/);
+    return match ? match[1] : null;
+  }
+
+  function aspectRatioMenuItemValue(item) {
+    if (!item) return null;
+    const label = item.querySelector('.label');
+    const text = normalizeSettingText(label?.textContent || item.innerText || item.textContent || '');
+    const match = text.match(/^(\d{1,2}:\d{1,2})(?![\d])/) || (label ? null : text.match(/\b(\d{1,2}:\d{1,2})\b/));
+    return match ? match[1] : null;
+  }
+
+  // Items of the live (not exiting) aspect-ratio submenu. Angular Material keeps a
+  // closed panel mounted with `mat-menu-panel-exit-animation` while the tab is in
+  // the background; its stale buttons must never be clicked.
+  function findAspectRatioMenuItems(settingsMenu) {
+    const panels = Array.from(document.querySelectorAll('.aspect-ratio-menu-panel, [role="menu"]'))
+      .filter((panel) => panel !== settingsMenu && !(settingsMenu && settingsMenu.contains(panel)))
+      .filter((panel) => !String(panel.className || '').includes('exit-animation'));
+    for (const panel of panels.reverse()) {
+      const items = Array.from(panel.querySelectorAll('[role="menuitemradio"]'))
+        .filter((item) => aspectRatioMenuItemValue(item));
+      if (items.length) return items;
+    }
+    return [];
+  }
+
+  function liveComposerSettingsMenu() {
+    return findOpenMenus().find((m) => isComposerSettingsMenuText(normalizeSettingText(m.innerText))) || null;
+  }
+
+  // Applied = the live nested trigger names the requested ratio, and the
+  // composer chip (when it names a ratio unambiguously) agrees.
+  function nestedAspectRatioApplied(requested) {
+    const trigger = findNestedAspectRatioTrigger(liveComposerSettingsMenu());
+    const fromTrigger = aspectRatioFromNestedTrigger(trigger);
+    const fromChip = strictAspectRatioFromChip(findModelChip());
+    if (fromTrigger && fromTrigger !== requested) return { ok: false, fromTrigger, fromChip };
+    if (fromChip && fromChip !== requested) return { ok: false, fromTrigger, fromChip };
+    return { ok: fromTrigger === requested || fromChip === requested, fromTrigger, fromChip };
+  }
+
+  async function writeNestedAspectRatio(requested, initialMenu, originEventId) {
+    let menu = initialMenu;
+    let applied = nestedAspectRatioApplied(requested);
+    for (let attempt = 0; attempt < 2 && !applied.ok; attempt += 1) {
+      if (attempt > 0) {
+        await closeOpenMenus();
+        const reopened = await openComposerSettings();
+        if (!reopened.ok) break;
+        menu = reopened.menu;
+      }
+      const trigger = findNestedAspectRatioTrigger(menu);
+      if (!trigger) break;
+      clickMenuItemLike(trigger);
+      let items = [];
+      for (let wait = 0; wait < 12 && items.length === 0; wait += 1) {
+        await syncSleep(100);
+        items = findAspectRatioMenuItems(menu);
+      }
+      if (items.length === 0) continue;
+      const item = items.find((candidate) => aspectRatioMenuItemValue(candidate) === requested);
+      if (!item) {
+        echoSuppression.delete('aspectRatio');
+        await closeOpenMenus();
+        return {
+          ok: false,
+          code: 'INVALID_VALUE',
+          message: `Flow aspectRatio control "${requested}" not found.`,
+          detail: { available: items.map(aspectRatioMenuItemValue) },
+          originEventId,
+        };
+      }
+      clickMenuItemLike(item);
+      for (let tick = 0; tick < 8; tick += 1) {
+        await syncSleep(150);
+        applied = nestedAspectRatioApplied(requested);
+        if (applied.ok) break;
+      }
+    }
+    if (!applied.ok) {
+      echoSuppression.delete('aspectRatio');
+      await closeOpenMenus();
+      return {
+        ok: false,
+        code: 'UI_NOT_READY',
+        message: 'Flow aspectRatio did not commit the value.',
+        detail: { applied: applied.fromTrigger || applied.fromChip || null },
+        originEventId,
+      };
+    }
+    await closeOpenMenus();
+    emitSyncState();
+    return { ok: true, value: requested, originEventId };
   }
 
   async function writeBatch(value, originEventId) {

@@ -67,7 +67,7 @@ import {
   saveUploadedTemplatePreview,
   type TemplatePreviewMedia,
 } from './templatePreviewMedia';
-import { TemplateMediaPreview } from './TemplateMediaPreview';
+import { TemplateMediaPreview, TemplateSampleShowcase } from './TemplateMediaPreview';
 import type { FlowEdge, FlowNode } from './model';
 import { ConfirmDialog, type ConfirmDialogSpec } from './ConfirmDialog';
 import { AiSkillsPanel } from './AiSkillsPanel';
@@ -273,6 +273,24 @@ export function TemplatesModal({
       selectTemplate(list[0] || null);
     }
   };
+
+  useEffect(() => {
+    const syncTemplatesFromStorage = () => {
+      const list = loadAllTemplates();
+      setTemplates(list);
+      setRawSelectedTpl((prev) => {
+        if (!prev) return list[0] || null;
+        return list.find((t) => t.id === prev.id) ?? list[0] ?? null;
+      });
+    };
+    if (isOpen) {
+      syncTemplatesFromStorage();
+    }
+    window.addEventListener('flowgraph:custom-templates-updated', syncTemplatesFromStorage);
+    return () => {
+      window.removeEventListener('flowgraph:custom-templates-updated', syncTemplatesFromStorage);
+    };
+  }, [isOpen]);
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
@@ -729,10 +747,18 @@ export function TemplatesModal({
       }
     >();
     for (const tpl of templates) {
+      const preview: TemplatePreviewMedia = tpl.sample
+        ? tpl.sample.preview.kind === 'video'
+          ? {
+              ...tpl.sample.preview,
+              poster: tpl.sample.thumbnail.src,
+            }
+          : tpl.sample.thumbnail
+        : (tpl.preview ?? defaultPreviewForTemplate(tpl));
       map.set(tpl.id, {
         badge: templateBadgeMeta(tpl),
         varCount: extractTemplateVariables(tpl).length,
-        preview: tpl.preview ?? defaultPreviewForTemplate(tpl),
+        preview,
       });
     }
     return map;
@@ -784,7 +810,7 @@ export function TemplatesModal({
   const selectedPreview = useMemo(
     () =>
       rawSelectedTpl
-        ? (rawSelectedTpl.preview ?? defaultPreviewForTemplate(rawSelectedTpl))
+        ? (rawSelectedTpl.sample?.preview ?? rawSelectedTpl.preview ?? defaultPreviewForTemplate(rawSelectedTpl))
         : null,
     [rawSelectedTpl],
   );
@@ -1210,7 +1236,19 @@ export function TemplatesModal({
                           preview={selectedPreview}
                           variant="inspector"
                           onOpenLightbox={() => setLightboxPreview(selectedPreview)}
+                          honestEmptyMessage={
+                            rawSelectedTpl.category === 'custom'
+                              ? undefined
+                              : 'Chưa có mẫu thực tế cho quy trình này'
+                          }
                         />
+
+                        {rawSelectedTpl.sample && (
+                          <TemplateSampleShowcase
+                            sample={rawSelectedTpl.sample}
+                            onOpenLightbox={setLightboxPreview}
+                          />
+                        )}
 
                         {/* Đầu ra nhân vật mẫu (bắt buộc hiển thị cho mọi công thức Nhân vật) */}
                         {isCharacterTpl && selectedTpl.sampleCharacterOutput && (
@@ -1253,7 +1291,7 @@ export function TemplatesModal({
                         )}
 
                         {/* Tùy chỉnh nhanh Quy trình Phim ngắn (Nhân vật, Bối cảnh, Câu chuyện, Công thức thời lượng) */}
-                        {isSelectedWorkflow && (
+                        {isSelectedWorkflow && rawSelectedTpl.nodes.some(n => ['t2v', 'i2v', 'interpolation', 'reference', 'extend'].includes(n.data.kind)) && (
                           <div className="tpl-workflow-customizer" aria-label="Tùy chỉnh quy trình phim ngắn">
                             <div className="tpl-brief-head">
                               <strong>Tùy chỉnh nhanh quy trình phim ngắn</strong>

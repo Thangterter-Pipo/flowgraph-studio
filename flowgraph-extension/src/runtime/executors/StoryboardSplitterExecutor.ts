@@ -99,7 +99,10 @@ export class StoryboardSplitterExecutor implements NodeExecutor {
 
     const outputs: Record<string, ReturnType<typeof mediaValue>> = {};
     const uploadedShots: Array<RuntimeMediaRef | undefined> = new Array(crops.length);
-    const UPLOAD_CONCURRENCY = 3;
+    // Flow DOM uploads serialize on service-worker `generationUiMutex`; upload
+    // shots strictly sequentially so prior menu/toast transitions settle cleanly
+    // and an early failure or abort never leaves trailing shots queued in Flow.
+    const UPLOAD_CONCURRENCY = 1;
     for (let batchStart = 0; batchStart < crops.length; batchStart += UPLOAD_CONCURRENCY) {
       context.context.throwIfAborted();
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Storyboard upload was cancelled.', { nodeId: context.nodeId });

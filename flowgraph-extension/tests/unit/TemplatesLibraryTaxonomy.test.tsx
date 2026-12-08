@@ -119,10 +119,13 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
       expect(sample.outputFormat.trim().length).toBeGreaterThan(0);
       expect(sample.colorPalette.length).toBeGreaterThanOrEqual(3);
       expect(sample.highlights.length).toBeGreaterThanOrEqual(2);
-      // Built-ins intentionally ship no stock art: the preview slot may be an empty neutral placeholder,
-      // but it must never point at bundled template-previews/ stock files.
+      // Sample preview may only reference template-previews/<id>/ when backed by a verified live-run sample.
       expect(sample.preview, `missing preview slot on ${tpl.id}`).toBeDefined();
-      expect(String(sample.preview.src ?? '')).not.toContain('template-previews/');
+      const previewSrc = String(sample.preview.src ?? '');
+      if (previewSrc.includes('template-previews/')) {
+        expect(tpl.sample?.metadata.source).toBe('flowgraph-live-run');
+        expect(previewSrc.startsWith(`template-previews/${tpl.id}/`)).toBe(true);
+      }
       expect(sample.outputNodeId).toBeTruthy();
 
       const outputNode = tpl.nodes.find((n) => n.id === sample.outputNodeId);
@@ -284,8 +287,13 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     }
 
     for (const tpl of workflowTemplates) {
-      expect(tpl.durationFormula, `${tpl.id} missing durationFormula`).toBeDefined();
-      expect(tpl.durationFormula?.formulaLabel.trim().length).toBeGreaterThan(0);
+      if (tpl.nodes.some(n => VIDEO_GEN_KINDS.has(n.data.kind) || n.data.kind === 'extend')) {
+        expect(tpl.durationFormula).toBeDefined();
+        expect(tpl.durationFormula?.formulaLabel.trim().length).toBeGreaterThan(0);
+      } else {
+        expect(tpl.durationFormula).toBeUndefined();
+        expect(tpl.variables).not.toContain('thời_lượng');
+      }
     }
 
     // UI flow: swap character, setting, story, and duration formula in Quy trình inspector -> applies to canvas & AI Director!
@@ -342,6 +350,15 @@ describe('Templates Library 5-Category Taxonomy & Spec Enforcement', () => {
     expect(directorPrompt).toContain('Sora, phi công tàu lượn 22 tuổi');
     expect(directorPrompt).toContain('Quần đảo gió nổi trên tầng mây bạc');
     expect(directorPrompt).toContain('24s');
+  });
+
+  it('keeps image-only workflows in Quy trình without a film duration formula panel', () => {
+    const {container} = render(<TemplatesModal isOpen onClose={vi.fn()} onApplyTemplate={vi.fn(() => true)} />);
+    fireEvent.click(categoryButton('Quy trình'));
+    const t = BUILTIN_TEMPLATES.find(t => t.id === 'tpl-pro-image-studio-2k')!;
+    fireEvent.click(screen.getByRole('button', {name: t.title}));
+    expect(container.querySelector('.tpl-workflow-customizer')).toBeNull();
+    expect(container.querySelector('.tpl-formula-preset-btn')).toBeNull();
   });
 
   it('allows saving custom templates as Nhân vật, Video mẫu, or Quy trình and routes them across Của tôi + category tabs', () => {

@@ -168,6 +168,15 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
     });
   }
 
+  if (nodes.length === 0) {
+    errors.push({
+      severity: 'ERROR',
+      code: 'EMPTY_GRAPH',
+      message: 'Workflow canvas is empty; add at least one node before validating or running.',
+      nodeIds: [],
+    });
+  }
+
   const disconnectedSet = new Set(compiled.disconnected);
   for (const node of nodes) {
     const nodeId = node.id;

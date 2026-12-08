@@ -374,13 +374,6 @@ export function buildCookingShortsWorkflow(spec: CookingShortsSpec = EGG_FRIED_R
       formulaLabel: `${spec.stages.length} công đoạn cắt thông minh = ${duration}s (từ ${spec.stages.length}×${sourceSeconds}s)`,
       presets,
     },
-    preview: {
-      kind: 'video',
-      src: 'template-previews/tpl-professional-cooking-shorts-egg-fried-rice.mp4',
-      poster: 'template-previews/tpl-professional-cooking-shorts-egg-fried-rice.jpg',
-      alt: spec.title + ' Cooking Shorts',
-      aspect: '16/9',
-    },
     nodes,
     edges,
   };

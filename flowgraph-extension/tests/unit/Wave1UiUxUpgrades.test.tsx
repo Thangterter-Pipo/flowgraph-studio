@@ -198,7 +198,7 @@ describe('Wave 1 — Bottom-Only Max-Height Dock, Approval Card, Chat Unlock & A
     expect(onCancelRun).toHaveBeenCalledTimes(1);
   });
 
-  it('never auto-approves destructive clear_canvas even when Full Autopilot is ON', async () => {
+  it('auto-approves destructive clear_canvas when Full Autopilot is ON while still gating when Autopilot is OFF', async () => {
     agentMock.onRequestApprovalPayload = {
       id: 'dest-1',
       kind: 'destructive',
@@ -215,18 +215,25 @@ describe('Wave 1 — Bottom-Only Max-Height Dock, Approval Card, Chat Unlock & A
         activeProject={{ projectId: 'autopilot-proj' }}
       />,
     );
-    // Turn ON Autopilot
-    fireEvent.click(screen.getByRole('button', { name: 'Full Autopilot' }));
-    expect(screen.getByRole('button', { name: 'Full Autopilot' }).getAttribute('aria-pressed')).toBe('true');
 
+    // 1. Autopilot OFF -> destructive dialog MUST appear and wait for user click
     fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'), { target: { value: 'Xóa hết canvas' } });
     fireEvent.click(screen.getByTitle('Gửi'));
 
-    // Destructive dialog MUST appear instead of auto-approving
     const dialog = await screen.findByRole('dialog');
     expect(dialog.textContent).toContain('Làm trống canvas?');
     fireEvent.click(screen.getByRole('button', { name: 'Giữ nguyên' }));
     await waitFor(() => expect(agentMock.approvalDecision).toBe(false));
+
+    // 2. Turn ON Autopilot -> full access auto-approves clear_canvas without blocking dialog
+    fireEvent.click(screen.getByRole('button', { name: 'Full Autopilot' }));
+    expect(screen.getByRole('button', { name: 'Full Autopilot' }).getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'), { target: { value: 'Xóa hết canvas lần 2' } });
+    fireEvent.click(screen.getByTitle('Gửi'));
+
+    await waitFor(() => expect(agentMock.approvalDecision).toBe(true));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('shows model, scene duration, run scope, unknown credits as Chưa xác định, real validation status, and locks approve on first click', async () => {

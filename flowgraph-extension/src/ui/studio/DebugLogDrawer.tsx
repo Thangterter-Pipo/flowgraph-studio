@@ -4,6 +4,7 @@ import {
   ChevronRight, ChevronDown, Copy, Check, Trash2, Terminal
 } from 'lucide-react';
 import { isImeComposing } from './canvasKeyboard';
+import { RUN_HISTORY_KEY, RUN_HISTORY_CHANGED, scopedRunHistory, clearScopedRunHistory, logEventStatus, safeLogText } from './workflowLog';
 
 interface NodeRunLog {
   nodeId: string;
@@ -23,7 +24,7 @@ interface RunRecord {
   runId: string;
   workflowId: string;
   workflowName: string;
-  status: 'success' | 'failed' | 'cancelled';
+  status: 'success' | 'failed' | 'cancelled' | 'paused';
   projectId: string;
   projectName: string;
   startedAt: string;
@@ -32,6 +33,8 @@ interface RunRecord {
 }
 
 interface DebugLogDrawerProps {
+  projectId?: string;
+  workflowId: string;
   open: boolean;
   onClose: () => void;
   nodeTitles?: Record<string, string>;
@@ -44,11 +47,10 @@ const RUN_STATUS_LABELS: Record<string, string> = {
   success: 'THÀNH CÔNG',
   failed: 'LỖI',
   cancelled: 'ĐÃ HỦY',
+  paused: 'TẠM DỪNG',
 };
 
-const RUN_HISTORY_KEY = 'flowgraph.runHistory.v1';
-
-export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvents = [], liveStatus }: DebugLogDrawerProps) {
+export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitles = {}, activeLiveEvents = [], liveStatus }: DebugLogDrawerProps) {
   const [runs, setRuns] = useState<RunRecord[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string>('');
   const [copiedId, setCopiedId] = useState<string>('');
@@ -88,28 +90,30 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
     window.addEventListener('pointercancel', () => controller.abort(), { once: true, signal: controller.signal });
   };
 
-  const loadHistory = () => {
+  const [historyError, setHistoryError] = useState('');
+  const loadHistory = React.useCallback(() => {
     try {
-      const raw = localStorage.getItem(RUN_HISTORY_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as RunRecord[];
-        setRuns(parsed);
-        if (parsed.length > 0 && !selectedRunId) {
-          setSelectedRunId(parsed[0].runId);
-        }
-      } else {
-        setRuns([]);
-      }
+      const parsed = scopedRunHistory(localStorage.getItem(RUN_HISTORY_KEY), { projectId, workflowId }) as RunRecord[];
+      setRuns(parsed);
+      setSelectedRunId(previous => parsed.some(run => run.runId === previous) ? previous : parsed[0]?.runId ?? '');
+      setHistoryError('');
     } catch {
       setRuns([]);
+      setSelectedRunId('');
+      setHistoryError('Không đọc được lịch sử chạy.');
     }
-  };
+  }, [projectId, workflowId]);
 
   useEffect(() => {
-    if (open) {
-      loadHistory();
-    }
-  }, [open]);
+    if (!open) return;
+    loadHistory();
+    window.addEventListener(RUN_HISTORY_CHANGED, loadHistory);
+    window.addEventListener('storage', loadHistory);
+    return () => {
+      window.removeEventListener(RUN_HISTORY_CHANGED, loadHistory);
+      window.removeEventListener('storage', loadHistory);
+    };
+  }, [open, loadHistory]);
 
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -128,10 +132,16 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
   }, [open, clearConfirmOpen]);
 
   const clearHistory = () => {
-    localStorage.removeItem(RUN_HISTORY_KEY);
-    setRuns([]);
-    setSelectedRunId('');
-    setClearConfirmOpen(false);
+    try {
+      const next = clearScopedRunHistory(localStorage.getItem(RUN_HISTORY_KEY), { projectId, workflowId });
+      localStorage.setItem(RUN_HISTORY_KEY, next);
+      window.dispatchEvent(new Event(RUN_HISTORY_CHANGED));
+      setClearConfirmOpen(false);
+      loadHistory();
+    } catch {
+      setHistoryError('Không thể xóa lịch sử của workflow này.');
+      setClearConfirmOpen(false);
+    }
   };
 
   const handleCopy = (text: string, id: string) => {
@@ -225,12 +235,13 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
             }
           }}
         >
-          <span>Xóa toàn bộ lịch sử chạy đã lưu trên máy?</span>
+          <span>Xóa lịch sử chạy của workflow hiện tại?</span>
           <button ref={clearCancelRef} type="button" className="fg-btn" onClick={() => setClearConfirmOpen(false)}>Hủy</button>
           <button type="button" className="fg-btn fg-btn-danger" onClick={clearHistory}>Xóa</button>
         </div>
       )}
 
+      {historyError && <div role="alert">{historyError}</div>}
       <div className="debug-log-body">
         {activeTab === 'realtime' ? (
           <div className="debug-realtime-view" style={{ minWidth: 0 }}>
@@ -251,8 +262,8 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                         const title = nodeTitles[evt.nodeId] || evt.nodeId || 'System';
                         const detail = evt.error
                           ? `${evt.error.code}: ${evt.error.message}`
-                          : evt.message || (evt.result?.mediaId ? `Media ID: ${evt.result.mediaId}` : '');
-                        return `[${t}] [${evt.kind || evt.type || 'NODE'}] ${title} (${evt.status || 'running'}) ${detail}`.trim();
+                          : evt.message || (evt.result?.mediaId ? `Media ID: ${safeLogText(evt.result.mediaId)}` : '');
+                        return safeLogText(`[${t}] [${evt.kind || evt.type || 'NODE'}] ${title} (${logEventStatus(evt)}) ${detail}`.trim());
                       });
                       handleCopy(lines.join('\n'), 'realtime-all');
                     }}
@@ -280,10 +291,10 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                 </div>
               ) : (
                 activeLiveEvents.map((evt, idx) => {
-                  const isErr = evt.status === 'failed' || evt.kind?.includes('error');
-                  const isWarn = evt.status === 'warning' || evt.kind?.includes('focus:steal');
-                  const isSuccess = evt.status === 'success' || evt.kind?.includes('result');
-                  const nodeTitle = nodeTitles[evt.nodeId] || evt.nodeId || 'System';
+                  const isErr = logEventStatus(evt) === 'failed' || evt.kind?.includes('error');
+                  const isWarn = logEventStatus(evt) === 'warning' || evt.kind?.includes('focus:steal');
+                  const isSuccess = logEventStatus(evt) === 'success' || evt.kind?.includes('result');
+                  const nodeTitle = safeLogText(nodeTitles[evt.nodeId] || evt.nodeId || 'System');
                   return (
                     <div key={idx} className={`realtime-event-row ${isErr ? 'event-error' : isWarn ? 'event-warning' : isSuccess ? 'event-success' : 'event-info'}`}>
                       <span className="realtime-time" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
@@ -302,16 +313,16 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                       >
                         {nodeTitle}
                       </strong>
-                      <span className={`realtime-badge ${evt.status || 'running'}`} style={{ flexShrink: 0 }}>{(evt.status || 'running').toUpperCase()}</span>
+                      <span className={`realtime-badge ${logEventStatus(evt)}`} style={{ flexShrink: 0 }}>{(logEventStatus(evt)).toUpperCase()}</span>
                       {evt.error && (
                         <div className="realtime-err-detail" style={{ overflowWrap: 'anywhere' }}>
-                          <code>{evt.error.code}</code>: {evt.error.message}
+                          <code>{safeLogText(evt.error.code)}</code>: {safeLogText(evt.error.message)}
                         </div>
                       )}
                       {evt.message && !evt.error && (
                         <div className="realtime-event-detail" style={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
                           {evt.telemetry?.code && <><code>{evt.telemetry.code}</code>: </>}
-                          {evt.message}
+                          {safeLogText(evt.message)}
                           {evt.telemetry?.requestId && <> · request <code>{evt.telemetry.requestId}</code></>}
                           {evt.telemetry?.fromTabId !== undefined && evt.telemetry?.toTabId !== undefined && (
                             <> · tab <code>{evt.telemetry.fromTabId}</code> → <code>{evt.telemetry.toTabId}</code></>
@@ -320,7 +331,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                       )}
                       {evt.result?.mediaId && (
                         <div className="realtime-media-detail" style={{ fontVariantNumeric: 'tabular-nums', overflowWrap: 'anywhere' }}>
-                          Media ID: <code>{evt.result.mediaId}</code> ({evt.result.type})
+                          Media ID: <code>{safeLogText(evt.result.mediaId)}</code> ({evt.result.type})
                         </div>
                       )}
                     </div>
@@ -344,7 +355,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                     const successCount = r.nodeRuns?.filter((n) => n.status === 'success').length || 0;
                     const totalCount = r.nodeRuns?.length || 0;
                     const timeStr = new Date(r.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-                    const runName = r.workflowName || 'Workflow';
+                    const runName = safeLogText(r.workflowName) || 'Workflow';
 
                     return (
                       <div
@@ -385,7 +396,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                 <>
                   <div className="debug-run-banner" style={{ gap: 12 }}>
                     <div className="debug-banner-main" style={{ minWidth: 0, flex: '1 1 auto' }}>
-                      <h3 style={{ overflowWrap: 'anywhere' }}>{currentRun.workflowName}</h3>
+                      <h3 style={{ overflowWrap: 'anywhere' }}>{safeLogText(currentRun.workflowName)}</h3>
                       <div className="debug-banner-meta" style={{ fontVariantNumeric: 'tabular-nums', flexWrap: 'wrap' }}>
                         <span>ID: <code title={currentRun.runId}>{currentRun.runId.slice(0, 8)}</code></span>
                         <span>Bắt đầu: {new Date(currentRun.startedAt).toLocaleTimeString()}</span>
@@ -396,18 +407,42 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                       {currentRun.status === 'success' ? (
                         <><CheckCircle2 size={16} aria-hidden="true" /> HOÀN THÀNH TOÀN DIỆN</>
                       ) : (
-                        <><AlertTriangle size={16} aria-hidden="true" /> CÓ LỖI XẢY RA</>
+                        <><AlertTriangle size={16} aria-hidden="true" /> {RUN_STATUS_LABELS[currentRun.status]}</>
                       )}
                     </div>
                   </div>
 
+                  <button type="button" className="debug-copy-inline-btn" onClick={() => {
+                    const report = {
+                      runId: safeLogText(currentRun.runId),
+                      projectId: safeLogText(currentRun.projectId),
+                      workflowId: safeLogText(currentRun.workflowId),
+                      workflowName: safeLogText(currentRun.workflowName),
+                      status: currentRun.status,
+                      startedAt: currentRun.startedAt,
+                      finishedAt: currentRun.finishedAt,
+                      nodeRuns: currentRun.nodeRuns.map(node => ({
+                        nodeId: safeLogText(node.nodeId), status: node.status,
+                        errorCode: safeLogText(node.errorCode),
+                        errorMessage: safeLogText(node.errorMessage),
+                        diagnosticId: safeLogText(node.diagnosticId),
+                        mediaId: safeLogText(node.result?.mediaId),
+                      })),
+                    };
+                    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }));
+                    const anchor = document.createElement('a');
+                    anchor.href = url;
+                    anchor.download = 'workflow-run.json';
+                    anchor.click();
+                    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}>Xuất nhật ký JSON</button>
                   <div className="debug-nodes-container">
                     <div className="debug-section-label" style={{ fontVariantNumeric: 'tabular-nums' }}>
                       TIẾN TRÌNH CHI TIẾT TỪNG NODE ({currentRun.nodeRuns?.length || 0} nodes)
                     </div>
                     <div className="debug-node-list">
                       {currentRun.nodeRuns?.map((node, idx) => {
-                        const nodeTitle = nodeTitles[node.nodeId] || node.nodeId;
+                        const nodeTitle = safeLogText(nodeTitles[node.nodeId] || node.nodeId);
                         const isError = node.status === 'failed';
                         const isSuccess = node.status === 'success';
 
@@ -453,15 +488,15 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                             {isError && (
                               <div className="debug-error-box">
                                 <div className="debug-error-head" style={{ gap: 8, flexWrap: 'wrap' }}>
-                                  <span className="debug-error-code">Mã lỗi: {node.errorCode || 'RUNTIME_ERROR'}</span>
+                                  <span className="debug-error-code">Mã lỗi: {safeLogText(node.errorCode) || 'RUNTIME_ERROR'}</span>
                                   {node.diagnosticId && (
                                     <span className="debug-diag-id" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                                      Diag ID: {node.diagnosticId}
+                                      Diag ID: {safeLogText(node.diagnosticId)}
                                     </span>
                                   )}
                                 </div>
                                 <div className="debug-error-msg" style={{ overflowWrap: 'anywhere' }}>
-                                  {node.errorMessage || 'Không nhận được thông điệp lỗi cụ thể từ executor.'}
+                                  {safeLogText(node.errorMessage) || 'Không nhận được thông điệp lỗi cụ thể từ executor.'}
                                 </div>
                               </div>
                             )}
@@ -474,7 +509,7 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                                 </span>
                                 <code
                                   className="debug-media-id"
-                                  title={node.result.mediaId}
+                                  title={safeLogText(node.result.mediaId)}
                                   style={{
                                     minWidth: 0,
                                     flex: '1 1 auto',
@@ -484,13 +519,13 @@ export function DebugLogDrawer({ open, onClose, nodeTitles = {}, activeLiveEvent
                                     fontVariantNumeric: 'tabular-nums',
                                   }}
                                 >
-                                  {node.result.mediaId}
+                                  {safeLogText(node.result.mediaId)}
                                 </code>
                                 <button
                                   type="button"
                                   className="debug-copy-btn"
                                   style={{ flexShrink: 0 }}
-                                  onClick={() => handleCopy(node.result!.mediaId!, node.nodeId)}
+                                  onClick={() => handleCopy(safeLogText(node.result!.mediaId), node.nodeId)}
                                   title="Sao chép Media ID"
                                   aria-label="Sao chép Media ID"
                                 >

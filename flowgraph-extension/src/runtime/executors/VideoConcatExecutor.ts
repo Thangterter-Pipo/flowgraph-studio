@@ -6,6 +6,68 @@ import { stitchInBrowser, stitchWait } from '../stitch/BrowserStitchEngine';
 import { NativeStitchBridge, nativeCompatible } from '../stitch/NativeStitchBridge';
 import type { StitchArtifact } from '../stitch/StitchArtifactStore';
 import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import {
+  EXTEND_LINEAGE_CONFIG_KEY,
+  EXTEND_PRUNED_INDICES_KEY,
+  expandStitchLineage,
+} from '../stitch/ExtendPrefixDedup';
+
+const MIN_BROWSER_STITCH_TIMEOUT_MS = 1_000;
+const BASE_BROWSER_STITCH_TIMEOUT_MS = 180_000;
+const MAX_DYNAMIC_BROWSER_STITCH_TIMEOUT_MS = 600_000;
+const MAX_EXPLICIT_BROWSER_STITCH_TIMEOUT_MS = 900_000;
+
+function estimateTargetSeconds(clipCount: number, config: Record<string, unknown>): number {
+  const expected = Number(config.expectedDurationSeconds);
+  if (Number.isFinite(expected) && expected > 0) return Math.min(180, expected);
+  const rawDurations = config.clipDurationsSeconds;
+  if (rawDurations !== undefined && rawDurations !== null && rawDurations !== '') {
+    try {
+      const parsed = typeof rawDurations === 'string' ? JSON.parse(rawDurations) : rawDurations;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const nums = parsed.map((entry) => Number(entry));
+        if (nums.every((n) => Number.isFinite(n) && n > 0)) {
+          return Math.min(180, nums.reduce((sum, n) => sum + n, 0));
+        }
+      }
+    } catch { /* ignore malformed override here; StitchTimeline fails closed later */ }
+  }
+  return Math.min(180, clipCount * 8);
+}
+
+function hasAudioMasteringConfig(config: Record<string, unknown>): boolean {
+  if (config.normalizeAudioLoudness === true || config.normalizeAudioLoudness === 'true') return true;
+  const fade = config.audioCrossfadeSeconds;
+  if (fade === undefined || fade === null || fade === '') return false;
+  if (typeof fade === 'number') return Number.isFinite(fade) && fade > 0;
+  const trimmed = String(fade).trim();
+  if (/^\d+(?:\.\d+)?ms$/i.test(trimmed)) return Number(trimmed.slice(0, -2)) > 0;
+  if (/^\d+(?:\.\d+)?s?$/i.test(trimmed)) return Number(trimmed.replace(/s$/i, '')) > 0;
+  return false;
+}
+
+/**
+ * Scales the Browser Stitch deadline with clip count, target timeline duration,
+ * and audio mastering work (LUFS loudness / crossfades), while keeping a bounded
+ * upper cap (`600s` dynamic / `900s` explicit) and instant AbortSignal cancellation.
+ */
+export function computeBrowserStitchTimeoutMs(
+  clipCount: number,
+  config: Record<string, unknown>,
+): number {
+  const explicitRaw = config.browserStitchTimeoutMs;
+  if (explicitRaw !== undefined && explicitRaw !== null && explicitRaw !== '') {
+    const explicit = Number(explicitRaw);
+    if (Number.isFinite(explicit)) {
+      return Math.max(MIN_BROWSER_STITCH_TIMEOUT_MS, Math.min(MAX_EXPLICIT_BROWSER_STITCH_TIMEOUT_MS, Math.round(explicit)));
+    }
+  }
+  const safeClips = Math.max(1, Math.min(32, Math.floor(Number.isFinite(clipCount) ? clipCount : 1)));
+  const targetSeconds = estimateTargetSeconds(safeClips, config);
+  const audioHeadroomMs = hasAudioMasteringConfig(config) ? 60_000 : 0;
+  const dynamicMs = 60_000 + Math.round(targetSeconds * 4_500) + safeClips * 12_000 + audioHeadroomMs;
+  return Math.max(BASE_BROWSER_STITCH_TIMEOUT_MS, Math.min(MAX_DYNAMIC_BROWSER_STITCH_TIMEOUT_MS, dynamicMs));
+}
 
 export class VideoConcatExecutor implements NodeExecutor {
   readonly kind = 'videoConcat';
@@ -35,10 +97,11 @@ export class VideoConcatExecutor implements NodeExecutor {
     context.context?.throwIfAborted?.();
     if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });
     // Extend continuations carry their lineage (source, extension, ...): expand
-    // it so the film contains every clip, dropping consecutive duplicates.
-    const videos = this.inputs(context)
-      .flatMap((video) => video.segments?.length ? video.segments : [video])
-      .filter((video, index, all) => index === 0 || all[index - 1].mediaId !== video.mediaId);
+    // it and record which adjacent pairs originated from Extend lineage so
+    // OfflineStitchEngine can deduplicate already-merged Flow Extend outputs
+    // (proven via prefix duration + frame verification) without touching
+    // explicitly user-wired clips or standalone continuations.
+    const { videos, extendContinuationIndices } = expandStitchLineage(this.inputs(context));
     const projectId = context.context.activeProject?.projectId ?? videos[0].projectId;
     if (!projectId || videos.some((video) => video.projectId !== projectId)) {
       throw new RuntimeError('PROJECT_ISOLATION', 'All Stitch inputs must belong to the active project.');
@@ -160,24 +223,39 @@ export class VideoConcatExecutor implements NodeExecutor {
       const cancelBrowser = () => browserAbort.abort();
       signal?.addEventListener('abort', cancelBrowser, {once:true});
       if(signal?.aborted) cancelBrowser();
-      const requestedTimeout = Number(context.config.browserStitchTimeoutMs ?? 180000);
-      const timeout = Number.isFinite(requestedTimeout) ? Math.max(1000,Math.min(600000,requestedTimeout)) : 180000;
+      const timeout = computeBrowserStitchTimeoutMs(sources.length, context.config);
       let deadlineReached = false;
       const timer = setTimeout(()=>{deadlineReached=true;browserAbort.abort();},timeout);
+      const prunedExtendParents: number[] = [];
+      const stitchConfig = extendContinuationIndices.length > 0
+        ? {
+            ...context.config,
+            [EXTEND_LINEAGE_CONFIG_KEY]: extendContinuationIndices,
+            [EXTEND_PRUNED_INDICES_KEY]: prunedExtendParents,
+          }
+        : context.config;
       try {
         // Await compositor cleanup before starting a different render engine.
-        artifact = await (this.options.browserStitch ?? stitchInBrowser)(sources,context.config,browserAbort.signal);
+        artifact = await (this.options.browserStitch ?? stitchInBrowser)(sources,stitchConfig,browserAbort.signal);
         if(deadlineReached) throw new RuntimeError('TIMEOUT','Browser Stitch exceeded its deadline.');
       } catch(error) {
         if(signal?.aborted) throw new RuntimeError('CANCELLED','Stitch was cancelled.');
-        const recoverable = error instanceof RuntimeError && (
-          error.code==='TIMEOUT'||error.code==='MEDIA_FAILED'||(deadlineReached&&error.code==='CANCELLED'));
-        if(!recoverable || (error instanceof RuntimeError&&error.reason==='RENDER_CLEANUP_UNCONFIRMED')
-          || !nativeCompatible(context.config) || sources.some(s=>!s.startsWith('data:video/mp4;base64,'))) throw error;
+        const effectiveError = deadlineReached && (!(error instanceof RuntimeError) || error.code === 'CANCELLED' || error.code === 'TIMEOUT')
+          ? new RuntimeError('TIMEOUT', 'Browser Stitch exceeded its deadline.')
+          : error;
+        const recoverable = effectiveError instanceof RuntimeError && (
+          effectiveError.code==='TIMEOUT'||effectiveError.code==='MEDIA_FAILED');
+        const prunedSet = new Set(prunedExtendParents);
+        const nativeClips = sources
+          .map((source,index)=>({source,mediaId:sourceIds[index]}))
+          .filter((_,index)=>!prunedSet.has(index));
+        if(!recoverable || (effectiveError instanceof RuntimeError&&effectiveError.reason==='RENDER_CLEANUP_UNCONFIRMED')
+          || !nativeCompatible(context.config) || nativeClips.length < 2
+          || nativeClips.some(c=>!c.source.startsWith('data:video/mp4;base64,'))) throw effectiveError;
         phase='native-fallback';
-        console.warn('[FlowGraph] FALLBACK_TRIGGERED', {nodeId:context.nodeId,reason:deadlineReached?'TIMEOUT':error instanceof RuntimeError?error.reason??error.code:'UNKNOWN'});
+        console.warn('[FlowGraph] FALLBACK_TRIGGERED', {nodeId:context.nodeId,reason:deadlineReached?'TIMEOUT':effectiveError instanceof RuntimeError?effectiveError.reason??effectiveError.code:'UNKNOWN'});
         artifact = await (this.options.nativeBridge ?? new NativeStitchBridge()).executeConcat(
-          sources.map((source,index)=>({source,mediaId:sourceIds[index]})),context.config,signal);
+          nativeClips,context.config,signal);
       } finally {clearTimeout(timer);signal?.removeEventListener('abort',cancelBrowser);}
       sources.length=0;sourceOwners.clear();
       if (signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.', { nodeId: context.nodeId });

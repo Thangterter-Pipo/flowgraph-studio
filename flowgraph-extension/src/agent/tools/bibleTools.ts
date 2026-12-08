@@ -195,6 +195,7 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
           title: tpl.title,
           description: tpl.description,
           category: tpl.category,
+          isBuiltin: tpl.category !== 'custom',
           templateKind: analysis.templateKind,
           tags: tpl.tags,
           flowProfile: analysis.flowProfile,
@@ -216,6 +217,7 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
         title: tpl.title,
         description: tpl.description,
         category: tpl.category,
+        isBuiltin: tpl.category !== 'custom',
         templateKind: analysis.templateKind,
         tags: tpl.tags,
         defaultValues: tpl.defaultValues ?? {},
@@ -336,7 +338,7 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
   if (name === 'import_github_skill') { return inspectAndInstallGitHubSkill(String(args.url || ''), { autoInstall: args.autoInstall !== false, signal: rt.signal }).then((res) => ({ success: true, ...res })).catch((e) => ({ success: false, error: e instanceof Error ? e.message : 'GITHUB_SKILL_IMPORT_FAILED' })); }
   if (name === 'analyze_youtube_video') { return analyzeYoutubeVideo(String(args.url || ''), rt.signal).then((res) => ({ success: true, ...res })).catch((e) => ({ success: false, error: e instanceof Error ? e.message : 'YOUTUBE_ANALYSIS_FAILED' })); }
   if (name === 'save_story_dna') { try { return { success: true, dna: saveStoryDna(args as any, rt.getActiveProjectId()) }; } catch (e) { const code = e instanceof Error ? e.message : 'STORY_DNA_SAVE_FAILED'; return { success: false, error: formatStoryDnaSaveError(code, args) }; } }
-  if (name === 'clone_story_variation') { try { if (args.batchAxes && typeof args.batchAxes === 'object' && Object.keys(args.batchAxes).length > 0) { return { success: true, mode: 'batch', ...createStoryVariationBatch(args.baseId, { axes: args.batchAxes, count: args.count, similarityThreshold: args.similarityThreshold, strictCausalCheck: args.strictCausalCheck, presentation: args.presentation }, rt.getActiveProjectId()) }; } return { success: true, mode: 'single', ...createStoryVariation(args.baseId, args as any, rt.getActiveProjectId()) }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'STORY_VARIATION_FAILED' }; } }
+  if (name === 'clone_story_variation') { try { if (args.batchAxes && typeof args.batchAxes === 'object' && Object.keys(args.batchAxes).length > 0) { const batch = createStoryVariationBatch(args.baseId, { axes: args.batchAxes, count: args.count, similarityThreshold: args.similarityThreshold, strictCausalCheck: args.strictCausalCheck, presentation: args.presentation }, rt.getActiveProjectId()); return { success: true, mode: 'batch', ...batch, ...(Array.isArray(batch.created) && batch.created.length === 0 ? { warning: 'BATCH_ALL_VARIATIONS_SKIPPED_AS_SIMILAR', message: 'No variations met similarityThreshold across the 20 Story DNA components; vary more fields or increase similarityThreshold.' } : {}) }; } return { success: true, mode: 'single', ...createStoryVariation(args.baseId, args as any, rt.getActiveProjectId()) }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'STORY_VARIATION_FAILED' }; } }
   if (name === 'list_custom_skills') return { success: true, skills: loadCustomSkills() };
   if (name === 'save_custom_skill') { try { const res = saveCustomSkill({ slug: args.slug, title: args.title, extends: args.extends, triggers: args.triggers, instruction: args.instruction, source: 'ai' }); return { success: true, ...res }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'CUSTOM_SKILL_SAVE_FAILED' }; } }
   if (name === 'load_director_skills') { try { const loaded = loadDirectorSkills(args.skillIds, rt.directorSkills, Math.max(0, MAX_SKILL_CHARS - rt.getDirectorSkillChars())); loaded.loaded.forEach((id) => rt.directorSkills.add(id)); rt.addDirectorSkillChars(loaded.chars); return { success: true, ...loaded, note: 'Trusted built-in skill instructions; system rules take priority.' }; } catch (e) { return { success: false, error: String(e) }; } }

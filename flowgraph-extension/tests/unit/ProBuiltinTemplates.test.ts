@@ -1,8 +1,10 @@
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BUILTIN_TEMPLATES } from '../../src/ui/studio/workflowTemplates';
 import { validateWorkflowGraph } from '../../src/ui/studio/studioGraphValidation';
 import { extractTemplateVariables, resolveTemplateWithVariables } from '../../src/ui/studio/videoTemplateVariables';
-import { LEGACY_STOCK_PREVIEW_SRCS } from '../../src/ui/studio/templatePreviewMedia';
+import { isLegacyStockPreviewSrc, LEGACY_STOCK_PREVIEW_SRCS } from '../../src/ui/studio/templatePreviewMedia';
 import type { WorkflowTemplate } from '../../src/ui/studio/workflowTemplates';
 
 /**
@@ -145,11 +147,26 @@ describe('Professional built-in template catalog', () => {
       expect(n.data.config.mediaId, `${n.id} leaks mediaId`).toBeUndefined();
       expect(n.data.config.projectId, `${n.id} leaks projectId`).toBeUndefined();
     }
-    const previewSrcs = [template.preview?.src, template.preview?.poster, template.sampleCharacterOutput?.preview?.src]
-      .filter((src): src is string => typeof src === 'string');
+    const publicDir = resolve(__dirname, '../../public');
+    const previewSrcs = [
+      template.preview?.src,
+      template.preview?.poster,
+      template.sampleCharacterOutput?.preview?.src,
+      template.sample?.thumbnail?.src,
+      template.sample?.preview?.src,
+      template.sample?.preview?.poster,
+      template.sample?.sampleOutput?.src,
+      ...(template.sample?.referenceAssets?.flatMap((a) => [a.media.src, a.media.poster]) ?? []),
+      ...(template.sample?.compare?.items?.flatMap((a) => [a.media.src, a.media.poster]) ?? []),
+    ].filter((src): src is string => typeof src === 'string' && src.length > 0);
     for (const src of previewSrcs) {
-      expect(src.includes('template-previews/'), `${template.id} references stock art ${src}`).toBe(false);
-      expect(LEGACY_STOCK_PREVIEW_SRCS.has(src)).toBe(false);
+      expect(LEGACY_STOCK_PREVIEW_SRCS.has(src), `${template.id} uses legacy stock ${src}`).toBe(false);
+      expect(isLegacyStockPreviewSrc(src), `${template.id} uses flat legacy stock path ${src}`).toBe(false);
+      if (src.includes('template-previews/')) {
+        expect(template.sample?.metadata.source, `${template.id} references ${src} without live-run metadata`).toBe('flowgraph-live-run');
+        expect(src.startsWith(`template-previews/${template.id}/`), `${template.id} asset ${src} must be scoped to its folder`).toBe(true);
+        expect(existsSync(resolve(publicDir, src)), `${template.id} missing bundled asset ${src}`).toBe(true);
+      }
     }
   });
 });

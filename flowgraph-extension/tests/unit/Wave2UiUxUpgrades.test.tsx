@@ -274,6 +274,65 @@ describe('Wave 2 — Zoom 45% 6-State Status Indicators', () => {
     expect(container.querySelector(`.node-status-bar.status-${expectedState}`)).toBeTruthy();
     expect(screen.getByText(expectedLabel)).toBeInTheDocument();
   });
+
+  it('keeps storyboardSplit top chrome clipped, body unpinned from 16:9 ratio, and Shot 1–9 handles clear of header across idle/running/success/failed states', () => {
+    const css = readFileSync(resolve(__dirname, '../../src/ui/studio/professional-workspace.css'), 'utf8');
+    expect(css).toContain('.flow-card-stitch .flow-card-top-chrome');
+    expect(css).toMatch(/\.flow-card-top-chrome\s*\{[^}]*overflow:\s*hidden;/s);
+    expect(css).toMatch(/\.storyboardSplit\.has-media-surface\s+\.flow-card-body[\s\S]*flex:\s*1 1 auto;[\s\S]*margin:\s*10px 14px 12px;/);
+
+    const idleNode = node('sb-idle', 'storyboardSplit', 0, 0);
+    const { container, rerender } = render(
+      <WorkflowNode {...({ id: idleNode.id, data: idleNode.data, selected: false } as ComponentProps<typeof WorkflowNode>)} />,
+    );
+    const card = container.querySelector<HTMLElement>('.flow-card-stitch.storyboardSplit')!;
+    expect(card.style.minHeight).toBe('416px');
+    expect(card.style.minWidth).toBe('336px');
+    const previewContainer = container.querySelector<HTMLElement>('.media-preview-container')!;
+    expect(previewContainer.style.aspectRatio).toBe('');
+    const outAnchors = Array.from(container.querySelectorAll<HTMLElement>('.single-port-anchor.out'));
+    expect(outAnchors).toHaveLength(9);
+    expect(outAnchors[0].style.top).toBe('19%');
+    expect(outAnchors[8].style.top).toBe('91%');
+
+    const runningNode = node('sb-run', 'storyboardSplit', 0, 0, { status: 'running' });
+    rerender(
+      <WorkflowNode {...({ id: runningNode.id, data: runningNode.data, selected: false } as ComponentProps<typeof WorkflowNode>)} />,
+    );
+    expect(container.querySelector('.flow-card-top-chrome > .node-status-bar.status-running')).toBeTruthy();
+    expect(container.querySelector('.flow-card-top-chrome > .flow-card-header')).toBeTruthy();
+    expect(screen.getByText('Đang tạo ảnh…')).toBeInTheDocument();
+
+    const successNode = node('sb-ok', 'storyboardSplit', 0, 0, {
+      status: 'success',
+      result: {
+        type: 'image',
+        mediaId: 'sb-media-1',
+        previewUrl: 'data:image/png;base64,grid',
+        shotPreviews: Array.from({ length: 9 }, (_, i) => ({
+          shotIndex: i + 1,
+          previewUrl: `data:image/png;base64,shot${i + 1}`,
+          mediaId: `shot-${i + 1}`,
+        })),
+      },
+    });
+    rerender(
+      <WorkflowNode {...({ id: successNode.id, data: successNode.data, selected: false } as ComponentProps<typeof WorkflowNode>)} />,
+    );
+    expect(container.querySelectorAll('.storyboard-shot-tile')).toHaveLength(9);
+    expect(screen.getByText(/9 khung cảnh đã tách/i)).toBeInTheDocument();
+
+    const failedNode = node('sb-err', 'storyboardSplit', 0, 0, {
+      status: 'failed',
+      errorCode: 'MEDIA_FAILED',
+      errorMessage: 'Storyboard upload failed',
+    });
+    rerender(
+      <WorkflowNode {...({ id: failedNode.id, data: failedNode.data, selected: false } as ComponentProps<typeof WorkflowNode>)} />,
+    );
+    expect(container.querySelector('.flow-card-top-chrome > .node-status-bar.status-error')).toBeTruthy();
+    expect(container.querySelector('.node-error-banner')).toBeTruthy();
+  });
 });
 
 describe('Wave 2 — Selective Retry & 100% Vietnamese Localization', () => {

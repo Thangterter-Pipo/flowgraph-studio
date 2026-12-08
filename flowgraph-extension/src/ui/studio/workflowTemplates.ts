@@ -4,7 +4,7 @@ import {
   STANDARD_FLOW_RECOMMENDED_SECONDS,
   type VideoTemplateValues,
 } from './videoTemplateVariables';
-import { defaultPreviewForTemplate, LEGACY_STOCK_PREVIEW_SRCS } from './templatePreviewMedia';
+import { defaultPreviewForTemplate, isLegacyStockPreviewSrc } from './templatePreviewMedia';
 import {
   TEMPLATE_STORAGE_KEY,
   attachSampleCharacterOutputToNodes,
@@ -17,11 +17,19 @@ import {
   type SampleCharacterOutputSpec,
   type StandardFlowDurationSpec,
   type TemplatePreviewMedia,
+  type TemplateSampleAsset,
+  type TemplateSampleAssetRole,
+  type TemplateSampleCompare,
+  type TemplateSampleCompareMode,
+  type TemplateSampleMetadata,
+  type TemplateSamplePackage,
   type WorkflowDurationFormulaSpec,
   type WorkflowTemplate,
 } from './customTemplateStorage';
 import { CHARACTER_AND_SHORT_TEMPLATES } from './builtinTemplates/characterAndShortTemplates';
 import { PRODUCTION_WORKFLOW_TEMPLATES } from './builtinTemplates/productionWorkflowTemplates';
+import { PRACTICAL_WORKFLOW_TEMPLATES } from './builtinTemplates/practicalWorkflowTemplates';
+import { attachBuiltinSampleMedia } from './builtinTemplates/templateSampleMedia';
 
 export {
   TEMPLATE_STORAGE_KEY,
@@ -34,6 +42,12 @@ export {
   type SampleCharacterOutputSpec,
   type StandardFlowDurationSpec,
   type TemplatePreviewMedia,
+  type TemplateSampleAsset,
+  type TemplateSampleAssetRole,
+  type TemplateSampleCompare,
+  type TemplateSampleCompareMode,
+  type TemplateSampleMetadata,
+  type TemplateSamplePackage,
   type WorkflowDurationFormulaSpec,
   type WorkflowTemplate,
 };
@@ -135,13 +149,15 @@ export function buildTemplateNodesFromPromptTemplate(
 
 /**
  * Professional built-in catalog: character/short templates plus production-grade
- * multi-stage workflows. Built-ins ship without stock preview art (the UI shows a
- * neutral placeholder) and are never run through custom-template sanitizers.
+ * multi-stage workflows. Built-ins attach verified live-run samples via
+ * `templateSampleMedia.ts`; any template without a sample yet shows an honest
+ * neutral empty state and is never backed by stock art.
  */
 export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
   ...CHARACTER_AND_SHORT_TEMPLATES,
   ...PRODUCTION_WORKFLOW_TEMPLATES,
-];
+  ...PRACTICAL_WORKFLOW_TEMPLATES,
+].map(attachBuiltinSampleMedia);
 
 export function loadAllTemplates(storage?: Pick<Storage, 'getItem'>): WorkflowTemplate[] {
   try {
@@ -153,7 +169,7 @@ export function loadAllTemplates(storage?: Pick<Storage, 'getItem'>): WorkflowTe
       ? parsed.map((tpl) => {
           const sanitizedNodes = Array.isArray(tpl.nodes) ? sanitizeTemplateNodes(tpl.nodes) : [];
           const hasLegacyStockPreview = Boolean(
-            tpl.preview?.src && LEGACY_STOCK_PREVIEW_SRCS.has(tpl.preview.src),
+            isLegacyStockPreviewSrc(tpl.preview?.src) || isLegacyStockPreviewSrc(tpl.preview?.poster),
           );
           const preview = (!tpl.preview || hasLegacyStockPreview)
             ? defaultPreviewForTemplate({ ...tpl, nodes: sanitizedNodes })

@@ -487,6 +487,142 @@ describe('UniversalStoryEngine -> VideoIntent End-to-End Bridge & Network Resili
     expect(res.actionableWarnings.some((w) => w.includes('ABSTRACT_BUZZWORD_OVERLOAD'))).toBe(true);
   });
 
+  it('propagates dna.forbiddenDrift Anti-drift locks into video shot prompts while keeping <= 1150 chars without compaction', async () => {
+    const s = createRunner();
+    const planned = await s.runner.executeTool('plan_video_workflow', {
+      intent: {
+        genre: 'family heartwarming 3D animation',
+        durationSeconds: 10,
+        aspectRatio: '16:9',
+        style: '3D Stylized Pixar-like, warm honey-gold morning light, soft depth of field',
+        entities: [
+          {
+            id: 'mam',
+            description: 'Tiny round seed with speckled chestnut shell, big amber eyes, bright-green sprout tuft',
+            consistency: 'strict',
+            dna: {
+              ageGender: 'Newborn seed, gender-neutral',
+              face: 'Round face, big curious amber eyes, tiny smile',
+              hair: 'Bright-green sprout tuft with two leaves',
+              wardrobe: 'Smooth chestnut shell with cream speckles',
+              proportions: 'Tiny marble-sized round body',
+              accessories: 'Single dewdrop on sprout',
+              personality: 'Curious, brave, stubbornly hopeful',
+              forbiddenDrift: 'Never humanoid limbs or adult face; keep seed shape, sprout tuft',
+            },
+          },
+          {
+            id: 'ong_tu',
+            description: 'Elderly Vietnamese gardener with weathered kind face, straw hat, faded linen apron',
+            consistency: 'strict',
+            dna: {
+              ageGender: 'Elderly Vietnamese man, 70s',
+              face: 'Kind wrinkled smile, grey moustache',
+              hair: 'Short grey hair under straw hat',
+              wardrobe: 'Faded linen shirt, brown apron',
+              proportions: 'Slightly stooped, gentle hands',
+              accessories: 'Wide straw hat, small watering can',
+              personality: 'Patient, quiet, tender',
+              forbiddenDrift: 'Always straw hat outdoors; seen from behind or in soft profile only',
+            },
+          },
+        ],
+        shots: [
+          {
+            id: 'S1',
+            strategy: 'reference',
+            durationSeconds: 4,
+            boundary: 'initial',
+            action: 'The tiny round seed wakes inside a wooden drawer as golden light widens',
+            camera: 'Slow push-in, eye-level macro',
+            environment: 'Old wooden drawer interior',
+            lighting: 'Warm golden light shaft',
+            audio: 'Wood creak, distant birdsong, No music',
+            speakerIds: [],
+            entityIds: ['mam'],
+          },
+          {
+            id: 'S2',
+            strategy: 'reference',
+            durationSeconds: 6,
+            boundary: 'match_cut',
+            action: 'Time-lapse bloom: the sprout grows into a small sunflower while the gardener smiles warmly in soft profile',
+            camera: 'Wide pull-back revealing rooftop garden',
+            environment: 'Rooftop garden in morning light',
+            lighting: 'Warm golden morning light',
+            audio: 'Morning birdsong chorus, soft breeze, No music',
+            speakerIds: [],
+            entityIds: ['mam', 'ong_tu'],
+          },
+        ],
+      },
+    }) as {
+      success: boolean;
+      error?: string;
+      actionableWarnings: string[];
+      warnings: string[];
+      graph: { nodes: Array<{ alias: string; config: Record<string, string> }> };
+    };
+
+    expect(planned.success, planned.error).toBe(true);
+    expect(planned.actionableWarnings).toEqual([]);
+    expect(planned.warnings.filter((w) => w.includes('auto-compacted'))).toEqual([]);
+
+    const shot0Prompt = planned.graph.nodes.find((n) => n.alias === 'shot0p')?.config.prompt ?? '';
+    const shot1Prompt = planned.graph.nodes.find((n) => n.alias === 'shot1p')?.config.prompt ?? '';
+    expect(shot0Prompt.length).toBeLessThanOrEqual(1150);
+    expect(shot1Prompt.length).toBeLessThanOrEqual(1150);
+    expect(shot0Prompt).not.toContain('…');
+    expect(shot1Prompt).not.toContain('…');
+    expect(shot0Prompt).toContain('mam: Tiny round seed');
+    expect(shot0Prompt).toContain('Anti-drift: Never humanoid limbs or adult face');
+    expect(shot1Prompt).toContain('ong_tu: Elderly Vietnamese gardener');
+    expect(shot1Prompt).toContain('Anti-drift: Always straw hat outdoors; seen from behind or in soft profile only');
+    expect(auditPrompt(shot0Prompt).filter((i) => i.severity !== 'INFO')).toEqual([]);
+    expect(auditPrompt(shot1Prompt).filter((i) => i.severity !== 'INFO')).toEqual([]);
+
+    // Tight budget case: when full forbiddenDrift clauses would cross 1150 chars, dynamic camera/motion clauses still fit without forcing compaction
+    const tightPlan = compileVideoIntent({
+      genre: '3D animated drama',
+      durationSeconds: 4,
+      aspectRatio: '16:9',
+      style: '3D stylized animation, soft morning light',
+      entities: [
+        {
+          id: 'hero',
+          consistency: 'strict',
+          description: 'Small green sprout creature with big round amber eyes and brown jacket',
+          dna: {
+            face: 'Big amber eyes',
+            forbiddenDrift: 'keep warm jacket color, never humanoid limbs, seen from behind or in soft profile only, keep matte foliage texture across sunlit frames, never add extra glasses or wings or accessories',
+          },
+        },
+      ],
+      shots: [
+        {
+          id: 'S1',
+          strategy: 'reference',
+          durationSeconds: 4,
+          boundary: 'initial',
+          action: 'Hero steps onto a sun-warmed stone ledge above the courtyard and gazes toward the bright horizon as morning wind bends every leaf across the railing and dust motes shimmer around clay pots '.repeat(2).trim(),
+          camera: 'Slow crane-up over the courtyard parapet wall',
+          environment: 'Detailed terracotta courtyard rooftop lined with pots, wet stone tiles, weathered plaster archways, and glowing morning mist',
+          lighting: 'Warm golden morning sunlight with soft blue shadows across the tiles and shimmering dust',
+          audio: 'Soft wind gusts, distant sparrows, rustling green foliage, stone scrape, No music',
+          speakerIds: [],
+          entityIds: ['hero'],
+        },
+      ],
+    }, 'proj-tight');
+
+    const tightPrompt = tightPlan.nodes.find((n) => n.alias === 'shot0p')?.config.prompt ?? '';
+    expect(tightPrompt.length).toBeLessThanOrEqual(1150);
+    expect(tightPrompt).not.toContain('…');
+    expect(tightPlan.warnings.some((w) => w.includes('auto-compacted'))).toBe(false);
+    expect(tightPrompt).toContain('Anti-drift:');
+    expect(tightPrompt).toMatch(/never humanoid limbs|seen from behind or in soft profile/i);
+  });
+
   it('supports @ template mention autocomplete, filtering, insertion, and director context expansion', () => {
     const all = listTemplateMentionOptions();
     expect(all.length).toBeGreaterThan(0);

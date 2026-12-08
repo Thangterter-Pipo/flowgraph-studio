@@ -765,19 +765,126 @@ html body .studio-app .media-first-node .single-port-anchor.out {
 }
 
 /* ==========================================================================
-   STORYBOARD 9-GRID SPLITTER: Compact 9-port density + full-bleed grid well
+   STORYBOARD 9-GRID SPLITTER: Compact 9-port density + full-height inset grid well
    ========================================================================== */
-.studio-app .flow-card-stitch.storyboardSplit {
+html body .studio-app .flow-card-stitch.media-first-node.storyboardSplit {
   display: flex;
   flex-direction: column;
 }
 
-.studio-app .flow-card-stitch.storyboardSplit .media-stage-box,
-.studio-app .flow-card-stitch.storyboardSplit .flow-card-body {
+html body .studio-app .flow-card-stitch.media-first-node.storyboardSplit.has-media-surface .flow-card-body,
+html body .studio-app .flow-card-stitch.media-first-node.storyboardSplit .flow-card-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  width: auto;
+  min-height: 0;
+  margin: 10px 14px 12px;
+  border-radius: 10px;
+}
+
+html body .studio-app .flow-card-stitch.storyboardSplit .node-error-banner {
+  margin: 8px 14px 0;
+}
+
+html body .studio-app .flow-card-stitch.storyboardSplit .media-stage-box,
+html body .studio-app .flow-card-stitch.storyboardSplit .media-preview-container {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border-radius: 9px;
+}
+
+html body .studio-app .flow-card-stitch.storyboardSplit .image-preview-wrap {
+  position: relative;
+  inset: auto;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+}
+
+html body .studio-app .flow-card-stitch.storyboardSplit .placeholder-art.empty-media-well {
+  position: relative;
+  inset: auto;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  padding: 16px;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.studio-app .storyboard-shot-grid-shell {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+  box-sizing: border-box;
+}
+
+.studio-app .storyboard-shot-grid {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.studio-app .storyboard-shot-tile {
+  position: relative;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #0f141e;
+  aspect-ratio: 16 / 9;
+}
+
+html[data-theme*="light"] .studio-app .storyboard-shot-tile {
+  background: #e2e8f0;
+}
+
+.studio-app .storyboard-shot-badge {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: rgba(10, 14, 22, 0.78);
+  color: #e2e8f0;
+  pointer-events: none;
+}
+
+.studio-app .storyboard-shot-grid-caption {
+  font-size: 11px;
+  font-weight: 600;
+  color: #94a3b8;
+  line-height: 1.2;
+}
+
+html[data-theme*="light"] .studio-app .storyboard-shot-grid-caption {
+  color: #475569;
 }
 
 .studio-app .flow-card-stitch.storyboardSplit .single-port-anchor.out .single-port-button {
@@ -805,12 +912,24 @@ html body .studio-app .media-first-node .single-port-anchor.out {
    ZOOM-OUT 45% LEGIBLE 6-STATE NODE INDICATORS (Monochrome Minimal, No Glow)
    Top indicator strip + crisp text/icon badge distinguishable at 45%-50% zoom.
    ========================================================================== */
+html body .studio-app .flow-card-stitch .flow-card-top-chrome {
+  position: relative;
+  width: 100%;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 11px 11px 0 0;
+}
+
+html body .studio-app .flow-card-stitch.collapsed-node .flow-card-top-chrome {
+  border-radius: 11px;
+}
+
 .studio-app .flow-card-stitch .node-status-bar {
   position: relative;
   width: 100%;
   height: 5px;
   flex: 0 0 5px;
-  border-radius: 11px 11px 0 0;
+  border-radius: 0;
   box-shadow: none;
   z-index: 5;
 }

@@ -340,8 +340,18 @@ export const FLOW_FRAME_PICKER_SELECT_EXACT_SRC = `function (id, fp, projectId) 
   const thumb = row.querySelector('.asset-thumbnail,img');
   if (!row.isConnected || !thumb || !visible(thumb)) return { state: 'missing', search };
   const clickTarget = row.closest?.('button') || row;
+  // Record the detail preview shown BEFORE we change the selection. If the exact row
+  // was not already active, that preview belongs to another asset (usually row 0) and
+  // must never be accepted later as the exact asset's fresh /asb/ token.
+  const wasActive = clickTarget.classList?.contains('asset-item-active') || clickTarget.getAttribute?.('aria-selected') === 'true';
+  const priorDetailFps = [...root.querySelectorAll('img')]
+    .filter((img) => !img.closest('flow-add-menu-asset-item'))
+    .flatMap((img) => [img.currentSrc, img.src, img.getAttribute('src')])
+    .map((u) => fingerprint(u))
+    .filter(Boolean)
+    .filter((v, i, a) => a.indexOf(v) === i);
   clickTarget.click();
-  return { state: 'selected', search };
+  return { state: 'selected', search, wasActive: Boolean(wasActive), priorDetailFps };
 }`;
 
 /**
@@ -352,8 +362,12 @@ export const FLOW_FRAME_PICKER_SELECT_EXACT_SRC = `function (id, fp, projectId) 
  * Angular commits selection to the exact requested `mediaId`/`expectedFp` (preventing
  * 0ms race commits of stale row 0), and return `{ x, y }` so callers can also fall
  * back to a real CDP pointer click if a synthetic `.click()` does not dismiss the picker.
+ * `staleFps` lists detail-preview fingerprints observed BEFORE the exact row was
+ * selected. When verified, `detailFp` reports the /asb/ token Flow shows for the exact
+ * asset (which may be a fresh token different from the gallery tile's), so callers can
+ * verify the bound frame chip against it.
  */
-export const FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC = `function (id, fp, projectId, forceDomClick) {
+export const FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC = `function (id, fp, projectId, forceDomClick, staleFps) {
   if (!location.pathname.includes('/project/' + projectId) || location.pathname.includes('/edit/')) {
     return { state: 'closed' };
   }
@@ -399,16 +413,54 @@ export const FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC = `function (id, fp, projectId,
   );
   const activeMatched = activeRows.length === 1 && matchesTarget(activeRows[0]);
   const detailMatched = detailImgs.length > 0 && detailImgs.some((img) => matchesTarget(img));
+  // Strong identity: the active row names the exact UUID (data-media-id or a
+  // /image/<uuid> thumbnail URL), independent of any /asb/ fingerprint.
+  const matchesTargetStrong = (el) => {
+    if (!el) return false;
+    const imgs = el.tagName === 'IMG' ? [el] : [...el.querySelectorAll('img')];
+    const idEls = [el, ...el.querySelectorAll('[data-media-id],[data-asset-id],[data-id]'), ...imgs].filter(Boolean);
+    const ids = idEls
+      .flatMap((e) => ['data-media-id', 'data-asset-id', 'data-id'].map((k) => e.getAttribute?.(k)?.toLowerCase()))
+      .filter(Boolean);
+    return ids.includes(targetId) || extractUrls(el).some((u) => uuid(u) === targetId);
+  };
+  const detailFps = detailImgs.flatMap((img) => extractUrls(img)).map(fingerprint).filter(Boolean)
+    .filter((v, i, a) => a.indexOf(v) === i);
+  // Mounted gallery tiles (outside the picker and composer) that claim a token.
+  const promptBox = document.querySelector('flow-prompt-box');
+  const galleryOwners = (token) => [...document.querySelectorAll('[data-media-id]')]
+    .filter((tile) => !root.contains(tile) && !(promptBox && promptBox.contains(tile)))
+    .filter((tile) => {
+      const media = /^(IMG|VIDEO)$/.test(tile.tagName) ? [tile] : [...tile.querySelectorAll('img, video')];
+      return media.some((m) => [m.currentSrc, m.src, m.getAttribute('src')].some((u) => fingerprint(u) === token));
+    })
+    .map((tile) => String(tile.getAttribute('data-media-id') || '').toLowerCase());
+  const stale = Array.isArray(staleFps) ? staleFps : [];
+  const ownedByOtherRow = (token) => findPickerRows(root).some((row) =>
+    !matchesTarget(row) && extractUrls(row).some((u) => fingerprint(u) === token));
+  // Flow re-serves the selected asset under a FRESH /asb/ token in the detail
+  // preview (and then in the bound frame chip) that differs from the gallery
+  // tile's token (live 2026-12-06). Accept that token as the exact asset's
+  // identity only when: the single active row names the exact UUID, the preview
+  // shows exactly one token, that token was not the preview shown before our
+  // selection (stale row 0), and no mounted gallery tile of another asset owns it.
+  const freshDetailFp = activeMatched && matchesTargetStrong(activeRows[0]) && detailFps.length === 1
+    && !stale.includes(detailFps[0])
+    && !ownedByOtherRow(detailFps[0])
+    && !galleryOwners(detailFps[0]).some((owner) => owner !== targetId)
+    ? detailFps[0]
+    : undefined;
 
   let verified = false;
+  let detailFp;
   if (fp) {
     verified = detailImgs.length > 0
       ? detailMatched && (activeRows.length === 0 || activeMatched)
       : activeMatched;
+    if (verified && detailMatched) detailFp = fp;
   } else if (activeMatched) {
     // When expectedAsbFp is unavailable, accept activeMatched unless the visible detail
     // preview image matches a DIFFERENT unselected row's /asb/ token (stale row-0 preview).
-    const detailFps = detailImgs.flatMap((img) => extractUrls(img)).map(fingerprint).filter(Boolean);
     const staleDetailConflict = detailFps.length > 0 && !detailMatched && findPickerRows(root).some((row) => {
       const btn = row.closest?.('button') || row;
       if (activeRows.includes(btn) || matchesTarget(row)) return false;
@@ -418,6 +470,11 @@ export const FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC = `function (id, fp, projectId,
       });
     });
     verified = !staleDetailConflict;
+    if (verified) detailFp = freshDetailFp;
+  }
+  if (!verified && freshDetailFp) {
+    verified = true;
+    detailFp = freshDetailFp;
   }
   if (!verified) {
     return { state: 'selection-pending' };
@@ -429,9 +486,9 @@ export const FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC = `function (id, fp, projectId,
   const y = rect.top + rect.height / 2;
   if (forceDomClick) {
     btn.click();
-    return { state: 'confirmed', x, y };
+    return { state: 'confirmed', x, y, detailFp };
   }
-  return { state: 'ready', x, y };
+  return { state: 'ready', x, y, detailFp };
 }`;
 
 export interface PollOptions {

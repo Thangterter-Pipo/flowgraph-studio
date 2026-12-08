@@ -13,6 +13,13 @@ import {
   parseAudioCrossfadeSeconds,
 } from './StitchAudio';
 import type { MasterMixOptions, MixMetrics } from '../post/MasterAudioMixer';
+import {
+  EXTEND_PRUNED_INDICES_KEY,
+  PREFIX_PROBE_HEIGHT,
+  PREFIX_PROBE_WIDTH,
+  detectMergedExtendParentIndices,
+  parseExtendContinuationIndices,
+} from './ExtendPrefixDedup';
 export type OfflinePostMix={options:MasterMixOptions;onMetrics?:(metrics:MixMetrics)=>void};
 
 const SINGLE_INPUT_CAP = 128 * 1024 * 1024;
@@ -252,6 +259,78 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
       dimensions(width, height);
       dimensions(codedWidth, codedHeight);
       tracks.push({ video: video!, audio: audio!, duration: Math.min(videoEnd, audioEnd), audioEnd, rate, channels, width, height, priming: audioStart < 0 && (codec === 'opus' || codec === 'aac') });
+    }
+    const extendContinuations = parseExtendContinuationIndices(config, tracks.length);
+    if (extendContinuations.length > 0) {
+      stage = 'EXTEND_DEDUP';
+      const probeAccel = config.preferSoftware === true ? 'prefer-software' as const : 'no-preference' as const;
+      const probeCanvas = new OffscreenCanvas(PREFIX_PROBE_WIDTH, PREFIX_PROBE_HEIGHT);
+      try {
+        const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true }) as
+          | (OffscreenCanvasRenderingContext2D & { getImageData?: OffscreenCanvasRenderingContext2D['getImageData'] })
+          | null;
+        if (probeCtx && typeof probeCtx.getImageData === 'function') {
+          const sampleTrackFrames = async (trackIndex: number, timestamps: number[]): Promise<Array<Uint8ClampedArray | null>> => {
+            const out: Array<Uint8ClampedArray | null> = [];
+            const iterator = new VideoSampleSink(tracks[trackIndex].video, { hardwareAcceleration: probeAccel })
+              .samplesAtTimestamps(timestamps);
+            try {
+              for (let k = 0; k < timestamps.length; k += 1) {
+                check();
+                const next = await wait(
+                  iterator.next(),
+                  (result) => { if (!result.done) result.value?.close(); },
+                  CODEC_STEP_WAIT_MS,
+                );
+                const sample = next.value;
+                if (next.done || !sample) {
+                  out.push(null);
+                  break;
+                }
+                try {
+                  if (!Number.isFinite(sample.timestamp) || !Number.isFinite(sample.duration) || sample.duration <= 0) {
+                    out.push(null);
+                    continue;
+                  }
+                  probeCtx.globalAlpha = 1;
+                  probeCtx.fillStyle = 'black';
+                  probeCtx.fillRect(0, 0, PREFIX_PROBE_WIDTH, PREFIX_PROBE_HEIGHT);
+                  sample.draw(probeCtx, 0, 0, PREFIX_PROBE_WIDTH, PREFIX_PROBE_HEIGHT);
+                  const imageData = probeCtx.getImageData(0, 0, PREFIX_PROBE_WIDTH, PREFIX_PROBE_HEIGHT);
+                  out.push(imageData?.data ? new Uint8ClampedArray(imageData.data) : null);
+                } finally {
+                  sample.close();
+                }
+              }
+            } finally {
+              try {
+                await stitchWait(iterator.return(undefined), undefined, CLEANUP_SETTLE_WAIT_MS);
+              } catch { /* best-effort probe iterator teardown */ }
+            }
+            return out;
+          };
+          const prunedParents = await detectMergedExtendParentIndices(tracks, extendContinuations, sampleTrackFrames);
+          if (prunedParents.size > 0) {
+            const sortedPruned = [...prunedParents].sort((a, b) => a - b);
+            const sink = config[EXTEND_PRUNED_INDICES_KEY];
+            if (Array.isArray(sink)) {
+              sink.length = 0;
+              sink.push(...sortedPruned);
+            }
+            for (let i = sortedPruned.length - 1; i >= 0; i -= 1) {
+              tracks.splice(sortedPruned[i], 1);
+            }
+            console.info('[FlowGraph][OfflineStitch] deduplicated merged extend parent tracks', {
+              prunedCount: sortedPruned.length,
+              remainingCount: tracks.length,
+              remainingDurations: tracks.map((t) => Number(t.duration.toFixed(2))),
+            });
+          }
+        }
+      } finally {
+        probeCanvas.width = 0;
+        probeCanvas.height = 0;
+      }
     }
     stage='TIMELINE_VALIDATION';
     const rawDurations = selectStitchClipDurations(tracks.map(t => t.duration), config);

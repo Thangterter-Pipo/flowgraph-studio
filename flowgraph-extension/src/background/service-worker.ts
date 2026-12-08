@@ -80,7 +80,12 @@ import {
   // ProjectCreateData re-exported via accountAndProjects
   type ProjectListData,
 } from '../shared/bridge';
-import { asbFingerprint, chipReferenceIdentity } from './referenceMediaIdentity';
+import {
+  FLOW_READ_REFERENCE_CHIP_IDS_SRC,
+  asbFingerprint,
+  buildReferenceAsbPairs,
+  chipReferenceIdentity,
+} from './referenceMediaIdentity';
 import {
   decideVideoTileArrival,
   editorPromptMatches,
@@ -243,6 +248,7 @@ import {
 const EXTEND_ENGAGE_ATTEMPTS = 3;
 import { extractAsbMediaPairs, extractBatchexecuteUuids, extractGeneratedMediaIds, extractVideoUrlMediaIds, isFlowGenerateRequest, isPromptCarryingBatchexecute } from './swGenerateResponseCapture';
 import { FLOW_FRAME_BINDING_SRC } from './flowFrameBinding';
+import { isAsbFingerprint, rememberVerifiedFrameFps, verifiedFrameFps } from './flowFrameFingerprints';
 import { classifyFlowFailure, extractFlowErrorCode, formatFlowFailureMessage, planFlowFailureResponse } from './flowFailureClassifier';
 
 // At most one generate-response listener is ever live; a new submit replaces a
@@ -2902,6 +2908,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       };
       let expectedStartAsbFp = rpcEntryAsbFp(payload.startImage?.mediaId);
       const expectedEndAsbFp = rpcEntryAsbFp(payload.endImage?.mediaId);
+      // Verified fingerprints = RPC token + any fresh token the frame picker proved
+      // for this exact mediaId during preflight binding (see flowFrameFingerprints).
+      const startFpArg = (id: string | undefined) => JSON.stringify(verifiedFrameFps(payload.projectId, id, [expectedStartAsbFp]));
+      const endFpArg = (id: string | undefined) => JSON.stringify(verifiedFrameFps(payload.projectId, id, [expectedEndAsbFp]));
       const beforeRpcVideoIds = isVideoKind(payload.kind)
         ? beforeRpcEntries
             .filter((entry) => entry.mediaType === 'VIDEO')
@@ -2927,7 +2937,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
       // exact binding drifted between preflight and debugger attachment.
       const exactStartAlreadyBound = payload.kind === 'i2v' && payload.startImage?.mediaId
         ? Boolean((await evalOnPage<{ ok?: boolean }>(
-            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(payload.startImage.mediaId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`,
+            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(payload.startImage.mediaId)}, ${JSON.stringify(payload.projectId)}, 'start', ${startFpArg(payload.startImage.mediaId)})`,
           ))?.ok)
         : false;
 
@@ -3024,7 +3034,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         // Fail closed: confirm the composer now has the exact upstream image as
         // its bound start thumbnail before we allow generation. This prevents
         // an I2V run from using whatever tile happened to be "last selected".
-        let bindCheckExpression = `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startImageId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`;
+        let bindCheckExpression = `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startImageId)}, ${JSON.stringify(payload.projectId)}, 'start', ${startFpArg(startImageId)})`;
         let bindCheck: { ok?: boolean; reason?: string } | undefined;
         if (tileMenuClicked) {
           await pollUntil(async () => {
@@ -3055,8 +3065,9 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           });
           if (pickerResult.asbFp && pickerResult.asbFp !== expectedStartAsbFp) {
             expectedStartAsbFp = pickerResult.asbFp;
-            bindCheckExpression = `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startImageId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`;
           }
+          // Always rebuild: the picker may have proven an extra fresh /asb/ token.
+          bindCheckExpression = `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startImageId)}, ${JSON.stringify(payload.projectId)}, 'start', ${startFpArg(startImageId)})`;
           if (!pickerResult.ok) {
             console.info('[FlowGraph] I2V Start Frame picker did not verify immediately', JSON.stringify({
               startImageId,
@@ -3158,7 +3169,7 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         throwIfGenerationAborted(requestId);
         if (payload.kind === 'i2v') {
           const proof = await evalOnPage<{ ok?: boolean; reason?: string }>(
-            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(payload.startImage?.mediaId ?? '')}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`,
+            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(payload.startImage?.mediaId ?? '')}, ${JSON.stringify(payload.projectId)}, 'start', ${startFpArg(payload.startImage?.mediaId)})`,
           );
           if (!proof?.ok) {
             throw bridgeError('MEDIA_FAILED', `Exact Start Frame changed before Generate (${proof?.reason ?? 'unverified'}). Nothing was submitted.`, false);
@@ -3168,10 +3179,10 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
           const startId = payload.startImage?.mediaId;
           const endId = payload.endImage?.mediaId;
           const startBound = !startId || Boolean((await evalOnPage<{ ok?: boolean }>(
-            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startId)}, ${JSON.stringify(payload.projectId)}, 'start', ${JSON.stringify(expectedStartAsbFp)})`,
+            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(startId)}, ${JSON.stringify(payload.projectId)}, 'start', ${startFpArg(startId)})`,
           ))?.ok);
           const endBound = !endId || Boolean((await evalOnPage<{ ok?: boolean }>(
-            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(endId)}, ${JSON.stringify(payload.projectId)}, 'end', ${JSON.stringify(expectedEndAsbFp)})`,
+            `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(endId)}, ${JSON.stringify(payload.projectId)}, 'end', ${endFpArg(endId)})`,
           ))?.ok);
           if (!canSubmitGenerateWithMediaBindings({
             kind: 'interpolation',
@@ -3192,54 +3203,29 @@ async function handleGenerateWithLease(payload: GeneratePayload, requestId: stri
         }
         if ((payload.kind === 'reference' || payload.kind === 't2i') && payload.imageRefs && payload.imageRefs.length > 0) {
           const expected = payload.imageRefs.map((ref) => ref.mediaId.trim().toLowerCase());
-          const applied = await evalOnPage<string[]>(`(() => {
-            const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
-            const editor = document.querySelector('[data-slate-editor="true"][contenteditable="true"]')
-              || document.querySelector('.ProseMirror[contenteditable="true"]')
-              || document.querySelector('[role="textbox"][contenteditable="true"]');
-            if (!editor) return [];
-            const editorRect = editor.getBoundingClientRect();
-            const swap = [...document.querySelectorAll('button')].find((button) =>
-              [...button.querySelectorAll('i.google-symbols, .google-symbols, i.material-icons')]
-                .some((icon) => (icon.textContent || '').trim() === 'swap_horiz'));
-            const frameRoots = [swap?.previousElementSibling, swap?.nextElementSibling].filter(Boolean);
-            const asbRe = /\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/;
-            const asbToId = new Map();
-            for (const tileImg of document.querySelectorAll('flow-image-tile img[data-media-id]')) {
-              const mid = tileImg.getAttribute('data-media-id')?.match(uuid)?.[0]?.toLowerCase();
-              if (!mid) continue;
-              for (const u of [tileImg.currentSrc, tileImg.getAttribute('src'), tileImg.getAttribute('data-src')]) {
-                const fp = u?.match(asbRe)?.[1];
-                if (!fp) continue;
-                const prev = asbToId.get(fp);
-                if (!prev) asbToId.set(fp, mid);
-                else if (prev !== mid) asbToId.set(fp, '__ambiguous__');
-              }
+          const buildPairs = (entries: ProviderProjectMediaEntry[]) => buildReferenceAsbPairs({
+            rpcEntries: entries,
+            verifiedByMediaId: expected.map((id) => {
+              const entry = entries.find((e) => e.mediaId.toLowerCase() === id);
+              return {
+                mediaId: id,
+                fps: verifiedFrameFps(payload.projectId, id, [
+                  asbFingerprint(entry?.thumbnailUrl || entry?.previewUrl || ''),
+                ]),
+              };
+            }),
+          });
+          let applied = (await evalOnPage<string[]>(
+            `(${FLOW_READ_REFERENCE_CHIP_IDS_SRC})(${JSON.stringify(buildPairs(beforeRpcEntries))})`,
+          )) ?? [];
+          if (!referenceMediaExactlyBound(expected, applied) && (applied.includes('__unverified__') || beforeRpcEntries.length === 0)) {
+            const freshEntries = await fetchProjectMediaIndex(8_000);
+            if (freshEntries.length > 0) {
+              applied = (await evalOnPage<string[]>(
+                `(${FLOW_READ_REFERENCE_CHIP_IDS_SRC})(${JSON.stringify(buildPairs(freshEntries))})`,
+              )) ?? [];
             }
-            const ids = [...document.querySelectorAll('button')]
-              .filter((button) => [...button.querySelectorAll('i.google-symbols, .google-symbols')]
-                .some((icon) => (icon.textContent || '').trim() === 'cancel'))
-              .filter((button) => !frameRoots.some((root) => root.contains(button)))
-              .filter((button) => {
-                const rect = button.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0 && rect.width <= 90 && rect.height <= 90
-                  && rect.bottom >= editorRect.top - 220 && rect.top <= editorRect.bottom + 80;
-              })
-              .map((button) => [...button.querySelectorAll('img, video, [data-media-id]')]
-                .flatMap((element) => [
-                  element.getAttribute?.('data-media-id'), element.getAttribute?.('src'),
-                  element.currentSrc, element.src,
-                ].filter(Boolean).map(String))
-                .map((value) => {
-                  const direct = value.match(uuid)?.[0]?.toLowerCase();
-                  if (direct) return direct;
-                  const fp = value.match(asbRe)?.[1];
-                  const mapped = fp ? asbToId.get(fp) : undefined;
-                  return mapped && uuid.test(mapped) ? mapped : undefined;
-                }).find(Boolean))
-              .filter(Boolean);
-            return [...new Set(ids)];
-          })()`) ?? [];
+          }
           const referenceBound = referenceMediaExactlyBound(expected, applied);
           if (!canSubmitGenerateWithMediaBindings({
             kind: payload.kind,
@@ -5066,8 +5052,22 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
           if (u && !u.includes('/edit/') && hasMenu) break;
           await new Promise((resolve) => setTimeout(resolve, 300));
         }
+        // Re-assert focus emulation and file-chooser interception after leaving /edit/
+        // so a fallback Page.navigate never leaves interception disarmed.
+        await debuggerSendCommand(target, 'Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined);
+        await debuggerSendCommand(target, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined);
+        await debuggerSendCommand(target, 'Page.setInterceptFileChooserDialog', { enabled: true });
       }
-      await evaluate<boolean>(`(()=>{const hasPopover=Boolean(document.querySelector('.cdk-overlay-container [role="menu"], .mat-mdc-menu-panel'))||[...document.querySelectorAll('.cdk-overlay-container [role="dialog"]')].some((d)=>!/(?:rights to this image|rights to use this image|quyền sử dụng hình ảnh này)/i.test((d.textContent||'').normalize('NFC')));if(hasPopover){document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}return true})()`).catch(() => false);
+      const hadOverlay = await evaluate<boolean>(`(()=>{const hasPopover=Boolean(document.querySelector('.cdk-overlay-container [role="menu"], .mat-mdc-menu-panel'))||[...document.querySelectorAll('.cdk-overlay-container [role="dialog"]')].some((d)=>!/(?:rights to this image|rights to use this image|quyền sử dụng hình ảnh này)/i.test((d.textContent||'').normalize('NFC')));if(hasPopover){document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));}return Boolean(hasPopover||document.querySelector('.cdk-overlay-container .mat-menu-panel-exit-animation'));})()`).catch(() => false);
+      if (hadOverlay) {
+        const clearDeadline = Date.now() + 1_200;
+        while (Date.now() < clearDeadline) {
+          check();
+          const stillMounted = await evaluate<boolean>(`Boolean(document.querySelector('.cdk-overlay-container [role="menu"], .cdk-overlay-container .mat-mdc-menu-panel, .cdk-overlay-container .mat-menu-panel-exit-animation'))`).catch(() => false);
+          if (!stillMounted) break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }
     }
     const baseFileName = (payload.fileName || 'upload.png').replace(/[^a-zA-Z0-9._-]/g, '_');
     const ext = payload.mimeType === 'image/jpeg' ? '.jpg' : payload.mimeType === 'image/webp' ? '.webp' : payload.mimeType === 'image/gif' ? '.gif' : '.png';
@@ -5098,7 +5098,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
       const buttons=[...document.querySelectorAll('.cdk-overlay-container button')].filter((b)=>{
         const r=b.getBoundingClientRect(),s=getComputedStyle(b);
         const label=(b.innerText||'').normalize('NFC').replace(/\\s+/g,' ').trim();
-        return b.getAttribute('role')!=='tab'&&!/tệp tải lên|uploaded|assets|library/i.test(label)&&/tải lên|upload/i.test(label)&&!b.disabled&&!b.matches(':disabled')&&b.getAttribute('aria-disabled')!=='true'&&!b.hidden&&r.width>0&&r.height>0&&s.display!=='none'&&s.visibility==='visible'&&s.opacity!=='0';
+        return !b.closest?.('.mat-menu-panel-exit-animation')&&b.getAttribute('role')!=='tab'&&!/tệp tải lên|uploaded|assets|library/i.test(label)&&/tải lên|upload/i.test(label)&&!b.disabled&&!b.matches(':disabled')&&b.getAttribute('aria-disabled')!=='true'&&!b.hidden&&r.width>0&&r.height>0&&s.display!=='none'&&s.visibility==='visible'&&s.opacity!=='0';
       });
       if(buttons.length!==1)return null;
       const button=buttons[0],r=button.getBoundingClientRect();
@@ -5173,7 +5173,52 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
       armed = false;
     }
     await assertProject();
-    if (unexpectedChooser || invalidChooser || choosers.length !== 1) throw bridgeError('UI_NOT_READY', 'Exact upload chooser was missing or ambiguous.', false);
+    // Live Flow 2026-12-06: in a non-focused window right after /edit/ -> arrow_back,
+    // .mat-mdc-menu-panel.add-menu can stall at transform:scale(0.8)/opacity:0 and
+    // drop a single CDP pointer click without firing Page.fileChooserOpened.
+    // Recover ONCE ONLY when zero choosers fired (never on unexpected/invalid/duplicate),
+    // using a trusted CDP userGesture DOM click on the exact unique Upload button so
+    // Chrome still emits a real intercepted Page.fileChooserOpened event.
+    if (!unexpectedChooser && !invalidChooser && choosers.length === 0) {
+      const exactUploadBtnFilter = `const buttons=[...document.querySelectorAll('.cdk-overlay-container button')].filter((b)=>{
+        const r=b.getBoundingClientRect(),s=getComputedStyle(b);
+        const label=(b.innerText||'').normalize('NFC').replace(/\\s+/g,' ').trim();
+        return !b.closest?.('.mat-menu-panel-exit-animation')&&b.getAttribute('role')!=='tab'&&!/tệp tải lên|uploaded|assets|library/i.test(label)&&/tải lên|upload/i.test(label)&&!b.disabled&&!b.matches(':disabled')&&b.getAttribute('aria-disabled')!=='true'&&!b.hidden&&r.width>0&&r.height>0&&s.display!=='none'&&s.visibility==='visible'&&s.opacity!=='0';
+      });`;
+      const hasExactUploadBtn = await evaluate<boolean>(`(()=>{${exactUploadBtnFilter}return buttons.length===1;})()`).catch(() => false);
+      if (!hasExactUploadBtn) {
+        const reopened = await evaluate<boolean>(`(()=>{const ready=(x)=>x.getBoundingClientRect().width>0&&!x.disabled&&x.getAttribute('aria-disabled')!=='true';const all=[...document.querySelectorAll('button')];const mediaMenus=all.filter((x)=>/add media|trình đơn thêm nội dung nghe nhìn/i.test(x.getAttribute('aria-label')||'')&&ready(x));const buttons=mediaMenus.length>0?mediaMenus:all.filter((x)=>x.matches('.add-menu-trigger')&&ready(x));if(buttons.length!==1)return false;buttons[0].click();return true})()`).catch(() => false);
+        if (reopened) {
+          await waitForUpload(() => evaluate<boolean>(`(()=>{${exactUploadBtnFilter}return buttons.length===1;})()`), Boolean, 3_000);
+        }
+      }
+      await assertProject();
+      check();
+      if (!unexpectedChooser && !invalidChooser && choosers.length === 0) {
+        armed = true;
+        try {
+          const ugRes = await debuggerSendCommand(uploadTarget, 'Runtime.evaluate', {
+            expression: `(()=>{${exactUploadBtnFilter}if(buttons.length!==1)return false;buttons[0].click();return true;})()`,
+            returnByValue: true,
+            awaitPromise: true,
+            userGesture: true,
+          }) as { result?: { value?: boolean } } | undefined;
+          if (ugRes?.result?.value) {
+            await waitForUpload(async () => invalidChooser || choosers.length > 0, Boolean, 3_500);
+          }
+        } finally {
+          armed = false;
+        }
+        await assertProject();
+      }
+    }
+    if (unexpectedChooser || invalidChooser || choosers.length !== 1) {
+      throw bridgeError(
+        'UI_NOT_READY',
+        `Exact upload chooser was missing or ambiguous (count=${choosers.length}, unexpected=${unexpectedChooser ? 1 : 0}, invalid=${invalidChooser ? 1 : 0}).`,
+        false,
+      );
+    }
     const resolved = await debuggerSendCommand(target, 'DOM.resolveNode', { backendNodeId: choosers[0], objectGroup }) as { object?: { objectId?: string } };
     const objectId = resolved?.object?.objectId;
     if (!objectId) throw bridgeError('UI_NOT_READY', 'Actual upload chooser input could not be resolved.', false);
@@ -5263,8 +5308,31 @@ void uploadImageViaFlowTab;
 async function handleMediaUpload(payload: MediaUploadPayload): Promise<NormalizedMediaRef> {
   // 1. Thử upload trực tiếp qua DOM tab Google Flow (đảm bảo ảnh xuất hiện 100% trong Gallery dự án)
   // DOM upload may already have submitted, or be awaiting user consent.
-  // Preserve any error; a second API upload is never safe here.
-  const domRes = await uploadImageViaFlowTabDom(payload);
+  // Preserve any post-click/submission error; a second API upload is never safe here.
+  // Only strictly pre-submission UI layout shifts (thrown before cdpClickAt / chooser
+  // arming) are safely retried up to 2 times after a brief settle pause.
+  const isRetryablePreSubmitUiShift = (error: unknown): boolean => {
+    if (!error || typeof error !== 'object') return false;
+    const err = error as { code?: unknown; retryable?: unknown; message?: unknown };
+    return err.code === 'UI_NOT_READY'
+      && err.retryable === true
+      && typeof err.message === 'string'
+      && /^(?:Flow upload action moved before submission\.|Flow upload action was not available\.)$/.test(err.message);
+  };
+  let domRes: { mediaId: string } | undefined;
+  const maxPreSubmitAttempts = 3;
+  for (let attempt = 1; attempt <= maxPreSubmitAttempts; attempt += 1) {
+    try {
+      domRes = await uploadImageViaFlowTabDom(payload);
+      break;
+    } catch (error) {
+      if (attempt < maxPreSubmitAttempts && isRetryablePreSubmitUiShift(error)) {
+        await new Promise((resolve) => setTimeout(resolve, 350 * attempt));
+        continue;
+      }
+      throw error;
+    }
+  }
   if (domRes?.mediaId) {
     return {
       mediaId: domRes.mediaId,
@@ -5848,8 +5916,13 @@ async function bindRealtimeStartImage(
   };
   const clickAt = (x: number, y: number) => cdpClickAt(target, x, y, 70);
   let expectedAsbFp = '';
-  const buildBoundExpr = (fp: string) =>
-    `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'start', ${JSON.stringify(fp)}))?.ok)`;
+  // Extra fingerprints proven by the frame picker (Flow's fresh /asb/ token for the
+  // exact-UUID row). Verified identities only; never guessed.
+  let pickerVerifiedFps: string[] = [];
+  const buildBoundExpr = (fp: string) => {
+    const fps = verifiedFrameFps(expectedProjectId, mediaId, [fp, ...pickerVerifiedFps]);
+    return `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'start', ${JSON.stringify(fps)}))?.ok)`;
+  };
   let boundExpression = buildBoundExpr(expectedAsbFp);
   const isBound = () => evaluate<boolean>(boundExpression);
 
@@ -5885,10 +5958,9 @@ async function bindRealtimeStartImage(
         cachedRpcEntries,
         clearStaleEndOnModeSwitch: true,
       });
-      if (res.asbFp && res.asbFp !== expectedAsbFp) {
-        expectedAsbFp = res.asbFp;
-        boundExpression = buildBoundExpr(expectedAsbFp);
-      }
+      if (res.asbFps?.length) pickerVerifiedFps = res.asbFps;
+      if (res.asbFp && res.asbFp !== expectedAsbFp) expectedAsbFp = res.asbFp;
+      boundExpression = buildBoundExpr(expectedAsbFp);
       return res.ok;
     };
 
@@ -6053,7 +6125,7 @@ async function bindRealtimeEndImage(
     }
     return response.result?.value as T;
   };
-  const endBoundExpression = `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'end'))?.ok)`;
+  const endBoundExpression = `Boolean(((${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, 'end', ${JSON.stringify(verifiedFrameFps(expectedProjectId, mediaId))}))?.ok)`;
 
   try {
     try {
@@ -6097,7 +6169,7 @@ async function bindFrameSlotViaPicker(options: {
   requestId?: string;
   cachedRpcEntries?: ProviderProjectMediaEntry[];
   clearStaleEndOnModeSwitch?: boolean;
-}): Promise<{ ok: boolean; reason?: string; asbFp?: string }> {
+}): Promise<{ ok: boolean; reason?: string; asbFp?: string; asbFps?: string[] }> {
   const {
     target,
     tab,
@@ -6283,8 +6355,16 @@ async function bindFrameSlotViaPicker(options: {
     currentFp = asbFingerprint(gallery.thumbnail) ?? '';
   }
 
+  // Flow re-serves the exact asset under a FRESH /asb/ token in the picker detail
+  // preview and the bound frame chip (≠ gallery tile token, live 2026-12-06). The
+  // confirm helper reports that token only while the exact-UUID row is active and
+  // the preview is provably not stale; it is then an extra verified fingerprint.
+  let pickerFp = '';
+  let staleDetailFps: string[] = [];
+  let rpcFallbackFp = '';
+  const verifiedFps = () => verifiedFrameFps(expectedProjectId, mediaId, [currentFp, pickerFp, rpcFallbackFp]);
   const verifyBound = () => evaluate<{ ok?: boolean; reason?: string }>(
-    `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, ${JSON.stringify(slot)}, ${JSON.stringify(currentFp)})`,
+    `(${FLOW_FRAME_BINDING_SRC})(${JSON.stringify(mediaId)}, ${JSON.stringify(expectedProjectId)}, ${JSON.stringify(slot)}, ${JSON.stringify(verifiedFps())})`,
   );
 
   // 1. Ensure VIDEO_FRAMES ("Khung hình" / "Frames") mode is active so swap_horiz
@@ -6539,13 +6619,15 @@ async function bindFrameSlotViaPicker(options: {
         if (!gallery.title && refreshed.title) gallery.title = refreshed.title;
         currentFp = asbFingerprint(gallery.thumbnail) ?? '';
       }
-      const selection = await evaluate<{ state: 'selected' | 'missing' | 'ambiguous'; search: boolean }>(
+      const selection = await evaluate<{ state: 'selected' | 'missing' | 'ambiguous'; search: boolean; wasActive?: boolean; priorDetailFps?: string[] }>(
         `(${FLOW_FRAME_PICKER_SELECT_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)})`,
       );
       if (selection.state === 'ambiguous') {
         throw bridgeError('MEDIA_FAILED', 'Multiple identical assets in Flow frame picker.', false);
       }
       if (selection.state === 'selected') {
+        // The preview shown before we switched rows belongs to another asset.
+        staleDetailFps = selection.wasActive ? [] : (selection.priorDetailFps ?? []).filter((fp) => typeof fp === 'string');
         matched = true;
         break;
       }
@@ -6610,6 +6692,8 @@ async function bindFrameSlotViaPicker(options: {
     let lastConfirmSettle = -10;
     let pendingReclicks = 0;
     let secondClickSent = false;
+    let lastReadyFp = '';
+    const staleArg = JSON.stringify(staleDetailFps);
     for (let settle = 0; settle < 28; settle += 1) {
       throwIfGenerationAborted(requestId);
       if ((await verifyBound())?.ok) break;
@@ -6617,10 +6701,12 @@ async function bindFrameSlotViaPicker(options: {
         state: 'closed' | 'no-confirm-button' | 'selection-pending' | 'ready' | 'confirmed';
         x?: number;
         y?: number;
+        detailFp?: string;
       }>(
-        `(${FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)}, false)`,
+        `(${FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)}, false, ${staleArg})`,
       ).catch(() => ({ state: 'closed' as const }));
       if (confirmState.state === 'selection-pending') {
+        lastReadyFp = '';
         if (pendingReclicks < 2 && (settle === 2 || settle === 6)) {
           pendingReclicks += 1;
           await evaluate<{ state?: string }>(
@@ -6632,13 +6718,26 @@ async function bindFrameSlotViaPicker(options: {
         continue;
       }
       if (confirmState.state === 'ready' && confirmAttempts < 3 && settle - lastConfirmSettle >= 3) {
+        const reportedFp = (confirmState as { detailFp?: unknown }).detailFp;
+        const freshFp = typeof reportedFp === 'string' && reportedFp !== currentFp ? reportedFp : '';
+        if (freshFp && !pickerFp) {
+          // Fresh-token identity must be stable across two consecutive reads
+          // before we commit, so a mid-transition preview is never recorded.
+          if (freshFp !== lastReadyFp) {
+            lastReadyFp = freshFp;
+            await sleep(200);
+            continue;
+          }
+          pickerFp = freshFp;
+          rememberVerifiedFrameFps(expectedProjectId, mediaId, [freshFp]);
+        }
         confirmAttempts += 1;
         lastConfirmSettle = settle;
         if (confirmAttempts === 2 && confirmState.x !== undefined && confirmState.y !== undefined) {
           await clickAt(confirmState.x, confirmState.y).catch(() => undefined);
         } else {
           await evaluate<{ state?: string }>(
-            `(${FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)}, true)`,
+            `(${FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC})(${JSON.stringify(normalizedId)}, ${JSON.stringify(currentFp)}, ${JSON.stringify(expectedProjectId)}, true, ${staleArg})`,
           ).catch(() => undefined);
         }
         if (confirmAttempts >= 2) await pumpHiddenVirtualScrollFrame(target);
@@ -6664,10 +6763,28 @@ async function bindFrameSlotViaPicker(options: {
     return Boolean(finalCheck?.ok);
   }, { timeoutMs: Math.min(6_000, START_FRAME_BIND_VERIFY_TIMEOUT_MS), intervalMs: 250 });
 
+  // The slot holds an /asb/ token no mounted tile claims and that differs from the
+  // gallery token. PROJECT_MEDIA RPC is an authoritative mediaId -> thumbnail map;
+  // if it names exactly this token for the requested mediaId, that is proof too.
+  if (!finalCheck?.ok && finalCheck?.reason === 'source-tile-missing') {
+    const rpcTile = await lookupProjectMediaViaRpc(true).catch(() => null);
+    const rpcFp = rpcTile?.found ? asbFingerprint(rpcTile.thumbnail) ?? '' : '';
+    if (rpcFp && !verifiedFps().includes(rpcFp)) {
+      rpcFallbackFp = rpcFp;
+      finalCheck = await verifyBound();
+      if (finalCheck?.ok) rememberVerifiedFrameFps(expectedProjectId, mediaId, [rpcFp]);
+    }
+  }
+
+  if (finalCheck?.ok && pickerFp) {
+    console.info('[FlowGraph] frame slot verified via picker-proven fresh /asb/ token', JSON.stringify({ slot, mediaId }));
+  }
+
   return {
     ok: Boolean(finalCheck?.ok),
     reason: finalCheck?.reason,
     asbFp: currentFp,
+    asbFps: verifiedFps(),
   };
 }
 
@@ -7127,42 +7244,60 @@ async function bindRealtimeReferenceMedia(
     return response.result?.value as T;
   };
   const clickAt = (point: { x: number; y: number }): Promise<void> => cdpClickAt(target, point.x, point.y, 70);
-  const referenceIdsExpression = `(() => {
-    if(location.pathname.includes('/edit/'))return [];
-    const editor=document.querySelector('flow-base-prompt-box .ProseMirror[contenteditable="true"],flow-base-prompt-box [data-slate-editor="true"][contenteditable="true"],flow-base-prompt-box [role="textbox"][contenteditable="true"]');
-    const composer=editor?.closest('flow-base-prompt-box');
-    if(!composer)return [];
-    const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const pathId=/\\/image\\/([0-9a-f-]{36})(?:[/?#]|$)/i;
-    const asbRe=/\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/;
-    const asbToId=new Map();
-    for(const tileImg of document.querySelectorAll('flow-image-tile img[data-media-id]')){
-      const mid=tileImg.getAttribute('data-media-id')?.toLowerCase();
-      if(!mid||!uuid.test(mid))continue;
-      for(const u of [tileImg.currentSrc,tileImg.getAttribute('src'),tileImg.getAttribute('data-src')]){
-        const fp=u?.match(asbRe)?.[1];
-        if(!fp)continue;
-        const prev=asbToId.get(fp);
-        if(!prev)asbToId.set(fp,mid);
-        else if(prev!==mid)asbToId.set(fp,'__ambiguous__');
+  let cachedRpcMediaIndex: ProviderProjectMediaEntry[] | null = null;
+  const lookupProjectMediaViaRpc = async (id: string, forceRefresh = false): Promise<{ found: boolean; title: string; thumbnail: string } | null> => {
+    if (tab.id === undefined) return null;
+    if (!cachedRpcMediaIndex || forceRefresh) {
+      try {
+        const response = await timeoutable(runFlowBatchPageRpc({
+          tabId: tab.id,
+          rpcId: FLOW_BATCH_RPC.PROJECT_MEDIA,
+          fReq: buildFlowProjectMediaRequest(expectedProjectId),
+          maxText: 12_000_000,
+        }), 8_000);
+        const rpcPayload = firstFlowBatchPayload(response.text, FLOW_BATCH_RPC.PROJECT_MEDIA);
+        cachedRpcMediaIndex = extractProviderProjectMediaIndex(rpcPayload, expectedProjectId);
+      } catch {
+        return null;
       }
     }
-    const chips=[...composer.querySelectorAll('flow-image-ingredient-chip button.chip-container,button.chip-container[aria-label="Ingredient"],button.chip-container[aria-label="Thành phần"]')].filter(b=>{const r=b.getBoundingClientRect();return r.width&&r.height});
-    return chips.map(b=>{
-      if(b.getAttribute('aria-busy')==='true')return '__pending__';
-      const i=b.querySelector('img');
-      const ids=[b,i,b.closest('flow-ingredient-chip,flow-image-ingredient-chip')].filter(Boolean).flatMap(e=>['data-media-id','data-asset-id','data-id'].map(k=>e.getAttribute(k))).filter(v=>v&&uuid.test(v));
-      for(const u of [i?.currentSrc,i?.getAttribute('src'),i?.getAttribute('data-src')]){
-        const id=u?.match(pathId)?.[1];
-        if(id&&uuid.test(id))ids.push(id);
-        const fp=u?.match(asbRe)?.[1];
-        const mapped=fp?asbToId.get(fp):undefined;
-        if(mapped&&uuid.test(mapped))ids.push(mapped);
-      }
-      const exact=[...new Set(ids.map(id=>id.toLowerCase()))];
-      return exact.length===1?exact[0]:'__unverified__';
+    const match = cachedRpcMediaIndex.find((entry) => entry.mediaId.toLowerCase() === id.toLowerCase());
+    if (!match) return null;
+    return {
+      found: true,
+      title: String(match.prompt || '').trim(),
+      thumbnail: match.thumbnailUrl || match.previewUrl || '',
+    };
+  };
+  const recordUnambiguousAsbFp = (id: string, rawUrlOrFp: string | undefined): void => {
+    const value = (rawUrlOrFp ?? '').trim();
+    const fp = asbFingerprint(value) ?? (isAsbFingerprint(value) ? value : undefined);
+    if (!fp) return;
+    const targetLower = id.toLowerCase();
+    const ownedByOtherInRpc = (cachedRpcMediaIndex ?? []).some((entry) => {
+      if (entry.mediaId.toLowerCase() === targetLower) return false;
+      return asbFingerprint(entry.thumbnailUrl || entry.previewUrl || '') === fp;
     });
-  })()`;
+    if (ownedByOtherInRpc) return;
+    rememberVerifiedFrameFps(expectedProjectId, id, [fp]);
+  };
+  const readBoundReferenceIds = async (): Promise<string[]> => {
+    const buildPairs = () => buildReferenceAsbPairs({
+      rpcEntries: cachedRpcMediaIndex ?? [],
+      verifiedByMediaId: mediaIds.map((id) => ({
+        mediaId: id,
+        fps: verifiedFrameFps(expectedProjectId, id),
+      })),
+    });
+    let ids = (await evaluate<string[]>(`(${FLOW_READ_REFERENCE_CHIP_IDS_SRC})(${JSON.stringify(buildPairs())})`)) ?? [];
+    if (ids.includes('__unverified__') && cachedRpcMediaIndex === null) {
+      await lookupProjectMediaViaRpc(mediaIds[0], true);
+      if (cachedRpcMediaIndex !== null) {
+        ids = (await evaluate<string[]>(`(${FLOW_READ_REFERENCE_CHIP_IDS_SRC})(${JSON.stringify(buildPairs())})`)) ?? [];
+      }
+    }
+    return ids;
+  };
 
   try {
     try {
@@ -7176,7 +7311,7 @@ async function bindRealtimeReferenceMedia(
     }
     await ensureInputReachable(target);
     // Idempotency: an exact bound set is already valid. Do not destroy it.
-    if (JSON.stringify(await evaluate<string[]>(referenceIdsExpression)) === JSON.stringify(mediaIds)) {
+    if (JSON.stringify(await readBoundReferenceIds()) === JSON.stringify(mediaIds)) {
       return { ok: true, mediaIds };
     }
 
@@ -7265,7 +7400,7 @@ async function bindRealtimeReferenceMedia(
         if (!removed.removed) break;
         await new Promise((resolve) => setTimeout(resolve, 300));
       }
-      if ((await evaluate<string[]>(referenceIdsExpression)).length > 0) {
+      if ((await readBoundReferenceIds()).length > 0) {
         throw bridgeError('PREFLIGHT_FAILED', 'Could not clear existing Flow Reference Media.', true);
       }
     };
@@ -7275,31 +7410,6 @@ async function bindRealtimeReferenceMedia(
     // flow-content.google/image/<uuid> in the gallery instead of /asb/<token>.
     // Reloading the project route once makes Flow hydrate /asb/ thumbnails on
     // every gallery tile so picker items match fail-closed via asbFingerprint.
-    let cachedRpcMediaIndex: ProviderProjectMediaEntry[] | null = null;
-    const lookupProjectMediaViaRpc = async (id: string, forceRefresh = false): Promise<{ found: boolean; title: string; thumbnail: string } | null> => {
-      if (tab.id === undefined) return null;
-      if (!cachedRpcMediaIndex || forceRefresh) {
-        try {
-          const response = await timeoutable(runFlowBatchPageRpc({
-            tabId: tab.id,
-            rpcId: FLOW_BATCH_RPC.PROJECT_MEDIA,
-            fReq: buildFlowProjectMediaRequest(expectedProjectId),
-            maxText: 12_000_000,
-          }), 8_000);
-          const rpcPayload = firstFlowBatchPayload(response.text, FLOW_BATCH_RPC.PROJECT_MEDIA);
-          cachedRpcMediaIndex = extractProviderProjectMediaIndex(rpcPayload, expectedProjectId);
-        } catch {
-          return null;
-        }
-      }
-      const match = cachedRpcMediaIndex.find((entry) => entry.mediaId.toLowerCase() === id.toLowerCase());
-      if (!match) return null;
-      return {
-        found: true,
-        title: String(match.prompt || '').trim(),
-        thumbnail: match.thumbnailUrl || match.previewUrl || '',
-      };
-    };
 
     const readGalleryTile = (id: string) => evaluate<{ found: boolean; title: string; thumbnail: string } | null>(`((id) => {
       const targetId = String(id || '').toLowerCase();
@@ -7470,7 +7580,7 @@ async function bindRealtimeReferenceMedia(
       // Switching from Frames may promote the existing Start Frame into a chip.
       // Reconcile it below instead of silently accepting a different reference.
 
-      const promotedRefs = await evaluate<string[]>(referenceIdsExpression);
+      const promotedRefs = await readBoundReferenceIds();
       if (JSON.stringify(promotedRefs) === JSON.stringify(mediaIds)) {
         return { ok: true, mediaIds };
       }
@@ -7485,6 +7595,7 @@ async function bindRealtimeReferenceMedia(
       // the Components picker below still matches fail-closed by exact data-media-id
       // or /image/<uuid> and verifies the bound chip identity after selection.
       const galleryTile = await waitGalleryTile(mediaId, needsGalleryReload);
+      recordUnambiguousAsbFp(mediaId, galleryTile?.thumbnail);
       const gallery = {
         title: galleryTile?.title || '',
         thumbnail: galleryTile?.thumbnail || '',
@@ -7600,7 +7711,10 @@ async function bindRealtimeReferenceMedia(
         if (!asbFingerprint(gallery.thumbnail) && attempt > 0 && attempt % 4 === 0) {
           const refreshedTile = (await readGalleryTile(mediaId).catch(() => null))
             ?? (await lookupProjectMediaViaRpc(mediaId, true));
-          if (refreshedTile?.thumbnail) gallery.thumbnail = refreshedTile.thumbnail;
+          if (refreshedTile?.thumbnail) {
+            gallery.thumbnail = refreshedTile.thumbnail;
+            recordUnambiguousAsbFp(mediaId, refreshedTile.thumbnail);
+          }
           if (!gallery.title && refreshedTile?.title) gallery.title = refreshedTile.title;
         }
         // Resolve and click the exact asset in a single DOM transaction.
@@ -7678,13 +7792,32 @@ async function bindRealtimeReferenceMedia(
         return buttons.length===1;
       })()`;
       for(let settle=0;settle<24;settle++){
-        if(JSON.stringify(await evaluate<string[]>(referenceIdsExpression))===expected){directCommit=true;break;}
+        if(JSON.stringify(await readBoundReferenceIds())===expected){directCommit=true;break;}
         confirm=await evaluate<boolean>(confirmExpression);
         if(confirm)break;
         await new Promise(resolve=>setTimeout(resolve,200));
       }
       if(!directCommit){
         if(!confirm)throw bridgeError('UI_NOT_READY','Flow Add to prompt unavailable and no exact media chip was committed.',true);
+        const detailCheck=await evaluate<{fp:string;ownedByOtherDom:boolean}|null>(`((targetId)=>{
+          const imgs=[...document.querySelectorAll('.cdk-overlay-pane img.detail-preview-image, .mobile-overlay img.detail-preview-image')]
+            .filter(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.height>0;});
+          if(imgs.length!==1)return null;
+          const src=imgs[0].currentSrc||imgs[0].getAttribute('src')||imgs[0].src||'';
+          const m=src.match(/\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/);
+          if(!m||!m[1])return null;
+          const fp=m[1];
+          const targetLower=String(targetId||'').toLowerCase();
+          const ownedByOtherDom=[...document.querySelectorAll('flow-image-tile img[data-media-id], flow-tile-container img[data-media-id]')].some(tileImg=>{
+            const mid=String(tileImg.getAttribute('data-media-id')||'').toLowerCase();
+            if(!mid||mid===targetLower)return false;
+            return [tileImg.currentSrc,tileImg.getAttribute('src'),tileImg.getAttribute('data-src'),tileImg.src].some(u=>String(u||'').includes('/asb/'+fp));
+          });
+          return {fp,ownedByOtherDom};
+        })(${JSON.stringify(mediaId)})`).catch(()=>null);
+        if(detailCheck?.fp&&!detailCheck.ownedByOtherDom){
+          recordUnambiguousAsbFp(mediaId, detailCheck.fp);
+        }
         const clicked=await evaluate<boolean>(`(() => {
           const buttons=[...document.querySelectorAll('button')].filter(b=>/^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.innerText||'').trim())&&!b.disabled&&b.getBoundingClientRect().width);
           if(buttons.length!==1)return false;buttons[0].click();return true;
@@ -7693,7 +7826,7 @@ async function bindRealtimeReferenceMedia(
       }
       let confirmed=false;
       for(let attempt=0;attempt<30;attempt++){
-        const applied=await evaluate<string[]>(referenceIdsExpression);
+        const applied=await readBoundReferenceIds();
         if(JSON.stringify(applied)===expected){confirmed=true;break;}
         await new Promise(resolve=>setTimeout(resolve,200));
       }
@@ -7716,7 +7849,7 @@ async function bindRealtimeReferenceMedia(
       }).catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, 180));
     }
-    const applied = await evaluate<string[]>(referenceIdsExpression);
+    const applied = await readBoundReferenceIds();
     if (JSON.stringify(applied) !== JSON.stringify(mediaIds)) {
       throw bridgeError(
         'MEDIA_FAILED',

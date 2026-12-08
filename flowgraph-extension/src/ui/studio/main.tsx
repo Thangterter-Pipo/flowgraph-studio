@@ -2879,8 +2879,8 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
               className={`dock-tab-btn ${debugLogOpen ? 'active' : ''}`}
               aria-pressed={debugLogOpen}
               onClick={() => setDebugLogOpen(!debugLogOpen)}
-              title="Nhật ký hệ thống"
-              aria-label="Nhật ký hệ thống"
+              title="Nhật ký workflow"
+              aria-label="Nhật ký workflow"
             >
               <Terminal size={18} aria-hidden="true" />
               <span>Nhật ký</span>
@@ -3188,10 +3188,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       <React.Suspense fallback={null}>
         {debugLogOpen && (
           <DebugLogDrawer
+            key={JSON.stringify([activeProjectId, activeWorkflowId])}
+            projectId={activeProjectId}
+            workflowId={activeWorkflowId}
             open={debugLogOpen}
             onClose={closeDebugLog}
             nodeTitles={Object.fromEntries(nodes.map((n) => [n.id, n.data.title || n.id]))}
-            activeLiveEvents={liveEvents}
+            activeLiveEvents={liveEvents.filter(event => event.projectId === activeProjectId && event.workflowId === activeWorkflowId && !!activeProjectId)}
             liveStatus={runStatus}
           />
         )}

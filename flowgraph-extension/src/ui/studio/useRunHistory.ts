@@ -13,7 +13,7 @@ import {
 
 // ─── Run History (FG-1103) ─────────────────────────────────────────────────
 
-const RUN_HISTORY_KEY = 'flowgraph.runHistory.v1';
+import { RUN_HISTORY_KEY, RUN_HISTORY_CHANGED, parseRunHistory, safeLogText } from './workflowLog';
 
 export function recordRun(
   events: RuntimeEvent[],
@@ -23,7 +23,7 @@ export function recordRun(
   activeProject?: ActiveProjectState,
   forcedStatus?: 'cancelled',
 ): void {
-  if (!activeProject) return;
+  if (!activeProject?.projectId || !workflowId) return;
 
   const runEvent = [...events]
     .reverse()
@@ -42,7 +42,7 @@ export function recordRun(
   const nodeRuns = events
     .filter(
       (event): event is Extract<RuntimeEvent, { type: 'node' }> =>
-        event.type === 'node' && event.state !== 'queued' && event.state !== 'running',
+        event.type === 'node' && ['success', 'failed', 'skipped'].includes(event.state),
     )
     .map((event) => ({
       nodeId: event.nodeId,
@@ -52,16 +52,16 @@ export function recordRun(
           : event.state === 'skipped'
             ? ('skipped' as const)
             : ('failed' as const),
-      errorCode: event.error?.code,
-      errorMessage: event.error?.message,
-      diagnosticId: event.error?.diagnosticId,
+      errorCode: safeLogText(event.error?.code) || undefined,
+      errorMessage: safeLogText(event.error?.message) || undefined,
+      diagnosticId: safeLogText(event.error?.diagnosticId) || undefined,
       creditsUsed: event.creditsUsed,
       result: event.result
         ? {
             type: event.result.type,
-            mediaId: event.result.mediaId,
-            mimeType: event.result.mimeType,
-            fileName: event.result.fileName,
+            mediaId: safeLogText(event.result.mediaId) || undefined,
+            mimeType: safeLogText(event.result.mimeType) || undefined,
+            fileName: safeLogText(event.result.fileName) || undefined,
           }
         : undefined,
     }));
@@ -69,25 +69,25 @@ export function recordRun(
   const record = {
     runId: runEvent?.type === 'run' ? runEvent.runId : crypto.randomUUID(),
     workflowId,
-    workflowName,
+    workflowName: safeLogText(workflowName),
     status:
       status === 'cancelled'
         ? ('cancelled' as const)
         : status === 'success'
           ? ('success' as const)
-          : ('failed' as const),
+          : status === 'paused' ? ('paused' as const) : ('failed' as const),
     projectId: activeProject.projectId,
-    projectName: activeProject.projectName,
+    projectName: safeLogText(activeProject.projectName),
     startedAt,
     finishedAt: new Date().toISOString(),
     nodeRuns,
-    creditDelta: 0,
   };
 
   try {
-    const history = JSON.parse(localStorage.getItem(RUN_HISTORY_KEY) ?? '[]') as unknown[];
+    const history = parseRunHistory(localStorage.getItem(RUN_HISTORY_KEY));
     history.unshift(record);
     localStorage.setItem(RUN_HISTORY_KEY, JSON.stringify(history.slice(0, 50)));
+    window.dispatchEvent(new Event(RUN_HISTORY_CHANGED));
   } catch {
     // history is best-effort; never block a run on persistence.
   }

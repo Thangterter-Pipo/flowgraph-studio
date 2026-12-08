@@ -5,7 +5,13 @@ import {
   THEME_SETTINGS_STORAGE_KEY,
   type FlowGraphTheme,
 } from '../themeSystem';
-import { getAiApiKey, setAiApiKey } from '../../shared/secretStore';
+import {
+  getAiApiKey,
+  getMcpAuthToken,
+  setAiApiKey,
+  setMcpAuthToken,
+} from '../../shared/secretStore';
+export { THEME_SETTINGS_STORAGE_KEY };
 
 export interface FlowGraphSettings {
   // 1. AI & Gateway
@@ -35,6 +41,11 @@ export interface FlowGraphSettings {
   flowUiPipeline?: boolean;
   pauseAfterImageStage?: boolean;
   directorFullAutopilot?: boolean;
+
+  // 5. MCP Bridge (IDE & Remote Client Integration)
+  mcpBridgeUrl: string;
+  mcpAuthEnabled: boolean;
+  mcpAuthToken: string;
 }
 
 export const DEFAULT_SETTINGS: FlowGraphSettings = {
@@ -61,6 +72,9 @@ export const DEFAULT_SETTINGS: FlowGraphSettings = {
   flowUiPipeline: true,
   pauseAfterImageStage: true,
   directorFullAutopilot: false,
+  mcpBridgeUrl: 'ws://127.0.0.1:3846/fge-mcp',
+  mcpAuthEnabled: false,
+  mcpAuthToken: '',
 };
 
 // The AI gateway key never lives in localStorage: it is kept in
@@ -78,26 +92,62 @@ function migrateLegacyApiKey(parsed: Record<string, unknown>): void {
   }
 }
 
+export function normalizeMcpBridgeUrl(value?: string): string {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed || trimmed === 'ws://127.0.0.1:3846/studio-bridge') {
+    return DEFAULT_SETTINGS.mcpBridgeUrl;
+  }
+  return trimmed;
+}
+
 export function loadSettings(): FlowGraphSettings {
   try {
     const raw = localStorage.getItem(THEME_SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       migrateLegacyApiKey(parsed);
-      const loaded = { ...DEFAULT_SETTINGS, ...parsed, aiApiKey: getAiApiKey() } as FlowGraphSettings;
+      if ('mcpAuthToken' in parsed) {
+        const legacyToken = typeof parsed.mcpAuthToken === 'string' ? parsed.mcpAuthToken.trim() : '';
+        if (legacyToken && !getMcpAuthToken()) {
+          setMcpAuthToken(legacyToken);
+        }
+        delete parsed.mcpAuthToken;
+      }
+      const loaded = {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        aiApiKey: getAiApiKey(),
+        mcpAuthToken: getMcpAuthToken(),
+      } as FlowGraphSettings;
       loaded.theme = normalizeTheme(loaded.theme);
+      loaded.mcpBridgeUrl = normalizeMcpBridgeUrl(loaded.mcpBridgeUrl);
+      loaded.mcpAuthEnabled = Boolean(loaded.mcpAuthEnabled);
       return loaded;
     }
   } catch (e) {
     console.warn('Could not load settings from storage:', e);
   }
-  return { ...DEFAULT_SETTINGS, aiApiKey: getAiApiKey() };
+  return {
+    ...DEFAULT_SETTINGS,
+    aiApiKey: getAiApiKey(),
+    mcpAuthToken: getMcpAuthToken(),
+  };
 }
 
 export function saveSettings(settings: FlowGraphSettings): void {
   try {
     setAiApiKey(settings.aiApiKey);
-    const { aiApiKey: _secret, ...rest } = { ...settings, theme: normalizeTheme(settings.theme) };
+    setMcpAuthToken(settings.mcpAuthToken);
+    const {
+      aiApiKey: _secret,
+      mcpAuthToken: _mcpSecret,
+      ...rest
+    } = {
+      ...settings,
+      theme: normalizeTheme(settings.theme),
+      mcpBridgeUrl: normalizeMcpBridgeUrl(settings.mcpBridgeUrl),
+      mcpAuthEnabled: Boolean(settings.mcpAuthEnabled),
+    };
     localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify(rest));
     applyTheme(rest.theme);
     if (typeof window !== 'undefined') {

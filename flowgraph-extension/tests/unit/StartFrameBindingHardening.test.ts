@@ -287,7 +287,7 @@ describe('FLOW_FRAME_PICKER_SELECT_EXACT_SRC fail-closed exact frame selection',
     document.getElementById('rowBtn-1')!.addEventListener('click', rightSpy);
 
     const res = selectExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID);
-    expect(res).toEqual({ state: 'selected', search: true });
+    expect(res).toEqual({ state: 'selected', search: true, wasActive: false, priorDetailFps: [] });
     expect(wrongSpy).toHaveBeenCalledTimes(0);
     expect(rightSpy).toHaveBeenCalledTimes(1);
   });
@@ -345,7 +345,7 @@ describe('FLOW_FRAME_PICKER_SELECT_EXACT_SRC fail-closed exact frame selection',
     document.getElementById('mRow0')!.addEventListener('click', spy0);
     document.getElementById('mRow1')!.addEventListener('click', spy1);
 
-    expect(selectExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID)).toEqual({ state: 'selected', search: true });
+    expect(selectExactInPicker(TARGET_ID, EXACT_FP, PROJECT_ID)).toEqual({ state: 'selected', search: true, wasActive: false, priorDetailFps: [] });
     expect(spy0).toHaveBeenCalledTimes(0);
     expect(spy1).toHaveBeenCalledTimes(1);
     // Mobile overlay has no desktop confirm button -> caller waits/double-click commits without error.
@@ -407,6 +407,7 @@ describe('FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC 0ms stale-row-0 confirm race prote
       state: 'ready',
       x: 615,
       y: 696,
+      detailFp: EXACT_FP,
     });
     expect(confirmSpy).toHaveBeenCalledTimes(0);
 
@@ -414,6 +415,7 @@ describe('FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC 0ms stale-row-0 confirm race prote
       state: 'confirmed',
       x: 615,
       y: 696,
+      detailFp: EXACT_FP,
     });
     expect(confirmSpy).toHaveBeenCalledTimes(1);
   });
@@ -433,6 +435,7 @@ describe('FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC 0ms stale-row-0 confirm race prote
       state: 'confirmed',
       x: 615,
       y: 696,
+      detailFp: EXACT_FP,
     });
   });
 });

@@ -151,13 +151,6 @@ export function buildProfessionalFilm60(spec: Film60Spec = TIGER_FILM_60): Workf
         { label: '60s (6×10s)', totalDuration: '60s', formula: '6 cảnh × 10s = 60s' },
       ],
     },
-    preview: {
-      kind: 'video',
-      src: 'template-previews/tpl-professional-film60-character-lock.mp4',
-      poster: 'template-previews/tpl-professional-film60-character-lock.jpg',
-      alt: 'Hổ Máy — Trái Tim Rừng Neon 60s',
-      aspect: '16/9',
-    },
     nodes, edges,
   };
 }

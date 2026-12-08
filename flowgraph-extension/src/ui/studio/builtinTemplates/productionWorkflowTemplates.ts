@@ -305,13 +305,18 @@ function buildDialogueTwoShot16s(): WorkflowTemplate {
       'Same location, same framing and same lighting as the previous shot in {bối_cảnh}. {nhân_vật_phụ} answers {nhân_vật} with one short natural line of about eight words, then gives a small nod while {nhân_vật} listens. Camera holds steady with no movement. Clear natural voice and room tone only, no subtitles, no music, no on-screen text. Both characters keep identical faces, wardrobe and positions.',
     ),
     node('dlg-extend', 'extend', 1620, 60, {
-      title: '08 · Extend +8s · Cảnh 2',
-      subtitle: 'Nối tiếp clip gốc trên Flow → 16s',
+      title: '08 · Extend +4s · Cảnh 2',
+      subtitle: 'Nối tiếp clip gốc trên Flow → 12s',
       config: extendConfig(aspect),
     }),
-    node('dlg-download', 'download', 2020, 60, {
-      title: '09 · Xuất đoạn hội thoại 16s',
-      subtitle: 'Clip Flow đã nối dài',
+    node('dlg-stitch', 'videoConcat', 2020, 60, {
+      title: '09 · Stitch clip gốc + đoạn Extend',
+      subtitle: 'Runtime mở rộng lineage từ clip Extend, không ghép lặp clip gốc',
+      config: { transition: 'cut', fps: '24', expectedClipCount: '1', expectedDurationSeconds: '12', outputName: 'dialogue-two-shot.webm' },
+    }),
+    node('dlg-download', 'download', 2420, 60, {
+      title: '10 · Đầu ra hội thoại hoàn chỉnh',
+      subtitle: 'Xem và tải thủ công video đã ghép',
       config: { format: 'Original media', fileName: 'dialogue-two-shot-16s' },
     }),
   ];
@@ -323,14 +328,15 @@ function buildDialogueTwoShot16s(): WorkflowTemplate {
     edge('dlg-e-m1', 'dlg-motion-1', 'prompt', 'dlg-i2v', 'prompt', W_PROMPT),
     edge('dlg-e-clip', 'dlg-i2v', 'video', 'dlg-extend', 'video', W_VIDEO),
     edge('dlg-e-m2', 'dlg-motion-2', 'prompt', 'dlg-extend', 'prompt', W_PROMPT),
-    edge('dlg-e-out', 'dlg-extend', 'video', 'dlg-download', 'media', W_VIDEO),
+    edge('dlg-e-stitch', 'dlg-extend', 'video', 'dlg-stitch', 'videos', W_VIDEO),
+    edge('dlg-e-out', 'dlg-stitch', 'video', 'dlg-download', 'media', W_VIDEO),
   ];
 
   return {
     id: 'tpl-pro-dialogue-two-shot-16s',
     title: 'Hội thoại hai nhân vật · 16s (Ref + Extend)',
     description:
-      'Cảnh đối thoại chuyên nghiệp 16s: 2 ảnh Hero Ref (T2I) → I2V 8s với 2 References → Extend +8s cùng địa điểm. Khuôn mặt, trang phục và ánh sáng được khóa; âm thanh thoại và không khí hiện trường, không nhạc nền.',
+      'Cảnh đối thoại chuyên nghiệp 16s: 2 ảnh Hero Ref (T2I) → I2V 8s với 2 References → Extend +8s cùng địa điểm → Stitch cả clip gốc và đoạn nối. Khuôn mặt, trang phục và ánh sáng được khóa; âm thanh thoại và không khí hiện trường, không nhạc nền.',
     category: 'cinematic',
     templateKind: 'workflow',
     tags: ['Dialogue', 'TwoShot', 'Extend', 'References', '16s', 'Chuyên nghiệp'],
@@ -341,19 +347,19 @@ function buildDialogueTwoShot16s(): WorkflowTemplate {
       'bối_cảnh': 'a quiet small cafe in the afternoon, wooden table by the window, soft sunlight',
       'câu_chuyện': 'Minh invites Lan to start a business together, Lan thinks it over and agrees with a gentle smile',
       'phong_cách_hình_ảnh': 'Cinematic photoreal drama, soft natural window light, shallow depth of field, naturalistic color',
-      'thời_lượng': '16s',
+      'thời_lượng': '12s',
       'tỷ_lệ': '16:9',
     },
     durationFormula: {
       mode: 'extend-chain',
       shotCount: 2,
       secondsPerShot: 8,
-      totalSeconds: 16,
+      totalSeconds: 12,
       extendStages: 1,
-      formulaLabel: '1 gốc 8s + 1 extend × 8s = 16s',
+      formulaLabel: '1 gốc 8s + 1 extend × 4s = 12s',
       presets: [
-        { label: '16s (8s + 8s)', totalDuration: '16s', formula: '1 gốc 8s + 1 extend × 8s = 16s' },
-        { label: '13s (5s + 8s)', totalDuration: '13s', formula: '1 gốc 5s + 1 extend × 8s = 13s' },
+        { label: '12s (8s + 4s)', totalDuration: '12s', formula: '1 gốc 8s + 1 extend × 4s = 12s' },
+        { label: '9s (5s + 4s)', totalDuration: '9s', formula: '1 gốc 5s + 1 extend × 4s = 9s' },
       ],
     },
     nodes,
@@ -511,12 +517,6 @@ function buildUgcAd32s(): WorkflowTemplate {
 // 9 & 10. Existing builders reused as built-ins (no stock preview art).
 // ---------------------------------------------------------------------------
 
-function withoutStockPreview(template: WorkflowTemplate): WorkflowTemplate {
-  const { preview: _preview, ...rest } = template;
-  void _preview;
-  return rest;
-}
-
 /**
  * Cooking shorts use heterogeneous per-shot durations (smart timeline trims).
  * A default `thời_lượng` would make "Dùng mẫu" flatten every clip to
@@ -536,7 +536,7 @@ export const PRODUCTION_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   buildStoryboard9GridFilm(),
   buildDialogueTwoShot16s(),
   buildUgcAd32s(),
-  withoutStockPreview(buildProfessionalFilm60()),
-  withoutDurationBinding(withoutStockPreview(buildCookingShortsWorkflow(LEMONGRASS_CHILI_CHICKEN_SHORTS))),
-  withoutDurationBinding(withoutStockPreview(buildCookingShortsWorkflow(EGG_FRIED_RICE_SHORTS))),
+  buildProfessionalFilm60(),
+  withoutDurationBinding(buildCookingShortsWorkflow(LEMONGRASS_CHILI_CHICKEN_SHORTS)),
+  withoutDurationBinding(buildCookingShortsWorkflow(EGG_FRIED_RICE_SHORTS)),
 ];

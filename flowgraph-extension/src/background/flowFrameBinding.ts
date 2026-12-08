@@ -8,7 +8,10 @@
 //    - Direct URL containing /image/<mediaId> or attribute data-media-id === mediaId.
 //    - Unambiguous /asb/<token> proxy matching EXACTLY one source grid tile with data-media-id === mediaId,
 //      OR (when the source tile is virtualized off-screen and no mounted tile claims that token)
-//      matching a verified expectedAsbFp resolved from Zzl0ze PROJECT_MEDIA RPC for (expectedProjectId, mediaId).
+//      matching a verified expectedAsbFp resolved from Zzl0ze PROJECT_MEDIA RPC for (expectedProjectId, mediaId),
+//      or captured from the frame picker's detail preview while the exact-UUID row was active
+//      (Flow re-serves the same asset under a fresh /asb/ token there; live 2026-12-06).
+//      expectedAsbFp may be a single fingerprint or an array of verified fingerprints.
 // 4. Exactly one image element permitted in the semantic slot; fail-closed on empty or multiple.
 // 5. Project URL must match expected projectId.
 
@@ -86,13 +89,17 @@ export const FLOW_FRAME_BINDING_SRC = `function (mediaId, expectedProjectId, slo
     return { ok: true };
   }
 
-  // Off-screen virtualized tile: if no mounted gallery tile claims this /asb/ token,
-  // accept ONLY an exact match against the verified PROJECT_MEDIA RPC fingerprint.
+  // Off-screen virtualized tile, or Flow re-served the same asset under a fresh
+  // /asb/ token (picker detail preview / bound chip): if no mounted gallery tile
+  // claims this token, accept ONLY an exact match against a verified fingerprint
+  // (PROJECT_MEDIA RPC, or the picker preview captured while the exact-UUID row
+  // was active). Accepts a single fingerprint or a list of verified fingerprints.
+  var expectedFps = (Array.isArray(expectedAsbFp) ? expectedAsbFp : [expectedAsbFp]).filter(function (fp) {
+    return typeof fp === 'string' && /^[A-Za-z0-9_-]{20,}$/.test(fp);
+  });
   if (
     matchingSources.length === 0
-    && typeof expectedAsbFp === 'string'
-    && /^[A-Za-z0-9_-]{20,}$/.test(expectedAsbFp)
-    && slotBase === '/asb/' + expectedAsbFp
+    && expectedFps.some(function (fp) { return slotBase === '/asb/' + fp; })
   ) {
     return { ok: true };
   }

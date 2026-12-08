@@ -11,14 +11,21 @@
 import { redactSensitiveText } from './security';
 
 export const SECRET_STORAGE_KEY = 'flowgraph.secrets.v1';
+export const MCP_SECRET_STORAGE_KEY = 'flowgraph.mcpSecrets.v1';
 
 interface StoredSecrets {
   aiApiKey?: string;
 }
 
+interface StoredMcpSecrets {
+  mcpAuthToken?: string;
+}
+
 let cachedAiApiKey = '';
+let cachedMcpAuthToken = '';
 let hydrated = false;
 let secretEpoch = 0;
+let mcpSecretEpoch = 0;
 
 function normalizeSecretInput(value: unknown): string {
   if (typeof value !== 'string') return '';
@@ -47,11 +54,21 @@ export async function hydrateSecrets(): Promise<void> {
     hydrated = true;
     return;
   }
+  const startMcpEpoch = mcpSecretEpoch;
   try {
     const data = (await storage.get(SECRET_STORAGE_KEY)) as Record<string, StoredSecrets | undefined>;
     const value = normalizeSecretInput(data?.[SECRET_STORAGE_KEY]?.aiApiKey);
     if (value && secretEpoch === startEpoch) {
       cachedAiApiKey = value;
+    }
+    try {
+      const mcpData = (await storage.get(MCP_SECRET_STORAGE_KEY)) as Record<string, StoredMcpSecrets | undefined>;
+      const mcpValue = normalizeSecretInput(mcpData?.[MCP_SECRET_STORAGE_KEY]?.mcpAuthToken);
+      if (mcpValue && mcpSecretEpoch === startMcpEpoch) {
+        cachedMcpAuthToken = mcpValue;
+      }
+    } catch {
+      // Ignore optional MCP secret storage failures when migrating or under minimal mocks.
     }
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -66,6 +83,30 @@ export function secretsHydrated(): boolean {
 
 export function getAiApiKey(): string {
   return cachedAiApiKey;
+}
+
+export function getMcpAuthToken(): string {
+  return cachedMcpAuthToken;
+}
+
+export function setMcpAuthToken(value: string): void {
+  const normalized = normalizeSecretInput(value);
+  cachedMcpAuthToken = normalized;
+  mcpSecretEpoch += 1;
+  const storage = typeof chrome !== 'undefined' ? chrome.storage?.local : undefined;
+  if (!storage) return;
+  try {
+    const op = normalized
+      ? storage.set({ [MCP_SECRET_STORAGE_KEY]: { mcpAuthToken: normalized } })
+      : typeof storage.remove === 'function'
+        ? storage.remove(MCP_SECRET_STORAGE_KEY)
+        : storage.set({ [MCP_SECRET_STORAGE_KEY]: { mcpAuthToken: '' } });
+    void Promise.resolve(op).catch((error) => {
+      console.warn('Could not persist MCP auth token:', error);
+    });
+  } catch (error) {
+    console.warn('Could not persist MCP auth token:', error);
+  }
 }
 
 /** Update the cache immediately and persist in the background. */
@@ -86,6 +127,8 @@ export function setAiApiKey(value: string): void {
 /** Test-only: reset module state between cases. */
 export function resetSecretsForTest(): void {
   cachedAiApiKey = '';
+  cachedMcpAuthToken = '';
   hydrated = false;
   secretEpoch += 1;
+  mcpSecretEpoch += 1;
 }

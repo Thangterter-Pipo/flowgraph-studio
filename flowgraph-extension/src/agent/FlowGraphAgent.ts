@@ -187,7 +187,7 @@ export class FlowGraphAgent {
     const autopilotDirective = fullAutopilot
       ? (noRenderRequested
         ? 'FULL AUTOPILOT TOOL ACCESS ENABLED, but the user explicitly requested NOT to render in this message: you may plan, build, and validate the workflow, and MUST NOT call trigger_render.'
-        : 'FULL AUTOPILOT MODE ENABLED: You have full access to all tools and render approvals are auto-confirmed (destructive canvas clears still require explicit user confirmation). For video creation requests, after plan_video_workflow -> build_planned_video -> auto_layout -> validate_graph succeed, immediately call request_render_approval and trigger_render to start video generation in the same turn. For pure Q&A questions, just answer without editing or rendering.')
+        : 'FULL AUTOPILOT MODE ENABLED: You have full access to all tools and all approvals (including workflow replacement, destructive canvas clears, selective QC repairs, and render approvals) are auto-confirmed. For video creation requests, after plan_video_workflow -> build_planned_video -> auto_layout -> validate_graph succeed, immediately call request_render_approval and trigger_render to start video generation in the same turn. For pure Q&A questions, just answer without editing or rendering.')
       : '';
     if (fullAutopilot) {
       this.emitStep({

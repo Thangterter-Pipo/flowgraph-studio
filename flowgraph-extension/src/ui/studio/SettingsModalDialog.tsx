@@ -14,6 +14,8 @@ import {
   EyeOff,
   FileText,
   RotateCcw,
+  Copy,
+  KeyRound,
 } from 'lucide-react';
 import {
   THEME_DEFINITIONS,
@@ -26,6 +28,7 @@ import {
   saveSettings,
   type FlowGraphSettings,
 } from './SettingsModal';
+import { McpAiPromptGuide } from './mcp/McpAiPromptGuide';
 import {
   DIRECTOR_PROFILE_FILES,
   MAX_DIRECTOR_PROFILE_DOC_CHARS,
@@ -37,6 +40,18 @@ import {
   type DirectorProfileDocs,
   type DirectorProfileKey,
 } from '../../agent/context/DirectorProfileStore';
+import { MASTER_TOOL_DEFS } from '../../agent/tools/masterTools';
+import { QC_REPAIR_TOOL_DEFS } from '../../agent/tools/qcRepairTools';
+import { BIBLE_TOOL_DEFS } from '../../agent/tools/bibleTools';
+import { GRAPH_TOOL_DEFS } from '../../agent/tools/graphTools';
+import { RENDER_TOOL_DEFS } from '../../agent/tools/renderTools';
+
+const DIRECTOR_TOOL_COUNT =
+  MASTER_TOOL_DEFS.length +
+  QC_REPAIR_TOOL_DEFS.length +
+  BIBLE_TOOL_DEFS.length +
+  GRAPH_TOOL_DEFS.length +
+  RENDER_TOOL_DEFS.length;
 
 interface SettingsModalProps {
   open: boolean;
@@ -58,6 +73,12 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   const [profileNotice, setProfileNotice] = useState<string>('');
   const [form, setForm] = useState<FlowGraphSettings>(settings);
   const [showApiKey, setShowApiKey] = useState(false);
+  const [showMcpToken, setShowMcpToken] = useState(false);
+  const [copiedMcpToken, setCopiedMcpToken] = useState(false);
+  const mcpCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (mcpCopyTimerRef.current) clearTimeout(mcpCopyTimerRef.current);
+  }, []);
   const [testStatus, setTestStatus] = useState<{ testing: boolean; message: string; ok?: boolean } | null>(null);
   const [cacheSize, setCacheSize] = useState<string>('Đang tính...');
   const [clearCacheConfirm, setClearCacheConfirm] = useState(false);
@@ -626,6 +647,128 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                     </span>
                   )}
                 </div>
+
+                <div className="mcp-settings-subsection">
+                  <div className="mcp-settings-header">
+                    <h3 className="section-heading">MCP Server &amp; Studio Bridge (Claude Desktop · Cursor · Antigravity)</h3>
+                    <p className="section-tip">
+                      Cho phép agent ngoài điều khiển trực tiếp FlowGraph Studio qua giao thức MCP (44 công cụ Studio + trạng thái Bridge). Khi bật chế độ MCP trên thanh AI Director, Chat AI sẽ tự khóa để tránh xung đột.
+                    </p>
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="settings-mcp-bridge-url">MCP Bridge WebSocket URL</label>
+                    <input
+                      id="settings-mcp-bridge-url"
+                      type="text"
+                      className="form-input"
+                      style={{ minWidth: 0, maxWidth: '100%' }}
+                      value={form.mcpBridgeUrl}
+                      onChange={(e) => update('mcpBridgeUrl', e.target.value)}
+                      placeholder="ws://127.0.0.1:3846/fge-mcp"
+                    />
+                    <span className="input-hint" style={{ lineHeight: 1.45 }}>
+                      Mặc định local là <code>ws://127.0.0.1:3846/fge-mcp</code>. Nếu nối qua VPS/domain có TLS, dùng <code>wss://...</code>.
+                    </span>
+                  </div>
+
+                  <div className={`mcp-auth-toggle-card ${form.mcpAuthEnabled === true ? 'is-enabled' : ''}`}>
+                    <div className="checkbox-row">
+                      <label className="checkbox-label" style={{ alignItems: 'flex-start', lineHeight: 1.45 }}>
+                        <input
+                          id="settings-mcp-auth-enabled"
+                          type="checkbox"
+                          style={{ flexShrink: 0, marginTop: 2 }}
+                          checked={form.mcpAuthEnabled === true}
+                          onChange={(e) => update('mcpAuthEnabled', e.target.checked)}
+                        />
+                        <span className="mcp-auth-toggle-copy">
+                          <strong>Bật xác thực Bearer Token cho MCP Server / Studio Bridge</strong>
+                          <span className="input-hint" style={{ display: 'block', lineHeight: 1.45 }}>
+                            Khi bật, WebSocket Studio Bridge và endpoint HTTP <code>/mcp</code> yêu cầu trùng Token bên dưới (khớp <code>MCP_AUTH_ENABLED=true</code>).
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label className="form-label" htmlFor="settings-mcp-auth-token">MCP Auth Token</label>
+                    <div className="settings-secret-field">
+                      <input
+                        id="settings-mcp-auth-token"
+                        type={showMcpToken ? 'text' : 'password'}
+                        className="form-input"
+                        value={form.mcpAuthToken}
+                        onChange={(e) => update('mcpAuthToken', e.target.value)}
+                        placeholder={form.mcpAuthEnabled ? 'Nhập hoặc tạo ngẫu nhiên Token bảo mật…' : 'Tùy chọn khi tắt xác thực local'}
+                        aria-label="MCP Auth Token"
+                        autoComplete="off"
+                      />
+                      <button
+                        type="button"
+                        className="settings-secret-toggle"
+                        aria-label={showMcpToken ? 'Ẩn MCP Token' : 'Hiện MCP Token'}
+                        aria-pressed={showMcpToken}
+                        onClick={() => setShowMcpToken((v) => !v)}
+                      >
+                        {showMcpToken ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                      </button>
+                    </div>
+                    <div className="mcp-token-actions">
+                      <button
+                        type="button"
+                        className="fg-btn fg-btn-secondary"
+                        onClick={() => {
+                          const bytes = new Uint8Array(32);
+                          crypto.getRandomValues(bytes);
+                          const generated = `fgmcp_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+                          const updated: FlowGraphSettings = {
+                            ...form,
+                            mcpAuthToken: generated,
+                            mcpAuthEnabled: true,
+                          };
+                          setForm(updated);
+                          saveSettings(updated);
+                          onSave(updated);
+                        }}
+                      >
+                        <KeyRound size={14} aria-hidden="true" />
+                        Tạo Token ngẫu nhiên
+                      </button>
+                      <button
+                        type="button"
+                        className="fg-btn fg-btn-secondary"
+                        disabled={!form.mcpAuthToken.trim()}
+                        onClick={async () => {
+                          const token = form.mcpAuthToken.trim();
+                          if (!token) return;
+                          try {
+                            await navigator.clipboard.writeText(token);
+                            setCopiedMcpToken(true);
+                            if (mcpCopyTimerRef.current) clearTimeout(mcpCopyTimerRef.current);
+                            mcpCopyTimerRef.current = setTimeout(() => setCopiedMcpToken(false), 2000);
+                          } catch {
+                            setCopiedMcpToken(false);
+                          }
+                        }}
+                      >
+                        {copiedMcpToken ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                        {copiedMcpToken ? 'Đã sao chép Token' : 'Sao chép Token'}
+                      </button>
+                    </div>
+                    <span className="input-hint" style={{ lineHeight: 1.45, marginTop: 2 }}>
+                      Token được lưu riêng trong <code>chrome.storage.local</code> và không bao giờ ghi ra <code>localStorage</code> hoặc log khung chat.
+                    </span>
+                  </div>
+
+                  <McpAiPromptGuide
+                    bridgeUrl={form.mcpBridgeUrl}
+                    authEnabled={form.mcpAuthEnabled === true}
+                    authToken={form.mcpAuthToken}
+                    showToken={showMcpToken}
+                  />
+                </div>
               </div>
             )}
 
@@ -835,7 +978,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                 <label className="checkbox-label" style={{ alignItems: 'flex-start', lineHeight: 1.45 }}>
                   <input type="checkbox" style={{ flexShrink: 0, marginTop: 2 }} checked={form.directorFullAutopilot === true}
                     onChange={(e) => update('directorFullAutopilot', e.target.checked)} />
-                  <span>AI Director Full Autopilot (mở toàn bộ 37 công cụ, tự duyệt thay thế canvas và tự chạy render tạo video)</span>
+                  <span>{`AI Director Full Autopilot (mở toàn bộ ${DIRECTOR_TOOL_COUNT} công cụ, tự duyệt thay thế canvas và tự chạy render tạo video)`}</span>
                 </label>
                 <p className="section-tip">Theo dõi dung lượng, xóa cache và bật nhật ký chi tiết chuỗi workflow.</p>
 
@@ -870,7 +1013,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       checked={form.enableDebugLogs}
                       onChange={(e) => update('enableDebugLogs', e.target.checked)}
                     />
-                    <span>Ghi log chi tiết (Execution Logs) vào <code>localStorage.flowgraph.runHistory.v1</code></span>
+                    <span>Lưu lịch sử chạy workflow trên thiết bị (không lưu URL xác thực hoặc khóa API)</span>
                   </label>
                 </div>
                 <DeveloperModeToggle />

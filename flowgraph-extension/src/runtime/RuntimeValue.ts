@@ -16,8 +16,9 @@ export interface RuntimeMediaRef {
   watermarkStatus?: 'cleaned' | 'unchanged';
   /**
    * Ordered clips that make up this video when it is a Flow Extend continuation
-   * (source, extension, ...). Flow's Extend returns only the new clip, so Stitch
-   * expands this lineage to render the full film.
+   * (source, extension, ...). Stitch expands this lineage and verifies whether
+   * each continuation is standalone or already embeds its parent prefix so the
+   * full film neither drops nor duplicates the source clip.
    */
   segments?: RuntimeMediaRef[];
 }

@@ -185,4 +185,10 @@ describe('GraphValidator', () => {
     expect(invalidMulti.valid).toBe(false);
     expect(invalidMulti.errors.some((issue) => issue.code === 'MULTIPLE_SOURCE')).toBe(true);
   });
+
+  it('flags empty 0-node canvas with EMPTY_GRAPH', () => {
+    const report = validateGraph([], [], { activeProject: project, supportedKinds: supported });
+    expect(report.valid).toBe(false);
+    expect(report.errors.some((issue) => issue.code === 'EMPTY_GRAPH')).toBe(true);
+  });
 });

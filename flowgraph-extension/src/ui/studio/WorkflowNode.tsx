@@ -656,9 +656,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     if (count === 3) return ['25%', '50%', '75%'][index] ?? '50%';
     if (count === 4) return ['20%', '40%', '60%', '80%'][index] ?? '50%';
     // Cho các node có mật độ cổng cao (như Storyboard Cửu Cung 9 shots):
-    // bắt đầu từ 16% (dưới thanh header) đến 94% để Shot 1 không đè lên nút Hoàn tất.
-    const step = 78 / (count - 1);
-    return `${16 + index * step}%`;
+    // bắt đầu từ 19% (dưới hẳn thanh header ~44px) đến 91% để Shot 1–9 phân bổ đều dọc thân card,
+    // không đè lên header, badge Đang tạo hay góc bo dưới.
+    const step = 72 / (count - 1);
+    return `${19 + index * step}%`;
   };
 
   const togglePlay = (e: React.MouseEvent) => {
@@ -838,20 +839,19 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       data-node-status={nodeVisualState ?? 'idle'}
       className={`flow-card-stitch media-first-node archetype-${archetype} ${spec.isMediaHolder ? 'has-media-surface' : 'has-text-surface'} ${data.kind} ${data.tone} ${selected ? 'selected' : ''} ${nodeVisualState === 'running' ? 'running' : ''} ${nodeVisualState === 'success' ? 'completed' : ''} ${nodeVisualState === 'cache' ? 'cached' : ''} ${nodeVisualState === 'queued' ? 'queued' : ''} ${nodeVisualState === 'skipped' ? 'skipped' : ''} ${nodeVisualState === 'error' ? 'error' : ''} ${isCollapsed ? 'collapsed-node' : ''}`}
       style={{
-        minHeight: data.kind === 'storyboardSplit' ? (data.config.gridFormat === '2x2' ? 280 : 380) : undefined,
-        minWidth: data.kind === 'storyboardSplit' ? 300 : undefined,
+        minHeight: data.kind === 'storyboardSplit' ? (data.config.gridFormat === '2x2' ? 300 : 416) : undefined,
+        minWidth: data.kind === 'storyboardSplit' ? 336 : undefined,
       }}
     >
-      {/* Thanh chỉ báo trạng thái đầu thẻ — rõ nét ở mức zoom 45%–50% */}
-      {nodeVisualState ? (
-        <div className={`node-status-bar status-${nodeVisualState}`} aria-hidden="true" />
-      ) : null}
+      {/* Wrapper bo góc đầu thẻ: cắt gọn thanh trạng thái (nhất là sọc running) theo bán kính 11px của viền thẻ */}
+      <div className="flow-card-top-chrome">
+        {/* Thanh chỉ báo trạng thái đầu thẻ — rõ nét ở mức zoom 45%–50% */}
+        {nodeVisualState ? (
+          <div className={`node-status-bar status-${nodeVisualState}`} aria-hidden="true" />
+        ) : null}
 
-      {/* Dedicated drag contact: large hit target, tiny visual point at the top-right corner. */}
-      <div className="node-drag-point" title="Kéo để di chuyển node" aria-label="Kéo để di chuyển node" />
-
-      {/* 1. Header Siêu Tối Giản */}
-      <div className="flow-card-header">
+        {/* 1. Header Siêu Tối Giản */}
+        <div className="flow-card-header">
         <div className="card-header-left" style={{ flex: '1 1 auto', minWidth: 0, overflow: 'hidden' }}>
           <span className={`card-icon-wrap ${data.tone}`} aria-hidden="true" style={{ flexShrink: 0 }}>
             <NodeIcon kind={data.kind} size={13} />
@@ -907,6 +907,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           </button>
         </div>
       </div>
+      </div>
+
+      {/* Dedicated drag contact kept outside clipped top chrome so its hit target stays intact. */}
+      <div className="node-drag-point" title="Kéo để di chuyển node" aria-label="Kéo để di chuyển node" />
 
       {/* Dòng lỗi thân thiện: hiện khi node thất bại (ẩn gọn khi thẻ ở chế độ thu gọn Compact). */}
       {!isCollapsed && data.status === 'failed' && (data.errorMessage || data.errorCode) ? (() => {
@@ -1212,7 +1216,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
             )}
           </div>
         ) : (
-          <div className="media-preview-container" style={{ aspectRatio: previewAspect }} title={mediaMetaSummary || undefined}>
+          <div
+            className="media-preview-container"
+            style={data.kind === 'storyboardSplit' ? undefined : { aspectRatio: previewAspect }}
+            title={mediaMetaSummary || undefined}
+          >
             {result?.type === 'video' || (isVideoNode && result?.type !== 'image') ? (
               <div className="video-player-preview">
                 {recoveredVideoUrl || result?.previewUrl ? (
@@ -1410,54 +1418,34 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     <span>Nối cổng Images với Select Image để chọn ảnh.</span>
                   </div>
                 ) : data.kind === 'storyboardSplit' && result?.shotPreviews && result.shotPreviews.length > 1 ? (
-                  <div
-                    className="nodrag nopan"
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: data.config.gridFormat === '2x2' ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)',
-                      gap: 3,
-                      width: '100%',
-                      padding: 4,
-                      boxSizing: 'border-box',
-                    }}
-                  >
-                    {(result.shotPreviews as Array<{ shotIndex: number; previewUrl: string; mediaId?: string }>).map((shot) => (
-                      <div
-                        key={shot.shotIndex}
-                        style={{
-                          position: 'relative',
-                          borderRadius: 4,
-                          overflow: 'hidden',
-                          background: '#0f141e',
-                          aspectRatio: '16 / 9',
-                        }}
-                        title={`Shot ${shot.shotIndex}`}
-                      >
-                        <SafeImage
-                          src={shot.previewUrl || ''}
-                          mediaId={shot.mediaId}
-                          projectId={result.projectId || data.config.projectId}
-                          alt={`Shot ${shot.shotIndex}`}
-                        />
-                        <span
-                          style={{
-                            position: 'absolute',
-                            top: 2,
-                            left: 2,
-                            fontSize: 9,
-                            fontWeight: 700,
-                            lineHeight: 1,
-                            padding: '2px 4px',
-                            borderRadius: 3,
-                            background: 'rgba(10, 14, 22, 0.78)',
-                            color: '#e2e8f0',
-                            pointerEvents: 'none',
-                          }}
+                  <div className="storyboard-shot-grid-shell nodrag nopan">
+                    <div
+                      className="storyboard-shot-grid"
+                      style={{
+                        gridTemplateColumns: data.config.gridFormat === '2x2' ? 'repeat(2, 1fr)' : 'repeat(3, 1fr)',
+                      }}
+                    >
+                      {(result.shotPreviews as Array<{ shotIndex: number; previewUrl: string; mediaId?: string }>).map((shot) => (
+                        <div
+                          key={shot.shotIndex}
+                          className="storyboard-shot-tile"
+                          title={`Shot ${shot.shotIndex}`}
                         >
-                          #{shot.shotIndex}
-                        </span>
-                      </div>
-                    ))}
+                          <SafeImage
+                            src={shot.previewUrl || ''}
+                            mediaId={shot.mediaId}
+                            projectId={result.projectId || data.config.projectId}
+                            alt={`Shot ${shot.shotIndex}`}
+                          />
+                          <span className="storyboard-shot-badge">
+                            #{shot.shotIndex}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <span className="storyboard-shot-grid-caption">
+                      {result.shotPreviews.length} khung cảnh đã tách · lưới {data.config.gridFormat || '3x3'}
+                    </span>
                   </div>
                 ) : result?.previewUrl || result?.mediaId ? (
                   <SafeImage

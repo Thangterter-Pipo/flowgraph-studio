@@ -1,5 +1,8 @@
 import { deleteMediaBlob, getMediaBlob, setMediaBlob } from './mediaStorage';
-import type { FlowNode } from './model';
+import type { FlowEdge, FlowNode } from './model';
+import { isImageArtifact, loadImageArtifact } from '../../runtime/image/ImageArtifactStore';
+import { isStitchArtifact, loadStitchArtifact } from '../../runtime/stitch/StitchArtifactStore';
+import { readCachedProviderMediaUrl } from '../../runtime/assets/ProviderMediaCache';
 
 export interface TemplatePreviewMedia {
   kind: 'image' | 'video';
@@ -9,7 +12,58 @@ export interface TemplatePreviewMedia {
   aspect?: '16/9' | '9/16' | '1/1';
 }
 
+export type TemplateSampleAssetRole =
+  | 'thumbnail-source'
+  | 'sample-output'
+  | 'reference'
+  | 'before'
+  | 'after'
+  | 'variant'
+  | 'storyboard'
+  | 'scene';
+
+export interface TemplateSampleAsset {
+  role: TemplateSampleAssetRole;
+  label: string;
+  media: TemplatePreviewMedia;
+  resolution?: string;
+  durationSec?: number | null;
+}
+
+export type TemplateSampleCompareMode =
+  | 'before-after'
+  | 'variants'
+  | 'storyboard-video'
+  | 'continuity-scenes';
+
+export interface TemplateSampleCompare {
+  mode: TemplateSampleCompareMode;
+  label: string;
+  items: readonly TemplateSampleAsset[];
+}
+
+export interface TemplateSampleMetadata {
+  models: readonly string[];
+  durationSec: number | null;
+  aspectRatio: string;
+  resolution: string;
+  creditsUsed: number | null;
+  verifiedAt: string;
+  runId: string;
+  source: 'flowgraph-live-run';
+}
+
+export interface TemplateSamplePackage {
+  thumbnail: TemplatePreviewMedia;
+  preview: TemplatePreviewMedia;
+  referenceAssets: readonly TemplateSampleAsset[];
+  sampleOutput: TemplatePreviewMedia;
+  compare?: TemplateSampleCompare;
+  metadata: TemplateSampleMetadata;
+}
+
 const MAX_UPLOAD_VIDEO_BYTES = 15 * 1024 * 1024;
+const MAX_CAPTURE_VIDEO_BYTES = 25 * 1024 * 1024;
 const VIDEO_PREVIEW_NODE_KINDS = new Set([
   't2v',
   'i2v',
@@ -17,7 +71,11 @@ const VIDEO_PREVIEW_NODE_KINDS = new Set([
   'reference',
   'extend',
   'videoConcat',
+  'videoUpscale',
+  'videoWatermarkRemove',
 ]);
+const LOCAL_MEDIA_KEY_RE = /^(?:local-|dropped-|local-vid-)/i;
+const LEGACY_FLAT_STOCK_PREVIEW_RE = /^template-previews\/[^/]+\.(?:jpg|jpeg|png|webp|mp4|webm)$/i;
 
 export function resolveBundledPreviewUrl(src: string): string {
   if (!src) return '';
@@ -47,8 +105,29 @@ export async function loadResolvedPreviewUrl(src: string): Promise<string> {
 }
 
 export function extractSafeCanvasPreview(nodes: readonly FlowNode[]): TemplatePreviewMedia | undefined {
+  const hasVideoOutput = nodes.some(
+    (n) =>
+      n.data?.result?.type === 'video' ||
+      (VIDEO_PREVIEW_NODE_KINDS.has(n.data?.kind) &&
+        Boolean(
+          n.data?.result?.previewUrl ||
+            n.data?.result?.mediaId ||
+            n.data?.config?.mediaId ||
+            n.data?.config?.previewDataUrl ||
+            n.data?.config?.localDataUrl,
+        )),
+  );
+  // Video workflows must run async capture so terminal playable video + poster are persisted
+  // instead of short-circuiting on an upstream T2I intermediate image.
+  if (hasVideoOutput) return undefined;
+
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i];
+    const hasDeferredTerminalMedia = Boolean(
+      node.data?.result?.mediaId ||
+        (typeof node.data?.result?.previewUrl === 'string' &&
+          /^(?:blob:|https?:)/i.test(node.data.result.previewUrl.trim())),
+    );
     const candidates = [
       node.data?.result?.previewUrl,
       node.data?.config?.previewDataUrl,
@@ -59,20 +138,32 @@ export function extractSafeCanvasPreview(nodes: readonly FlowNode[]): TemplatePr
           kind: 'image',
           src: candidate.trim(),
           alt: node.data?.title ? `Ảnh mẫu từ ${node.data.title}` : 'Ảnh mẫu chụp từ canvas',
-          aspect: '16/9',
+          aspect: inferAspectFromNode(node),
         };
       }
+    }
+    if (hasDeferredTerminalMedia && i === nodes.length - 1) {
+      return undefined;
     }
   }
   return undefined;
 }
 
-export const LEGACY_STOCK_PREVIEW_SRCS = new Set([
-  'template-previews/tpl-character-sheet-studio.jpg',
-  'template-previews/tpl-video-template-story-3act.mp4',
-  'template-previews/tpl-video-template-story-3act.jpg',
-  'template-previews/tpl-gemini-enhance-t2i.jpg',
-]);
+export const LEGACY_STOCK_PREVIEW_SRCS = new Set<string>();
+
+export function isLegacyStockPreviewSrc(src?: string): boolean {
+  if (!src) return false;
+  const clean = src.trim();
+  if (!clean) return false;
+  return LEGACY_STOCK_PREVIEW_SRCS.has(clean) || LEGACY_FLAT_STOCK_PREVIEW_RE.test(clean);
+}
+
+function inferAspectFromNode(node?: FlowNode): '16/9' | '9/16' | '1/1' {
+  const raw = String(node?.data?.config?.aspectRatio ?? '');
+  if (/\b9:16\b/.test(raw)) return '9/16';
+  if (/\b1:1\b/.test(raw)) return '1/1';
+  return '16/9';
+}
 
 export function defaultPreviewForTemplate(template: {
   id?: string;
@@ -85,7 +176,7 @@ export function defaultPreviewForTemplate(template: {
     return {
       kind: 'video',
       src: '',
-      alt: template.title || 'Chưa có video mẫu',
+      alt: template.title || 'Chưa có mẫu thực tế',
       aspect: '16/9',
     };
   }
@@ -93,34 +184,109 @@ export function defaultPreviewForTemplate(template: {
   return {
     kind: 'image',
     src: '',
-    alt: template.title || 'Chưa có ảnh mẫu',
+    alt: template.title || 'Chưa có mẫu thực tế',
     aspect: '16/9',
   };
 }
 
+function orderNodesForCapture(
+  nodes: readonly FlowNode[],
+  edges: readonly FlowEdge[] | undefined,
+  isVideoWorkflow: boolean,
+): FlowNode[] {
+  const downloadIds = new Set(nodes.filter((n) => n.data?.kind === 'download').map((n) => n.id));
+  const downloadUpstreamIds = new Set<string>();
+  const hasNonDownloadOutgoing = new Set<string>();
+
+  for (const edge of edges ?? []) {
+    if (downloadIds.has(edge.target)) {
+      downloadUpstreamIds.add(edge.source);
+    } else {
+      hasNonDownloadOutgoing.add(edge.source);
+    }
+  }
+
+  const videoPriority = (node: FlowNode): number => {
+    const kind = node.data?.kind;
+    const isTerminal = !hasNonDownloadOutgoing.has(node.id) || downloadUpstreamIds.has(node.id);
+    const isVideoResult = node.data?.result?.type === 'video' || VIDEO_PREVIEW_NODE_KINDS.has(kind);
+
+    if (kind === 'download' && (node.data?.result?.type === 'video' || isVideoWorkflow)) return 0;
+    if (downloadUpstreamIds.has(node.id) && isVideoResult) return 1;
+    if (kind === 'videoConcat') return isTerminal ? 2 : 7;
+    if (kind === 'videoWatermarkRemove' || kind === 'videoUpscale') return isTerminal ? 3 : 8;
+    if (kind === 'extend') return isTerminal ? 4 : 9;
+    if (kind === 'i2v' || kind === 'interpolation' || kind === 'reference' || kind === 't2v') {
+      return isTerminal ? 5 : 10;
+    }
+    if (kind === 'videoInput' || node.data?.result?.type === 'video') return 11;
+    if (kind === 'download') return 20;
+    if (downloadUpstreamIds.has(node.id)) return 21;
+    if (kind === 'imageUpscale' || kind === 'imageWatermarkRemove') return 22;
+    if (kind === 'imageSelect') return 23;
+    if (kind === 't2i' || kind === 'storyboardSplit') return 24;
+    if (kind === 'videoLastFrame') return 25;
+    if (kind === 'uploadImage' || kind === 'imageInput') return 26;
+    return 30;
+  };
+
+  const imagePriority = (node: FlowNode): number => {
+    const kind = node.data?.kind;
+    if (kind === 'download') return 0;
+    if (downloadUpstreamIds.has(node.id)) return 1;
+    if (kind === 'imageUpscale' || kind === 'imageWatermarkRemove') return 2;
+    if (kind === 'imageSelect') return 3;
+    if (kind === 't2i' || kind === 'storyboardSplit') return 4;
+    if (kind === 'uploadImage' || kind === 'imageInput') return 5;
+    return 10;
+  };
+
+  return nodes
+    .map((node, index) => ({
+      node,
+      index,
+      priority: isVideoWorkflow ? videoPriority(node) : imagePriority(node),
+    }))
+    .sort((a, b) => a.priority - b.priority || b.index - a.index)
+    .map((entry) => entry.node);
+}
+
+async function blobToDataUrl(blob: Blob, fallbackMime = 'application/octet-stream'): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () =>
+        typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('read failed'));
+      reader.onerror = () => reject(new Error('read failed'));
+      reader.readAsDataURL(blob);
+    });
+  }
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  const b64 = typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
+  return `data:${blob.type || fallbackMime};base64,${b64}`;
+}
+
 /**
- * Best-effort async extraction of a real visual preview (image or video poster frame)
- * from rendered canvas nodes (supports data:, blob:, https:, and local mediaStorage keys),
- * persisted to IndexedDB so custom templates show their actual artwork instead of stock art.
+ * Best-effort async extraction of a real visual preview (playable video + poster for video workflows,
+ * or optimized image) from rendered canvas nodes (supports stitch-idb:, image-idb:, ProviderMediaCache,
+ * data:, blob:, https:, and local mediaStorage keys), persisted to IndexedDB so custom templates
+ * show their actual terminal output instead of intermediate frames or stock art.
  */
 export async function captureAndPersistCanvasPreview(
   nodes: readonly FlowNode[],
   keyHint?: string,
+  edges?: readonly FlowEdge[],
 ): Promise<TemplatePreviewMedia | undefined> {
-  if (typeof document === 'undefined' || !nodes.length) return undefined;
+  if (!nodes.length) return undefined;
 
-  const preferredOrder = [
-    ...nodes.filter((n) => n.data?.kind === 't2i' || n.data?.kind === 'imageUpscale'),
-    ...nodes.filter((n) => n.data?.kind === 'uploadImage' || n.data?.kind === 'imageInput'),
-    ...nodes.filter((n) => n.data?.kind === 'videoConcat' || VIDEO_PREVIEW_NODE_KINDS.has(n.data?.kind)),
-    ...nodes,
-  ];
-  const seen = new Set<string>();
-  const ordered = preferredOrder.filter((n) => {
-    if (seen.has(n.id)) return false;
-    seen.add(n.id);
-    return true;
-  });
+  const isVideoWorkflow = nodes.some(
+    (n) => VIDEO_PREVIEW_NODE_KINDS.has(n.data?.kind) || n.data?.result?.type === 'video',
+  );
+  const ordered = orderNodesForCapture(nodes, edges, isVideoWorkflow);
 
   const slugHint = (keyHint || 'canvas')
     .replace(/[^a-zA-Z0-9_-]+/g, '-')
@@ -128,65 +294,116 @@ export async function captureAndPersistCanvasPreview(
     .slice(0, 24);
   const storageKey = `tpl-preview:${slugHint || 'canvas'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
 
-  const blobToDataUrl = (blob: Blob): Promise<string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('read failed')));
-      reader.onerror = () => reject(new Error('read failed'));
-      reader.readAsDataURL(blob);
-    });
+  const persistVideoCapture = async (
+    rawDataUrl: string,
+    node: FlowNode,
+  ): Promise<TemplatePreviewMedia> => {
+    const posterDataUrl = await captureVideoPosterDataUrl(rawDataUrl);
+    const src = await persistPreviewBlob(storageKey, rawDataUrl);
+    const poster = posterDataUrl
+      ? await persistPreviewBlob(`${storageKey}:poster`, posterDataUrl)
+      : undefined;
+    return {
+      kind: 'video',
+      src,
+      ...(poster ? { poster } : {}),
+      alt: node.data?.title ? `Video mẫu từ ${node.data.title}` : 'Video mẫu từ canvas',
+      aspect: inferAspectFromNode(node),
+    };
+  };
+
+  const persistImageCapture = async (
+    rawDataUrl: string,
+    node: FlowNode,
+  ): Promise<TemplatePreviewMedia> => {
+    const optimized = await downscaleImageDataUrl(rawDataUrl, 960);
+    const src = await persistPreviewBlob(storageKey, optimized);
+    return {
+      kind: 'image',
+      src,
+      alt: node.data?.title ? `Ảnh mẫu từ ${node.data.title}` : 'Ảnh mẫu từ canvas',
+      aspect: inferAspectFromNode(node),
+    };
+  };
 
   for (const node of ordered) {
-    const candidates: string[] = [];
-    const resUrl = node.data?.result?.previewUrl;
-    const cfgPreview = node.data?.config?.previewDataUrl;
-    const mediaId = node.data?.config?.mediaId;
-    if (typeof resUrl === 'string' && resUrl.trim()) candidates.push(resUrl.trim());
-    if (typeof cfgPreview === 'string' && cfgPreview.trim()) candidates.push(cfgPreview.trim());
-    if (typeof mediaId === 'string' && /^(local-|dropped-)/i.test(mediaId.trim())) {
-      const stored = await getMediaBlob(mediaId.trim()).catch(() => null);
-      if (stored) candidates.push(stored);
+    const mediaId = String(node.data?.result?.mediaId || node.data?.config?.mediaId || '').trim();
+    const projectId = String(node.data?.result?.projectId || node.data?.config?.projectId || '').trim();
+    const nodeExpectsVideo =
+      node.data?.result?.type === 'video' || VIDEO_PREVIEW_NODE_KINDS.has(node.data?.kind);
+    const aspectFallbackMime =
+      node.data?.result?.mimeType || (nodeExpectsVideo ? 'video/mp4' : 'image/png');
+
+    // 1. Direct IndexedDB artifact stores (highest reliability — survives ephemeral blob revocation)
+    if (mediaId && projectId && isStitchArtifact(mediaId)) {
+      try {
+        const artifact = await loadStitchArtifact(mediaId, projectId);
+        if (artifact.blob.size > 0 && artifact.blob.size <= MAX_CAPTURE_VIDEO_BYTES) {
+          const rawDataUrl = await blobToDataUrl(artifact.blob, node.data?.result?.mimeType || 'video/webm');
+          return await persistVideoCapture(rawDataUrl, node);
+        }
+      } catch {
+        // Fall through to other candidate sources
+      }
     }
+
+    if (mediaId && projectId && isImageArtifact(mediaId)) {
+      try {
+        const blob = await loadImageArtifact(mediaId, projectId);
+        if (blob.size > 0) {
+          const rawDataUrl = await blobToDataUrl(blob, 'image/png');
+          return await persistImageCapture(rawDataUrl, node);
+        }
+      } catch {
+        // Fall through
+      }
+    }
+
+    const candidates: string[] = [];
+    const seenCandidates = new Set<string>();
+    const pushCandidate = (val?: string | null) => {
+      if (typeof val !== 'string') return;
+      const trimmed = val.trim();
+      if (!trimmed || seenCandidates.has(trimmed)) return;
+      seenCandidates.add(trimmed);
+      candidates.push(trimmed);
+    };
+
+    if (mediaId && LOCAL_MEDIA_KEY_RE.test(mediaId)) {
+      pushCandidate(await getMediaBlob(mediaId).catch(() => null));
+    }
+    if (mediaId && projectId) {
+      pushCandidate(await readCachedProviderMediaUrl(projectId, mediaId).catch(() => null));
+    }
+    pushCandidate(node.data?.result?.previewUrl);
+    pushCandidate(node.data?.config?.previewDataUrl);
+    pushCandidate(node.data?.config?.localDataUrl);
 
     for (const candidate of candidates) {
       try {
+        if (candidate.startsWith('data:video/')) {
+          return await persistVideoCapture(candidate, node);
+        }
         if (candidate.startsWith('data:image/')) {
-          const optimized = await downscaleImageDataUrl(candidate, 960);
-          const src = await persistPreviewBlob(storageKey, optimized);
-          return {
-            kind: 'image',
-            src,
-            alt: node.data?.title ? `Ảnh mẫu từ ${node.data.title}` : 'Ảnh mẫu từ canvas',
-            aspect: '16/9',
-          };
+          return await persistImageCapture(candidate, node);
         }
         if (candidate.startsWith('blob:') || candidate.startsWith('https://')) {
           const resp = await fetch(candidate);
           if (!resp.ok) continue;
           const blob = await resp.blob();
-          if (blob.type.startsWith('image/')) {
-            const rawDataUrl = await blobToDataUrl(blob);
-            const optimized = await downscaleImageDataUrl(rawDataUrl, 960);
-            const src = await persistPreviewBlob(storageKey, optimized);
-            return {
-              kind: 'image',
-              src,
-              alt: node.data?.title ? `Ảnh mẫu từ ${node.data.title}` : 'Ảnh mẫu từ canvas',
-              aspect: '16/9',
-            };
-          }
-          if (blob.type.startsWith('video/')) {
-            const rawDataUrl = await blobToDataUrl(blob);
-            const posterDataUrl = await captureVideoPosterDataUrl(rawDataUrl);
-            if (posterDataUrl) {
-              const poster = await persistPreviewBlob(`${storageKey}:poster`, posterDataUrl);
-              return {
-                kind: 'image',
-                src: poster,
-                alt: node.data?.title ? `Khung hình mẫu từ ${node.data.title}` : 'Khung hình mẫu từ canvas',
-                aspect: '16/9',
-              };
+          const isVideoBlob =
+            blob.type.startsWith('video/') ||
+            (nodeExpectsVideo && (!blob.type || blob.type === 'application/octet-stream'));
+          if (isVideoBlob) {
+            if (blob.size > 0 && blob.size <= MAX_CAPTURE_VIDEO_BYTES) {
+              const rawDataUrl = await blobToDataUrl(blob, aspectFallbackMime);
+              return await persistVideoCapture(rawDataUrl, node);
             }
+            continue;
+          }
+          if (blob.type.startsWith('image/')) {
+            const rawDataUrl = await blobToDataUrl(blob, 'image/png');
+            return await persistImageCapture(rawDataUrl, node);
           }
         }
       } catch {

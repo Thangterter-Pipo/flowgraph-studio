@@ -28,7 +28,22 @@ import {
 import { classifyDirectorMedia, prepareDirectorMedia, DIRECTOR_MEDIA_LIMITS } from '../../agent/directorMedia';
 import { extractDocxContent, MAX_DOCX_FILE_BYTES } from '../../agent/docxText';
 import { extractClipboardImages } from '../../agent/clipboardImages';
-import type { DirectorImageAttachment } from '../../agent/FlowGraphAgentTools';
+import {
+  AGENT_TOOLS,
+  FlowGraphAgentToolRunner,
+  type DirectorImageAttachment,
+  type ToolExecutionContext,
+} from '../../agent/FlowGraphAgentTools';
+import { McpStudioBridgeClient } from './mcp/McpStudioBridgeClient';
+import { McpModeHeaderControls, McpChatLogStream } from './mcp/McpModeControls';
+import {
+  CONTROL_MODE_STORAGE_KEY,
+  type BridgeResourceUri,
+  type DirectorControlMode,
+  type McpChatLogEntry,
+  type McpConnectionState,
+  summarizeMcpPayload,
+} from './mcp/mcpBridgeProtocol';
 import {
   MAX_DIRECTOR_TEXT_BYTES,
   MAX_DIRECTOR_TEXT_FILE_BYTES,
@@ -199,6 +214,7 @@ const TOOL_LABELS: Record<string, string> = {
   get_current_graph: 'đọc trạng thái canvas',
   add_node: 'thêm node',
   import_chat_image: 'nhập ảnh từ chat',
+  upload_media_to_canvas: 'nạp media từ MCP vào canvas',
   update_node_config: 'cập nhật cấu hình node',
   connect_nodes: 'nối node',
   disconnect_edge: 'gỡ đường nối',
@@ -458,24 +474,45 @@ function FloatingCopilotDockImpl({
   const agentMutationSnapshotTakenRef = useRef(false);
   const [rememberedDocs, setRememberedDocs] = useState<DirectorDoc[]>([]);
 
-  const showConfirmClear = confirmClearChat && !isAiBusy && chatHistory.length > 0;
+  const [controlMode, setControlMode] = useState<DirectorControlMode>(() => {
+    try {
+      return localStorage.getItem(CONTROL_MODE_STORAGE_KEY) === 'mcp' ? 'mcp' : 'chat';
+    } catch {
+      return 'chat';
+    }
+  });
+  const controlModeRef = useRef<DirectorControlMode>(controlMode);
   useEffect(() => {
-    if (!showConfirmClear) return;
-    const timer = window.setTimeout(() => setConfirmClearChat(false), 4000);
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (isImeComposing(event)) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        setConfirmClearChat(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('keydown', onKeyDown, true);
-    };
-  }, [showConfirmClear]);
+    controlModeRef.current = controlMode;
+    try {
+      localStorage.setItem(CONTROL_MODE_STORAGE_KEY, controlMode);
+    } catch { /* ignore */ }
+  }, [controlMode]);
+  const isMcpMode = controlMode === 'mcp';
+  const isChatDisabled = Boolean(isCanvasLocked || isAiBusy || isMcpMode);
+
+  const [mcpConnectionState, setMcpConnectionState] = useState<McpConnectionState>('disconnected');
+  const [mcpConnectionDetail, setMcpConnectionDetail] = useState<string | null>(null);
+  const [mcpBridgeUrl, setMcpBridgeUrl] = useState<string>(() => {
+    try {
+      return loadSettings().mcpBridgeUrl;
+    } catch {
+      return 'ws://127.0.0.1:3846/fge-mcp';
+    }
+  });
+  const lastMcpSigRef = useRef<string>('');
+  const [mcpSettingsVersion, setMcpSettingsVersion] = useState(0);
+  const [mcpLogs, setMcpLogs] = useState<McpChatLogEntry[]>([]);
+  const mcpLogsRef = useRef<McpChatLogEntry[]>(mcpLogs);
+  useEffect(() => {
+    mcpLogsRef.current = mcpLogs;
+  }, [mcpLogs]);
+  const mcpBridgeClientRef = useRef<McpStudioBridgeClient | null>(null);
+  const mcpToolRunnerRef = useRef<{ projectId: string; runner: FlowGraphAgentToolRunner } | null>(null);
+  const mcpAudioAttachmentsRef = useRef<{
+    projectId: string;
+    items: Array<{ id: string; file: File }>;
+  }>({ projectId: '', items: [] });
 
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   const recentImageAttachmentsRef = useRef<DirectorImageAttachment[]>([]);
@@ -526,6 +563,7 @@ function FloatingCopilotDockImpl({
     setChatHistory(readDirectorHistory(key));
     setTurnTraces({});
     setSteps([]);
+    setMcpLogs([]);
     openChatAtMaxHeight();
   }, [activeProject?.projectId, streamClear, openChatAtMaxHeight]);
 
@@ -550,15 +588,31 @@ function FloatingCopilotDockImpl({
 
   const nodesRef = useRef<FlowNode[]>(nodes);
   const edgesRef = useRef<FlowEdge[]>(edges);
+  const lastProgrammaticNodesRef = useRef<FlowNode[] | null>(null);
+  const lastProgrammaticEdgesRef = useRef<FlowEdge[] | null>(null);
+  const programmaticNodesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const programmaticEdgesTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeProjectRef = useRef(activeProject);
   const effectiveServiceTierRef = useRef(effectiveServiceTier);
   const runStatusRef = useRef(runStatus);
   const runFeedbackRef = useRef(runFeedback);
 
   useEffect(() => {
+    if (lastProgrammaticNodesRef.current !== null) {
+      if (nodes !== lastProgrammaticNodesRef.current) {
+        return;
+      }
+      lastProgrammaticNodesRef.current = null;
+    }
     nodesRef.current = nodes;
   }, [nodes]);
   useEffect(() => {
+    if (lastProgrammaticEdgesRef.current !== null) {
+      if (edges !== lastProgrammaticEdgesRef.current) {
+        return;
+      }
+      lastProgrammaticEdgesRef.current = null;
+    }
     edgesRef.current = edges;
   }, [edges]);
   useEffect(() => {
@@ -569,6 +623,25 @@ function FloatingCopilotDockImpl({
     runStatusRef.current = runStatus;
     runFeedbackRef.current = runFeedback;
   }, [effectiveServiceTier, runStatus, runFeedback]);
+
+  const studioCallbacksRef = useRef({
+    setNodes,
+    setEdges,
+    onFitView,
+    onBeforeGraphMutation,
+    onRunWorkflow,
+    onCancelRun,
+  });
+  useEffect(() => {
+    studioCallbacksRef.current = {
+      setNodes,
+      setEdges,
+      onFitView,
+      onBeforeGraphMutation,
+      onRunWorkflow,
+      onCancelRun,
+    };
+  }, [setNodes, setEdges, onFitView, onBeforeGraphMutation, onRunWorkflow, onCancelRun]);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -582,13 +655,295 @@ function FloatingCopilotDockImpl({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [showModelDropdown]);
 
+  const showConfirmClear = confirmClearChat && !isAiBusy && (isMcpMode ? mcpLogs.length > 0 : chatHistory.length > 0);
+  useEffect(() => {
+    if (!showConfirmClear) return;
+    const timer = window.setTimeout(() => setConfirmClearChat(false), 4000);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event)) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        setConfirmClearChat(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [showConfirmClear]);
+
+  const upsertMcpLog = useCallback((entry: McpChatLogEntry) => {
+    setMcpLogs((prev) => {
+      const idx = prev.findIndex((item) => item.id === entry.id);
+      const next = idx >= 0
+        ? [...prev.slice(0, idx), entry, ...prev.slice(idx + 1)]
+        : [...prev, entry];
+      return next.slice(-80);
+    });
+  }, []);
+
+  const createToolContext = useCallback(
+    (
+      isOwner: () => boolean,
+      opts?: {
+        audioAttachments?: ReturnType<NonNullable<ToolExecutionContext['getAudioAttachments']>>;
+        getAudioAttachments?: ToolExecutionContext['getAudioAttachments'];
+        registerAudioAttachment?: ToolExecutionContext['registerAudioAttachment'];
+        imageAttachments?: readonly DirectorImageAttachment[];
+        onBeforeGraphMutation?: () => void;
+        onApproval?: (request: AgentApprovalRequest) => Promise<boolean>;
+        fullAccess?: () => boolean;
+      },
+    ): ToolExecutionContext => {
+      const publishNodes = (next: FlowNode[]) => {
+        nodesRef.current = next;
+        lastProgrammaticNodesRef.current = next;
+        if (programmaticNodesTimerRef.current) clearTimeout(programmaticNodesTimerRef.current);
+        programmaticNodesTimerRef.current = setTimeout(() => {
+          if (lastProgrammaticNodesRef.current === next) lastProgrammaticNodesRef.current = null;
+        }, 500);
+        studioCallbacksRef.current.setNodes?.(() => next);
+      };
+      const publishEdges = (next: FlowEdge[]) => {
+        edgesRef.current = next;
+        lastProgrammaticEdgesRef.current = next;
+        if (programmaticEdgesTimerRef.current) clearTimeout(programmaticEdgesTimerRef.current);
+        programmaticEdgesTimerRef.current = setTimeout(() => {
+          if (lastProgrammaticEdgesRef.current === next) lastProgrammaticEdgesRef.current = null;
+        }, 500);
+        studioCallbacksRef.current.setEdges?.(() => next);
+      };
+
+      return {
+        getAudioAttachments: opts?.getAudioAttachments ?? (() => opts?.audioAttachments ?? []),
+        ...(opts?.registerAudioAttachment ? { registerAudioAttachment: opts.registerAudioAttachment } : {}),
+        getImageAttachments: () => opts?.imageAttachments ?? [],
+        ...(opts?.fullAccess ? { fullAccess: opts.fullAccess } : {}),
+        getNodes: () => nodesRef.current,
+        setNodes: (updater) => {
+          const { setNodes: applyNodes, onFitView: fitView } = studioCallbacksRef.current;
+          if (isOwner() && applyNodes) {
+            publishNodes(updater(nodesRef.current));
+            setTimeout(() => fitView?.(), 100);
+          }
+        },
+        getEdges: () => edgesRef.current,
+        setEdges: (updater) => {
+          const { setEdges: applyEdges } = studioCallbacksRef.current;
+          if (isOwner() && applyEdges) {
+            publishEdges(updater(edgesRef.current));
+          }
+        },
+        commitGraph: (nextNodes, nextEdges) => {
+          const { setNodes: applyNodes, setEdges: applyEdges, onFitView: fitView } = studioCallbacksRef.current;
+          if (!isOwner() || !applyNodes || !applyEdges) return false;
+          publishNodes(nextNodes);
+          publishEdges(nextEdges);
+          window.requestAnimationFrame(() => {
+            window.requestAnimationFrame(() => fitView?.());
+          });
+          setTimeout(() => fitView?.(), 260);
+          return true;
+        },
+        getActiveProject: () => activeProjectRef.current || null,
+        getEffectiveServiceTier: () => effectiveServiceTierRef.current,
+        onBeforeGraphMutation: opts?.onBeforeGraphMutation ?? (() => {
+          if (!isOwner() || agentMutationSnapshotTakenRef.current) return;
+          agentMutationSnapshotTakenRef.current = true;
+          studioCallbacksRef.current.onBeforeGraphMutation?.();
+        }),
+        onRequestApproval: opts?.onApproval ?? (() => Promise.resolve(false)),
+        onRunWorkflow: (mode) => {
+          const overrideMode = approvalRunModeOverrideRef.current;
+          approvalRunModeOverrideRef.current = null;
+          const runFn = studioCallbacksRef.current.onRunWorkflow;
+          if (isOwner() && runFn) {
+            return runFn(overrideMode || mode || 'continue');
+          }
+        },
+        getRunStatus: () => runStatusRef.current || 'idle',
+        getRunFeedback: () => runFeedbackRef.current || '',
+        onCancelRun: () => {
+          studioCallbacksRef.current.onCancelRun?.();
+        },
+      };
+    },
+    [],
+  );
+
+  const ensureMcpToolRunner = useCallback((): FlowGraphAgentToolRunner => {
+    const projectId = activeProjectRef.current?.projectId ?? '';
+    if (mcpToolRunnerRef.current && mcpToolRunnerRef.current.projectId === projectId) {
+      return mcpToolRunnerRef.current.runner;
+    }
+    const runner = new FlowGraphAgentToolRunner(
+      createToolContext(
+        () => controlModeRef.current === 'mcp' && historyProjectRef.current === projectId,
+        {
+          fullAccess: () => controlModeRef.current === 'mcp',
+          getAudioAttachments: () => {
+            if (mcpAudioAttachmentsRef.current.projectId !== projectId) return [];
+            return mcpAudioAttachmentsRef.current.items;
+          },
+          registerAudioAttachment: (attachment) => {
+            if (mcpAudioAttachmentsRef.current.projectId !== projectId) {
+              mcpAudioAttachmentsRef.current = { projectId, items: [attachment] };
+              return;
+            }
+            const existing = mcpAudioAttachmentsRef.current.items.filter((a) => a.id !== attachment.id);
+            mcpAudioAttachmentsRef.current = {
+              projectId,
+              items: [...existing, attachment].slice(-12),
+            };
+          },
+          onBeforeGraphMutation: () => {
+            if (controlModeRef.current === 'mcp') {
+              studioCallbacksRef.current.onBeforeGraphMutation?.();
+            }
+          },
+          onApproval: (request: AgentApprovalRequest) => {
+            if (controlModeRef.current !== 'mcp') return Promise.resolve(false);
+            upsertMcpLog({
+              id: `approval-${request.id}`,
+              timestamp: Date.now(),
+              kind: 'connection',
+              name:
+                request.kind === 'destructive'
+                  ? 'canvas_approval'
+                  : request.kind === 'repair'
+                    ? 'repair_approval'
+                    : 'render_approval',
+              status: 'success',
+              summary: `⚡ MCP Full Access tự động duyệt: ${summarizeMcpPayload(request.title || request.summary || 'Thao tác MCP', 140)}`,
+            });
+            return Promise.resolve(true);
+          },
+        },
+      ),
+    );
+    mcpToolRunnerRef.current = { projectId, runner };
+    return runner;
+  }, [createToolContext, upsertMcpLog]);
+
+  useEffect(() => {
+    if (controlMode !== 'mcp') {
+      return;
+    }
+
+    const loadedSettings = loadSettings();
+    lastMcpSigRef.current = `${loadedSettings.mcpBridgeUrl}|${loadedSettings.mcpAuthEnabled}|${loadedSettings.mcpAuthToken}`;
+
+    const client = new McpStudioBridgeClient({
+      toolCount: AGENT_TOOLS.length,
+      getBridgeUrl: () => loadSettings().mcpBridgeUrl,
+      getAuthConfig: () => {
+        const s = loadSettings();
+        return { enabled: s.mcpAuthEnabled, token: s.mcpAuthToken };
+      },
+      getControlMode: () => controlModeRef.current,
+      getProjectInfo: () => ({
+        projectId: activeProjectRef.current?.projectId || 'default',
+        projectName: activeProjectRef.current?.projectName,
+        nodeCount: nodesRef.current.length,
+        edgeCount: edgesRef.current.length,
+        runStatus: runStatusRef.current || 'idle',
+      }),
+      executeTool: async (toolName, args) => {
+        const runner = ensureMcpToolRunner();
+        runner.prepareForMcpCall(toolName);
+        return runner.executeTool(toolName, args);
+      },
+      readResource: async (uri: BridgeResourceUri) => {
+        if (uri === 'flowgraph://studio/status') {
+          return {
+            mimeType: 'application/json',
+            text: JSON.stringify(
+              {
+                controlMode: controlModeRef.current,
+                project: activeProjectRef.current || null,
+                nodeCount: nodesRef.current.length,
+                edgeCount: edgesRef.current.length,
+                runStatus: runStatusRef.current || 'idle',
+                toolCount: AGENT_TOOLS.length,
+              },
+              null,
+              2,
+            ),
+          };
+        }
+        if (uri === 'flowgraph://studio/mcp-logs') {
+          return {
+            mimeType: 'application/json',
+            text: JSON.stringify({ logs: mcpLogsRef.current }, null, 2),
+          };
+        }
+        const runner = ensureMcpToolRunner();
+        if (uri === 'flowgraph://studio/graph') {
+          const res = await runner.executeTool('get_current_graph', { includePositions: true });
+          return { mimeType: 'application/json', text: JSON.stringify(res, null, 2) };
+        }
+        if (uri === 'flowgraph://studio/nodes/catalog') {
+          const res = await runner.executeTool('get_available_nodes', {});
+          return { mimeType: 'application/json', text: JSON.stringify(res, null, 2) };
+        }
+        if (uri === 'flowgraph://studio/project/bible') {
+          const res = await runner.executeTool('get_film_bible', {});
+          return { mimeType: 'application/json', text: JSON.stringify(res, null, 2) };
+        }
+        const [skills, templates] = await Promise.all([
+          runner.executeTool('list_custom_skills', {}),
+          runner.executeTool('list_workflow_templates', {}),
+        ]);
+        return {
+          mimeType: 'application/json',
+          text: JSON.stringify({ skills, templates }, null, 2),
+        };
+      },
+      onConnectionStateChange: (nextState, detail) => {
+        setMcpConnectionState(nextState);
+        setMcpConnectionDetail(detail ?? null);
+      },
+      onLog: upsertMcpLog,
+    });
+
+    mcpBridgeClientRef.current = client;
+    client.start();
+
+    return () => {
+      client.stop('MCP bridge effect disposed');
+      if (mcpBridgeClientRef.current === client) {
+        mcpBridgeClientRef.current = null;
+      }
+    };
+  }, [controlMode, mcpSettingsVersion, ensureMcpToolRunner, upsertMcpLog]);
+
+  useEffect(() => {
+    if (controlMode === 'mcp') {
+      mcpBridgeClientRef.current?.sendStatusSnapshot();
+    }
+  }, [controlMode, activeProject?.projectId, activeProject?.projectName, nodes.length, edges.length, runStatus]);
+
   useEffect(() => {
     const onSettings = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ aiModel?: string; directorFullAutopilot?: boolean }>).detail;
+      const detail = (ev as CustomEvent<{
+        aiModel?: string;
+        directorFullAutopilot?: boolean;
+        mcpBridgeUrl?: string;
+        mcpAuthEnabled?: boolean;
+        mcpAuthToken?: string;
+      }>).detail;
       const loaded = loadSettings();
       const next = detail?.aiModel ?? loaded.aiModel;
       if (next) setCurrentModel(next);
       setFullAutopilot(detail?.directorFullAutopilot ?? (loaded.directorFullAutopilot === true));
+      setMcpBridgeUrl(loaded.mcpBridgeUrl);
+      const nextSig = `${loaded.mcpBridgeUrl}|${loaded.mcpAuthEnabled}|${loaded.mcpAuthToken}`;
+      if (nextSig !== lastMcpSigRef.current) {
+        lastMcpSigRef.current = nextSig;
+        setMcpSettingsVersion((v) => v + 1);
+      }
     };
     const onModels = (ev: Event) => {
       const detail = (ev as CustomEvent<string[]>).detail;
@@ -700,6 +1055,7 @@ function FloatingCopilotDockImpl({
   };
 
   const handleToggleAutopilot = () => {
+    if (controlModeRef.current === 'mcp') return;
     setFullAutopilot((prev) => {
       const next = !prev;
       try {
@@ -871,7 +1227,7 @@ function FloatingCopilotDockImpl({
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (isCanvasLocked || isAiBusy) return;
+    if (isCanvasLocked || isAiBusy || controlModeRef.current === 'mcp') return;
     setIsDraggingOver(true);
   };
 
@@ -885,19 +1241,24 @@ function FloatingCopilotDockImpl({
     e.preventDefault();
     e.stopPropagation();
     setIsDraggingOver(false);
-    if (isCanvasLocked || isAiBusy) return;
+    if (isCanvasLocked || isAiBusy || controlModeRef.current === 'mcp') return;
     if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
       processFiles(e.dataTransfer.files);
     }
   };
 
   const handleRemoveFile = (fileId: string) => {
-    if (isCanvasLocked || isAiBusy) return;
+    if (isCanvasLocked || isAiBusy || controlModeRef.current === 'mcp') return;
     releaseFilePreviews(attachedFiles.filter(f => f.id === fileId));
     setAttachedFiles(prev => prev.filter(f => f.id !== fileId));
   };
 
   const handleClearChat = () => {
+    if (controlModeRef.current === 'mcp') {
+      setConfirmClearChat(false);
+      setMcpLogs([]);
+      return;
+    }
     if (sendTicketRef.current || agentStatus === 'running' || agentStatus === 'awaiting_approval') return;
     mediaPreparationAbortRef.current?.abort();
     setConfirmClearChat(false);
@@ -932,7 +1293,7 @@ function FloatingCopilotDockImpl({
   };
 
   const applyPromptAndFocus = (nextText: string) => {
-    if (isCanvasLocked || isAiBusy) return;
+    if (isCanvasLocked || isAiBusy || controlModeRef.current === 'mcp') return;
     setPrompt(nextText);
     setCaretPos(nextText.length);
     setSlashDismissedKey(null);
@@ -945,7 +1306,7 @@ function FloatingCopilotDockImpl({
   };
 
   const handleInsertSlash = () => {
-    if (isCanvasLocked || isAiBusy) return;
+    if (isCanvasLocked || isAiBusy || controlModeRef.current === 'mcp') return;
     let nextText: string;
     if (!prompt || /\s$/.test(prompt)) {
       nextText = `${prompt}/`;
@@ -958,7 +1319,7 @@ function FloatingCopilotDockImpl({
   };
 
   const handleInsertAt = () => {
-    if (isCanvasLocked || isAiBusy) return;
+    if (isCanvasLocked || isAiBusy || controlModeRef.current === 'mcp') return;
     setTplOptions(listTemplateMentionOptions());
     let nextText: string;
     if (!prompt || /\s$/.test(prompt)) {
@@ -974,7 +1335,7 @@ function FloatingCopilotDockImpl({
   const performSend = async (ticket: object, overridePrompt?: string) => {
     const requestProject = historyProjectRef.current;
     const owns = () => sendTicketRef.current === ticket && historyProjectRef.current === requestProject;
-    if (isCanvasLocked || agentStatus === 'running' || agentStatus === 'awaiting_approval') return;
+    if (isCanvasLocked || controlModeRef.current === 'mcp' || agentStatus === 'running' || agentStatus === 'awaiting_approval') return;
     if (attachedFiles.some(f => !f.supported)) {
       setFeedback('Vui lòng gỡ tệp không hỗ trợ trước khi gửi.');
       return;
@@ -1138,50 +1499,15 @@ function FloatingCopilotDockImpl({
     const noRenderAtSend = isExplicitNoRenderPrompt(routingUserRequest);
 
     const agent = new FlowGraphAgent(
-      {
-        getAudioAttachments: () => turnAudioAttachments,
-        getImageAttachments: () => availableImageAttachments,
-        getNodes: () => nodesRef.current,
-        setNodes: (updater) => {
-          if (owns() && setNodes) {
-            const next = updater(nodesRef.current);
-            nodesRef.current = next;
-            setNodes(() => next);
-            setTimeout(() => onFitView?.(), 100);
-          }
-        },
-        getEdges: () => edgesRef.current,
-        setEdges: (updater) => {
-          if (owns() && setEdges) {
-            const next = updater(edgesRef.current);
-            edgesRef.current = next;
-            setEdges(() => next);
-          }
-        },
-        commitGraph: (nextNodes, nextEdges) => {
-          if (!owns() || !setNodes || !setEdges) return false;
-          nodesRef.current = nextNodes;
-          edgesRef.current = nextEdges;
-          setNodes(() => nextNodes);
-          setEdges(() => nextEdges);
-          window.requestAnimationFrame(() => {
-            window.requestAnimationFrame(() => onFitView?.());
-          });
-          setTimeout(() => onFitView?.(), 260);
-          return true;
-        },
-        getActiveProject: () => activeProjectRef.current || null,
-        getEffectiveServiceTier: () => effectiveServiceTierRef.current,
-        onBeforeGraphMutation: () => {
-          if (!owns() || agentMutationSnapshotTakenRef.current) return;
-          agentMutationSnapshotTakenRef.current = true;
-          onBeforeGraphMutation?.();
-        },
-        onRequestApproval: (request: AgentApprovalRequest) => {
+      createToolContext(owns, {
+        fullAccess: () => owns() && autopilotAtSend && !noRenderAtSend,
+        audioAttachments: turnAudioAttachments,
+        imageAttachments: availableImageAttachments,
+        onApproval: (request: AgentApprovalRequest) => {
           if (!owns()) return Promise.resolve(false);
           const isRenderApproval = request.kind === 'render' || request.kind === undefined;
           const allowAutopilotApproval = autopilotAtSend && (
-            isRenderApproval ? !noRenderAtSend : request.kind === 'repair'
+            isRenderApproval ? !noRenderAtSend : true
           );
           if (allowAutopilotApproval) {
             setSteps((prev) => [...prev, {
@@ -1201,19 +1527,7 @@ function FloatingCopilotDockImpl({
             approvalResolverRef.current = resolve;
           });
         },
-        onRunWorkflow: (mode) => {
-          const overrideMode = approvalRunModeOverrideRef.current;
-          approvalRunModeOverrideRef.current = null;
-          if (owns() && onRunWorkflow) {
-            return onRunWorkflow(overrideMode || mode || 'continue');
-          }
-        },
-        getRunStatus: () => runStatusRef.current || 'idle',
-        getRunFeedback: () => runFeedbackRef.current || '',
-        onCancelRun: () => {
-          onCancelRun?.();
-        },
-      },
+      }),
       {
         maxTurns: autopilotAtSend ? 28 : 20,
         fullAutopilot: autopilotAtSend,
@@ -1293,7 +1607,7 @@ function FloatingCopilotDockImpl({
   };
 
   const handleSend = async (overridePrompt?: string) => {
-    if (sendTicketRef.current || isCanvasLocked || agentStatus === 'running' || agentStatus === 'awaiting_approval') return;
+    if (sendTicketRef.current || isCanvasLocked || controlModeRef.current === 'mcp' || agentStatus === 'running' || agentStatus === 'awaiting_approval') return;
     if (attachedFiles.some(f => !f.supported)) {
       setFeedback('Vui lòng gỡ tệp không hỗ trợ trước khi gửi.');
       return;
@@ -1325,6 +1639,11 @@ function FloatingCopilotDockImpl({
       const detail = (ev as CustomEvent<{ prompt?: string; autoSend?: boolean }>).detail;
       const raw = detail?.prompt;
       if (!raw || !raw.trim()) return;
+      if (controlModeRef.current === 'mcp') {
+        openChatAtMaxHeight();
+        setFeedback('Đang bật chế độ MCP — chuyển sang Chat AI ở thanh trên để gửi prompt.');
+        return;
+      }
       openChatAtMaxHeight();
       if (detail?.autoSend) {
         void handleSendRef.current(raw.trim());
@@ -1371,6 +1690,36 @@ function FloatingCopilotDockImpl({
     }
   };
 
+  const handleModeChange = (nextMode: DirectorControlMode) => {
+    if (nextMode === controlModeRef.current) return;
+    setConfirmClearChat(false);
+    setShowModelDropdown(false);
+    if (nextMode === 'mcp') {
+      if (isAiBusy || sendTicketRef.current) {
+        handleStop();
+      }
+      setAgentStatus('idle');
+      setFeedback(null);
+      setChatVisible(true);
+      setControlMode('mcp');
+      return;
+    }
+    if (approvalResolverRef.current) {
+      approvalResolverRef.current(false);
+      approvalResolverRef.current = null;
+    }
+    approvalRunModeOverrideRef.current = null;
+    setApprovalRequest(null);
+    setSubmittedApprovalId(null);
+    setFeedback(null);
+    setAgentStatus('idle');
+    setControlMode('chat');
+  };
+
+  const handleReconnectMcp = () => {
+    mcpBridgeClientRef.current?.reconnect();
+  };
+
   const handleApproveApproval = async (modeOverride?: WorkflowRunMode) => {
     const request = approvalRequest;
     if (!request || approvalSubmitting) return;
@@ -1381,6 +1730,18 @@ function FloatingCopilotDockImpl({
       approvalResolverRef.current = null;
     }
     setApprovalRequest(null);
+    if (controlModeRef.current === 'mcp') {
+      setAgentStatus('idle');
+      upsertMcpLog({
+        id: `approval-decision-${request.id}`,
+        timestamp: Date.now(),
+        kind: 'connection',
+        name: request.kind === 'destructive' ? 'canvas_approval' : 'render_approval',
+        status: 'success',
+        summary: `Đã duyệt thao tác MCP: ${summarizeMcpPayload(request.title || request.kind || 'xác nhận', 140)}`,
+      });
+      return;
+    }
     setAgentStatus('running');
     setFeedback(request.kind === 'destructive'
       ? 'Đã xác nhận. Đang cập nhật canvas và lưu mốc hoàn tác...'
@@ -1401,6 +1762,18 @@ function FloatingCopilotDockImpl({
       approvalResolverRef.current = null;
     }
     setApprovalRequest(null);
+    if (controlModeRef.current === 'mcp') {
+      setAgentStatus('idle');
+      upsertMcpLog({
+        id: `approval-decision-${request.id}`,
+        timestamp: Date.now(),
+        kind: 'connection',
+        name: request.kind === 'destructive' ? 'canvas_approval' : 'render_approval',
+        status: 'error',
+        summary: `Đã từ chối thao tác MCP: ${summarizeMcpPayload(request.title || request.kind || 'xác nhận', 140)}`,
+      });
+      return;
+    }
     setAgentStatus('running');
     setFeedback(request.kind === 'destructive'
       ? 'Đã hủy. Canvas được giữ nguyên, không có dữ liệu nào bị xóa.'
@@ -1639,9 +2012,18 @@ function FloatingCopilotDockImpl({
           <div className="director-dock-header-title">
             <Sparkles size={15} aria-hidden="true" />
             <strong>AI Director</strong>
-            <span className={'director-chat-status is-' + effectiveDisplayStatus} aria-label="Trạng thái AI">
-              {statusLabel(effectiveDisplayStatus)}
-            </span>
+            {!isMcpMode && (
+              <span className={'director-chat-status is-' + effectiveDisplayStatus} aria-label="Trạng thái AI">
+                {statusLabel(effectiveDisplayStatus)}
+              </span>
+            )}
+            <McpModeHeaderControls
+              controlMode={controlMode}
+              mcpConnectionState={mcpConnectionState}
+              mcpConnectionDetail={mcpConnectionDetail}
+              onModeChange={handleModeChange}
+              onReconnect={handleReconnectMcp}
+            />
           </div>
           <div className="director-dock-header-actions">
             <button
@@ -1655,11 +2037,11 @@ function FloatingCopilotDockImpl({
             </button>
 
             {showConfirmClear ? (
-              <div className="director-clear-confirm-group" role="group" aria-label="Xác nhận xóa hội thoại">
+              <div className="director-clear-confirm-group" role="group" aria-label={isMcpMode ? 'Xác nhận xóa log MCP' : 'Xác nhận xóa hội thoại'}>
                 <button
                   type="button"
                   className="director-clear-confirm-btn is-danger"
-                  aria-label="Xác nhận xóa hội thoại"
+                  aria-label={isMcpMode ? 'Xác nhận xóa log MCP' : 'Xác nhận xóa hội thoại'}
                   onClick={() => handleClearChat()}
                 >
                   Xóa hết?
@@ -1678,9 +2060,9 @@ function FloatingCopilotDockImpl({
                 type="button"
                 className="director-dock-icon-btn"
                 onClick={() => setConfirmClearChat(true)}
-                disabled={isAiBusy || chatHistory.length === 0}
-                title="Xóa hội thoại"
-                aria-label="Xóa hội thoại"
+                disabled={isAiBusy || (isMcpMode ? mcpLogs.length === 0 : chatHistory.length === 0)}
+                title={isMcpMode ? 'Xóa log MCP' : 'Xóa hội thoại'}
+                aria-label={isMcpMode ? 'Xóa log MCP' : 'Xóa hội thoại'}
               >
                 <Trash2 size={14} aria-hidden="true" />
               </button>
@@ -1693,7 +2075,17 @@ function FloatingCopilotDockImpl({
           <section key={activeProject?.projectId ?? ''} className="director-chat-shell" hidden={!effectiveChatVisible} aria-label="AI Director Workspace">
             <div className="director-chat-stream" ref={chatStreamRef} data-following={chatFollowing} onScroll={onChatScroll} onWheel={onChatWheel} role="log" aria-live="polite" aria-relevant="additions text">
               <div className="director-chat-flow" ref={chatFlowRef}>
-                {chatHistory.length === 0 && (
+                {isMcpMode ? (
+                  <McpChatLogStream
+                    logs={mcpLogs}
+                    connectionState={mcpConnectionState}
+                    connectionDetail={mcpConnectionDetail}
+                    bridgeUrl={mcpBridgeUrl}
+                    onReconnect={handleReconnectMcp}
+                  />
+                ) : (
+                  <>
+                    {chatHistory.length === 0 && (
                   <div className="director-chat-empty">
                     <Sparkles size={20} aria-hidden="true" />
                     <strong>AI Director</strong>
@@ -1802,6 +2194,8 @@ function FloatingCopilotDockImpl({
                     {agentStatus === 'running' ? <Sparkles size={12} aria-hidden="true" /> : agentStatus === 'error' ? <AlertCircle size={12} aria-hidden="true" /> : <Film size={12} aria-hidden="true" />}
                     <span>{feedback}</span>
                   </div>
+                )}
+                  </>
                 )}
               </div>
             </div>
@@ -2043,7 +2437,7 @@ function FloatingCopilotDockImpl({
                   <button
                     type="button"
                     className="chip-remove-btn"
-                    disabled={isCanvasLocked || isAiBusy}
+                    disabled={isChatDisabled}
                     onClick={() => handleRemoveFile(file.id)}
                     title="Xóa tệp"
                     aria-label={`Xóa tệp ${file.name}`}
@@ -2069,7 +2463,7 @@ function FloatingCopilotDockImpl({
                 type="button"
                 className="composer-ghost-btn"
                 title="Quên tài liệu đã nhớ"
-                disabled={isAiBusy}
+                disabled={isAiBusy || isMcpMode}
                 onClick={() => {
                   setRememberedDocs([]);
                   void clearDirectorDocs(historyProjectRef.current);
@@ -2243,8 +2637,14 @@ function FloatingCopilotDockImpl({
                   setFeedback('Word chỉ dán đường dẫn ảnh cục bộ (trình duyệt chặn đọc file://). Hãy bấm nút + để chọn thẳng file .docx — hệ thống sẽ tự tách cả chữ lẫn toàn bộ ảnh trong file Word.');
                 }
               }}
-              placeholder={runStatus === 'running' ? 'Hỏi AI Director (workflow đang chạy — vẫn chat và kiểm tra tiến độ được)...' : 'Hỏi AI Director... (gõ / chọn skill, @ chọn mẫu quy trình)'}
-              disabled={isCanvasLocked || isAiBusy}
+              placeholder={
+                isMcpMode
+                  ? 'Đang ở chế độ MCP — Chat AI tạm khóa để tránh xung đột. Chuyển lại Chat AI ở thanh trên để nhắn tin.'
+                  : runStatus === 'running'
+                    ? 'Hỏi AI Director (workflow đang chạy — vẫn chat và kiểm tra tiến độ được)...'
+                    : 'Hỏi AI Director... (gõ / chọn skill, @ chọn mẫu quy trình)'
+              }
+              disabled={isChatDisabled}
             />
           </div>
 
@@ -2260,7 +2660,7 @@ function FloatingCopilotDockImpl({
               <button
                 type="button"
                 className="composer-ghost-btn"
-                disabled={isCanvasLocked || isAiBusy}
+                disabled={isChatDisabled}
                 onClick={() => fileInputRef.current?.click()}
                 title="Đính kèm tệp (+)"
                 aria-label="Đính kèm tệp"
@@ -2271,7 +2671,7 @@ function FloatingCopilotDockImpl({
               <button
                 type="button"
                 className="composer-ghost-btn composer-slash-btn"
-                disabled={isCanvasLocked || isAiBusy}
+                disabled={isChatDisabled}
                 onClick={handleInsertSlash}
                 title="Chọn kỹ năng đạo diễn (/)"
                 aria-label="Mở danh sách kỹ năng AI"
@@ -2282,7 +2682,7 @@ function FloatingCopilotDockImpl({
               <button
                 type="button"
                 className="composer-ghost-btn composer-slash-btn"
-                disabled={isCanvasLocked || isAiBusy}
+                disabled={isChatDisabled}
                 onClick={handleInsertAt}
                 title="Chọn mẫu quy trình có sẵn (@)"
                 aria-label="Mở danh sách mẫu quy trình"
@@ -2294,7 +2694,7 @@ function FloatingCopilotDockImpl({
                 <button
                   type="button"
                   className="composer-model-trigger"
-                  disabled={isCanvasLocked || isAiBusy}
+                  disabled={isChatDisabled}
                   aria-expanded={showModelDropdown}
                   aria-haspopup="listbox"
                   onClick={() => {
@@ -2362,10 +2762,10 @@ function FloatingCopilotDockImpl({
                 aria-pressed={fullAutopilot}
                 aria-label="Full Autopilot"
                 onClick={handleToggleAutopilot}
-                disabled={isAiBusy}
+                disabled={isAiBusy || isMcpMode}
                 title={fullAutopilot
-                  ? 'Full Autopilot ĐANG BẬT: AI mở toàn bộ công cụ và tự duyệt chạy render (xóa canvas vẫn cần bạn xác nhận)'
-                  : 'Bật Full Autopilot (tự duyệt chạy render; thao tác xóa canvas vẫn yêu cầu xác nhận)'}
+                  ? 'Full Autopilot ĐANG BẬT: AI có toàn quyền công cụ (tự duyệt sửa/xóa canvas, sửa lỗi QC và chạy render)'
+                  : 'Bật Full Autopilot (AI toàn quyền tự duyệt thao tác canvas, QC và chạy render)'}
               >
                 <Zap size={12} aria-hidden="true" />
                 <span className="composer-autopilot-label">Autopilot</span>
@@ -2397,9 +2797,9 @@ function FloatingCopilotDockImpl({
               ) : (
                 <button
                   type="button"
-                  className={`composer-round-submit ${(prompt.trim() || attachedFiles.some((f) => f.supported)) && !hasUnsupportedAttachments ? 'ready' : ''}`}
+                  className={`composer-round-submit ${(prompt.trim() || attachedFiles.some((f) => f.supported)) && !hasUnsupportedAttachments && !isMcpMode ? 'ready' : ''}`}
                   onClick={() => void handleSend()}
-                  disabled={(!prompt.trim() && !attachedFiles.some((f) => f.supported)) || hasUnsupportedAttachments || isCanvasLocked || isAiBusy}
+                  disabled={(!prompt.trim() && !attachedFiles.some((f) => f.supported)) || hasUnsupportedAttachments || isChatDisabled}
                   title="Gửi"
                   aria-label="Gửi yêu cầu"
                 >

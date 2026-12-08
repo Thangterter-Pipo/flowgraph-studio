@@ -18,6 +18,7 @@ import {
 import {
   defaultPreviewForTemplate,
   extractSafeCanvasPreview,
+  isLegacyStockPreviewSrc,
   LEGACY_STOCK_PREVIEW_SRCS,
 } from '../../src/ui/studio/templatePreviewMedia';
 import { TemplatesModal } from '../../src/ui/studio/TemplatesModal';
@@ -191,7 +192,7 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
       expect(videoCards.length).toBeGreaterThanOrEqual(3);
 
       // Switch back to Nhân vật filter & click Tạo bằng AI (tự điền mẫu)
-      fireEvent.click(getByRole('button', { name: /Nhân vật/i }));
+      fireEvent.click(getByRole('button', { name: /^Nhân vật \(\d+\)$/i }));
       const charCards = [...container.querySelectorAll<HTMLElement>('.tpl-card-showcase')];
       expect(charCards).toHaveLength(BUILTIN_TEMPLATES.filter((t) => t.templateKind === 'character').length);
       expect(charCards.length).toBeGreaterThanOrEqual(2);
@@ -249,18 +250,31 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
     expect(validation.valid, JSON.stringify(validation.errors)).toBe(true);
   });
 
-  it('ships no built-in that references template-previews/ stock art, and omitted previews are valid', () => {
+  it('ships no built-in that references stock art; verified live-run samples exist on disk and unverified templates omit previews', () => {
     expect(BUILTIN_TEMPLATES.length).toBeGreaterThanOrEqual(11);
     const publicDir = resolve(__dirname, '../../public');
 
     for (const tpl of BUILTIN_TEMPLATES) {
-      const srcs = [tpl.preview?.src, tpl.preview?.poster, tpl.sampleCharacterOutput?.preview?.src].filter(
-        (value): value is string => typeof value === 'string' && value.length > 0,
-      );
+      const sample = tpl.sample;
+      const srcs = [
+        tpl.preview?.src,
+        tpl.preview?.poster,
+        tpl.sampleCharacterOutput?.preview?.src,
+        sample?.thumbnail?.src,
+        sample?.preview?.src,
+        sample?.preview?.poster,
+        sample?.sampleOutput?.src,
+        ...(sample?.referenceAssets?.flatMap((a) => [a.media.src, a.media.poster]) ?? []),
+        ...(sample?.compare?.items?.flatMap((a) => [a.media.src, a.media.poster]) ?? []),
+      ].filter((value): value is string => typeof value === 'string' && value.length > 0);
+
       for (const src of srcs) {
-        expect(src.includes('template-previews/'), `${tpl.id} references stock art ${src}`).toBe(false);
         expect(LEGACY_STOCK_PREVIEW_SRCS.has(src), `${tpl.id} reuses legacy stock preview ${src}`).toBe(false);
-        // Anything bundled that IS referenced must really exist on disk (no dangling paths).
+        expect(isLegacyStockPreviewSrc(src), `${tpl.id} uses flat legacy stock path ${src}`).toBe(false);
+        if (src.includes('template-previews/')) {
+          expect(sample?.metadata.source, `${tpl.id} references ${src} without verified live-run sample`).toBe('flowgraph-live-run');
+          expect(src.startsWith(`template-previews/${tpl.id}/`), `${tpl.id} asset ${src} must live under its own folder`).toBe(true);
+        }
         if (!/^(data:|blob:|https?:|idb:)/.test(src)) {
           expect(existsSync(resolve(publicDir, src)), `${tpl.id} dangling preview ${src}`).toBe(true);
         }
@@ -268,12 +282,11 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
       if (tpl.preview) expect(tpl.preview.alt.trim().length).toBeGreaterThan(0);
     }
 
-    // The retired stock art directory must not be used by any built-in at all.
     const placeholderPreview = defaultPreviewForTemplate({ id: 'x', title: 'Mẫu', templateKind: 'video' });
     expect(placeholderPreview.src).toBe('');
   });
 
-  it('renders the neutral placeholder (no stock image/video) on every card and in the Inspector when previews are omitted', () => {
+  it('renders the honest "Chưa có mẫu thực tế" placeholder when previews are omitted and real samples when present', () => {
     const closeModal = vi.fn();
     const { container, getByRole, queryByRole } = render(
       <TemplatesModal isOpen onClose={closeModal} onApplyTemplate={vi.fn(() => true)} />,
@@ -281,31 +294,34 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
 
     const cards = [...container.querySelectorAll<HTMLElement>('.tpl-card-showcase')];
     expect(cards).toHaveLength(BUILTIN_TEMPLATES.length);
-    const withoutPreview = BUILTIN_TEMPLATES.filter((t) => !t.preview).length;
-    expect(withoutPreview).toBeGreaterThan(0);
-    const placeholders = cards.filter((card) => card.querySelector('.tpl-card-media')?.textContent?.includes('Chưa có ảnh/video mẫu'));
+    const withoutPreview = BUILTIN_TEMPLATES.filter((t) => !t.sample && !t.preview).length;
+    const placeholders = cards.filter((card) => card.querySelector('.tpl-card-media')?.textContent?.includes('Chưa có mẫu thực tế'));
     expect(placeholders).toHaveLength(withoutPreview);
     for (const card of cards) {
       const media = card.querySelector('.tpl-card-media');
       expect(media, 'every card keeps a media slot').toBeTruthy();
       for (const el of media!.querySelectorAll('img, video')) {
-        expect(el.getAttribute('src') ?? '').not.toContain('template-previews/');
+        const src = el.getAttribute('src') ?? '';
+        expect(isLegacyStockPreviewSrc(src)).toBe(false);
       }
     }
 
-    // Default selected template (first built-in) shows the neutral placeholder in the Inspector, with no zoom/lightbox.
+    // Default selected template: if it has no sample yet, shows honest empty state with no zoom/lightbox.
     const first = BUILTIN_TEMPLATES[0];
-    if (!first.preview) {
-      expect(container.querySelector('.tpl-inspector-media')?.textContent).toContain('Chưa có ảnh/video mẫu');
+    if (!first.sample && !first.preview) {
+      expect(container.querySelector('.tpl-inspector-media')?.textContent).toContain('Chưa có mẫu thực tế');
       expect(container.querySelector('.tpl-inspector-media img')).toBeNull();
       expect(container.querySelector('.tpl-inspector-media video')).toBeNull();
       expect(queryByRole('button', { name: /Phóng to/i })).toBeNull();
     }
 
-    // Switching tabs keeps the placeholder (never falls back to stock art).
+    // Switching to Video mẫu: any template without a sample keeps the honest placeholder.
     fireEvent.click(getByRole('button', { name: /Video mẫu/i }));
-    expect(container.querySelector('.tpl-inspector-media')?.textContent).toContain('Chưa có ảnh/video mẫu');
-    expect(container.querySelector('.tpl-inspector-media video')).toBeNull();
+    const firstVideo = BUILTIN_TEMPLATES.find((t) => t.templateKind === 'video');
+    if (firstVideo && !firstVideo.sample && !firstVideo.preview) {
+      expect(container.querySelector('.tpl-inspector-media')?.textContent).toContain('Chưa có mẫu thực tế');
+      expect(container.querySelector('.tpl-inspector-media video')).toBeNull();
+    }
     expect(closeModal).not.toHaveBeenCalled();
   });
 

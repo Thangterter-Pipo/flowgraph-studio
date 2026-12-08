@@ -143,8 +143,10 @@ export class ExtendVideoExecutor implements NodeExecutor {
       }
       context.context.throwIfAborted();
 
-      // Extend Forward: Flow returns only the continuation clip. Carry the source
-      // lineage so Stitch renders source + extension (not the 8s tail alone).
+      // Extend Forward: carry source lineage so Stitch has both parent and child
+      // clips. Stitch verifies whether Flow returned a standalone continuation
+      // (concatenate source + extension) or an already-merged clip containing the
+      // source prefix (prune redundant parent so the source never duplicates).
       const withLineage = (value: RuntimeValue): RuntimeValue => {
         if (mode !== 'Extend Forward') return value;
         const created = value.value as RuntimeMediaRef;

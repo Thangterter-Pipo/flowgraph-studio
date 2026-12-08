@@ -64,7 +64,7 @@ export interface RunWorkflowExecutionContext {
   setRunMenuOpen: Dispatch<SetStateAction<boolean>>;
   setCreditsBefore: Dispatch<SetStateAction<number | undefined>>;
   setCreditsAfter: Dispatch<SetStateAction<number | undefined>>;
-  setLiveEvents: Dispatch<SetStateAction<Array<RuntimeEvent & { timestamp: number; kind: string }>>>;
+  setLiveEvents: Dispatch<SetStateAction<Array<RuntimeEvent & { timestamp: number; kind: string; projectId: string; workflowId: string }>>>;
   setConfirmRerun: Dispatch<SetStateAction<string[]>>;
   setExperimentalGate: Dispatch<SetStateAction<{ open: boolean; failureMode: boolean }>>;
   creditsBefore: number | undefined;
@@ -369,6 +369,7 @@ export async function executeRunWorkflow(
 
     const specs = buildSpecs(nodes, edges);
     const runEvents: RuntimeEvent[] = [];
+    setLiveEvents([]);
     const { transport, stickyFlowUi } = resolveRunTransport(forceTransport, localStorage);
     if (stickyFlowUi) setRunFeedback('Google Flow vừa từ chối đường gửi batch, lần chạy này tự dùng giao diện Flow (Flow UI).');
     let batchRefusalNoted = false;
@@ -385,8 +386,10 @@ export async function executeRunWorkflow(
         runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
       }
       runEvents.push(event);
-      setLiveEvents((prev) => [...prev, {
+      setLiveEvents((prev) => [...prev.slice(-499), {
         ...event,
+        projectId: projectIdAtStart,
+        workflowId: activeWorkflowId,
         timestamp: Date.now(),
         kind: event.type === 'node' ? (event.state === 'success' ? 'node:result' : 'node:status') : 'run:state',
       }]);

@@ -16,6 +16,7 @@ export default tseslint.config(
       // Bundled browser audit harnesses are generated artifacts, not editable source.
       'tests/ui-audit/*_harness.js',
       'scripts/**',
+      'mcp-server/**',
       '**/*.config.js',
       '**/*.config.ts',
     ],

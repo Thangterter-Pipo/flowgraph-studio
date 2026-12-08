@@ -20,6 +20,72 @@ export interface SafeVideoPlayerProps {
   onAspectDetected?: (aspect: string) => void;
 }
 
+const VIEWPORT_MARGIN_PX = 300;
+const MAX_FRAME_POSTER_CACHE = 32;
+const capturedFramePosterCache = new Map<string, string>();
+
+function cacheFramePoster(src: string, dataUrl: string): void {
+  if (!src || !dataUrl) return;
+  if (capturedFramePosterCache.has(src)) {
+    capturedFramePosterCache.delete(src);
+  }
+  capturedFramePosterCache.set(src, dataUrl);
+  if (capturedFramePosterCache.size > MAX_FRAME_POSTER_CACHE) {
+    const oldestKey = capturedFramePosterCache.keys().next().value;
+    if (oldestKey) capturedFramePosterCache.delete(oldestKey);
+  }
+}
+
+function measureElementInViewport(el: HTMLElement | null): boolean | null {
+  if (!el || typeof window === 'undefined') return null;
+  const rect = el.getBoundingClientRect();
+  // In test DOMs (e.g. happy-dom) or unlaid-out elements where getBoundingClientRect returns 0x0,
+  // defer to IntersectionObserver rather than overriding with empty geometry.
+  if (rect.width === 0 && rect.height === 0) return null;
+  const vw = window.innerWidth || document.documentElement?.clientWidth || 0;
+  const vh = window.innerHeight || document.documentElement?.clientHeight || 0;
+  if (vw <= 0 || vh <= 0) return null;
+  return (
+    rect.right >= -VIEWPORT_MARGIN_PX &&
+    rect.left <= vw + VIEWPORT_MARGIN_PX &&
+    rect.bottom >= -VIEWPORT_MARGIN_PX &&
+    rect.top <= vh + VIEWPORT_MARGIN_PX
+  );
+}
+
+function captureVideoFramePoster(video: HTMLVideoElement, src: string): string | null {
+  if (!src || typeof document === 'undefined') return null;
+  if (typeof video.readyState === 'number' && video.readyState < 2) return null;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh || vw <= 0 || vh <= 0) return null;
+  // Avoid cross-origin SecurityError except for same-origin / blob / data / extension URLs.
+  if (!src.startsWith('blob:') && !src.startsWith('data:') && !src.startsWith('chrome-extension://')) {
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+      if (origin && new URL(src, origin).origin !== origin) return null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const maxW = 480;
+    const scale = vw > maxW ? maxW / vw : 1;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(vw * scale));
+    canvas.height = Math.max(1, Math.round(vh * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
+    if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
+    cacheFramePoster(src, dataUrl);
+    return dataUrl;
+  } catch {
+    return null;
+  }
+}
+
 function SafeVideoPlayerImpl({
   src,
   posterUrl,
@@ -35,32 +101,77 @@ function SafeVideoPlayerImpl({
 }: SafeVideoPlayerProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const [blobPoster, setBlobPoster] = React.useState<string | null>(null);
+  const [framePoster, setFramePoster] = React.useState<string | null>(() => capturedFramePosterCache.get(src) ?? null);
   const [isInViewport, setIsInViewport] = React.useState<boolean>(() => typeof IntersectionObserver === 'undefined');
 
-  // Mount/decode <video> only while intersecting the viewport (or actively playing).
+  // Mount/decode <video> while visible or near the viewport (even across React Flow CSS transform pan/zoom).
   React.useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
       setIsInViewport(true);
       return;
     }
+
+    let rafId: number | null = null;
+    const syncViewportFromGeometry = (fallbackIntersecting?: boolean) => {
+      const measured = measureElementInViewport(el);
+      if (measured !== null) {
+        setIsInViewport(measured);
+      } else if (typeof fallbackIntersecting === 'boolean') {
+        setIsInViewport(fallbackIntersecting);
+      }
+    };
+
+    const scheduleGeometrySync = () => {
+      if (rafId !== null || typeof requestAnimationFrame === 'undefined') {
+        if (typeof requestAnimationFrame === 'undefined') {
+          syncViewportFromGeometry();
+        }
+        return;
+      }
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        syncViewportFromGeometry();
+      });
+    };
+
+    // Immediate mount check when real DOM dimensions exist so centered nodes never wait on observer lag.
+    syncViewportFromGeometry();
+
     const observer = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
         if (!entry) return;
-        setIsInViewport(entry.isIntersecting);
+        syncViewportFromGeometry(entry.isIntersecting);
       },
-      { rootMargin: '200px 0px', threshold: 0.01 },
+      { rootMargin: `${VIEWPORT_MARGIN_PX}px ${VIEWPORT_MARGIN_PX}px`, threshold: 0.01 },
     );
     observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+
+    const rfViewport = el.closest('.react-flow__viewport');
+    let viewportObserver: MutationObserver | null = null;
+    if (rfViewport && typeof MutationObserver !== 'undefined') {
+      viewportObserver = new MutationObserver(scheduleGeometrySync);
+      viewportObserver.observe(rfViewport, { attributes: true, attributeFilter: ['style', 'class'] });
+    }
+    window.addEventListener('resize', scheduleGeometrySync, { passive: true });
+
+    return () => {
+      observer.disconnect();
+      viewportObserver?.disconnect();
+      window.removeEventListener('resize', scheduleGeometrySync);
+      if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [src]);
 
   // Fetch poster image safely with guaranteed URL.revokeObjectURL cleanup.
   React.useEffect(() => {
     let active = true;
     let ownedPoster: string | undefined;
     setBlobPoster(null);
+    setFramePoster(capturedFramePosterCache.get(src) ?? null);
     const targetUrl = posterUrl || (src.startsWith('data:image/') ? src : src.includes('/asb/') ? src : null);
     if (!targetUrl) return;
 
@@ -87,6 +198,7 @@ function SafeVideoPlayerImpl({
     };
   }, [posterUrl, src]);
 
+  const effectivePoster = blobPoster || framePoster;
   const shouldMountVideo = (isInViewport || isPlaying) && !src.startsWith('data:image/');
 
   // Mutual Exclusion registration + immediate decoder release on unmount/offscreen.
@@ -115,11 +227,19 @@ function SafeVideoPlayerImpl({
     }
   }, [isPlaying, videoRef]);
 
+  const tryCapturePosterFromElement = (video: HTMLVideoElement) => {
+    if (blobPoster || framePoster || capturedFramePosterCache.has(src)) return;
+    const captured = captureVideoFramePoster(video, src);
+    if (captured) {
+      setFramePoster(captured);
+    }
+  };
+
   return (
     <div ref={containerRef} style={{ position: 'relative', width: '100%', height: '100%' }}>
-      {blobPoster && (
+      {effectivePoster && (
         <img
-          src={blobPoster}
+          src={effectivePoster}
           alt="Ảnh đại diện video"
           loading="lazy"
           decoding="async"
@@ -154,7 +274,13 @@ function SafeVideoPlayerImpl({
           onPlay={(event) => claimVideoPlayback(event.currentTarget)}
           onEnded={onEnded}
           onError={() => onError(sourceToken)}
-          onCanPlay={() => onCanPlay(sourceToken)}
+          onCanPlay={(event) => {
+            tryCapturePosterFromElement(event.currentTarget);
+            onCanPlay(sourceToken);
+          }}
+          onLoadedData={(event) => {
+            tryCapturePosterFromElement(event.currentTarget);
+          }}
           onTimeUpdate={(event) => {
             const video = event.currentTarget;
             onClock?.(video.currentTime || 0, video.duration || 0, sourceToken);
@@ -175,9 +301,9 @@ function SafeVideoPlayerImpl({
           }}
         />
       ) : (
-        !blobPoster && (
+        !effectivePoster && (
           <div className="placeholder-art empty-media-well" aria-hidden="true">
-            <span className="empty-media-copy">Video ngoài khung nhìn</span>
+            <span className="empty-media-copy">Tạm ẩn ngoài khung nhìn</span>
           </div>
         )
       )}

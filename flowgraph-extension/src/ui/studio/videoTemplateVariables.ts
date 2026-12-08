@@ -470,10 +470,10 @@ export function formatDynamicWorkflowFormula(
   }
 
   if (extendCount > 0 && videoGenCount > 0) {
-    const extendTotal = extendCount * 8;
+    const extendTotal = extendCount * 4;
     const baseSec = Math.max(3, Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, totalSec - extendTotal));
     const actualTotal = baseSec + extendTotal;
-    return `1 gốc ${baseSec}s + ${extendCount} extend × 8s = ${actualTotal}s`;
+    return `1 gốc ${baseSec}s + ${extendCount} extend × 4s = ${actualTotal}s`;
   }
 
   if (videoGenCount > 1) {
@@ -706,7 +706,7 @@ export function resolveTemplateWithVariables(
   let perClipSec: number | undefined;
   if (totalSec && videoNodeCount > 0) {
     if (extendNodeCount > 0) {
-      const remainingForBase = totalSec - extendNodeCount * 8;
+      const remainingForBase = totalSec - extendNodeCount * 4;
       perClipSec = Math.max(3, Math.min(maxClipDuration, Math.round(remainingForBase / videoNodeCount)));
     } else {
       perClipSec = Math.max(3, Math.min(maxClipDuration, Math.round(totalSec / videoNodeCount)));
@@ -771,7 +771,9 @@ export function resolveTemplateWithVariables(
         : nextConfig;
 
     if (kind === 'videoConcat' && shouldApplyDuration && perClipSec && videoNodeCount > 0) {
-      const expectedTotal = perClipSec * videoNodeCount;
+      // Extend Forward emits a tail with source lineage (+4s per extend on Flow). A terminal Stitch
+      // expands that lineage into the deduplicated merged clip.
+      const expectedTotal = perClipSec * videoNodeCount + extendNodeCount * 4;
       finalConfig.expectedDurationSeconds = String(expectedTotal);
       if (finalConfig.clipDurationsSeconds) {
         try {
@@ -802,7 +804,7 @@ export function resolveTemplateWithVariables(
     cloned.durationFormula = {
       ...cloned.durationFormula,
       ...(perClipSec ? { secondsPerShot: perClipSec } : {}),
-      ...(totalSec ? { totalSeconds: totalSec } : {}),
+      ...(perClipSec ? { totalSeconds: perClipSec * videoNodeCount + extendNodeCount * 4 } : {}),
       formulaLabel: formatDynamicWorkflowFormula(cloned, effective['thời_lượng']),
     };
   }

@@ -396,4 +396,94 @@ describe('Wave 3 — Video Mutual Exclusion, Visibility Auto-Pause, Intersection
     expect(mediaSrc).toContain('releaseVideoDecoder');
     expect(mediaSrc).not.toContain('video.currentTime =');
   });
+
+  it('mounts visible SafeVideoPlayer inside React Flow even when IntersectionObserver lags/reports stale false, captures blob poster, and releases offscreen decoders on pan', async () => {
+    let observerCb: IntersectionObserverCallback | null = null;
+    class StaleIntersectionObserver {
+      constructor(cb: IntersectionObserverCallback) {
+        observerCb = cb;
+      }
+      observe = vi.fn();
+      disconnect = vi.fn();
+      unobserve = vi.fn();
+    }
+    vi.stubGlobal('IntersectionObserver', StaleIntersectionObserver);
+    vi.stubGlobal('innerWidth', 1280);
+    vi.stubGlobal('innerHeight', 800);
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+
+    let currentRect = new DOMRect(760, 120, 280, 200);
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => currentRect);
+    const drawImageSpy = vi.fn();
+    const origCreateElement = document.createElement.bind(document);
+    const createElSpy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
+      const el = origCreateElement(tag, options);
+      if (tag === 'canvas') {
+        const c = el as HTMLCanvasElement;
+        vi.spyOn(c, 'getContext').mockReturnValue({
+          drawImage: drawImageSpy,
+        } as unknown as CanvasRenderingContext2D);
+        vi.spyOn(c, 'toDataURL').mockReturnValue('data:image/jpeg;base64,capturedPosterFrame');
+      }
+      return el;
+    }) as typeof document.createElement);
+
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+
+    const videoRef = React.createRef<HTMLVideoElement>();
+    const { container } = render(
+      <div className="react-flow__viewport" style={{ transform: 'translate(0px, 0px) scale(1)' }}>
+        <SafeVideoPlayer
+          src="blob:chrome-extension://test-id/stitch-output"
+          sourceToken="tok-visible"
+          isPlaying={false}
+          onEnded={vi.fn()}
+          onError={vi.fn()}
+          onCanPlay={vi.fn()}
+          videoRef={videoRef}
+        />
+      </div>,
+    );
+
+    // Even before IntersectionObserver fires (and even if it falsely fires isIntersecting: false),
+    // non-zero geometry inside the viewport keeps <video> mounted.
+    expect(container.querySelector('video')).not.toBeNull();
+    act(() => {
+      observerCb?.(
+        [{ isIntersecting: false } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(container.querySelector('video')).not.toBeNull();
+    expect(container.textContent).not.toContain('Video ngoài khung nhìn');
+
+    // Simulate loadeddata on the blob video -> captures lightweight frame poster
+    const videoEl = container.querySelector('video')!;
+    Object.defineProperty(videoEl, 'videoWidth', { value: 640, configurable: true });
+    Object.defineProperty(videoEl, 'videoHeight', { value: 360, configurable: true });
+    Object.defineProperty(videoEl, 'readyState', { value: 2, configurable: true });
+    act(() => {
+      fireEvent.loadedData(videoEl);
+    });
+    expect(drawImageSpy).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/jpeg;base64,capturedPosterFrame');
+
+    // Pan React Flow viewport far offscreen -> unmounts <video> to release decoder while keeping captured poster!
+    currentRect = new DOMRect(-800, 120, 280, 200);
+    const rfViewport = container.querySelector<HTMLElement>('.react-flow__viewport')!;
+    await act(async () => {
+      rfViewport.style.transform = 'translate(-1560px, 0px) scale(1)';
+      await Promise.resolve();
+    });
+    expect(container.querySelector('video')).toBeNull();
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/jpeg;base64,capturedPosterFrame');
+
+    rectSpy.mockRestore();
+    createElSpy.mockRestore();
+    rafSpy.mockRestore();
+    vi.unstubAllGlobals();
+  });
 });
