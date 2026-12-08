@@ -13,7 +13,6 @@ vi.mock('../../src/agent/FlowGraphAgent',()=>({FlowGraphAgent:class{
  }
  abort(){}
 }}));
-vi.mock('../../src/ui/studio/copilot/useDockGesture',()=>({useDockGesture:()=>({panelRef:{current:null},side:'right',begin:()=>{}})}));
 import {FloatingCopilotDock} from '../../src/ui/studio/FloatingCopilotDock';
 describe('Approval UI must only resolve approval; dispatch belongs to tool runner',()=>{
  beforeEach(()=>{localStorage.clear();state.accepted.mockClear();state.dispatch.mockClear();});

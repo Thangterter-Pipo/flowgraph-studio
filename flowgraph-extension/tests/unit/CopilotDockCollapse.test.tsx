@@ -2,16 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, fireEvent } from '@testing-library/react';
 
-// The dock constructs a FlowGraphAgent and binds gesture listeners; stub both so
-// the test exercises only the collapse-state / persistence behavior.
+// The dock constructs a FlowGraphAgent; stub it so the test exercises only the
+// collapse-state / persistence behavior.
 vi.mock('../../src/agent/FlowGraphAgent', () => ({
   FlowGraphAgent: class {
     setApprovalHandler() {}
     cancel() {}
   },
-}));
-vi.mock('../../src/ui/studio/copilot/useDockGesture', () => ({
-  useDockGesture: () => ({ panelRef: { current: null }, side: 'right', begin: () => {} }),
 }));
 
 import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';

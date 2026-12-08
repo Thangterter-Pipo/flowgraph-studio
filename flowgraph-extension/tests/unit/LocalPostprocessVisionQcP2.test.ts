@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
-import {describe,it,expect,vi} from 'vitest';
+import {describe,it,expect} from 'vitest';
 import {node} from '../../src/ui/studio/model';
 import {blankFilmBible} from '../../src/agent/filmBible';
 import {evaluateVisualQc} from '../../src/agent/visualQc';
 import {qcShotPrompt} from '../../src/agent/qcPromptIdentity';
-import {resolveQcMediaUrl} from '../../src/agent/qcMediaResolver';
 
 describe('P2 local watermark artifact vision QC',()=>{
  it('recognizes local cleaned VIDEO as separate reviewable media while preserving source',()=>{
@@ -26,12 +25,5 @@ describe('P2 local watermark artifact vision QC',()=>{
   expect(report.shots.map(x=>x.nodeId)).toEqual(['v','c']);
   expect(qcShotPrompt(cleaned,[prompt,generated,cleaned],edges))
     .toContain('Photorealistic car, no visible exhaust.');
- });
- it('rejects direct provider lookup for nonexistent local media and does not call provider resolver',async()=>{
-  const provider=vi.fn();
-  await expect(resolveQcMediaUrl({
-   mediaId:'stitch-idb:missing-media',projectId:'test-project',type:'image',resolver:provider,
-  })).rejects.toThrow('QC_MEDIA_TYPE_MISMATCH');
-  expect(provider).not.toHaveBeenCalled();
  });
 });

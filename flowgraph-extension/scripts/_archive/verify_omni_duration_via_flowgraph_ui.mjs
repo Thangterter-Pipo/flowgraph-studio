@@ -1,9 +1,0 @@
-const tabs=await(await fetch('http://127.0.0.1:9222/json/list')).json();
-const studio=tabs.find(t=>t.type==='page'&&t.url?.includes('/studio.html')&&t.webSocketDebuggerUrl);
-if(!studio)throw Error('Studio missing');
-const ws=new WebSocket(studio.webSocketDebuggerUrl);await new Promise(r=>ws.addEventListener('open',r,{once:true}));
-let id=0;
-async function evaluate(expression,timeout=100000){return new Promise((resolve,reject)=>{const n=++id,tm=setTimeout(()=>reject(Error('CDP timeout')),timeout);const fn=e=>{const m=JSON.parse(e.data);if(m.id!==n)return;ws.removeEventListener('message',fn);clearTimeout(tm);if(m.result?.exceptionDetails)reject(Error(m.result.exceptionDetails.text));else resolve(m.result?.result?.value)};ws.addEventListener('message',fn);ws.send(JSON.stringify({id:n,method:'Runtime.evaluate',params:{expression,returnByValue:true,awaitPromise:true}}))})}
-const val=process.argv[3]==='model'?'Omni 1.2 Flash':(process.argv[2]||'15');const type=process.argv[3]==='model'?'FLOWGRAPH_SYNC_SET_MODEL':'FLOWGRAPH_SYNC_SET_DURATION';
-const expr="(async()=>{const request={type:'__TYPE__',requestId:'omni-length-ui-'+Date.now(),payload:{value:__V__,projectId:'9952965e-0f72-465c-be42-1bdf0a383bb7'}};return await new Promise((resolve)=>{const tm=setTimeout(()=>resolve({timeout:true}),85000);chrome.runtime.sendMessage(request,reply=>{clearTimeout(tm);resolve(chrome.runtime.lastError?{bridgeError:chrome.runtime.lastError.message}:reply)})})})()".replace('__TYPE__',type).replace('__V__',JSON.stringify(type==='FLOWGRAPH_SYNC_SET_MODEL'?val:Number(val)));
-try{console.log('SETTING_LENGTH',val);console.log('RESPONSE',JSON.stringify(await evaluate(expr),null,2));}finally{ws.close()}

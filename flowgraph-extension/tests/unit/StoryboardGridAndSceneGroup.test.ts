@@ -12,7 +12,6 @@ import { auditPrompt } from '../../src/ui/studio/promptSkills/promptRules';
 import { CORE_SYSTEM } from '../../src/agent/core/SYSTEM';
 import { skillRegistry } from '../../src/agent/skills/registry';
 import { compileVideoIntent } from '../../src/agent/planner/WorkflowPlanner';
-import { generateWorkflowFromPrompt } from '../../src/ui/studio/CopilotGraphGenerator';
 import type { NodeExecutionContext } from '../../src/engine/execution/NodeExecutor';
 
 function createRgbaBuffer(
@@ -273,18 +272,6 @@ describe('Storyboard 9-Grid Pipeline', () => {
       const shotSkill = skillRegistry['shot-planning'].instruction;
       expect(shotSkill).toMatch(/full-bleed edge-to-edge/i);
       expect(shotSkill).toMatch(/no white borders/i);
-    });
-
-    it('generates borderless full-bleed master prompts in CopilotGraphGenerator 9-grid strategy', async () => {
-      const { template } = await generateWorkflowFromPrompt('Cửu cung 9 ô cô gái tìm thấy tấm bưu thiếp trong mưa');
-      const masterPrompt = String(
-        template.nodes.find((n) => n.id === 'cp-prompt-master')?.data.config.prompt ?? '',
-      );
-      expect(masterPrompt).toMatch(/full-bleed edge-to-edge/i);
-      expect(masterPrompt).toMatch(/no white borders/i);
-      expect(masterPrompt).toMatch(/no film-strip sprocket holes/i);
-      expect(masterPrompt).not.toMatch(/numbered panels/i);
-      expect(auditPrompt(masterPrompt).filter((i) => i.severity !== 'INFO')).toEqual([]);
     });
 
     it('adds full-bleed borderless guidance to WorkflowPlanner still keyframes', () => {

@@ -6,7 +6,6 @@ import { useDirectorFollowScroll, nearChatBottom } from '../../src/ui/studio/use
 import { DirectorChatContent } from '../../src/ui/studio/DirectorChatContent';
 import { DirectorExecutionTrace } from '../../src/ui/studio/DirectorExecutionTrace';
 import type { AgentStep } from '../../src/agent/types';
-vi.mock('../../src/ui/studio/copilot/useDockGesture', () => ({ useDockGesture: () => ({ panelRef: { current: null }, side: 'right', begin: () => { } }) }));
 import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';
 function Harness({ text, visible = true }: { text: string; visible?: boolean }) {
     const { streamRef, flowRef, following, onScroll, onWheel, resume } = useDirectorFollowScroll(visible, 'project');

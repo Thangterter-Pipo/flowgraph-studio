@@ -5,7 +5,6 @@ import { blankFilmBible } from '../../src/agent/filmBible';
 import { FrameCaptureError, captureVisualFrames } from '../../src/agent/qcFrameCapture';
 import { inspectMediaWithVision, parseVisionResponse } from '../../src/agent/visionQcReview';
 import { currentVisionReview, readVisionReviews, saveVisionReview } from '../../src/agent/visionQcEvidence';
-import { resolveQcMediaUrl } from '../../src/agent/qcMediaResolver';
 import { qcPromptFingerprint } from '../../src/agent/qcPromptIdentity';
 
 const frame={label:'Frame 1',dataUrl:'data:image/jpeg;base64,/9j/2Q=='};
@@ -76,20 +75,6 @@ describe('P2 Vision QC real-frame transport and evidence',()=>{
   expect(readVisionReviews('p2')).toEqual([]);
   const raw=localStorage.getItem('flowgraph.visionQcReviews.v1.p1')??'';
   expect(raw).not.toContain('data:image');
- });
- it('recovers missing provider preview using the exact project and media ID without generating',async()=>{
-  const lookup=vi.fn(async()=> 'https://flow.google.com/signed-video.mp4');
-  const url=await resolveQcMediaUrl({mediaId:'video-123',projectId:'project-123',type:'video',resolver:lookup});
-  expect(url).toContain('signed-video.mp4');
-  expect(lookup).toHaveBeenCalledWith('video-123','project-123','VIDEO');
-  const direct=await resolveQcMediaUrl({mediaId:'video-123',projectId:'project-123',type:'video',
-   previewUrl:'https://flow.google.com/ready.mp4',resolver:lookup});
-  expect(direct).toContain('ready.mp4');
-  expect(lookup).toHaveBeenCalledTimes(1);
- });
- it('fails honestly when the exact-ID media preview is unavailable',async()=>{
-  await expect(resolveQcMediaUrl({mediaId:'x',projectId:'p1',type:'image',
-   resolver:async()=>undefined})).rejects.toThrow('QC_MEDIA_PREVIEW_UNAVAILABLE');
  });
  it('rejects invalid media URLs without claiming visual analysis',async()=>{
   await expect(captureVisualFrames('file:///C:/secret.png','image')).rejects.toMatchObject({code:'UNSUPPORTED_URL'});

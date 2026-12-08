@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FlowGraphAgentToolRunner } from '../../src/agent/FlowGraphAgentTools';
-import { buildDirectorSystemPrompt } from '../../src/agent/directorKnowledge';
 import { node, type FlowNode, type FlowEdge } from '../../src/ui/studio/model';
 import type { ToolExecutionContext } from '../../src/agent/FlowGraphAgentTools';
 
@@ -41,10 +40,6 @@ describe('AI Director canonical knowledge and atomic workflow construction',()=>
     expect(list.availableNodes.some((n:any)=>n.kind==='audioInput')).toBe(false);
     expect(list.availableNodes.some((n:any)=>n.kind==='characterAssign')).toBe(false);
     expect(list.availableNodes.some((n:any)=>n.kind==='t2v'&&n.runnable===true)).toBe(true);
-    const guide=buildDirectorSystemPrompt();
-    expect(guide).toContain('build_workflow');
-    expect(guide).toContain('i2v');
-    expect(guide).toContain('never claim 100% perfect fidelity');
   });
   it('builds validated two-scene cooking film with one atomic mutation',async()=>{
     const ctx=setup();

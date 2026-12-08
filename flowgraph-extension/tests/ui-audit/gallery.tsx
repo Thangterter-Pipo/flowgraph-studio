@@ -6,7 +6,6 @@ import '../../src/ui/theme.css';
 import '../../src/ui/studio/professional-workspace.css';
 import '../../src/ui/studio/flowgraph-light.css';
 import WorkflowNode from '../../src/ui/studio/WorkflowNode';
-import { NodeInspector } from '../../src/ui/studio/VideoNodeInspector';
 import { NODE_PRESENTATION_SPECS } from '../../src/ui/studio/nodePresentationSpec';
 import { paletteSpecForKind, node, type FlowNode } from '../../src/ui/studio/model';
 
@@ -23,10 +22,6 @@ function Gallery() {
   const choose = (next: string) => {
     setKind(next);setView(node('audit-node',next,80,80));
   };
-  const update = (key:string,value:string) => setView(previous => ({
-    ...previous,
-    data: {...previous.data,config:{...previous.data.config,[key]:value}}
-  }));
   return <div className="studio-app" id="audit-app" style={{minHeight:'100dvh',background:'var(--bg)',color:'var(--text)',padding:12}}>
     <div id="audit-toolbar" style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap',marginBottom:8}}>
       <label>Node <select data-testid="node-kind" value={kind} onChange={e=>choose(e.target.value)}>
@@ -45,7 +40,6 @@ function Gallery() {
         panOnDrag={false} elementsSelectable={true} onNodesChange={()=>{}}>
         <Background color="var(--canvas-dot)" />
       </ReactFlow>
-      <NodeInspector key={kind} node={view} locked={locked} onChange={update} onClose={()=>{}}/>
     </div>
     <output data-testid="config" style={{display:'none'}}>{JSON.stringify(view.data.config)}</output>
   </div>;
