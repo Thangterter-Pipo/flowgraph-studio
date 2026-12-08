@@ -77,6 +77,18 @@ function captureVideoFramePoster(video: HTMLVideoElement, src: string): string |
     const ctx = canvas.getContext('2d');
     if (!ctx) return null;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    // Chromium may signal loadeddata/canplay before the first decoded surface
+    // is actually painted. Never cache an all-black provisional frame above
+    // the live video. A legitimately black scene still plays normally.
+    const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    let hasVisiblePixel = false;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] > 0 && Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) > 8) {
+        hasVisiblePixel = true;
+        break;
+      }
+    }
+    if (!hasVisiblePixel) return null;
     const dataUrl = canvas.toDataURL('image/jpeg', 0.78);
     if (!dataUrl || !dataUrl.startsWith('data:image/')) return null;
     cacheFramePoster(src, dataUrl);
@@ -283,6 +295,8 @@ function SafeVideoPlayerImpl({
           }}
           onTimeUpdate={(event) => {
             const video = event.currentTarget;
+            // Retry after playback progress if the initial decoder surface was black.
+            tryCapturePosterFromElement(video);
             onClock?.(video.currentTime || 0, video.duration || 0, sourceToken);
           }}
           onLoadedMetadata={(event) => {

@@ -415,6 +415,7 @@ describe('Wave 3 — Video Mutual Exclusion, Visibility Auto-Pause, Intersection
     let currentRect = new DOMRect(760, 120, 280, 200);
     const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => currentRect);
     const drawImageSpy = vi.fn();
+    const getImageDataSpy = vi.fn().mockReturnValueOnce({ data: new Uint8ClampedArray([0, 0, 0, 255]) }).mockReturnValue({ data: new Uint8ClampedArray([190, 160, 80, 255]) });
     const origCreateElement = document.createElement.bind(document);
     const createElSpy = vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
       const el = origCreateElement(tag, options);
@@ -422,6 +423,7 @@ describe('Wave 3 — Video Mutual Exclusion, Visibility Auto-Pause, Intersection
         const c = el as HTMLCanvasElement;
         vi.spyOn(c, 'getContext').mockReturnValue({
           drawImage: drawImageSpy,
+          getImageData: getImageDataSpy,
         } as unknown as CanvasRenderingContext2D);
         vi.spyOn(c, 'toDataURL').mockReturnValue('data:image/jpeg;base64,capturedPosterFrame');
       }
@@ -469,6 +471,12 @@ describe('Wave 3 — Video Mutual Exclusion, Visibility Auto-Pause, Intersection
       fireEvent.loadedData(videoEl);
     });
     expect(drawImageSpy).toHaveBeenCalledTimes(1);
+    // A provisional black surface must not obscure the video or poison the cache.
+    expect(container.querySelector('img')).toBeNull();
+    act(() => {
+      fireEvent.canPlay(videoEl);
+    });
+    expect(drawImageSpy).toHaveBeenCalledTimes(2);
     expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/jpeg;base64,capturedPosterFrame');
 
     // Pan React Flow viewport far offscreen -> unmounts <video> to release decoder while keeping captured poster!
