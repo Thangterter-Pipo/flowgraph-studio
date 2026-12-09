@@ -198,19 +198,6 @@ const IMAGE_UPSCALE_OPTIONS = [
   { value: '4K', label: 'Nâng cấp 4K (Ultra)' },
 ];
 
-// Preview/playback is best-effort and never an error (user decision 2026-10-31):
-// a missing or expired preview stays in a quiet neutral state (timestamp only),
-// never an error overlay, and never blocks a node or the downstream chain.
-const PLAYBACK_NOT_VERIFIED = '';
-const PLAYBACK_UNAVAILABLE = '';
-const PLAYBACK_RECOVERING = '';
-const PLAYBACK_REFRESHING = '';
-const PLAYBACK_READY = '';
-const PLAYBACK_CHECKING = '';
-const PLAYBACK_FAILED = '';
-const PLAYBACK_RECOVERED_FAILED = '';
-const PLAYBACK_PLAY_FAILED = '';
-
 function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const result = React.useMemo(() => inferredResult(data), [data]);
   const mediaMetaSummary = React.useMemo(() => {
@@ -290,6 +277,59 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       }
     };
   }, [commitPromptDraft]);
+
+  const [noteDraft, setNoteDraft] = useState<string>(data.config.note ?? '');
+  const noteDraftRef = React.useRef<string>(data.config.note ?? '');
+  const lastCommittedNoteRef = React.useRef<string>(data.config.note ?? '');
+  const noteCommitTimerRef = React.useRef<number | null>(null);
+  const [isEditingNote, setIsEditingNote] = useState(false);
+  const displayedNote = isEditingNote ? noteDraft : (data.config.note ?? '');
+
+  const commitNoteDraft = React.useCallback((nextNote: string) => {
+    if (noteCommitTimerRef.current !== null) {
+      window.clearTimeout(noteCommitTimerRef.current);
+      noteCommitTimerRef.current = null;
+    }
+    if (nextNote === lastCommittedNoteRef.current) return;
+    lastCommittedNoteRef.current = nextNote;
+    window.dispatchEvent(new CustomEvent('flowgraph:update-config', {
+      detail: { nodeId: id, key: 'note', value: nextNote },
+    }));
+  }, [id]);
+
+  const [delayDraft, setDelayDraft] = useState<string>(String(data.config.delaySeconds ?? 2.0));
+  const delayDraftRef = React.useRef<string>(String(data.config.delaySeconds ?? 2.0));
+  const lastCommittedDelayRef = React.useRef<string>(String(data.config.delaySeconds ?? 2.0));
+  const delayCommitTimerRef = React.useRef<number | null>(null);
+  const [isEditingDelay, setIsEditingDelay] = useState(false);
+  const displayedDelay = isEditingDelay ? delayDraft : String(data.config.delaySeconds ?? 2.0);
+
+  const commitDelayDraft = React.useCallback((nextDelay: string) => {
+    if (delayCommitTimerRef.current !== null) {
+      window.clearTimeout(delayCommitTimerRef.current);
+      delayCommitTimerRef.current = null;
+    }
+    if (nextDelay === lastCommittedDelayRef.current) return;
+    lastCommittedDelayRef.current = nextDelay;
+    window.dispatchEvent(new CustomEvent('flowgraph:update-config', {
+      detail: { nodeId: id, key: 'delaySeconds', value: nextDelay },
+    }));
+  }, [id]);
+
+  React.useEffect(() => {
+    return () => {
+      if (noteCommitTimerRef.current !== null) {
+        window.clearTimeout(noteCommitTimerRef.current);
+        noteCommitTimerRef.current = null;
+        commitNoteDraft(noteDraftRef.current);
+      }
+      if (delayCommitTimerRef.current !== null) {
+        window.clearTimeout(delayCommitTimerRef.current);
+        delayCommitTimerRef.current = null;
+        commitDelayDraft(delayDraftRef.current);
+      }
+    };
+  }, [commitNoteDraft, commitDelayDraft]);
   const [activeComboboxId, setActiveComboboxId] = useState<string | null>(null);
   const setGlobalComboboxId = React.useCallback((next: string | null) => {
     window.dispatchEvent(new CustomEvent('flowgraph:combobox-open', { detail: { id: next } }));
@@ -324,17 +364,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const isUploadImage = data.kind === 'uploadImage' || data.kind === 'imageInput';
   const isProviderInput = isProviderInputKind(data.kind);
   const stagedLocal = Boolean(result?.mediaId && isLocalMediaKey(result.mediaId));
-
-  React.useEffect(() => {
-    const handleToggle = (e: Event) => {
-      const customEvent = e as CustomEvent<{ nodeId: string; open?: boolean }>;
-      if (customEvent.detail?.nodeId === id) {
-        setGlobalComboboxId(customEvent.detail.open ? `${id}-model` : null);
-      }
-    };
-    window.addEventListener('flowgraph:toggle-settings', handleToggle);
-    return () => window.removeEventListener('flowgraph:toggle-settings', handleToggle);
-  }, [id, setGlobalComboboxId]);
 
   React.useEffect(() => {
     const handleGlobalCombobox = (e: Event) => {
@@ -424,7 +453,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     url: string;
     generation: number;
   } | null>(null);
-  const [playbackMessage, setPlaybackMessage] = useState(PLAYBACK_NOT_VERIFIED);
   const [recoveryStatus, setRecoveryStatus] = useState<'idle' | 'recovering' | 'recovered' | 'failed'>('idle');
   const recoveryGeneration = React.useRef(0);
   const playAttemptGeneration = React.useRef(0);
@@ -475,7 +503,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     ? recoveredVideoSource.generation
     : 0;
   const playbackSourceToken = `${playbackIdentity}:${playbackSourceGeneration}:${recoveredVideoUrl ? 'recovered' : 'initial'}`;
-  currentPlaybackSourceToken.current = playbackSourceToken;
+  React.useLayoutEffect(() => {
+    currentPlaybackSourceToken.current = playbackSourceToken;
+  }, [playbackSourceToken]);
   React.useEffect(() => {
     stitchLeaseRef.current?.release();
     stitchLeaseRef.current = null;
@@ -483,7 +513,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     setRecoveredVideoSource(null);
     setIsPlaying(false);
     setPlaybackClock({ current: 0, duration: 0 });
-    setPlaybackMessage(PLAYBACK_NOT_VERIFIED);
     setRecoveryStatus('idle');
     recoveryStatusRef.current = 'idle';
     recoveryGeneration.current = 0;
@@ -517,7 +546,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     playAttemptGeneration.current += 1;
     const status = recoveryStatusRef.current;
     if ((status !== 'idle' && status !== 'failed') || !result?.mediaId || !result?.projectId) {
-      setPlaybackMessage(PLAYBACK_UNAVAILABLE);
       return;
     }
     const gen = ++recoveryGeneration.current;
@@ -525,7 +553,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     const currentSource = recoveredVideoUrl || result.previewUrl || '';
     recoveryStatusRef.current = 'recovering';
     setRecoveryStatus('recovering');
-    setPlaybackMessage(refresh ? PLAYBACK_REFRESHING : PLAYBACK_RECOVERING);
     try {
       if (isStitchArtifact(result.mediaId)) {
         const lease = await acquireStitchArtifactUrl(result.mediaId, result.projectId, `workflow-node:${id}`);
@@ -538,7 +565,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         setRecoveredVideoSource({ identity, url: lease.url, generation: gen });
         recoveryStatusRef.current = 'recovered';
         setRecoveryStatus('recovered');
-        setPlaybackMessage(PLAYBACK_READY);
         return;
       }
       const cachedVideo = await readCachedProviderMediaUrl(result.projectId, result.mediaId);
@@ -547,7 +573,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         setRecoveredVideoSource({ identity, url: cachedVideo, generation: gen });
         recoveryStatusRef.current = 'recovered';
         setRecoveryStatus('recovered');
-        setPlaybackMessage(PLAYBACK_READY);
         return;
       }
       const adapter = new RealGoogleFlowAdapter();
@@ -567,7 +592,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       setRecoveredVideoSource({ identity, url, generation: gen });
       recoveryStatusRef.current = 'recovered';
       setRecoveryStatus('recovered');
-      setPlaybackMessage(PLAYBACK_READY);
     } catch (error) {
       if (recoveryGeneration.current === gen && currentPlaybackIdentity.current === identity) {
         // Log deferred preview recovery as info with serialized telemetry so Chrome's
@@ -580,7 +604,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         }));
         recoveryStatusRef.current = 'failed';
         setRecoveryStatus('failed');
-        setPlaybackMessage(PLAYBACK_FAILED);
       }
     }
   };
@@ -610,7 +633,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     const video = videoRef.current;
     if (video && !video.paused && current > prev + 0.05 && current > 0) {
       setIsPlaying(true);
-      setPlaybackMessage('');
       if (recoveryStatusRef.current === 'failed') {
         recoveryStatusRef.current = 'idle';
         setRecoveryStatus('idle');
@@ -723,7 +745,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         const identity = playbackIdentity;
         const sourceToken = playbackSourceToken;
         const attempt = ++playAttemptGeneration.current;
-        setPlaybackMessage(PLAYBACK_CHECKING);
         void playVerified(video).then((playing) => {
           if (
             currentPlaybackIdentity.current !== identity
@@ -732,10 +753,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           ) return;
           if (playing || (!video.paused && video.currentTime > 0)) {
             setIsPlaying(true);
-            setPlaybackMessage('');
           } else {
             setIsPlaying(false);
-            setPlaybackMessage(PLAYBACK_PLAY_FAILED);
           }
         });
       }
@@ -837,7 +856,12 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   };
   const handleOpenClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    const targetUrl = recoveredVideoUrl || result?.previewUrl;
+    let targetUrl = recoveredVideoUrl || leasedImageUrlRef.current || result?.previewUrl || '';
+    if (!targetUrl) {
+      const img = nodeRootRef.current?.querySelector('img');
+      const displayed = img?.complete && img.naturalWidth > 0 ? img.currentSrc || img.src : '';
+      if (displayed && isSafeMediaDisplayUrl(displayed)) targetUrl = displayed;
+    }
     if (!targetUrl) return;
 
     // 1. If video element exists and is playable, prioritize fullscreen toggle for seamless view
@@ -892,6 +916,95 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     } else if (action.kind === 'REFRESH_FLOW' || action.kind === 'OPEN_FLOW') {
       window.open('https://flow.google.com/', '_blank', 'noopener,noreferrer');
     }
+  };
+
+  const renderProviderMediaHud = () => {
+    if (!isProviderInput) return null;
+    return (
+      <div className="provider-media-hud nodrag nopan">
+        {data.config.mediaId && !isLocalMediaKey(data.config.mediaId) ? (
+          <div className="provider-media-meta" style={{ minWidth: 0, overflow: 'hidden' }}>
+            <span style={{ flexShrink: 0 }}>{String(data.config.mediaType || result?.type || '').toUpperCase() || 'MEDIA'}</span>
+            <span title={data.config.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.mediaId)}</span>
+            <span title={data.config.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.projectId || '')}</span>
+          </div>
+        ) : null}
+        <button
+          type="button"
+          className="provider-media-cta"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMediaPickerOpen((open) => !open);
+            window.dispatchEvent(new CustomEvent('flowgraph:request-verified-media', {
+              detail: { nodeId: id, kind: data.kind },
+            }));
+          }}
+        >
+          {PROVIDER_MEDIA_CTA}
+        </button>
+        {mediaPickerOpen ? (
+          <div className="provider-media-picker" onMouseDown={(e) => e.stopPropagation()}>
+            {verifiedMedia.length === 0 ? (
+              <span className="provider-media-empty">Chưa có media Flow đã xác minh trên graph này.</span>
+            ) : verifiedMedia.map((item) => (
+              <button
+                key={`${item.sourceNodeId}-${item.mediaId}`}
+                type="button"
+                className="provider-media-item"
+                style={{ minWidth: 0, overflow: 'hidden', width: '100%' }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  window.dispatchEvent(new CustomEvent('flowgraph:bind-provider-media', {
+                    detail: {
+                      nodeId: id,
+                      kind: data.kind,
+                      mediaId: item.mediaId,
+                      mediaType: item.mediaType,
+                      projectId: item.projectId,
+                      previewUrl: item.previewUrl,
+                    },
+                  }));
+                  setMediaPickerOpen(false);
+                }}
+              >
+                {item.previewUrl ? <img src={item.previewUrl} alt="" style={{ flexShrink: 0 }} /> : <span className="provider-media-thumb" style={{ flexShrink: 0 }} />}
+                <span style={{ flexShrink: 0 }}>{item.mediaType}</span>
+                <span title={item.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.mediaId)}</span>
+                <span title={item.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.projectId)}</span>
+              </button>
+            ))}
+            <input
+              className="provider-media-field"
+              aria-label="Mã media"
+              placeholder="mediaId"
+              value={manualMediaId}
+              onChange={(e) => { setManualMediaId(e.target.value); setManualMediaError(''); }}
+            />
+            <input
+              className="provider-media-field"
+              aria-label="Mã dự án Google Flow"
+              placeholder="projectId"
+              value={manualProjectId}
+              onChange={(e) => { setManualProjectId(e.target.value); setManualMediaError(''); }}
+            />
+            {data.kind === 'mediaInput' ? (
+              <div className="provider-media-meta">
+                <button type="button" className="provider-media-cta" aria-pressed={manualMediaType === 'IMAGE'} onClick={(e) => { e.stopPropagation(); setManualMediaType('IMAGE'); }}>IMAGE</button>
+                <button type="button" className="provider-media-cta" aria-pressed={manualMediaType === 'VIDEO'} onClick={(e) => { e.stopPropagation(); setManualMediaType('VIDEO'); }}>VIDEO</button>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              className="provider-media-cta"
+              onClick={(e) => { e.stopPropagation(); submitManualProviderMedia(); }}
+            >
+              Liên kết media
+            </button>
+            {manualMediaError ? <p className="provider-media-bind-error" role="alert">{manualMediaError}</p> : null}
+          </div>
+        ) : null}
+      </div>
+    );
   };
 
   return (
@@ -1222,8 +1335,25 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   min="0"
                   className="delay-input-box nodrag nopan"
                   style={{ minWidth: 0, ...TABULAR_NUMS_STYLE }}
-                  value={data.config.delaySeconds ?? 2.0}
-                  onChange={(e) => dispatchUpdate('delaySeconds', e.target.value)}
+                  value={displayedDelay}
+                  onFocus={() => {
+                    const current = String(data.config.delaySeconds ?? 2.0);
+                    setDelayDraft(current);
+                    delayDraftRef.current = current;
+                    lastCommittedDelayRef.current = current;
+                    setIsEditingDelay(true);
+                  }}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setDelayDraft(nextVal);
+                    delayDraftRef.current = nextVal;
+                    if (delayCommitTimerRef.current !== null) window.clearTimeout(delayCommitTimerRef.current);
+                    delayCommitTimerRef.current = window.setTimeout(() => commitDelayDraft(nextVal), 240);
+                  }}
+                  onBlur={() => {
+                    setIsEditingDelay(false);
+                    commitDelayDraft(delayDraftRef.current);
+                  }}
                   title="Thời gian chờ (giây)"
                 />
                 <span className="delay-unit" style={{ flexShrink: 0, ...TABULAR_NUMS_STYLE }}>s</span>
@@ -1234,8 +1364,25 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   aria-label="Nội dung ghi chú"
                   className="note-text-area nodrag nopan"
                   placeholder="Ghi chú công việc..."
-                  value={data.config.note || ''}
-                  onChange={(e) => dispatchUpdate('note', e.target.value)}
+                  value={displayedNote}
+                  onFocus={() => {
+                    const current = data.config.note ?? '';
+                    setNoteDraft(current);
+                    noteDraftRef.current = current;
+                    lastCommittedNoteRef.current = current;
+                    setIsEditingNote(true);
+                  }}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setNoteDraft(nextVal);
+                    noteDraftRef.current = nextVal;
+                    if (noteCommitTimerRef.current !== null) window.clearTimeout(noteCommitTimerRef.current);
+                    noteCommitTimerRef.current = window.setTimeout(() => commitNoteDraft(nextVal), 240);
+                  }}
+                  onBlur={() => {
+                    setIsEditingNote(false);
+                    commitNoteDraft(noteDraftRef.current);
+                  }}
                 />
               </div>
             ) : data.kind === 'condition' ? (
@@ -1313,7 +1460,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                         setIsPlaying(false);
                         recoveryStatusRef.current = 'failed';
                         setRecoveryStatus('failed');
-                        setPlaybackMessage(PLAYBACK_RECOVERED_FAILED);
                       }
                     }}
                     onCanPlay={(eventSourceToken) => {
@@ -1336,7 +1482,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     )}
                     <div className="player-meta-bottom">
                       <span className="timestamp" role="status" style={TABULAR_NUMS_STYLE}>
-                        {playbackMessage || formatPlayerTimestamp(playbackClock.current, playbackClock.duration)}
+                        {formatPlayerTimestamp(playbackClock.current, playbackClock.duration)}
                       </span>
                       <button type="button" className="expand-icon nodrag nopan" onClick={handleOpenClick}
                         title="Toàn màn hình" aria-label="Mở video toàn màn hình">
@@ -1357,85 +1503,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     </button>
                   </div>
                 ) : null}
-                {isProviderInput ? (
-                  <div className="provider-media-hud nodrag nopan">
-                    {data.config.mediaId && !isLocalMediaKey(data.config.mediaId) ? (
-                      <div className="provider-media-meta" style={{ minWidth: 0, overflow: 'hidden' }}>
-                        <span style={{ flexShrink: 0 }}>{String(data.config.mediaType || result?.type || '').toUpperCase() || 'MEDIA'}</span>
-                        <span title={data.config.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.mediaId)}</span>
-                        <span title={data.config.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.projectId || '')}</span>
-                      </div>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="provider-media-cta"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMediaPickerOpen((open) => !open);
-                        window.dispatchEvent(new CustomEvent('flowgraph:request-verified-media', {
-                          detail: { nodeId: id, kind: data.kind },
-                        }));
-                      }}
-                    >
-                      {PROVIDER_MEDIA_CTA}
-                    </button>
-                    {mediaPickerOpen ? (
-                      <div className="provider-media-picker" onMouseDown={(e) => e.stopPropagation()}>
-                        {verifiedMedia.length === 0 ? (
-                          <span className="provider-media-empty">Chưa có media Flow đã xác minh trên graph này.</span>
-                        ) : verifiedMedia.map((item) => (
-                          <button
-                            key={`${item.sourceNodeId}-${item.mediaId}`}
-                            type="button"
-                            className="provider-media-item"
-                            style={{ minWidth: 0, overflow: 'hidden', width: '100%' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              window.dispatchEvent(new CustomEvent('flowgraph:bind-provider-media', {
-                                detail: {
-                                  nodeId: id,
-                                  kind: data.kind,
-                                  mediaId: item.mediaId,
-                                  mediaType: item.mediaType,
-                                  projectId: item.projectId,
-                                  previewUrl: item.previewUrl,
-                                },
-                              }));
-                              setMediaPickerOpen(false);
-                            }}
-                          >
-                            {item.previewUrl ? <img src={item.previewUrl} alt="" style={{ flexShrink: 0 }} /> : <span className="provider-media-thumb" style={{ flexShrink: 0 }} />}
-                            <span style={{ flexShrink: 0 }}>{item.mediaType}</span>
-                            <span title={item.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.mediaId)}</span>
-                            <span title={item.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.projectId)}</span>
-                          </button>
-                        ))}
-                        <input
-                          className="provider-media-field"
-                          aria-label="Mã media"
-                          placeholder="mediaId"
-                          value={manualMediaId}
-                          onChange={(e) => { setManualMediaId(e.target.value); setManualMediaError(''); }}
-                        />
-                        <input
-                          className="provider-media-field"
-                          aria-label="Mã dự án Google Flow"
-                          placeholder="projectId"
-                          value={manualProjectId}
-                          onChange={(e) => { setManualProjectId(e.target.value); setManualMediaError(''); }}
-                        />
-                        <button
-                          type="button"
-                          className="provider-media-cta"
-                          onClick={(e) => { e.stopPropagation(); submitManualProviderMedia(); }}
-                        >
-                          Liên kết media
-                        </button>
-                        {manualMediaError ? <p className="provider-media-bind-error" role="alert">{manualMediaError}</p> : null}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
+                {renderProviderMediaHud()}
               </div>
             ) : (
               <div
@@ -1549,91 +1617,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     <span className="upload-ready-status" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{UPLOAD_READY_COPY}</span>
                   </div>
                 ) : null}
-                {isProviderInput ? (
-                  <div className="provider-media-hud nodrag nopan">
-                    {data.config.mediaId && !isLocalMediaKey(data.config.mediaId) ? (
-                      <div className="provider-media-meta" style={{ minWidth: 0, overflow: 'hidden' }}>
-                        <span style={{ flexShrink: 0 }}>{String(data.config.mediaType || result?.type || '').toUpperCase() || 'MEDIA'}</span>
-                        <span title={data.config.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.mediaId)}</span>
-                        <span title={data.config.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(data.config.projectId || '')}</span>
-                      </div>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="provider-media-cta"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMediaPickerOpen((open) => !open);
-                        window.dispatchEvent(new CustomEvent('flowgraph:request-verified-media', {
-                          detail: { nodeId: id, kind: data.kind },
-                        }));
-                      }}
-                    >
-                      {PROVIDER_MEDIA_CTA}
-                    </button>
-                    {mediaPickerOpen ? (
-                      <div className="provider-media-picker" onMouseDown={(e) => e.stopPropagation()}>
-                        {verifiedMedia.length === 0 ? (
-                          <span className="provider-media-empty">Chưa có media Flow đã xác minh trên graph này.</span>
-                        ) : verifiedMedia.map((item) => (
-                          <button
-                            key={`${item.sourceNodeId}-${item.mediaId}`}
-                            type="button"
-                            className="provider-media-item"
-                            style={{ minWidth: 0, overflow: 'hidden', width: '100%' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              window.dispatchEvent(new CustomEvent('flowgraph:bind-provider-media', {
-                                detail: {
-                                  nodeId: id,
-                                  kind: data.kind,
-                                  mediaId: item.mediaId,
-                                  mediaType: item.mediaType,
-                                  projectId: item.projectId,
-                                  previewUrl: item.previewUrl,
-                                },
-                              }));
-                              setMediaPickerOpen(false);
-                            }}
-                          >
-                            {item.previewUrl ? <img src={item.previewUrl} alt="" style={{ flexShrink: 0 }} /> : <span className="provider-media-thumb" style={{ flexShrink: 0 }} />}
-                            <span style={{ flexShrink: 0 }}>{item.mediaType}</span>
-                            <span title={item.mediaId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.mediaId)}</span>
-                            <span title={item.projectId} style={TABULAR_ELLIPSIS_STYLE}>{shortMediaId(item.projectId)}</span>
-                          </button>
-                        ))}
-                        <input
-                          className="provider-media-field"
-                          aria-label="Mã media"
-                          placeholder="mediaId"
-                          value={manualMediaId}
-                          onChange={(e) => { setManualMediaId(e.target.value); setManualMediaError(''); }}
-                        />
-                        <input
-                          className="provider-media-field"
-                          aria-label="Mã dự án Google Flow"
-                          placeholder="projectId"
-                          value={manualProjectId}
-                          onChange={(e) => { setManualProjectId(e.target.value); setManualMediaError(''); }}
-                        />
-                        {data.kind === 'mediaInput' ? (
-                          <div className="provider-media-meta">
-                            <button type="button" className="provider-media-cta" aria-pressed={manualMediaType === 'IMAGE'} onClick={(e) => { e.stopPropagation(); setManualMediaType('IMAGE'); }}>IMAGE</button>
-                            <button type="button" className="provider-media-cta" aria-pressed={manualMediaType === 'VIDEO'} onClick={(e) => { e.stopPropagation(); setManualMediaType('VIDEO'); }}>VIDEO</button>
-                          </div>
-                        ) : null}
-                        <button
-                          type="button"
-                          className="provider-media-cta"
-                          onClick={(e) => { e.stopPropagation(); submitManualProviderMedia(); }}
-                        >
-                          Liên kết media
-                        </button>
-                        {manualMediaError ? <p className="provider-media-bind-error" role="alert">{manualMediaError}</p> : null}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
+                {renderProviderMediaHud()}
                 {isUploadImage ? (
                   <input
                     ref={fileInputRef}

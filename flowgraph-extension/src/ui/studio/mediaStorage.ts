@@ -105,3 +105,76 @@ export async function getMediaBlob(key: string): Promise<string | null> {
 export async function deleteMediaBlob(key: string): Promise<void> {
   return runWriteTx('deleteMediaBlob', (store) => store.delete(key));
 }
+
+const LOCAL_CANVAS_BLOB_PREFIX_RE = /^(?:local-|dropped-)/;
+const LOCAL_CANVAS_KEY_SCAN_RE = /\b(?:local|dropped)-[A-Za-z0-9._-]{3,128}\b/g;
+
+/**
+ * Collect every `local-*` / `dropped-*` key currently referenced across persisted
+ * `flowgraph.*` localStorage entries plus caller-supplied runtime keys (such as
+ * active nodes, Undo/Redo history, or in-memory uploads).
+ */
+export function collectStorageLocalMediaKeys(
+  extraKeys: Iterable<string> = [],
+  storage?: Pick<Storage, 'length' | 'key' | 'getItem'>,
+): Set<string> {
+  const keep = new Set<string>();
+  for (const key of extraKeys) {
+    if (key && LOCAL_CANVAS_BLOB_PREFIX_RE.test(key)) keep.add(key);
+  }
+  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!st) return keep;
+  try {
+    for (let i = 0; i < st.length; i += 1) {
+      const storageKey = st.key(i);
+      if (!storageKey || !storageKey.startsWith('flowgraph.')) continue;
+      const raw = st.getItem(storageKey);
+      if (!raw || (!raw.includes('local-') && !raw.includes('dropped-'))) continue;
+      const matches = raw.match(LOCAL_CANVAS_KEY_SCAN_RE);
+      if (matches) {
+        for (const token of matches) keep.add(token);
+      }
+    }
+  } catch {
+    // Storage enumeration may be restricted; fail safe by keeping what we collected.
+  }
+  return keep;
+}
+
+/**
+ * Remove orphaned local canvas drop/upload blobs (`local-*` / `dropped-*`) from
+ * IndexedDB while preserving every key in `keepKeys` and leaving non-local keys
+ * (such as custom template previews) completely untouched.
+ */
+export async function pruneUnreferencedLocalMediaBlobs(
+  keepKeys: Iterable<string>,
+): Promise<number> {
+  if (typeof indexedDB === 'undefined') return 0;
+  const keep = new Set<string>(keepKeys);
+  try {
+    const db = await openDB();
+    return await new Promise<number>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      let deleted = 0;
+      const req = store.openKeyCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const key = String(cursor.key ?? '');
+        if (LOCAL_CANVAS_BLOB_PREFIX_RE.test(key) && !keep.has(key)) {
+          store.delete(cursor.key);
+          deleted += 1;
+        }
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB prune cursor error'));
+      tx.oncomplete = () => resolve(deleted);
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB prune transaction error'));
+      tx.onabort = () => reject(tx.error ?? new Error('IndexedDB prune transaction aborted'));
+    });
+  } catch (err) {
+    console.warn('IndexedDB pruneUnreferencedLocalMediaBlobs error:', err);
+    return 0;
+  }
+}

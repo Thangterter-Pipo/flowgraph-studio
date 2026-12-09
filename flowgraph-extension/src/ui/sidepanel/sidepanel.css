@@ -58,6 +58,12 @@
     text-rendering: geometricPrecision;
     overflow: hidden;
   }
+  .flowgraph-theme-switching *,
+  .flowgraph-theme-switching *::before,
+  .flowgraph-theme-switching *::after {
+    transition: none !important;
+    animation: none !important;
+  }
 
   .sidepanel-body *,
   .sidepanel-body *::before,

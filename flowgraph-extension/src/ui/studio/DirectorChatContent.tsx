@@ -44,6 +44,7 @@ function DirectorTableBlock({ lines, allowExpand = true }: { lines: string[]; al
   const isModalOpen = expanded && canExpand;
   const expandBtnRef = useRef<HTMLButtonElement>(null);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const modalRef = useRef<HTMLDivElement>(null);
   const backdropPressRef = useRef(true);
 
   const closeModal = useCallback(() => {
@@ -60,6 +61,28 @@ function DirectorTableBlock({ lines, allowExpand = true }: { lines: string[]; al
         event.preventDefault();
         event.stopPropagation();
         closeModal();
+        return;
+      }
+      if (event.key === 'Tab' && modalRef.current) {
+        const focusable = [
+          ...modalRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ];
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (!active || !modalRef.current.contains(active)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && active === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -118,6 +141,7 @@ function DirectorTableBlock({ lines, allowExpand = true }: { lines: string[]; al
           }}
         >
           <div
+            ref={modalRef}
             className="director-table-modal"
             role="dialog"
             aria-modal="true"

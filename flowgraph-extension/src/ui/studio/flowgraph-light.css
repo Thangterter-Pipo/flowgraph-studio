@@ -254,7 +254,7 @@ html[data-theme="modern-minimal-light"] body .studio-app .canvas-toolbar {
   html[data-theme="modern-minimal-light"] body .node-library.modern-sidebar {
     width: min(248px, calc(100% - 90px));
   }
-  html[data-theme="modern-minimal-light"] .studio-topbar {
+  html[data-theme="modern-minimal-light"] body .studio-topbar {
     padding-inline: 9px;
   }
 }

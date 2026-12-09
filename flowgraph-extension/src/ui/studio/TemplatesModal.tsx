@@ -77,7 +77,6 @@ interface TemplatesModalProps {
   isOpen: boolean;
   onClose: () => void;
   onApplyTemplate: (template: WorkflowTemplate) => boolean;
-  onSaveAsTemplate?: () => void;
   currentNodes?: FlowNode[];
   currentEdges?: FlowEdge[];
   locked?: boolean;
@@ -168,6 +167,8 @@ export function TemplatesModal({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const tempUploadedPreviewsRef = useRef<TemplatePreviewMedia[]>([]);
+  const mountedRef = useRef(true);
+  const editorSessionRef = useRef(0);
   const lightboxPreviewRef = useRef<TemplatePreviewMedia | null>(null);
   const deleteCandidateRef = useRef<WorkflowTemplate | null>(null);
   const confirmSpecRef = useRef<ConfirmDialogSpec | null>(null);
@@ -180,17 +181,24 @@ export function TemplatesModal({
     editorDraftRef.current = editorDraft;
   }, [lightboxPreview, deleteCandidate, confirmSpec, editorDraft]);
 
-  useEffect(() => () => {
-    if (feedbackTimerRef.current !== null) {
-      window.clearTimeout(feedbackTimerRef.current);
-    }
-    for (const preview of tempUploadedPreviewsRef.current) {
-      void cleanupTemplatePreviewMedia(preview);
-    }
-    tempUploadedPreviewsRef.current = [];
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      editorSessionRef.current += 1;
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+      for (const preview of tempUploadedPreviewsRef.current) {
+        void cleanupTemplatePreviewMedia(preview);
+      }
+      tempUploadedPreviewsRef.current = [];
+    };
   }, []);
 
   const closeEditorDiscardUploads = () => {
+    editorSessionRef.current += 1;
+    setUploadingPreview(false);
     for (const preview of tempUploadedPreviewsRef.current) {
       void cleanupTemplatePreviewMedia(preview);
     }
@@ -238,18 +246,28 @@ export function TemplatesModal({
         return;
       }
       if (event.key !== 'Tab' || !dialogRef.current) return;
+      if (confirmSpecRef.current) return;
+      const activeContainer =
+        (lightboxPreviewRef.current && dialogRef.current.querySelector<HTMLElement>('.tpl-lightbox-card'))
+        || (deleteCandidateRef.current && dialogRef.current.querySelector<HTMLElement>('.tpl-inline-confirm'))
+        || (editorDraftRef.current && dialogRef.current.querySelector<HTMLElement>('.tpl-editor-card'))
+        || dialogRef.current;
       const focusable = [
-        ...dialogRef.current.querySelectorAll<HTMLElement>(
+        ...activeContainer.querySelectorAll<HTMLElement>(
           'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [role="button"][tabindex="0"], [role="tab"][tabindex="0"]',
         ),
       ].filter((element) => element.offsetParent !== null);
       if (!focusable.length) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (!activeEl || !activeContainer.contains(activeEl)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && activeEl === first) {
         event.preventDefault();
         last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
+      } else if (!event.shiftKey && activeEl === last) {
         event.preventDefault();
         first.focus();
       }
@@ -331,6 +349,8 @@ export function TemplatesModal({
   };
 
   const handleOpenCreateDialog = (preferCanvasGraph = false) => {
+    editorSessionRef.current += 1;
+    setUploadingPreview(false);
     setPreviewUploadError(null);
     const kind = defaultKindForActiveCategory();
     setEditorDraft({
@@ -355,6 +375,8 @@ export function TemplatesModal({
   };
 
   const handleOpenEditDialog = (tpl: WorkflowTemplate) => {
+    editorSessionRef.current += 1;
+    setUploadingPreview(false);
     setPreviewUploadError(null);
     setEditorDraft({
       id: tpl.id,
@@ -378,18 +400,27 @@ export function TemplatesModal({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file || !editorDraft) return;
+    const uploadSession = editorSessionRef.current;
+    const draftKey = editorDraft.id || editorDraft.title;
     setPreviewUploadError(null);
     setUploadingPreview(true);
     try {
-      const savedPreview = await saveUploadedTemplatePreview(file, editorDraft.id || editorDraft.title);
+      const savedPreview = await saveUploadedTemplatePreview(file, draftKey);
+      if (!mountedRef.current || editorSessionRef.current !== uploadSession) {
+        void cleanupTemplatePreviewMedia(savedPreview);
+        return;
+      }
       tempUploadedPreviewsRef.current.push(savedPreview);
       setEditorDraft((prev) => (prev ? { ...prev, preview: savedPreview } : prev));
     } catch (err) {
+      if (!mountedRef.current || editorSessionRef.current !== uploadSession) return;
       setPreviewUploadError(
         err instanceof Error ? err.message : 'Không thể tải tệp xem trước.',
       );
     } finally {
-      setUploadingPreview(false);
+      if (mountedRef.current && editorSessionRef.current === uploadSession) {
+        setUploadingPreview(false);
+      }
     }
   };
 
@@ -543,6 +574,7 @@ export function TemplatesModal({
           if (preview.src !== keptSrc) void cleanupTemplatePreviewMedia(preview);
         }
         tempUploadedPreviewsRef.current = [];
+        editorSessionRef.current += 1;
         reload(updated.id);
         showFeedback(`Đã cập nhật template “${updated.title}”.`);
         setEditorDraft(null);
@@ -660,6 +692,7 @@ export function TemplatesModal({
       if (preview.src !== editorDraft.preview?.src) void cleanupTemplatePreviewMedia(preview);
     }
     tempUploadedPreviewsRef.current = [];
+    editorSessionRef.current += 1;
 
     reload(created.id);
     if (selectedCategory === created.templateKind) {
@@ -1927,11 +1960,15 @@ export function TemplatesModal({
                     type="button"
                     className="fg-btn fg-btn-danger"
                     onClick={() => {
-                      deleteCustomTemplate(deleteCandidate.id);
                       const deletedTitle = deleteCandidate.title;
+                      const deleted = deleteCustomTemplate(deleteCandidate.id);
                       setDeleteCandidate(null);
                       reload();
-                      showFeedback(`Đã xóa template “${deletedTitle}”.`);
+                      showFeedback(
+                        deleted
+                          ? `Đã xóa template “${deletedTitle}”.`
+                          : `Không thể xóa template “${deletedTitle}” (lỗi lưu trữ cục bộ).`,
+                      );
                     }}
                   >
                     <Trash2 size={13} aria-hidden="true" /> Xóa

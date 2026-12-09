@@ -97,6 +97,7 @@ export function ProjectFolderControl({
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
   const popoverId = useId();
   const autoSyncInFlightRef = useRef(false);
+  const pendingAutoSyncRef = useRef<{ checkpoint?: 'keyframes' | 'complete'; projectId?: string } | null>(null);
   const latestSyncArgsRef = useRef({
     projectId,
     projectName,
@@ -108,7 +109,7 @@ export function ProjectFolderControl({
     onFeedback,
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     latestSyncArgsRef.current = {
       projectId,
       projectName,
@@ -129,11 +130,16 @@ export function ProjectFolderControl({
   }, []);
 
   useEffect(() => {
-    const onAutosyncCheckpoint = (event: Event) => {
-      const detail = (event as CustomEvent<{ checkpoint?: 'keyframes' | 'complete'; projectId?: string }>).detail;
+    const runAutosync = (detail: { checkpoint?: 'keyframes' | 'complete'; projectId?: string } | undefined) => {
       const snapshot = latestSyncArgsRef.current;
       if (!snapshot.projectId || detail?.projectId !== snapshot.projectId || !snapshot.boundFolder) return;
-      if (autoSyncInFlightRef.current) return;
+      if (autoSyncInFlightRef.current) {
+        // Never drop a trailing 'complete' checkpoint while 'keyframes' sync is still writing.
+        if (detail?.checkpoint === 'complete' || !pendingAutoSyncRef.current) {
+          pendingAutoSyncRef.current = detail ?? null;
+        }
+        return;
+      }
       autoSyncInFlightRef.current = true;
       void (async () => {
         try {
@@ -144,6 +150,9 @@ export function ProjectFolderControl({
           const granted = await checkOrRequestFolderPermission(latest.boundFolder.handle, false, 'readwrite');
           if (!granted) {
             setBoundFolderState((prev) => (prev && prev.projectId === latest.projectId ? { ...prev, hasPermission: false } : prev));
+            if (detail?.checkpoint === 'complete') {
+              latest.onFeedback?.('Không tự động đồng bộ được vào thư mục dự án vì mất quyền ghi.');
+            }
             return;
           }
           const res = await syncProjectToDirectory(latest.boundFolder.handle, {
@@ -157,12 +166,24 @@ export function ProjectFolderControl({
           if (detail?.checkpoint === 'complete') {
             latest.onFeedback?.(`Đã tự động lưu dự án (${res.imagesSaved} ảnh, ${res.videosSaved} video) vào thư mục ${res.folderName}`);
           }
-        } catch {
-          // Auto-sync never fails or interrupts a completed run.
+        } catch (err) {
+          if (detail?.checkpoint === 'complete') {
+            const msg = err instanceof Error ? err.message : String(err);
+            latestSyncArgsRef.current.onFeedback?.(`Tự động lưu vào thư mục dự án gặp lỗi: ${msg}`);
+          }
         } finally {
           autoSyncInFlightRef.current = false;
+          const queued = pendingAutoSyncRef.current;
+          pendingAutoSyncRef.current = null;
+          if (queued) {
+            runAutosync(queued);
+          }
         }
       })();
+    };
+    const onAutosyncCheckpoint = (event: Event) => {
+      const detail = (event as CustomEvent<{ checkpoint?: 'keyframes' | 'complete'; projectId?: string }>).detail;
+      runAutosync(detail);
     };
     window.addEventListener('flowgraph:project-autosync-checkpoint', onAutosyncCheckpoint);
     return () => {

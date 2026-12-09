@@ -128,7 +128,8 @@ export function useWorkflowPersistence(
   projectBinding: { projectId: string; projectName: string } | undefined,
   hydratedProjectId: string | undefined,
   autoSave: boolean,
-): { save: () => void; exportJson: () => void } {
+  onPersistError?: (message: string) => void,
+): { save: () => boolean; exportJson: () => void } {
   const bindingProjectId = projectBinding?.projectId;
   const bindingProjectName = projectBinding?.projectName ?? '';
   const persistableHydratedId = resolveHydratedProjectId(
@@ -139,6 +140,10 @@ export function useWorkflowPersistence(
   const dirtySnapshotRef = useRef<DirtyWorkflowSnapshot | null>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedBaselineRef = useRef<HydratedBaseline | null>(null);
+  const onPersistErrorRef = useRef(onPersistError);
+  useEffect(() => {
+    onPersistErrorRef.current = onPersistError;
+  }, [onPersistError]);
 
   const flushDirtySnapshot = useCallback(() => {
     if (debounceTimerRef.current !== null) {
@@ -147,14 +152,18 @@ export function useWorkflowPersistence(
     }
     const pending = dirtySnapshotRef.current;
     if (!pending) return;
-    dirtySnapshotRef.current = null;
-    persistWorkflow(
+    const ok = persistWorkflow(
       pending.nodes,
       pending.edges,
       pending.workflowId,
       pending.workflowName,
       pending.projectBinding,
     );
+    if (!ok) {
+      onPersistErrorRef.current?.('Không thể tự động lưu workflow vào bộ nhớ trình duyệt (localStorage đầy). Hãy xuất file .json hoặc dọn bộ nhớ trong Cài đặt.');
+      return;
+    }
+    dirtySnapshotRef.current = null;
     if (hydratedBaselineRef.current?.projectId === pending.projectBinding.projectId) {
       hydratedBaselineRef.current = {
         projectId: pending.projectBinding.projectId,
@@ -176,6 +185,10 @@ export function useWorkflowPersistence(
       projectBinding,
       persistableHydratedId,
     );
+    if (!saved && persistableHydratedId) {
+      onPersistErrorRef.current?.('Không thể lưu workflow vào bộ nhớ trình duyệt (localStorage đầy). Hãy xuất file .json hoặc dọn lịch sử chạy trong Cài đặt.');
+      return false;
+    }
     if (saved && persistableHydratedId) {
       if (debounceTimerRef.current !== null) {
         clearTimeout(debounceTimerRef.current);
@@ -193,6 +206,7 @@ export function useWorkflowPersistence(
         workflowName,
       };
     }
+    return saved;
   }, [nodes, edges, workflowId, workflowName, projectBinding, persistableHydratedId, bindingProjectName]);
 
   // Flush any pending dirty snapshot immediately on project switch, unmount, or tab close.

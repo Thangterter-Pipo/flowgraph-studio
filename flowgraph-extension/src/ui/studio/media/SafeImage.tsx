@@ -43,6 +43,9 @@ function SafeImageImpl({
   const [blobUrl, setBlobUrl] = React.useState<string | null>(() => (hasUsableInlineSrc ? src : null));
   const [isLoading, setIsLoading] = React.useState(() => Boolean((src || mediaId) && !hasUsableInlineSrc && !(src && src.includes('ZHVtbXk='))));
   const [reloadKey, setReloadKey] = React.useState(0);
+  const currentSourceKey = `${src}|${mediaId ?? ''}|${projectId ?? ''}|${reloadKey}`;
+  const [failedSourceKey, setFailedSourceKey] = React.useState<string | null>(null);
+  const loadFailed = failedSourceKey === currentSourceKey;
 
   React.useEffect(() => {
     let active = true;
@@ -184,7 +187,12 @@ function SafeImageImpl({
 
       if (src && !src.includes('/asb/') && isSafeHttpsUrl(src)) {
         fetch(src)
-          .then((res) => res.blob())
+          .then(async (res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const blob = await res.blob();
+            if (!blob.type.startsWith('image/')) throw new Error('Not an image');
+            return blob;
+          })
           .then((blob) => {
             if (active) {
               ownedBlobUrl = URL.createObjectURL(blob);
@@ -246,11 +254,13 @@ function SafeImageImpl({
     );
   };
 
-  if (!blobUrl && !src) {
+  if (loadFailed || (!blobUrl && !src)) {
     return renderPlaceholder();
   }
 
-  const finalSrc = blobUrl || (src && !src.includes('/asb/') && !src.includes('ZHVtbXk=') ? src : '');
+  const safeDirectSrc =
+    src && !src.includes('/asb/') && !src.includes('ZHVtbXk=') && isSafeMediaDisplayUrl(src) ? src : '';
+  const finalSrc = blobUrl || safeDirectSrc;
   if (!finalSrc) {
     return renderPlaceholder();
   }
@@ -266,6 +276,10 @@ function SafeImageImpl({
         if (img.naturalWidth && img.naturalHeight) {
           onAspectDetected?.(`${img.naturalWidth} / ${img.naturalHeight}`);
         }
+      }}
+      onError={() => {
+        setBlobUrl(null);
+        setFailedSourceKey(currentSourceKey);
       }}
       style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
     />

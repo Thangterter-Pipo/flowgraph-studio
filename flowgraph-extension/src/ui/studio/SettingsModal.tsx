@@ -80,15 +80,25 @@ export const DEFAULT_SETTINGS: FlowGraphSettings = {
 // The AI gateway key never lives in localStorage: it is kept in
 // chrome.storage.local via secretStore. A key left in localStorage by an older
 // build is moved there once and then stripped.
-function migrateLegacyApiKey(parsed: Record<string, unknown>): void {
-  if (!('aiApiKey' in parsed)) return;
-  const legacy = typeof parsed.aiApiKey === 'string' ? parsed.aiApiKey.trim() : '';
-  if (legacy && !getAiApiKey()) setAiApiKey(legacy);
-  delete parsed.aiApiKey;
+function migrateLegacySecrets(parsed: Record<string, unknown>): void {
+  let dirty = false;
+  if ('aiApiKey' in parsed) {
+    const legacy = typeof parsed.aiApiKey === 'string' ? parsed.aiApiKey.trim() : '';
+    if (legacy && !getAiApiKey()) setAiApiKey(legacy);
+    delete parsed.aiApiKey;
+    dirty = true;
+  }
+  if ('mcpAuthToken' in parsed) {
+    const legacyToken = typeof parsed.mcpAuthToken === 'string' ? parsed.mcpAuthToken.trim() : '';
+    if (legacyToken && !getMcpAuthToken()) setMcpAuthToken(legacyToken);
+    delete parsed.mcpAuthToken;
+    dirty = true;
+  }
+  if (!dirty) return;
   try {
     localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify(parsed));
   } catch {
-    /* storage unavailable; the key is still dropped from the returned object */
+    /* storage unavailable; secrets are still dropped from the returned object */
   }
 }
 
@@ -105,14 +115,7 @@ export function loadSettings(): FlowGraphSettings {
     const raw = localStorage.getItem(THEME_SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
-      migrateLegacyApiKey(parsed);
-      if ('mcpAuthToken' in parsed) {
-        const legacyToken = typeof parsed.mcpAuthToken === 'string' ? parsed.mcpAuthToken.trim() : '';
-        if (legacyToken && !getMcpAuthToken()) {
-          setMcpAuthToken(legacyToken);
-        }
-        delete parsed.mcpAuthToken;
-      }
+      migrateLegacySecrets(parsed);
       const loaded = {
         ...DEFAULT_SETTINGS,
         ...parsed,
@@ -134,7 +137,7 @@ export function loadSettings(): FlowGraphSettings {
   };
 }
 
-export function saveSettings(settings: FlowGraphSettings): void {
+export function saveSettings(settings: FlowGraphSettings): boolean {
   try {
     setAiApiKey(settings.aiApiKey);
     setMcpAuthToken(settings.mcpAuthToken);
@@ -153,8 +156,10 @@ export function saveSettings(settings: FlowGraphSettings): void {
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('flowgraph:settings-updated', { detail: rest }));
     }
+    return true;
   } catch (e) {
     console.warn('Could not save settings to storage:', e);
+    return false;
   }
 }
 

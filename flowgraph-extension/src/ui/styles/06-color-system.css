@@ -1133,12 +1133,12 @@
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .dock-tab-btn.active {
   background: var(--accent-soft);
   border-color: var(--accent-soft-strong);
-  color: #9fbfff;
+  color: var(--accent-strong);
   box-shadow: none;
 }
 
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .dock-tab-btn.active svg {
-  color: #9fbfff;
+  color: currentColor;
   filter: none;
 }
 

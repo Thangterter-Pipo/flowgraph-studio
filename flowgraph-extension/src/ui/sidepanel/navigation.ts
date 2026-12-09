@@ -25,12 +25,12 @@ export function isStudioUrl(candidate: string, baseUrl?: string): boolean {
 
 export async function studioIsOpen(): Promise<boolean> {
   const base = studioUrl();
-  if (!chrome.windows?.getAll) {
+  if (typeof chrome !== 'undefined' && chrome.tabs?.query) {
     return (await chrome.tabs.query({})).some((tab) => isStudioUrl(tab.url ?? '', base) || isStudioUrl(tab.pendingUrl ?? '', base));
   }
+  if (!chrome.windows?.getAll) return false;
   const windows = await chrome.windows.getAll({ populate: true });
-  return windows.some((window) => window.type === 'popup'
-    && window.tabs?.some((tab) => isStudioUrl(tab.url ?? '', base) || isStudioUrl(tab.pendingUrl ?? '', base)));
+  return windows.some((window) => window.tabs?.some((tab) => isStudioUrl(tab.url ?? '', base) || isStudioUrl(tab.pendingUrl ?? '', base)));
 }
 
 function focusOrOpen(url: string, matches: (url: string) => boolean): Promise<void> {

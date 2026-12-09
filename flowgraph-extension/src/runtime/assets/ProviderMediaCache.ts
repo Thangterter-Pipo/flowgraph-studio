@@ -4,7 +4,7 @@ const DB_NAME = 'flowgraph-provider-media-cache-v1';
 const STORE_NAME = 'media';
 export const PROVIDER_MEDIA_CACHE_MAX_ENTRIES = 120;
 export const PROVIDER_MEDIA_LRU_TOUCH_THROTTLE_MS = 60_000;
-const DEFAULT_MAX_MEM_URLS = 24;
+const DEFAULT_MAX_MEM_URLS = 64;
 
 interface CachedRecord { key: string; projectId: string; mediaId: string; blob: Blob; savedAt: number; }
 
@@ -13,6 +13,7 @@ let maxEntries = PROVIDER_MEDIA_CACHE_MAX_ENTRIES;
 let maxMemUrls = DEFAULT_MAX_MEM_URLS;
 // Map preserves insertion order; oldest entry sits at head for O(1) LRU eviction.
 const memUrls = new Map<string, string>();
+const inFlightReads = new Map<string, Promise<string | null>>();
 const lastTouchedAt = new Map<string, number>();
 let pageHideAttached = false;
 
@@ -138,22 +139,34 @@ export async function readCachedProviderMediaUrl(projectId?: string, mediaId?: s
     return existing;
   }
   if (typeof indexedDB === 'undefined') return null;
-  try {
-    const db = await openDb();
-    const record = await new Promise<CachedRecord | undefined>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(key);
-      req.onsuccess = () => resolve(req.result as CachedRecord | undefined);
-      req.onerror = () => reject(req.error);
-    });
-    if (!record?.blob || record.blob.size === 0) return null;
-    await touchRecordSavedAtIfStale(db, key, record.savedAt);
-    const url = URL.createObjectURL(record.blob);
-    putMemUrl(key, url);
-    return url;
-  } catch {
-    return null;
-  }
+  const pending = inFlightReads.get(key);
+  if (pending) return pending;
+  const readPromise = (async (): Promise<string | null> => {
+    try {
+      const db = await openDb();
+      const record = await new Promise<CachedRecord | undefined>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(key);
+        req.onsuccess = () => resolve(req.result as CachedRecord | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      if (!record?.blob || record.blob.size === 0) return null;
+      await touchRecordSavedAtIfStale(db, key, record.savedAt);
+      const cachedNow = touchMemUrl(key);
+      if (cachedNow) return cachedNow;
+      const url = URL.createObjectURL(record.blob);
+      putMemUrl(key, url);
+      return url;
+    } catch {
+      return null;
+    }
+  })().finally(() => {
+    if (inFlightReads.get(key) === readPromise) {
+      inFlightReads.delete(key);
+    }
+  });
+  inFlightReads.set(key, readPromise);
+  return readPromise;
 }
 
 export async function saveCachedProviderMedia(projectId?: string, mediaId?: string, blob?: Blob): Promise<void> {
@@ -342,6 +355,7 @@ export function setProviderMediaMemLimitForTests(limit: number): void {
 
 export function resetProviderMediaCacheForTests(): void {
   clearCachedProviderMediaUrls();
+  inFlightReads.clear();
   lastTouchedAt.clear();
   maxEntries = PROVIDER_MEDIA_CACHE_MAX_ENTRIES;
   maxMemUrls = DEFAULT_MAX_MEM_URLS;

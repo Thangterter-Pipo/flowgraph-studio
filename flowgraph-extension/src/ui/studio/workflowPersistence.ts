@@ -267,17 +267,18 @@ export function persistWorkflow(
   workflowName: string,
   projectBinding?: { projectId: string; projectName: string },
   storage: WriteStorage = localStorage,
-) {
+): boolean {
   try {
     const payload = buildSavedWorkflow(nodes, edges, workflowId, workflowName, projectBinding);
     const key = projectBinding?.projectId
       ? workflowStorageKey(projectBinding.projectId, workflowId)
       : LEGACY_WORKFLOW_KEY;
     storage.setItem(key, JSON.stringify(payload));
+    return true;
   } catch (error) {
     // Chống sập do QuotaExceededError khi kéo ảnh dung lượng lớn
-    if (error instanceof Error && (error.name === 'QuotaExceededError' || error.message.includes('quota'))) {
-      console.warn('localStorage QuotaExceededError: stripping large local data URLs and retrying');
+    if (error instanceof Error && (error.name === 'QuotaExceededError' || error.message.toLowerCase().includes('quota'))) {
+      console.warn('localStorage QuotaExceededError: stripping large local data URLs and runReceipts before retrying');
       try {
         const strippedNodes = nodes.map((n) => {
           const config = { ...n.data.config };
@@ -289,6 +290,7 @@ export function persistWorkflow(
               ...n.data,
               config,
               result,
+              runReceipt: undefined,
             },
           };
         });
@@ -297,11 +299,14 @@ export function persistWorkflow(
           ? workflowStorageKey(projectBinding.projectId, workflowId)
           : LEGACY_WORKFLOW_KEY;
         storage.setItem(key, JSON.stringify(strippedPayload));
+        return true;
       } catch (innerError) {
         console.error('Failed to persist workflow even after stripping large data URLs:', innerError);
+        return false;
       }
     } else {
       console.error('Failed to persist workflow:', error);
+      return false;
     }
   }
 }
@@ -386,8 +391,7 @@ export function persistWorkflowIfHydrated(
   storage: WriteStorage = localStorage,
 ): boolean {
   if (!shouldPersistToProject(projectBinding?.projectId, hydratedProjectId)) return false;
-  persistWorkflow(nodes, edges, workflowId, workflowName, projectBinding, storage);
-  return true;
+  return persistWorkflow(nodes, edges, workflowId, workflowName, projectBinding, storage);
 }
 
 export function restoreWorkflow(

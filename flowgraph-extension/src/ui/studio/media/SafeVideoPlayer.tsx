@@ -4,6 +4,7 @@ import {
   registerVideoElement,
   releaseVideoDecoder,
 } from './videoPlaybackCoordinator';
+import { isSafeMediaDisplayUrl } from '../../../shared/security';
 
 export interface SafeVideoPlayerProps {
   src: string;
@@ -185,7 +186,7 @@ function SafeVideoPlayerImpl({
     setBlobPoster(null);
     setFramePoster(capturedFramePosterCache.get(src) ?? null);
     const targetUrl = posterUrl || (src.startsWith('data:image/') ? src : src.includes('/asb/') ? src : null);
-    if (!targetUrl) return;
+    if (!targetUrl || !isSafeMediaDisplayUrl(targetUrl)) return;
 
     if (targetUrl.startsWith('blob:') || targetUrl.startsWith('data:')) {
       setBlobPoster(targetUrl);
@@ -193,7 +194,12 @@ function SafeVideoPlayerImpl({
     }
 
     fetch(targetUrl)
-      .then((res) => res.blob())
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        if (!blob.type.startsWith('image/')) throw new Error('Not an image');
+        return blob;
+      })
       .then((blob) => {
         if (active) {
           ownedPoster = URL.createObjectURL(blob);
@@ -215,7 +221,9 @@ function SafeVideoPlayerImpl({
 
   // Mutual Exclusion registration + immediate decoder release on unmount/offscreen.
   const onForcePauseRef = React.useRef(onForcePause);
-  onForcePauseRef.current = onForcePause;
+  React.useLayoutEffect(() => {
+    onForcePauseRef.current = onForcePause;
+  }, [onForcePause]);
 
   React.useEffect(() => {
     if (!shouldMountVideo) return;
@@ -274,6 +282,7 @@ function SafeVideoPlayerImpl({
       )}
       {shouldMountVideo ? (
         <video
+          key={src}
           ref={videoRef}
           src={src}
           width={640}

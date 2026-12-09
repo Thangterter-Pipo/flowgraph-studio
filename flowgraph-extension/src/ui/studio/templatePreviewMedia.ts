@@ -432,12 +432,22 @@ async function captureVideoPosterDataUrl(dataUrl: string): Promise<string | unde
       video.muted = true;
       video.playsInline = true;
       video.preload = 'metadata';
-      const timer = window.setTimeout(() => resolve(undefined), 2500);
+      let settled = false;
       const finish = (poster?: string) => {
+        if (settled) return;
+        settled = true;
         window.clearTimeout(timer);
+        video.onloadeddata = null;
+        video.onerror = null;
         video.removeAttribute('src');
+        try {
+          video.load();
+        } catch {
+          // ignore non-browser test stubs
+        }
         resolve(poster);
       };
+      const timer = window.setTimeout(() => finish(undefined), 2500);
       video.onloadeddata = () => {
         try {
           const vw = video.videoWidth || 640;

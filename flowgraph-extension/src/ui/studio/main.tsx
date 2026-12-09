@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatProjectDisplayName } from '../projectNameFormat';
 import { installDiagnostics } from '../../shared/devDiagnostics';
@@ -84,7 +84,7 @@ import WorkflowNode, { NodeIcon } from './WorkflowNode';
 import { resolveSpawnConnection } from './spawnAndConnect';
 import { restoreWorkflow } from './workflowPersistence';
 import { useWorkflowPersistence } from './useRunHistory';
-import { setMediaBlob } from './mediaStorage';
+import { collectStorageLocalMediaKeys, pruneUnreferencedLocalMediaBlobs, setMediaBlob } from './mediaStorage';
 import {
   storedEntitlementServiceTier,
   applyStoredEntitlement,
@@ -220,9 +220,14 @@ function releaseProjectLegacyArtifactUrls(
 }
 
 function Studio() {
-  // FG-1102 — restore a saved workflow on mount (schema 3; earlier schemas reset to the V1 chain).
-  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(restoreSavedNodes());
-  const [edges, setEdges, onEdgesChangeRaw] = useEdgesState<FlowEdge>(restoreSavedEdges());
+  // FG-1102 — restore a saved workflow once on mount (lazy initializer avoids
+  // parsing localStorage and deriving registry configs on every re-render).
+  const [initialGraph] = useState(() => ({
+    nodes: restoreSavedNodes(),
+    edges: restoreSavedEdges(),
+  }));
+  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initialGraph.nodes);
+  const [edges, setEdges, onEdgesChangeRaw] = useEdgesState<FlowEdge>(initialGraph.edges);
   const [selectedNodeId, setSelectedNodeId] = useState<string>(initialSelectedNodeId);
   const [hoveredNodeId, setHoveredNodeId] = useState<string>('');
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string>('');
@@ -250,7 +255,6 @@ function Studio() {
   const [validationIssues, setValidationIssues] = useState<string[]>([]);
   const [runError, setRunError] = useState<NodeErrorInfo | undefined>();
   const [creditsBefore, setCreditsBefore] = useState<number | undefined>();
-  const [, setCreditsAfter] = useState<number | undefined>();
   const [confirmRerun, setConfirmRerun] = useState<string[]>([]); // node ids with cached results
   const [confirmSpec, setConfirmSpec] = useState<ConfirmDialogSpec | null>(null);
   const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
@@ -260,7 +264,6 @@ function Studio() {
   const [liveEvents, setLiveEvents] = useState<any[]>([]);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => typeof window !== 'undefined' ? window.innerWidth > 768 : true);
   const [settings, setSettings] = useState<FlowGraphSettings>(loadSettings);
-  const [, setSyncStatus] = useState<{ state: 'idle' | 'syncing' | 'synced' | 'desynced'; message?: string }>({ state: 'idle' });
 
   const closeTemplatesModal = useCallback(() => setTemplatesModalOpen(false), []);
   const closeSettingsModal = useCallback(() => setSettingsModalOpen(false), []);
@@ -393,10 +396,16 @@ function Studio() {
   const runProjectRef = useRef<string | undefined>(undefined);
   const runEpochRef = useRef(0);
   const cancelledRunEpochsRef = useRef(new Set<number>());
-  const [history, setHistory] = useState<Array<{ nodes: FlowNode[]; edges: FlowEdge[] }>>([]);
-  const [redoStack, setRedoStack] = useState<Array<{ nodes: FlowNode[]; edges: FlowEdge[] }>>([]);
-  const isUndoRedoActionRef = useRef(false);
+  const historyRef = useRef<{
+    past: Array<{ nodes: FlowNode[]; edges: FlowEdge[] }>;
+    future: Array<{ nodes: FlowNode[]; edges: FlowEdge[] }>;
+  }>({ past: [], future: [] });
+  const [historyCounts, setHistoryCounts] = useState({ past: 0, future: 0 });
   const activeProjectId = connection.activeProject?.projectId;
+  const activeProjectNameRef = useRef(connection.activeProject?.projectName);
+  useLayoutEffect(() => {
+    activeProjectNameRef.current = connection.activeProject?.projectName;
+  }, [connection.activeProject?.projectName]);
   const activeProjectIdRef = useRef(activeProjectId);
   activeProjectIdRef.current = activeProjectId;
   // Invalidate during render (before effects) so autosave never sees binding B + hydrated A.
@@ -404,14 +413,24 @@ function Studio() {
     setHydratedProjectId(undefined);
   }
 
-  const pushHistory = useCallback((prevNodes: FlowNode[], prevEdges: FlowEdge[]) => {
-    if (isUndoRedoActionRef.current) return;
-    setHistory((prev) => {
-      const next = [...prev, { nodes: prevNodes, edges: prevEdges }];
-      return next.length > 30 ? next.slice(next.length - 30) : next;
-    });
-    setRedoStack([]);
+  const syncHistoryCounts = useCallback(() => {
+    const { past, future } = historyRef.current;
+    setHistoryCounts({ past: past.length, future: future.length });
   }, []);
+
+  const clearHistory = useCallback(() => {
+    historyRef.current = { past: [], future: [] };
+    setHistoryCounts({ past: 0, future: 0 });
+  }, []);
+
+  const pushHistory = useCallback((prevNodes: FlowNode[], prevEdges: FlowEdge[]) => {
+    const nextPast = [...historyRef.current.past, { nodes: cloneFlowNodes(prevNodes), edges: cloneFlowEdges(prevEdges) }];
+    historyRef.current = {
+      past: nextPast.length > 30 ? nextPast.slice(nextPast.length - 30) : nextPast,
+      future: [],
+    };
+    syncHistoryCounts();
+  }, [syncHistoryCounts]);
 
   useEffect(() => {
     if (!activeProjectId) {
@@ -539,14 +558,17 @@ function Studio() {
     if (image) void handleProjectImageFile(image);
   }, [handleProjectImageFile]);
 
-  const handleAddRecentUploadToCanvas = useCallback((item: RecentProjectUpload) => {
-    if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
+  const handleAddRecentUploadToCanvas = useCallback((
+    item: RecentProjectUpload,
+    dropPosition?: { x: number; y: number },
+  ): boolean => {
+    if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return false;
     const isLocal = isLocalMediaKey(item.mediaId);
     const kind = isLocal
       ? (item.mediaType === 'VIDEO' ? 'videoInput' : 'imageInput')
       : recentUploadInputKind(item);
     const spec = palette.find((entry) => entry.kind === kind);
-    if (!spec) return;
+    if (!spec) return false;
 
     let boundMediaId = item.mediaId;
     let boundMediaType = item.mediaType;
@@ -563,7 +585,7 @@ function Studio() {
       if (!bound.ok) {
         setProjectUploadState('error');
         setProjectUploadMessage(bound.message);
-        return;
+        return false;
       }
       boundMediaId = bound.mediaId;
       boundMediaType = bound.mediaType;
@@ -572,8 +594,8 @@ function Studio() {
 
     pushHistory(nodes, edges);
     const id = `${Date.now()}`;
-    let spawnPos = { x: 320, y: 200 };
-    if (reactFlow) {
+    let spawnPos = dropPosition ?? { x: 320, y: 200 };
+    if (!dropPosition && reactFlow) {
       try {
         const centerPos = reactFlow.screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
         spawnPos = { x: centerPos.x - 80, y: centerPos.y - 40 };
@@ -597,41 +619,46 @@ function Studio() {
     };
     setNodes((current) => [...current, newNode]);
     setSelectedNodeId(id);
+    return true;
   }, [isGraphEditable, connection.activeProject?.projectId, edges, nodes, pushHistory, reactFlow, runStatus, setNodes]);
 
   const handleUndo = useCallback(() => {
     if (!isGraphEditable || runStatus === 'running') return;
-    setHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      const remaining = prev.slice(0, -1);
-      setRedoStack((r) => [{ nodes, edges }, ...r]);
-      isUndoRedoActionRef.current = true;
-      setNodes(cloneFlowNodes(last.nodes));
-      setEdges(cloneFlowEdges(last.edges));
-      setTimeout(() => { isUndoRedoActionRef.current = false; }, 50);
-      return remaining;
-    });
-  }, [isGraphEditable, runStatus, nodes, edges, setNodes, setEdges]);
+    const { past, future } = historyRef.current;
+    if (past.length === 0) return;
+    const last = past[past.length - 1];
+    historyRef.current = {
+      past: past.slice(0, -1),
+      future: [{ nodes: cloneFlowNodes(nodes), edges: cloneFlowEdges(edges) }, ...future].slice(0, 30),
+    };
+    syncHistoryCounts();
+    setNodes(cloneFlowNodes(last.nodes));
+    setEdges(cloneFlowEdges(last.edges));
+  }, [isGraphEditable, runStatus, nodes, edges, setNodes, setEdges, syncHistoryCounts]);
 
   const handleRedo = useCallback(() => {
     if (!isGraphEditable || runStatus === 'running') return;
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[0];
-      const remaining = prev.slice(1);
-      setHistory((h) => [...h, { nodes, edges }]);
-      isUndoRedoActionRef.current = true;
-      setNodes(cloneFlowNodes(next.nodes));
-      setEdges(cloneFlowEdges(next.edges));
-      setTimeout(() => { isUndoRedoActionRef.current = false; }, 50);
-      return remaining;
-    });
-  }, [isGraphEditable, runStatus, nodes, edges, setNodes, setEdges]);
+    const { past, future } = historyRef.current;
+    if (future.length === 0) return;
+    const next = future[0];
+    historyRef.current = {
+      past: [...past, { nodes: cloneFlowNodes(nodes), edges: cloneFlowEdges(edges) }].slice(-30),
+      future: future.slice(1),
+    };
+    syncHistoryCounts();
+    setNodes(cloneFlowNodes(next.nodes));
+    setEdges(cloneFlowEdges(next.edges));
+  }, [isGraphEditable, runStatus, nodes, edges, setNodes, setEdges, syncHistoryCounts]);
 
   const handleGlobalKeyDown = (e: KeyboardEvent) => {
-    if (isImeComposing(e) || isEditableKeyTarget(e.target as HTMLElement | null)) return;
+    if (isImeComposing(e)) return;
     const isCtrlOrCmd = e.ctrlKey || e.metaKey;
+    if (isCtrlOrCmd && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 's' || e.code === 'KeyS')) {
+      e.preventDefault();
+      saveCurrent();
+      return;
+    }
+    if (isEditableKeyTarget(e.target as HTMLElement | null)) return;
     if (isCtrlOrCmd && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (e.shiftKey) {
@@ -654,14 +681,14 @@ function Studio() {
         const item = recentUploads.find((entry) => entry.id === librarySelectedId);
         if (item) {
           mediaClipboardRef.current = item;
-          void navigator.clipboard.writeText(JSON.stringify({ type: FLOWGRAPH_MEDIA_CLIP, item: { ...item, previewUrl: undefined } }));
+          void navigator.clipboard.writeText(JSON.stringify({ type: FLOWGRAPH_MEDIA_CLIP, item: { ...item, previewUrl: undefined } })).catch(() => {});
         }
         return;
       }
       const clip = copySelectedGraph(nodes, edges);
       if (clip) {
         nodeClipboardRef.current = clip;
-        void navigator.clipboard.writeText(JSON.stringify(clip));
+        void navigator.clipboard.writeText(JSON.stringify(clip)).catch(() => {});
       }
     } else if (isCutShortcut(e)) {
       e.preventDefault();
@@ -670,7 +697,7 @@ function Studio() {
         const item = recentUploads.find((entry) => entry.id === librarySelectedId);
         if (item) {
           mediaClipboardRef.current = item;
-          void navigator.clipboard.writeText(JSON.stringify({ type: FLOWGRAPH_MEDIA_CLIP, item: { ...item, previewUrl: undefined } }));
+          void navigator.clipboard.writeText(JSON.stringify({ type: FLOWGRAPH_MEDIA_CLIP, item: { ...item, previewUrl: undefined } })).catch(() => {});
           setRecentUploads((current) => current.filter((entry) => entry.id !== item.id));
           setLibrarySelectedId('');
         }
@@ -679,15 +706,17 @@ function Studio() {
       const cut = cutSelectedGraph(nodes, edges);
       if (!cut) return;
       nodeClipboardRef.current = cut.clipboard;
-      void navigator.clipboard.writeText(JSON.stringify(cut.clipboard));
+      void navigator.clipboard.writeText(JSON.stringify(cut.clipboard)).catch(() => {});
       pushHistory(nodes, edges);
       setNodes(cut.nodes);
       setEdges(cut.edges);
     } else if (isPasteShortcut(e)) {
       e.preventDefault();
       if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
+      const pasteProjectId = activeProjectIdRef.current;
       void (async () => {
         const text = await navigator.clipboard.readText().catch(() => '');
+        if (activeProjectIdRef.current !== pasteProjectId) return;
         const parsed = parseClipboardPayload(text);
         if (parsed?.type === FLOWGRAPH_MEDIA_CLIP && parsed.item) {
           const item = parsed.item as RecentProjectUpload;
@@ -700,16 +729,28 @@ function Studio() {
           handleAddRecentUploadToCanvas(item);
           return;
         }
+        if (!parsed && mediaClipboardRef.current && activeDockTab === 'media') {
+          const item = mediaClipboardRef.current;
+          if (item.projectId === connection.activeProject?.projectId) {
+            setRecentUploads((current) => [item, ...current.filter((entry) => entry.id !== item.id)].slice(0, 24));
+          }
+          return;
+        }
         const graph = parsed?.type === FLOWGRAPH_NODES_CLIP ? parsed : nodeClipboardRef.current;
         if (graph && 'nodes' in graph) {
           const pasted = pasteGraph(graph as { type: typeof FLOWGRAPH_NODES_CLIP; nodes: FlowNode[]; edges: FlowEdge[] }, `p${Date.now()}`);
           if (!pasted) return;
-          pushHistory(nodes, edges);
+          pushHistory(preflightGraphRef.current.nodes, preflightGraphRef.current.edges);
           setNodes((current) => [...current.map((node) => ({ ...node, selected: false })), ...pasted.nodes]);
           setEdges((current) => [...current, ...pasted.edges]);
           return;
         }
+        if (!parsed && mediaClipboardRef.current) {
+          handleAddRecentUploadToCanvas(mediaClipboardRef.current);
+          return;
+        }
         const clipboardItems = await navigator.clipboard.read().catch(() => []);
+        if (activeProjectIdRef.current !== pasteProjectId) return;
         for (const clip of clipboardItems) {
           const type = clip.types.find((value) => value === 'image/png' || value === 'image/jpeg');
           if (!type) continue;
@@ -730,6 +771,14 @@ useEffect(() => {
 useEffect(() => {
   if (nodes.length === 0 && hydratedProjectId) {
     releaseProjectLegacyArtifactUrls(hydratedProjectId, nodes);
+    const keepIds: string[] = recentUploadsRef.current.map((u) => u.id);
+    for (const snap of [...historyRef.current.past, ...historyRef.current.future]) {
+      for (const n of snap.nodes) {
+        if (typeof n.data.config?.mediaId === 'string') keepIds.push(n.data.config.mediaId);
+        if (typeof n.data.result?.mediaId === 'string') keepIds.push(n.data.result.mediaId);
+      }
+    }
+    void pruneUnreferencedLocalMediaBlobs(collectStorageLocalMediaKeys(keepIds));
   }
 }, [nodes, hydratedProjectId]);
 useEffect(() => () => {
@@ -746,16 +795,18 @@ const { save, exportJson } = useWorkflowPersistence(
   connection.activeProject ? { projectId: connection.activeProject.projectId, projectName: connection.activeProject.projectName } : undefined,
   hydratedProjectId,
   settings.autoSave,
+  setRunFeedback,
 );
 
 const selectedNode = nodes.find((node) => node.id === selectedNodeId);
 
 useEffect(() => {
-  const activeProject = connection.activeProject;
-  const nextId = activeProject?.projectId;
+  const nextId = connection.activeProject?.projectId;
   const previousId = runProjectRef.current;
   if (previousId && previousId !== nextId) {
     releaseProjectLegacyArtifactUrls(previousId);
+    nodeClipboardRef.current = null;
+    mediaClipboardRef.current = null;
     if (nextId) {
       runEpochRef.current += 1;
       cancelRef.current = true;
@@ -764,25 +815,25 @@ useEffect(() => {
   }
   runGenerationRef.current = generationAfterProjectChange(previousId, nextId, runGenerationRef.current);
   runProjectRef.current = nextId;
-  if (!activeProject?.projectId) {
-    setHistory([]);
-    setRedoStack([]);
+  if (!nextId) {
+    clearHistory();
+    nodeClipboardRef.current = null;
+    mediaClipboardRef.current = null;
     setHydratedProjectId(undefined);
     return;
   }
-  const restored = restoreWorkflow(activeProject.projectId, 'main');
+  const restored = restoreWorkflow(nextId, 'main');
   const restoredNodes = applyStoredEntitlement(restored.nodes);
   setNodes(restoredNodes);
   setEdges(restored.edges);
-  setHistory([]);
-  setRedoStack([]);
+  clearHistory();
   setActiveWorkflowId('main');
-  setWorkflowName(restored.name ?? `${activeProject.projectName} · FlowGraph`);
+  setWorkflowName(restored.name ?? `${activeProjectNameRef.current || nextId} · FlowGraph`);
   setSelectedNodeId(restoredNodes.find((node) => isSyncGenerationNode(node.data.kind))?.id ?? restoredNodes[0]?.id ?? '');
   setRunStatus('ready');
   setRunError(undefined);
-  setHydratedProjectId(activeProject.projectId);
-}, [connection.activeProject?.projectId, connection.activeProject?.projectName, setEdges, setNodes]);
+  setHydratedProjectId(nextId);
+}, [connection.activeProject?.projectId, clearHistory, setEdges, setNodes]);
 
 // React Flow's initial fit happens before the project-scoped workflow is hydrated.
 // Re-fit exactly once per hydrated project so restored graphs never inherit stale
@@ -838,7 +889,6 @@ useEffect(() => {
         write: (event) => {
           const targetVersion = syncTargetVersionRef.current;
           syncPendingWritesRef.current += 1;
-          setSyncStatus({ state: 'syncing', message: `Applying ${event.field ?? 'state'} to Google Flow.` });
           syncWriteQueueRef.current = syncWriteQueueRef.current
             .catch(() => undefined)
             .then(async () => {
@@ -914,10 +964,6 @@ useEffect(() => {
                     `[FlowGraph Sync] ${event.field ?? 'state'} F→G ${skippedAfterModeFailure ? 'SKIPPED' : 'FAILED'} ${Math.round(performance.now() - startedAt)}ms ${JSON.stringify(failureDetail)}`,
                   );
                   syncUiVerifiedRef.current = false;
-                  setSyncStatus({
-                    state: 'desynced',
-                    message: error instanceof Error ? error.message : 'Google Flow did not apply the setting.',
-                  });
                 }
               } finally {
                 // A newer sync target superseded this write: skip the trailing
@@ -928,23 +974,6 @@ useEffect(() => {
                   syncPendingWritesRef.current = Math.max(0, syncPendingWritesRef.current - 1);
                   if (syncPendingWritesRef.current === 0 && syncFailedFieldsRef.current.size === 0) {
                     syncUiVerifiedRef.current = true;
-                    const limitations = [...syncNoCounterpartFieldsRef.current];
-                    setSyncStatus({
-                      state: 'synced',
-                      message: limitations.length
-                        ? `No Google Flow UI counterpart: ${limitations.join(', ')}.`
-                        : undefined,
-                    });
-                  } else if (syncPendingWritesRef.current === 0) {
-                    setSyncStatus({
-                      state: 'desynced',
-                      message: `Google Flow could not apply: ${[...syncFailedFieldsRef.current].join(', ')}.`,
-                    });
-                  } else {
-                    setSyncStatus({
-                      state: 'syncing',
-                      message: `${syncPendingWritesRef.current} sync write(s) pending.`,
-                    });
                   }
                 }
               }
@@ -1031,7 +1060,6 @@ useEffect(() => {
     })
     : null;
   syncControllerRef.current = controller;
-  if (!projectId) setSyncStatus({ state: 'idle' });
 }, [adapterForSync, connection.activeProject?.projectId, setNodes]);
 
 useEffect(() => {
@@ -1048,7 +1076,6 @@ useEffect(() => {
   if (!controller || !target || !projectReady || runGenerationRef.current) {
     if (!runGenerationRef.current) {
       syncControllerRef.current?.clearActiveNode();
-      setSyncStatus({ state: 'idle' });
     }
     return;
   }
@@ -1148,13 +1175,8 @@ useEffect(() => {
           if (event.field === 'mode' && event.value !== active?.mode) {
             syncFailedFieldsRef.current.add('mode');
             syncUiVerifiedRef.current = false;
-            setSyncStatus({
-              state: 'desynced',
-              message: `Google Flow is ${String(event.value)}; active ${active?.nodeKind ?? 'node'} requires ${active?.mode ?? 'its mapped mode'}.`,
-            });
           } else if (syncFailedFieldsRef.current.size === 0) {
             syncUiVerifiedRef.current = true;
-            setSyncStatus({ state: 'synced' });
           }
           // If a Flow user edit races with an older queued Studio write, append
           // the observed value after that queue. This makes the later user
@@ -1206,7 +1228,6 @@ const runExecutionCtx = useCallback((): RunWorkflowExecutionContext => ({
   setRunFeedback,
   setRunMenuOpen,
   setCreditsBefore,
-  setCreditsAfter,
   setLiveEvents,
   setConfirmRerun,
   setExperimentalGate,
@@ -1395,6 +1416,9 @@ const onEdgesChange = useCallback((changes: EdgeChange<FlowEdge>[]) => {
   if (!next.length) return;
   const topologyChanges = next.filter((change) => change.type !== 'select');
   if (topologyChanges.length) {
+    if (topologyChanges.some((change) => change.type === 'remove')) {
+      pushHistory(nodes, edges);
+    }
     const affectedTargets = new Set<string>();
     for (const change of topologyChanges) {
       if ('id' in change && change.id) {
@@ -1408,7 +1432,7 @@ const onEdgesChange = useCallback((changes: EdgeChange<FlowEdge>[]) => {
     if (affectedTargets.size) invalidateFromTargets(affectedTargets, edges);
   }
   onEdgesChangeRaw(next);
-}, [edges, invalidateFromTargets, onEdgesChangeRaw, runStatus]);
+}, [edges, invalidateFromTargets, nodes, onEdgesChangeRaw, pushHistory, runStatus]);
 
 const disconnectEdge = useCallback((edgeId: string) => {
   if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
@@ -1422,8 +1446,12 @@ const disconnectEdge = useCallback((edgeId: string) => {
 
 const onNodesChangeGuarded = useCallback((changes: NodeChange<FlowNode>[]) => {
   const next = filterNodeChangesDuringRun(changes, runStatus);
-  if (next.length) onNodesChange(next);
-}, [onNodesChange, runStatus]);
+  if (!next.length) return;
+  if (next.some((change) => change.type === 'remove')) {
+    pushHistory(nodes, edges);
+  }
+  onNodesChange(next);
+}, [edges, nodes, onNodesChange, pushHistory, runStatus]);
 
 const wouldCreateEdgeCycle = (sourceId: string, targetId: string, activeEdges: FlowEdge[]): boolean => {
   if (sourceId === targetId) return true;
@@ -1787,11 +1815,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     const mediaRaw = event.dataTransfer.getData(FLOWGRAPH_MEDIA_DRAG) || '';
     const draggedMedia = mediaRaw ? parseClipboardPayload(mediaRaw) as RecentProjectUpload | null : ((window as any).__draggedLibraryMedia as RecentProjectUpload | undefined);
     if (draggedMedia?.mediaId) {
-      handleAddRecentUploadToCanvas({
-        ...draggedMedia,
-        previewUrl: draggedMedia.previewUrl,
-      });
-      setNodes((current) => current.map((node, index) => index === current.length - 1 ? { ...node, position } : node));
+      handleAddRecentUploadToCanvas(
+        {
+          ...draggedMedia,
+          previewUrl: draggedMedia.previewUrl,
+        },
+        position,
+      );
       return;
     }
 
@@ -1874,6 +1904,8 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                     mimeType: match[1],
                     fileName: file.name,
                   });
+                  if (activeProjectIdRef.current !== activeProjId) return;
+                  if (ref.projectId && ref.projectId !== activeProjId) return;
                   if (ref.mediaId) {
                     setNodes((current) =>
                       current.map((n) =>
@@ -1893,6 +1925,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                                 ...n.data.result,
                                 type: 'image',
                                 mediaId: ref.mediaId,
+                                projectId: activeProjId,
                                 fileName: file.name,
                                 previewUrl: initialBlob,
                               },
@@ -1909,14 +1942,22 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                         mediaType: 'IMAGE',
                         fileName: file.name,
                         uploadedAt: Date.now(),
-                        previewUrl: initialBlob,
                       },
-                      ...cur,
+                      ...cur.filter((item) => item.id !== `${activeProjId}_${ref.mediaId}`),
                     ]);
                   }
                 }
               } catch (err) {
                 console.warn('[FlowGraph] Auto-sync dropped image to Flow failed:', err);
+                if (activeProjectIdRef.current === connection.activeProject?.projectId) {
+                  setNodes((current) =>
+                    current.map((n) =>
+                      n.id === fileId
+                        ? { ...n, data: { ...n.data, subtitle: 'Ảnh cục bộ (chưa đồng bộ Flow)' } }
+                        : n,
+                    ),
+                  );
+                }
               }
             })();
           }
@@ -1984,207 +2025,66 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     setSelectedNodeId(id);
   }, [isGraphEditable, connection.isCanvasUnlocked, connection.activeProject, reactFlow, nodes, edges, pushHistory, setNodes, runStatus, handleAddRecentUploadToCanvas]);
 
-  const updateConfig = (key: string, value: string, targetNodeId?: string) => {
-    if (!isGraphEditable) return;
-    if (isSemanticMutationLocked(runStatus)) return;
-    const effectiveId = targetNodeId ?? selectedNodeId;
-
-    // Some provider/model choices constrain other controls. Keep that correction
-    // atomic, but tell the user what changed so a valid auto-adjustment never
-    // looks like a random configuration bug.
-    const editedNodeBefore = nodes.find((node) => node.id === effectiveId);
-    if (editedNodeBefore && ['model', 'duration', 'resolution', 'aspectRatio'].includes(key)) {
-      const requestedConfig = { ...editedNodeBefore.data.config, [key]: value };
-      const derivedConfig = deriveRegistryConfig(editedNodeBefore.data.kind, requestedConfig);
-      const labels: Record<string, string> = {
-        model: 'Model',
-        duration: 'Thời lượng',
-        resolution: 'Độ phân giải',
-        aspectRatio: 'Tỷ lệ',
-      };
-      const displayConfigValue = (field: string, rawValue: string) => {
-        if (field === 'duration') return rawValue.replace(/\s*seconds?$/i, 's');
-        if (field === 'aspectRatio') return rawValue.match(/\d+:\d+/)?.[0] ?? rawValue;
-        return rawValue;
-      };
-      const adjustments = Object.keys(labels)
-        .filter((field) => field !== key && derivedConfig[field] !== requestedConfig[field])
-        .map((field) => `${labels[field]} → ${displayConfigValue(field, derivedConfig[field])}`);
-      if (adjustments.length > 0) {
-        setRunFeedback(`Đã tự điều chỉnh ${adjustments.join(', ')} để phù hợp với cấu hình đã chọn.`);
-      }
-    }
-
-    // A config change invalidates the edited node and every downstream result.
-    // Without this, successful nodes remain in initialCompleted on the next run,
-    // so an edited Prompt can be skipped together with its T2I/video descendants.
-    const invalidatedNodeIds = new Set<string>([effectiveId]);
-    let expanded = true;
-    while (expanded) {
-      expanded = false;
-      for (const edge of edges) {
-        if (invalidatedNodeIds.has(edge.source) && !invalidatedNodeIds.has(edge.target)) {
-          invalidatedNodeIds.add(edge.target);
-          expanded = true;
-        }
-      }
-    }
-
-  const findIncompatibleOutgoingEdgeIds = (
-    nodeKind: string,
-    nodeId: string,
-    nextConfig: Record<string, string>,
-  ): Set<string> => {
-    const removed = new Set<string>();
-    for (const edge of edges) {
-      if (edge.source !== nodeId) continue;
-      if (nodeKind === 't2i') {
-        const count = Number(String(nextConfig.batchCount ?? '1').trim().replace(/^x/i, ''));
-        const validHandle = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
-        if ((edge.sourceHandle === 'image' || edge.sourceHandle === 'images') && edge.sourceHandle !== validHandle) {
-          removed.add(edge.id);
-        }
-      } else if (nodeKind === 'storyboardSplit' && nextConfig.gridFormat === '2x2'
-        && /^shot[5-9]$/.test(edge.sourceHandle ?? '')) {
-        removed.add(edge.id);
-      }
-    }
-    return removed;
-  };
-
-    let incompatibleEdgeIds = new Set<string>();
-    if (editedNodeBefore) {
-      let nextConfig = { ...editedNodeBefore.data.config, [key]: value };
-      if (editedNodeBefore.data.kind === 'imageUpscale' && key === 'targetResolution') {
-        nextConfig.model = value === '4K' ? '4k' : '2K';
-      }
-      if (editedNodeBefore.data.kind === 'videoUpscale' && key === 'targetResolution') {
-        nextConfig.model = value === '4K' ? 'Veo 3.1 - Upsampler 4K' : 'Veo 3.1 - Upsampler 1080P';
-      }
-      nextConfig = deriveRegistryConfig(editedNodeBefore.data.kind, nextConfig);
-      incompatibleEdgeIds = findIncompatibleOutgoingEdgeIds(editedNodeBefore.data.kind, effectiveId, nextConfig);
-    }
-
-    setNodes((current) => current.map((node) => {
-      const isEditedNode = node.id === effectiveId;
-      const shouldInvalidate = invalidatedNodeIds.has(node.id);
-      if (!isEditedNode && !shouldInvalidate) return node;
-
-      let config = node.data.config;
-      if (isEditedNode) {
-        config = { ...node.data.config, [key]: value };
-
-        if (node.data.kind === 'imageUpscale' && key === 'targetResolution') {
-          config.model = value === '4K' ? '4k' : '2K';
-        }
-        if (node.data.kind === 'videoUpscale' && key === 'targetResolution') {
-          config.model = value === '4K' ? 'Veo 3.1 - Upsampler 4K' : 'Veo 3.1 - Upsampler 1080P';
-        }
-
-        config = deriveRegistryConfig(node.data.kind, config);
-      }
-
-      return {
-        ...node,
-        data: {
-          ...node.data,
-          config,
-          status: 'idle',
-          result: undefined,
-          runReceipt: undefined,
-          cacheHit: false,
-          errorMessage: undefined,
-          errorCode: undefined,
-          errorRetryable: undefined,
-          diagnosticId: undefined,
-        },
-      };
-    }));
-    if (incompatibleEdgeIds.size > 0) {
-      setEdges((current) => current.filter((edge) => !incompatibleEdgeIds.has(edge.id)));
-    }
-
-    const configKeyToField: Partial<Record<string, FlowSyncField>> = {
-      prompt: 'prompt',
-      model: 'model',
-      aspectRatio: 'aspectRatio',
-      batchCount: 'batchCount',
-      duration: 'durationSeconds',
-      seed: 'seed',
-      targetResolution: 'targetResolution',
-      resolution: 'targetResolution',
-    };
-    const field = configKeyToField[key];
-    const targetNode = nodes.find((n) => n.id === effectiveId) ?? selectedNode;
-    const syncTarget = resolveSelectedSyncTarget(targetNode, nodes, edges);
-    if (!field || !syncTarget || runGenerationRef.current) return;
-
-    // A model selection is mode-scoped. Always enqueue the target node's mode
-    // immediately before the model write, even when the controller already
-    // thinks this node is active. The provider may have been switched by another
-    // node/user action or a previous mode write may have failed; relying only on
-    // nodeId leaves the controller stuck in a false "already VIDEO/IMAGE" state
-    // and subsequent model writes loop as INVALID_MODEL on the wrong composer.
-    const activeSync = syncControllerRef.current?.getActiveSnapshot();
-    if (field === 'model' || activeSync?.nodeId !== syncTarget.id) {
-      syncControllerRef.current?.setActiveNode(syncTarget.id, syncTarget.data.kind as SyncNodeKind);
-    }
-
-    const syncValue = field === 'durationSeconds' || field === 'seed'
-      ? Number.parseInt(value, 10)
-      : field === 'model'
-        ? normalizeFlowUiModelLabel(value)
-        : field === 'aspectRatio'
-          ? ratioForFlow(value)
-          : field === 'batchCount'
-            ? String(value).replace(/^x/i, '').trim()
-            : value;
-    if (syncValue === undefined || (typeof syncValue === 'number' && !Number.isFinite(syncValue))) return;
-    void syncControllerRef.current?.handleStudioChange({ nodeId: syncTarget.id, field, value: syncValue });
-  };
-
   const updateConfigBatch = (updates: Record<string, string>, targetNodeId?: string) => {
     if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
     const entries = Object.entries(updates);
     if (entries.length === 0) return;
     const effectiveId = targetNodeId ?? selectedNodeId;
-    const invalidatedNodeIds = new Set<string>([effectiveId]);
-    let expanded = true;
-    while (expanded) {
-      expanded = false;
+    const editedBefore = nodes.find((n) => n.id === effectiveId);
+    pushHistory(nodes, edges);
+
+    let derivedNextConfig: Record<string, string> | undefined;
+    const incompatibleEdgeIds = new Set<string>();
+    if (editedBefore) {
+      const requestedConfig = { ...editedBefore.data.config, ...updates };
+      if (editedBefore.data.kind === 'imageUpscale' && updates.targetResolution) {
+        requestedConfig.model = updates.targetResolution === '4K' ? '4k' : '2K';
+      }
+      if (editedBefore.data.kind === 'videoUpscale' && updates.targetResolution) {
+        requestedConfig.model = updates.targetResolution === '4K' ? 'Veo 3.1 - Upsampler 4K' : 'Veo 3.1 - Upsampler 1080P';
+      }
+      derivedNextConfig = deriveRegistryConfig(editedBefore.data.kind, requestedConfig);
+
+      // Tell the user when model/duration/resolution/aspect constraints auto-adjust another control.
+      const constraintKeys = ['model', 'duration', 'resolution', 'aspectRatio'];
+      if (entries.some(([k]) => constraintKeys.includes(k))) {
+        const labels: Record<string, string> = {
+          model: 'Model',
+          duration: 'Thời lượng',
+          resolution: 'Độ phân giải',
+          aspectRatio: 'Tỷ lệ',
+        };
+        const displayConfigValue = (field: string, rawValue: string) => {
+          if (field === 'duration') return rawValue.replace(/\s*seconds?$/i, 's');
+          if (field === 'aspectRatio') return rawValue.match(/\d+:\d+/)?.[0] ?? rawValue;
+          return rawValue;
+        };
+        const editedSet = new Set(Object.keys(updates));
+        const adjustments = Object.keys(labels)
+          .filter((field) => !editedSet.has(field) && derivedNextConfig![field] !== requestedConfig[field])
+          .map((field) => `${labels[field]} → ${displayConfigValue(field, derivedNextConfig![field])}`);
+        if (adjustments.length > 0) {
+          setRunFeedback(`Đã tự điều chỉnh ${adjustments.join(', ')} để phù hợp với cấu hình đã chọn.`);
+        }
+      }
+
       for (const edge of edges) {
-        if (invalidatedNodeIds.has(edge.source) && !invalidatedNodeIds.has(edge.target)) {
-          invalidatedNodeIds.add(edge.target);
-          expanded = true;
+        if (edge.source !== effectiveId) continue;
+        if (editedBefore.data.kind === 't2i') {
+          const count = Number(String(derivedNextConfig.batchCount ?? '1').trim().replace(/^x/i, ''));
+          const validHandle = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
+          if ((edge.sourceHandle === 'image' || edge.sourceHandle === 'images') && edge.sourceHandle !== validHandle) {
+            incompatibleEdgeIds.add(edge.id);
+          }
+        } else if (editedBefore.data.kind === 'storyboardSplit' && derivedNextConfig.gridFormat === '2x2'
+          && /^shot[5-9]$/.test(edge.sourceHandle ?? '')) {
+          incompatibleEdgeIds.add(edge.id);
         }
       }
     }
 
-    const batchEditedBefore = nodes.find((n) => n.id === effectiveId);
-    const batchIncompatibleEdgeIds = new Set<string>();
-    if (batchEditedBefore) {
-      let nextConfig = { ...batchEditedBefore.data.config, ...updates };
-      if (batchEditedBefore.data.kind === 'imageUpscale' && updates.targetResolution) {
-        nextConfig.model = updates.targetResolution === '4K' ? '4k' : '2K';
-      }
-      if (batchEditedBefore.data.kind === 'videoUpscale' && updates.targetResolution) {
-        nextConfig.model = updates.targetResolution === '4K' ? 'Veo 3.1 - Upsampler 4K' : 'Veo 3.1 - Upsampler 1080P';
-      }
-      nextConfig = deriveRegistryConfig(batchEditedBefore.data.kind, nextConfig);
-      for (const edge of edges) {
-        if (edge.source !== effectiveId) continue;
-        if (batchEditedBefore.data.kind === 't2i') {
-          const count = Number(String(nextConfig.batchCount ?? '1').trim().replace(/^x/i, ''));
-          const validHandle = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
-          if ((edge.sourceHandle === 'image' || edge.sourceHandle === 'images') && edge.sourceHandle !== validHandle) {
-            batchIncompatibleEdgeIds.add(edge.id);
-          }
-        } else if (batchEditedBefore.data.kind === 'storyboardSplit' && nextConfig.gridFormat === '2x2'
-          && /^shot[5-9]$/.test(edge.sourceHandle ?? '')) {
-          batchIncompatibleEdgeIds.add(edge.id);
-        }
-      }
-    }
+    // A config change invalidates the edited node and every downstream result.
+    const invalidatedNodeIds = collectDownstreamNodeIds([effectiveId], edges);
 
     setNodes((current) => current.map((node) => {
       const isEditedNode = node.id === effectiveId;
@@ -2217,8 +2117,8 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         },
       };
     }));
-    if (batchIncompatibleEdgeIds.size > 0) {
-      setEdges((current) => current.filter((edge) => !batchIncompatibleEdgeIds.has(edge.id)));
+    if (incompatibleEdgeIds.size > 0) {
+      setEdges((current) => current.filter((edge) => !incompatibleEdgeIds.has(edge.id)));
     }
 
     const configKeyToField: Partial<Record<string, FlowSyncField>> = {
@@ -2231,13 +2131,23 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       targetResolution: 'targetResolution',
       resolution: 'targetResolution',
     };
-    const targetNode = nodes.find((n) => n.id === effectiveId) ?? selectedNode;
+    const targetNode = editedBefore ?? selectedNode;
     const syncTarget = resolveSelectedSyncTarget(targetNode, nodes, edges);
     if (!syncTarget || runGenerationRef.current) return;
 
-    for (const [key, value] of entries) {
+    // Sync both directly edited fields and any registry auto-adjusted fields so Flow stays in lockstep.
+    const syncEntries = new Map<string, string>(entries);
+    if (editedBefore && derivedNextConfig) {
+      for (const fieldKey of ['model', 'duration', 'resolution', 'aspectRatio'] as const) {
+        if (!syncEntries.has(fieldKey) && derivedNextConfig[fieldKey] && derivedNextConfig[fieldKey] !== editedBefore.data.config[fieldKey]) {
+          syncEntries.set(fieldKey, derivedNextConfig[fieldKey]);
+        }
+      }
+    }
+
+    Array.from(syncEntries.entries()).forEach(([key, value]) => {
       const field = configKeyToField[key];
-      if (!field) continue;
+      if (!field || !syncTarget || runGenerationRef.current) return;
       const activeSync = syncControllerRef.current?.getActiveSnapshot();
       if (field === 'model' || activeSync?.nodeId !== syncTarget.id) {
         syncControllerRef.current?.setActiveNode(syncTarget.id, syncTarget.data.kind as SyncNodeKind);
@@ -2251,9 +2161,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
             : field === 'batchCount'
               ? String(value).replace(/^x/i, '').trim()
               : value;
-      if (syncValue === undefined || (typeof syncValue === 'number' && !Number.isFinite(syncValue))) continue;
+      if (syncValue === undefined || (typeof syncValue === 'number' && !Number.isFinite(syncValue))) return;
       void syncControllerRef.current?.handleStudioChange({ nodeId: syncTarget.id, field, value: syncValue });
-    }
+    });
+  };
+
+  const updateConfig = (key: string, value: string, targetNodeId?: string) => {
+    updateConfigBatch({ [key]: value }, targetNodeId);
   };
 
   const folderSyncBusyRef = useRef(false);
@@ -2287,15 +2201,6 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       }
     })();
   }, [connection.activeProject?.projectId, connection.activeProject?.projectName, activeWorkflowId, workflowName]);
-
-  const prevRunStatusRef = useRef<RunStatus>(runStatus);
-  useEffect(() => {
-    const prev = prevRunStatusRef.current;
-    prevRunStatusRef.current = runStatus;
-    if (prev === 'running' && (runStatus === 'ready' || runStatus === 'success')) {
-      syncBoundProjectFolderInBackground();
-    }
-  }, [runStatus, syncBoundProjectFolderInBackground]);
 
   const handleApplyHandoff = useCallback(async (result: HandoffLoadResult) => {
     if (nodes.length > 0) {
@@ -2358,7 +2263,8 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
   ]);
 
   const saveCurrent = () => {
-    save();
+    const saved = save();
+    if (saved) setRunFeedback('Đã lưu dự án.');
     syncBoundProjectFolderInBackground();
   };
   const exportCurrent = () => exportJson();
@@ -2621,6 +2527,10 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     const onUpdateConfigBatch = (e: Event) => studioWindowHandlersRef.current.handleUpdateConfigBatchEvent(e);
     const onPromptParsedConfig = (e: Event) => studioWindowHandlersRef.current.handlePromptParsedConfigEvent(e);
     const onApplyWorkflow = (e: Event) => studioWindowHandlersRef.current.handleApplyWorkflowEvent(e);
+    const onLocalMediaRejected = (e: Event) => {
+      const detail = (e as CustomEvent<{ message?: string }>).detail;
+      if (detail?.message) setRunFeedback(detail.message);
+    };
 
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('dragover', preventChromeNavigation);
@@ -2640,6 +2550,8 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     window.addEventListener('flowgraph:update-config-batch', onUpdateConfigBatch);
     window.addEventListener('flowgraph:prompt-parsed-config', onPromptParsedConfig);
     window.addEventListener('flowgraph:apply-workflow', onApplyWorkflow);
+    window.addEventListener('flowgraph:local-video-rejected', onLocalMediaRejected);
+    window.addEventListener('flowgraph:local-file-rejected', onLocalMediaRejected);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown, true);
@@ -2660,6 +2572,8 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       window.removeEventListener('flowgraph:update-config-batch', onUpdateConfigBatch);
       window.removeEventListener('flowgraph:prompt-parsed-config', onPromptParsedConfig);
       window.removeEventListener('flowgraph:apply-workflow', onApplyWorkflow);
+      window.removeEventListener('flowgraph:local-video-rejected', onLocalMediaRejected);
+      window.removeEventListener('flowgraph:local-file-rejected', onLocalMediaRejected);
     };
   }, []);
 
@@ -2894,8 +2808,8 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
               <div className="copilot-canvas-stage" onDrop={onDrop} onDragOver={onDragOver}>
                 <CanvasDirectorActivity nodes={nodes} runStatus={runStatus} />
                 <div className="copilot-canvas-actions" aria-label="Công cụ canvas">
-                  <button type="button" className="fg-btn" onClick={handleUndo} disabled={!isGraphEditable || history.length === 0 || runStatus === 'running'} title="Hoàn tác" aria-label="Hoàn tác"><Undo2 size={15} aria-hidden="true" /></button>
-                  <button type="button" className="fg-btn" onClick={handleRedo} disabled={!isGraphEditable || redoStack.length === 0 || runStatus === 'running'} title="Làm lại" aria-label="Làm lại"><Redo2 size={15} aria-hidden="true" /></button>
+                  <button type="button" className="fg-btn" onClick={handleUndo} disabled={!isGraphEditable || historyCounts.past === 0 || runStatus === 'running'} title="Hoàn tác" aria-label="Hoàn tác"><Undo2 size={15} aria-hidden="true" /></button>
+                  <button type="button" className="fg-btn" onClick={handleRedo} disabled={!isGraphEditable || historyCounts.future === 0 || runStatus === 'running'} title="Làm lại" aria-label="Làm lại"><Redo2 size={15} aria-hidden="true" /></button>
                   <button type="button" className="fg-btn" onClick={handleAutoLayout} disabled={!isGraphEditable || isSemanticMutationLocked(runStatus)} title="Sắp xếp" aria-label="Sắp xếp node"><LayoutGrid size={15} aria-hidden="true" /></button>
                   <button type="button" className="fg-btn" onClick={() => fitWorkflowView(300)} title="Vừa khung" aria-label="Vừa khung canvas"><Maximize2 size={15} aria-hidden="true" /></button>
                   <details>
@@ -3020,7 +2934,6 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                   setEdges={setEdges}
                   activeProject={connection.activeProject}
                   effectiveServiceTier={effectiveServiceTier}
-                  onApplyTemplate={applyTemplate}
                   onFitView={handleFitView350}
                   isCanvasLocked={!isGraphEditable}
                   onRunWorkflow={handleRunFromCopilot}
@@ -3028,12 +2941,6 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                   runStatus={runStatus}
                   runFeedback={runFeedback}
                   runError={runError}
-                  onUndo={handleUndo}
-                  canUndo={isGraphEditable && history.length > 0 && runStatus !== 'running'}
-                  onRedo={handleRedo}
-                  canRedo={isGraphEditable && redoStack.length > 0 && runStatus !== 'running'}
-                  onAutoLayout={handleAutoLayout}
-                  onReset={resetWorkflow}
                   onBeforeGraphMutation={handleBeforeGraphMutation}
                   onAgentBusyChange={handleAgentBusyChange}
                 />

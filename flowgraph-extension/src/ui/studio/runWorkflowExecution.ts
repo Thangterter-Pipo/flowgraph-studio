@@ -82,7 +82,7 @@ export interface RunWorkflowExecutionContext {
   setRunFeedback: Dispatch<SetStateAction<string>>;
   setRunMenuOpen: Dispatch<SetStateAction<boolean>>;
   setCreditsBefore: Dispatch<SetStateAction<number | undefined>>;
-  setCreditsAfter: Dispatch<SetStateAction<number | undefined>>;
+  setCreditsAfter?: Dispatch<SetStateAction<number | undefined>>;
   setLiveEvents: Dispatch<SetStateAction<Array<RuntimeEvent & { timestamp: number; kind: string; projectId: string; workflowId: string }>>>;
   setConfirmRerun: Dispatch<SetStateAction<string[]>>;
   setExperimentalGate: Dispatch<SetStateAction<{ open: boolean; failureMode: boolean }>>;
@@ -618,7 +618,7 @@ export async function executeRunWorkflow(
     const epochAtStart = ++runEpochRef.current;
     runGenerationRef.current = { runId: PENDING_RUN_ID, projectId: projectIdAtStart };
     setCreditsBefore(connection.credits?.credits);
-    setCreditsAfter(connection.credits?.credits);
+    setCreditsAfter?.(connection.credits?.credits);
     setNodes((current) => current.map((node) => {
       if (runPlan.initialCompleted.has(node.id)) {
         return { ...node, data: { ...node.data, status: 'success' } };
@@ -696,7 +696,7 @@ export async function executeRunWorkflow(
           noteBatchRefusal(event.error);
         }
         if (event.creditsUsed !== undefined) {
-          setCreditsAfter((value) => (value ?? creditsBefore ?? 0) - event.creditsUsed!);
+          setCreditsAfter?.((value) => (value ?? creditsBefore ?? 0) - event.creditsUsed!);
         }
 
         try {

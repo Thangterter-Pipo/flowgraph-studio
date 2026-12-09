@@ -62,8 +62,10 @@ describe('media input UI contracts', () => {
   it('manual Bind shares preflight across both node layouts and returns inline errors', () => {
     const nodeSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/WorkflowNode.tsx'), 'utf8');
     const studioSrc = readFileSync(resolve(__dirname, '../../src/ui/studio/main.tsx'), 'utf8');
-    expect(nodeSrc.match(/submitManualProviderMedia\(\)/g)).toHaveLength(2);
-    expect(nodeSrc.match(/className="provider-media-bind-error" role="alert"/g)).toHaveLength(2);
+    expect(nodeSrc.match(/\{renderProviderMediaHud\(\)\}/g)).toHaveLength(2);
+    expect(nodeSrc).toContain('submitManualProviderMedia()');
+    expect(nodeSrc).toContain('className="provider-media-bind-error" role="alert"');
+    expect(nodeSrc).toContain("data.kind === 'mediaInput'");
     expect(nodeSrc).toContain('validateManualProviderMediaFields(manualMediaId, manualProjectId)');
     expect(nodeSrc).toContain("window.addEventListener('flowgraph:provider-media-bind-result'");
     expect(studioSrc).toContain("window.dispatchEvent(new CustomEvent('flowgraph:provider-media-bind-result'");

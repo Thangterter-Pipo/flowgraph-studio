@@ -16,7 +16,7 @@ import { openFlow, openStudio, studioIsOpen } from './navigation';
 import { formatCreditsResetLabel } from '../../background/flowCreditsRpc';
 import { FlowGraphLogo } from '../FlowGraphLogo';
 
-import { creditsView, HISTORY_KEY, LEGACY_HISTORY_KEY, readLastRun, type LastRun } from './state';
+import { creditsView, type LastRun } from './state';
 
 function syncMetaColorScheme(theme: FlowGraphTheme): void {
   if (typeof document === 'undefined') return;
@@ -31,6 +31,7 @@ export function toggleSidepanelTheme(current: FlowGraphTheme): FlowGraphTheme {
       const raw = localStorage.getItem(THEME_SETTINGS_STORAGE_KEY);
       const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
       delete parsed.aiApiKey;
+      delete parsed.mcpAuthToken;
       localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify({ ...parsed, theme: next }));
     }
   } catch {
@@ -175,6 +176,8 @@ export function CreateProjectDialog({ busy, locked, error, createdProject, onClo
 
 const MAX_THUMBNAIL_BLOBS = 40;
 const thumbnailBlobCache = new Map<string, string>();
+const thumbnailBlobRefCounts = new Map<string, number>();
+const thumbnailInFlight = new Map<string, Promise<string>>();
 let thumbnailPageHideBound = false;
 
 function revokeThumbnailBlob(url: string | undefined): void {
@@ -186,40 +189,89 @@ function revokeThumbnailBlob(url: string | undefined): void {
   }
 }
 
-function clearThumbnailBlobCache(): void {
+export function clearThumbnailBlobCache(): void {
   for (const url of thumbnailBlobCache.values()) {
     revokeThumbnailBlob(url);
   }
   thumbnailBlobCache.clear();
+  thumbnailBlobRefCounts.clear();
+  thumbnailInFlight.clear();
 }
 
-function getCachedThumbnailBlob(sourceUrl: string): string | null {
+function evictUnusedThumbnailBlobs(): void {
+  if (thumbnailBlobCache.size <= MAX_THUMBNAIL_BLOBS) return;
+  for (const [key, objectUrl] of [...thumbnailBlobCache.entries()]) {
+    if (thumbnailBlobCache.size <= MAX_THUMBNAIL_BLOBS) break;
+    if ((thumbnailBlobRefCounts.get(key) ?? 0) > 0) continue;
+    thumbnailBlobCache.delete(key);
+    thumbnailBlobRefCounts.delete(key);
+    revokeThumbnailBlob(objectUrl);
+  }
+}
+
+function touchThumbnailBlobLru(sourceUrl: string): string | null {
   const existing = thumbnailBlobCache.get(sourceUrl);
   if (!existing) return null;
-  // Refresh LRU order.
   thumbnailBlobCache.delete(sourceUrl);
   thumbnailBlobCache.set(sourceUrl, existing);
   return existing;
 }
 
-function setCachedThumbnailBlob(sourceUrl: string, objectUrl: string): void {
+function acquireThumbnailBlobRef(sourceUrl: string): void {
+  thumbnailBlobRefCounts.set(sourceUrl, (thumbnailBlobRefCounts.get(sourceUrl) ?? 0) + 1);
+  touchThumbnailBlobLru(sourceUrl);
+}
+
+function releaseThumbnailBlobRef(sourceUrl: string): void {
+  const next = (thumbnailBlobRefCounts.get(sourceUrl) ?? 1) - 1;
+  if (next <= 0) {
+    thumbnailBlobRefCounts.delete(sourceUrl);
+    evictUnusedThumbnailBlobs();
+  } else {
+    thumbnailBlobRefCounts.set(sourceUrl, next);
+  }
+}
+
+function setCachedThumbnailBlob(sourceUrl: string, objectUrl: string): string {
   if (!thumbnailPageHideBound && typeof window !== 'undefined') {
     thumbnailPageHideBound = true;
     window.addEventListener('pagehide', clearThumbnailBlobCache);
   }
   const previous = thumbnailBlobCache.get(sourceUrl);
   if (previous && previous !== objectUrl) {
+    // Keep the already-live blob URL when mounted components are still using it.
+    if ((thumbnailBlobRefCounts.get(sourceUrl) ?? 0) > 0) {
+      revokeThumbnailBlob(objectUrl);
+      touchThumbnailBlobLru(sourceUrl);
+      return previous;
+    }
     revokeThumbnailBlob(previous);
   }
   thumbnailBlobCache.delete(sourceUrl);
   thumbnailBlobCache.set(sourceUrl, objectUrl);
-  while (thumbnailBlobCache.size > MAX_THUMBNAIL_BLOBS) {
-    const oldestKey = thumbnailBlobCache.keys().next().value;
-    if (oldestKey === undefined) break;
-    const oldestUrl = thumbnailBlobCache.get(oldestKey);
-    thumbnailBlobCache.delete(oldestKey);
-    revokeThumbnailBlob(oldestUrl);
-  }
+  evictUnusedThumbnailBlobs();
+  return objectUrl;
+}
+
+function fetchThumbnailBlobDeduped(sourceUrl: string): Promise<string> {
+  const cached = thumbnailBlobCache.get(sourceUrl);
+  if (cached) return Promise.resolve(cached);
+  const inflight = thumbnailInFlight.get(sourceUrl);
+  if (inflight) return inflight;
+  const promise = fetch(sourceUrl)
+    .then((res) => {
+      if (!res.ok) throw new Error('Fetch failed');
+      return res.blob();
+    })
+    .then((blob) => {
+      const objectUrl = URL.createObjectURL(blob);
+      return setCachedThumbnailBlob(sourceUrl, objectUrl);
+    })
+    .finally(() => {
+      thumbnailInFlight.delete(sourceUrl);
+    });
+  thumbnailInFlight.set(sourceUrl, promise);
+  return promise;
 }
 
 function useThumbnailBlobUrl(url?: string): {
@@ -230,29 +282,26 @@ function useThumbnailBlobUrl(url?: string): {
   const [fetched, setFetched] = useState<{ sourceUrl: string; blobUrl: string | null; failed: boolean } | null>(null);
 
   useEffect(() => {
-    if (!url || getCachedThumbnailBlob(url)) return;
+    if (!url) return;
     let cancelled = false;
-    fetch(url)
-      .then((res) => {
-        if (!res.ok) throw new Error('Fetch failed');
-        return res.blob();
-      })
-      .then((blob) => {
-        if (cancelled) return;
-        const objectUrl = URL.createObjectURL(blob);
-        setCachedThumbnailBlob(url, objectUrl);
-        setFetched({ sourceUrl: url, blobUrl: objectUrl, failed: false });
-      })
-      .catch(() => {
-        if (!cancelled) setFetched({ sourceUrl: url, blobUrl: null, failed: true });
-      });
-
+    acquireThumbnailBlobRef(url);
+    const existing = thumbnailBlobCache.get(url);
+    if (!existing) {
+      void fetchThumbnailBlobDeduped(url)
+        .then((objectUrl) => {
+          if (!cancelled) setFetched({ sourceUrl: url, blobUrl: objectUrl, failed: false });
+        })
+        .catch(() => {
+          if (!cancelled) setFetched({ sourceUrl: url, blobUrl: null, failed: true });
+        });
+    }
     return () => {
       cancelled = true;
+      releaseThumbnailBlobRef(url);
     };
   }, [url]);
 
-  const cached = url ? getCachedThumbnailBlob(url) : null;
+  const cached = url ? (thumbnailBlobCache.get(url) ?? null) : null;
   const match = url && fetched?.sourceUrl === url ? fetched : null;
   return {
     blobUrl: cached ?? match?.blobUrl ?? null,
@@ -293,7 +342,7 @@ function ProjectThumbnail({ url, title, hue, variant = 'default' }: {
 }
 
 export function SidepanelView({ state, controller, lastRun: _lastRun, historyError: _historyError }: {
-  state: Snapshot; controller: Controller; lastRun: LastRun | null; historyError?: string;
+  state: Snapshot; controller: Controller; lastRun?: LastRun | null; historyError?: string;
 }) {
   const [actionError, setActionError] = useState<string>();
   const [opening, setOpening] = useState(false);
@@ -318,8 +367,12 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
   const lightTheme = isLightTheme(theme);
 
   const actionBusy = useRef(false);
+  const creatingBusy = useRef(false);
   // If window opening fails after creation, retry opening the same project.
   const createdForOpen = useRef<{ projectId: string; title: string }>();
+  useEffect(() => {
+    createdForOpen.current = undefined;
+  }, [state.account.email, state.account.state]);
   // The panel can mount while CHECKING (no projectId yet); fall back to the live Flow project.
   // Current Flow account is authoritative; never prefer an old local selection.
   const studioProjectId = state.flow.projectId || '';
@@ -353,7 +406,7 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
   // PROJECT_REQUIRED is a connected Flow landing page: allow the first project to be created.
   const connected = state.account.state === 'CONNECTED'
     && (['READY', 'CONNECTED', 'PROJECT_REQUIRED'].includes(state.flow.state) || state.selecting);
-  const { blobUrl: ambientBlobUrl, failed: ambientFailed } = useThumbnailBlobUrl(
+  const { blobUrl: ambientBlobUrl, failed: ambientFailed, markFailed: markAmbientFailed } = useThumbnailBlobUrl(
     connected ? currentProject?.thumbnailUrl : undefined,
   );
   const hasAmbientHeader = Boolean(connected && ambientBlobUrl && !ambientFailed);
@@ -382,7 +435,8 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
     });
   }
   async function handleInstantCreateAndOpen() {
-    if (creating || projectLocked) return;
+    if (creatingBusy.current || creating || projectLocked) return;
+    creatingBusy.current = true;
     setActionError(undefined);
     setCreating(true);
     try {
@@ -403,6 +457,7 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error));
     } finally {
+      creatingBusy.current = false;
       setCreating(false);
     }
   }
@@ -410,7 +465,7 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
     <header className={`sp-header${hasAmbientHeader ? ' has-ambient' : ''}`}>
       {hasAmbientHeader && ambientBlobUrl && <>
         <div className="sp-header-ambient" aria-hidden="true">
-          <img src={ambientBlobUrl} alt="" className="sp-header-ambient-img" />
+          <img src={ambientBlobUrl} alt="" className="sp-header-ambient-img" onError={markAmbientFailed} />
         </div>
         <div className="sp-header-ambient-scrim" aria-hidden="true" />
       </>}
@@ -580,35 +635,17 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
 }
 
 export function Sidepanel() {
-  const [controller, setController] = useState<Controller>();
-  const [state, setState] = useState<Snapshot>();
-  const [lastRun, setLastRun] = useState<LastRun | null>(null);
-  const [historyError, setHistoryError] = useState<string>();
+  const [controller] = useState<Controller>(() => createSidepanelController(new RealGoogleFlowAdapter(), studioIsOpen));
+  const [state, setState] = useState<Snapshot>(() => controller.getSnapshot());
   useEffect(() => {
-    const current = createSidepanelController(new RealGoogleFlowAdapter(), studioIsOpen);
-    let active = true;
-    function history() {
-      if (!active) return;
-      try {
-        setLastRun(readLastRun(localStorage.getItem(HISTORY_KEY) ?? localStorage.getItem(LEGACY_HISTORY_KEY), current.getSnapshot().flow.projectId));
-        setHistoryError(undefined);
-      } catch (error) {
-        setLastRun(null); setHistoryError(`Không đọc được lịch sử: ${error instanceof Error ? error.message : String(error)}`);
-      }
-    }
-    let projectId: string | undefined;
-    const unsubscribe = current.subscribe(() => {
-      setState(current.getSnapshot());
-      if (projectId !== current.getSnapshot().flow.projectId) {
-        projectId = current.getSnapshot().flow.projectId; history();
-      }
+    const unsubscribe = controller.subscribe(() => {
+      setState(controller.getSnapshot());
     });
-    setController(current); setState(current.getSnapshot());
-    const cleanup = bindSidepanel(current, history);
+    const cleanup = bindSidepanel(controller, () => {});
     return () => {
-      active = false; unsubscribe(); cleanup();
+      unsubscribe();
+      cleanup();
     };
-  }, []);
-  return controller && state ? <SidepanelView state={state} controller={controller} lastRun={lastRun} historyError={historyError} />
-    : <main className="sp-app sp-app-loading" role="status">Đang mở bảng điều khiển…</main>;
+  }, [controller]);
+  return <SidepanelView state={state} controller={controller} lastRun={null} />;
 }

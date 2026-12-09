@@ -500,8 +500,36 @@ function sanitizeWorkflowForDisk(saved: SavedWorkflow): SavedWorkflow {
   };
 }
 
+const projectSyncQueues = new Map<string, Promise<unknown>>();
+
 /** Write the complete project (JSON + Film Bible + characters/ + keyframes/ + scenes/ + master/) to the selected directory. */
-export async function syncProjectToDirectory(
+export function syncProjectToDirectory(
+  root: FileSystemDirectoryHandleLike,
+  args: {
+    projectId: string;
+    projectName: string;
+    workflowId: string;
+    workflowName: string;
+    nodes: FlowNode[];
+    edges: FlowEdge[];
+  },
+  options: SyncFolderOptions = {},
+): Promise<SyncFolderResult> {
+  const queueKey = args.projectId || root.name || 'default';
+  const previous = projectSyncQueues.get(queueKey) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(() => syncProjectToDirectoryInner(root, args, options));
+  const tracked = next.finally(() => {
+    if (projectSyncQueues.get(queueKey) === tracked) {
+      projectSyncQueues.delete(queueKey);
+    }
+  });
+  projectSyncQueues.set(queueKey, tracked);
+  return next;
+}
+
+async function syncProjectToDirectoryInner(
   root: FileSystemDirectoryHandleLike,
   args: {
     projectId: string;

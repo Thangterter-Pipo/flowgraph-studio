@@ -679,15 +679,13 @@
     gap: 6px;
   }
   .sp-project-cover .sp-selected {
-    background: rgba(49, 95, 195, 0.92);
+    background: rgba(49, 95, 195, 0.94);
     border: 0;
     color: #ffffff;
     padding: 2px 7px;
     border-radius: 6px;
     font-size: 10px;
     font-weight: 650;
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
   }
   .sp-cover-info {
     position: relative;
@@ -780,11 +778,9 @@
     color: #ffffff;
   }
   .sp-app .sp-project-cover .sp-open-studio-btn {
-    background: rgba(15, 20, 29, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(15, 20, 29, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.16);
     color: #ffffff;
-    -webkit-backdrop-filter: blur(8px);
-    backdrop-filter: blur(8px);
   }
   .sp-app .sp-project-card.is-selected:hover .sp-project-cover .sp-open-studio-btn,
   .sp-app .sp-project-card.is-selected:focus-within .sp-project-cover .sp-open-studio-btn {

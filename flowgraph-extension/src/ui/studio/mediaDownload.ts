@@ -3,7 +3,17 @@
 // everything goes through either the bound Project Folder (File System Access API)
 // or structured chrome.downloads subfolders (FlowGraph/<Project>/<category>/...).
 
+import { isSafeMediaDisplayUrl } from '../../shared/security';
+
 export type ProjectMediaCategory = 'keyframes' | 'scenes' | 'master' | 'characters';
+
+const KNOWN_MEDIA_EXT_RE = /\.(?:mp4|webm|mov|png|jpe?g|webp|gif|wav|mp3)$/i;
+
+function isSafeDownloadUrl(url: string): boolean {
+  const trimmed = String(url ?? '').trim();
+  if (!trimmed || trimmed.startsWith('./') || trimmed.startsWith('/')) return false;
+  return isSafeMediaDisplayUrl(trimmed);
+}
 
 export interface DownloadsApi {
   download(options: { url: string; filename: string; saveAs: boolean; conflictAction: 'uniquify' }): Promise<number>;
@@ -66,6 +76,9 @@ export async function saveMediaToDisk(
   timeoutMs = 180_000,
 ): Promise<SaveResult> {
   if (!input.url) return { ok: false, error: 'No media source to download.' };
+  if (!isSafeDownloadUrl(input.url)) {
+    return { ok: false, error: 'Unsupported or unsafe media download URL.' };
+  }
 
   const category: ProjectMediaCategory = input.category ?? 'scenes';
   const baseFilename = input.filename.replace(/^.*[\\/]/, '');
@@ -89,11 +102,13 @@ export async function saveMediaToDisk(
   if (!api) return { ok: false, error: 'Chrome downloads API unavailable.' };
 
   const structuredFilename = input.projectName && !input.filename.includes('/') && !input.filename.includes('\\')
-    ? downloadFileName({
-        base: baseFilename,
-        type: category === 'keyframes' || category === 'characters' ? 'image' : 'video',
-        subfolder: `FlowGraph/${sanitizePathSegment(input.projectName, 'Project')}/${category}`,
-      }).replace(/(\.[a-z0-9]+)\.[a-z0-9]+$/i, '$1')
+    ? KNOWN_MEDIA_EXT_RE.test(baseFilename)
+      ? `FlowGraph/${sanitizePathSegment(input.projectName, 'Project')}/${category}/${sanitizePathSegment(baseFilename, 'flowgraph-media')}`
+      : downloadFileName({
+          base: baseFilename,
+          type: category === 'keyframes' || category === 'characters' ? 'image' : 'video',
+          subfolder: `FlowGraph/${sanitizePathSegment(input.projectName, 'Project')}/${category}`,
+        }).replace(/(\.[a-z0-9]+)\.[a-z0-9]+$/i, '$1')
     : input.filename;
 
   let id: number;

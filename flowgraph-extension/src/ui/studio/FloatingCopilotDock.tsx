@@ -3,6 +3,7 @@ import './copilotCompact.css';
 import './museComposerSkin.css';
 import './directorChatSurface.css';
 import { DirectorExecutionTrace, publicToolFields } from './DirectorExecutionTrace';
+import type { AgentStreamTool } from '../../agent/streamTypes';
 import { useDirectorStream } from './useDirectorStream';
 import { useDirectorFollowScroll } from './useDirectorFollowScroll';
 import type { FlowEdge, FlowNode, RunStatus } from './model';
@@ -179,12 +180,6 @@ export interface FloatingCopilotDockProps {
   runStatus?: RunStatus;
   runFeedback?: string;
   runError?: { code?: string; message?: string } | null;
-  onUndo?: () => void;
-  canUndo?: boolean;
-  onRedo?: () => void;
-  canRedo?: boolean;
-  onAutoLayout?: () => void;
-  onReset?: () => void;
   onBeforeGraphMutation?: () => void;
   onAgentBusyChange?: (busy: boolean) => void;
 }
@@ -289,6 +284,9 @@ function publicStepDetails(step: AgentStep): string {
   if (step.type === 'render_started') return compactText(step.details) || 'Quá trình render đang được thực hiện.';
   return '';
 }
+
+const EMPTY_AGENT_STEPS: AgentStep[] = [];
+const EMPTY_STREAM_TOOLS: AgentStreamTool[] = [];
 
 function FloatingCopilotDockImpl({
   nodes = [],
@@ -515,6 +513,9 @@ function FloatingCopilotDockImpl({
   }>({ projectId: '', items: [] });
 
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
+  const attachedFileIdsRef = useRef<Set<string>>(new Set());
+  const docxExtractSessionRef = useRef(0);
+  const mountedRef = useRef(true);
   const recentImageAttachmentsRef = useRef<DirectorImageAttachment[]>([]);
   const attachmentObjectUrlsRef = useRef<Set<string>>(new Set());
   const mediaPreparationAbortRef = useRef<AbortController | null>(null);
@@ -553,6 +554,9 @@ function FloatingCopilotDockImpl({
     setAgentStatus('idle');
     setFeedback(null);
     setConfirmClearChat(false);
+    docxExtractSessionRef.current += 1;
+    recentImageAttachmentsRef.current = [];
+    attachedFileIdsRef.current.clear();
     mediaPreparationAbortRef.current?.abort();
     for (const url of attachmentObjectUrlsRef.current) URL.revokeObjectURL(url);
     attachmentObjectUrlsRef.current.clear();
@@ -1119,19 +1123,31 @@ function FloatingCopilotDockImpl({
     }
   };
 
-  useEffect(() => () => {
-    sendTicketRef.current = null;
-    agentRef.current?.abort();
-    agentRef.current = null;
-    approvalResolverRef.current?.(false);
-    approvalResolverRef.current = null;
-    approvalRunModeOverrideRef.current = null;
-    mediaPreparationAbortRef.current?.abort();
-    if (copyMsgTimerRef.current) clearTimeout(copyMsgTimerRef.current);
-    for (const url of attachmentObjectUrlsRef.current) URL.revokeObjectURL(url);
-    attachmentObjectUrlsRef.current.clear();
+  useEffect(() => {
+    mountedRef.current = true;
+    const attachedIds = attachedFileIdsRef.current;
+    const objectUrls = attachmentObjectUrlsRef.current;
+    return () => {
+      mountedRef.current = false;
+      docxExtractSessionRef.current += 1;
+      recentImageAttachmentsRef.current = [];
+      attachedIds.clear();
+      sendTicketRef.current = null;
+      agentRef.current?.abort();
+      agentRef.current = null;
+      approvalResolverRef.current?.(false);
+      approvalResolverRef.current = null;
+      approvalRunModeOverrideRef.current = null;
+      mediaPreparationAbortRef.current?.abort();
+      if (copyMsgTimerRef.current) clearTimeout(copyMsgTimerRef.current);
+      if (programmaticNodesTimerRef.current) clearTimeout(programmaticNodesTimerRef.current);
+      if (programmaticEdgesTimerRef.current) clearTimeout(programmaticEdgesTimerRef.current);
+      for (const url of objectUrls) URL.revokeObjectURL(url);
+      objectUrls.clear();
+    };
   }, []);
 
+  const processFilesRef = useRef<(files: FileList | File[]) => void>(() => {});
   const processFiles = useCallback((files: FileList | File[]) => {
     const incoming = Array.from(files);
     if (!incoming.length) return;
@@ -1164,14 +1180,18 @@ function FloatingCopilotDockImpl({
           ? { previewUrl: URL.createObjectURL(file) } : {}),
       };
       if (item.previewUrl) attachmentObjectUrlsRef.current.add(item.previewUrl);
+      attachedFileIdsRef.current.add(id);
       accepted.push(item);
+      const extractSession = docxExtractSessionRef.current;
       if (isText && item.supported) {
         const reader = new FileReader();
         reader.onload = () => {
+          if (!mountedRef.current || docxExtractSessionRef.current !== extractSession || !attachedFileIdsRef.current.has(id)) return;
           if (typeof reader.result !== 'string') return;
           setAttachedFiles(prev => prev.map(f => f.id === id ? { ...f, textContent: reader.result as string } : f));
         };
         reader.onerror = () => {
+          if (!mountedRef.current || docxExtractSessionRef.current !== extractSession || !attachedFileIdsRef.current.has(id)) return;
           setAttachedFiles(prev => prev.map(f => f.id === id
             ? { ...f, supported: false, unsupportedReason: 'Không thể đọc tài liệu.' } : f));
         };
@@ -1181,6 +1201,7 @@ function FloatingCopilotDockImpl({
         file.arrayBuffer()
           .then((buf) => extractDocxContent(buf, DIRECTOR_MEDIA_LIMITS.maxImages, DIRECTOR_MEDIA_LIMITS.maxImageBytes))
           .then(({ text, images }) => {
+            if (!mountedRef.current || docxExtractSessionRef.current !== extractSession || !attachedFileIdsRef.current.has(id)) return;
             const tooBig = directorTextBytes(text) > MAX_DIRECTOR_TEXT_BYTES;
             setAttachedFiles(prev => prev.map(f => f.id === id
               ? (tooBig
@@ -1193,10 +1214,11 @@ function FloatingCopilotDockImpl({
                 copy.set(img.bytes);
                 return new File([copy], img.name, { type: img.mimeType });
               });
-              processFiles(extractedFiles);
+              processFilesRef.current(extractedFiles);
             }
           })
           .catch((error: unknown) => {
+            if (!mountedRef.current || docxExtractSessionRef.current !== extractSession || !attachedFileIdsRef.current.has(id)) return;
             setAttachedFiles(prev => prev.map(f => f.id === id
               ? { ...f, supported: false, unsupportedReason: error instanceof Error ? error.message : 'Không thể đọc file DOCX.' }
               : f));
@@ -1221,6 +1243,9 @@ function FloatingCopilotDockImpl({
       return [...prev, ...merged];
     });
   }, []);
+  useLayoutEffect(() => {
+    processFilesRef.current = processFiles;
+  }, [processFiles]);
 
   const hasUnsupportedAttachments = attachedFiles.some((f) => !f.supported);
 
@@ -1249,6 +1274,7 @@ function FloatingCopilotDockImpl({
 
   const handleRemoveFile = (fileId: string) => {
     if (isCanvasLocked || isAiBusy || controlModeRef.current === 'mcp') return;
+    attachedFileIdsRef.current.delete(fileId);
     releaseFilePreviews(attachedFiles.filter(f => f.id === fileId));
     setAttachedFiles(prev => prev.filter(f => f.id !== fileId));
   };
@@ -1260,6 +1286,9 @@ function FloatingCopilotDockImpl({
       return;
     }
     if (sendTicketRef.current || agentStatus === 'running' || agentStatus === 'awaiting_approval') return;
+    docxExtractSessionRef.current += 1;
+    recentImageAttachmentsRef.current = [];
+    attachedFileIdsRef.current.clear();
     mediaPreparationAbortRef.current?.abort();
     setConfirmClearChat(false);
     setSteps([]);
@@ -1283,11 +1312,14 @@ function FloatingCopilotDockImpl({
     if (copyMsgTimerRef.current) clearTimeout(copyMsgTimerRef.current);
     try {
       await navigator.clipboard.writeText(text);
+      if (!mountedRef.current) return;
       setCopiedMessageId(messageId);
       copyMsgTimerRef.current = setTimeout(() => {
+        if (!mountedRef.current) return;
         setCopiedMessageId((current) => (current === messageId ? null : current));
       }, 2000);
     } catch {
+      if (!mountedRef.current) return;
       setCopiedMessageId(null);
     }
   };
@@ -1634,6 +1666,10 @@ function FloatingCopilotDockImpl({
     handleSendRef.current = handleSend;
   });
 
+  const handleRetryTracePrompt = useCallback((promptText?: string) => {
+    if (promptText) void handleSendRef.current(promptText);
+  }, []);
+
   useEffect(() => {
     const onDirectorPrompt = (ev: Event) => {
       const detail = (ev as CustomEvent<{ prompt?: string; autoSend?: boolean }>).detail;
@@ -1730,18 +1766,6 @@ function FloatingCopilotDockImpl({
       approvalResolverRef.current = null;
     }
     setApprovalRequest(null);
-    if (controlModeRef.current === 'mcp') {
-      setAgentStatus('idle');
-      upsertMcpLog({
-        id: `approval-decision-${request.id}`,
-        timestamp: Date.now(),
-        kind: 'connection',
-        name: request.kind === 'destructive' ? 'canvas_approval' : 'render_approval',
-        status: 'success',
-        summary: `Đã duyệt thao tác MCP: ${summarizeMcpPayload(request.title || request.kind || 'xác nhận', 140)}`,
-      });
-      return;
-    }
     setAgentStatus('running');
     setFeedback(request.kind === 'destructive'
       ? 'Đã xác nhận. Đang cập nhật canvas và lưu mốc hoàn tác...'
@@ -1762,18 +1786,6 @@ function FloatingCopilotDockImpl({
       approvalResolverRef.current = null;
     }
     setApprovalRequest(null);
-    if (controlModeRef.current === 'mcp') {
-      setAgentStatus('idle');
-      upsertMcpLog({
-        id: `approval-decision-${request.id}`,
-        timestamp: Date.now(),
-        kind: 'connection',
-        name: request.kind === 'destructive' ? 'canvas_approval' : 'render_approval',
-        status: 'error',
-        summary: `Đã từ chối thao tác MCP: ${summarizeMcpPayload(request.title || request.kind || 'xác nhận', 140)}`,
-      });
-      return;
-    }
     setAgentStatus('running');
     setFeedback(request.kind === 'destructive'
       ? 'Đã hủy. Canvas được giữ nguyên, không có dữ liệu nào bị xóa.'
@@ -2172,12 +2184,13 @@ function FloatingCopilotDockImpl({
                     </div>
                     {message.role === 'user' && ((turnTraces[message.id]?.length ?? 0) > 0 || (streamDraft?.messageId === message.id && streamDraft.tools.length > 0)) && (
                       <DirectorExecutionTrace
-                        steps={turnTraces[message.id] ?? []}
+                        steps={turnTraces[message.id] ?? EMPTY_AGENT_STEPS}
                         status={agentStatus}
                         active={activeMessageId === message.id}
-                        pendingTools={streamDraft?.messageId === message.id && streamDraft.phase === 'receiving' ? streamDraft.tools : []}
+                        pendingTools={streamDraft?.messageId === message.id && streamDraft.phase === 'receiving' ? streamDraft.tools : EMPTY_STREAM_TOOLS}
                         fallbackNodeId={failedNodeId}
-                        onRetryPrompt={() => void handleSend(message.rawPrompt || message.text)}
+                        onRetryPrompt={handleRetryTracePrompt}
+                        retryPromptText={message.rawPrompt || message.text}
                         canRetryPrompt={!isCanvasLocked && !isAiBusy}
                       />
                     )}

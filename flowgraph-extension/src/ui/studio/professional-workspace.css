@@ -243,7 +243,7 @@ html:not([data-theme*="light"]) body .studio-app .canvas-toolbar {
     width: min(248px, calc(100vw - 90px));
   }
 
-  html:not([data-theme*="light"]) .studio-topbar {
+  html:not([data-theme*="light"]) body .studio-topbar {
     padding-inline: 9px;
   }
 }

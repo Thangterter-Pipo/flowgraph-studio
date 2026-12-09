@@ -19,9 +19,10 @@ export function resolveSpawnConnection(args: {
   if (Boolean(sourceNode) === Boolean(targetNode)) return null;
   if (sourceNode) {
     if (!checkNodeConnectionSemantics(sourceNode.data, { kind }).compatible) return null;
-    const outputs = portsForKind(sourceNode.data.kind).outputs
-      .filter(p => p.connectable !== false)
-      .sort((a, b) => Number(b.id === sourceHandle) - Number(a.id === sourceHandle));
+    const allOutputs = portsForKind(sourceNode.data.kind).outputs.filter(p => p.connectable !== false);
+    const outputs = sourceHandle
+      ? allOutputs.filter(p => p.id === sourceHandle)
+      : allOutputs;
     const inputs = portsForKind(kind).inputs.filter(p => p.connectable !== false);
     for (const out of outputs) {
       for (const input of inputs) {
@@ -34,18 +35,21 @@ export function resolveSpawnConnection(args: {
   }
   if (!checkNodeConnectionSemantics({ kind }, targetNode!.data).compatible) return null;
   const sourceOutputs = portsForKind(kind).outputs.filter(p => p.connectable !== false);
-  const inputs = portsForKind(targetNode!.data.kind).inputs
-    .filter(p => p.connectable !== false)
-    .sort((a, b) => Number(b.id === targetHandle) - Number(a.id === targetHandle));
+  const allInputs = portsForKind(targetNode!.data.kind).inputs.filter(p => p.connectable !== false);
+  const inputs = targetHandle
+    ? allInputs.filter(p => p.id === targetHandle)
+    : allInputs;
   const targetIncoming = edges.filter(edge => edge.target === targetNode!.id);
   const isUnifiedI2v = targetNode!.data.kind === 'i2v';
-  const i2vHasStart = isUnifiedI2v && targetIncoming.some(edge => edge.targetHandle === 'image' || (!edge.targetHandle && inputs.length === 1));
+  const i2vHasStart = isUnifiedI2v && targetIncoming.some(edge => edge.targetHandle === 'image' || (!edge.targetHandle && allInputs.length === 1));
   const i2vHasRefs = isUnifiedI2v && targetIncoming.some(edge => edge.targetHandle === 'references');
+  const referenceCount = targetIncoming.filter(edge => edge.targetHandle === 'references').length;
   for (const input of inputs) {
     if (isUnifiedI2v && input.id === 'references' && i2vHasStart) continue;
     if (isUnifiedI2v && input.id === 'image' && i2vHasRefs) continue;
+    if (input.id === 'references' && referenceCount >= 3) continue;
     if (!input.multiple && targetIncoming.some(edge =>
-        edge.targetHandle === input.id || (!edge.targetHandle && inputs.length === 1))) continue;
+        edge.targetHandle === input.id || (!edge.targetHandle && allInputs.length === 1))) continue;
     for (const out of sourceOutputs) {
       if (portTypesCompatible(out.type, input.type)) {
         return { source: newId, sourceHandle: out.id, target: targetNode!.id, targetHandle: input.id };

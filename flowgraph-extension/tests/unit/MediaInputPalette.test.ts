@@ -43,10 +43,12 @@ describe('simplified media input palette', () => {
 
   it('renders provider picker HUD in both image and video media branches', () => {
     const source = readFileSync(resolve(__dirname, '../../src/ui/studio/WorkflowNode.tsx'), 'utf8');
-    expect(source.match(/className="provider-media-hud nodrag nopan"/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(source).toContain('className="provider-media-hud nodrag nopan"');
+    expect(source).toContain('flowgraph:request-verified-media');
     const videoBranch = source.slice(source.indexOf('className="video-player-preview"'), source.indexOf('className="image-preview-wrap"'));
-    expect(videoBranch).toContain('provider-media-hud nodrag nopan');
-    expect(videoBranch).toContain('flowgraph:request-verified-media');
+    const imageBranch = source.slice(source.indexOf('className="image-preview-wrap"'));
+    expect(videoBranch).toContain('renderProviderMediaHud()');
+    expect(imageBranch).toContain('renderProviderMediaHud()');
   });
 
   it('uploads local Image Input through UploadImageExecutor on Run', async () => {

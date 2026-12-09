@@ -17,6 +17,7 @@ import {
   loadCustomSkills,
   MAX_CUSTOM_SKILL_CHARS,
   saveCustomSkill,
+  toCustomSkillId,
   toggleCustomSkill,
   type CustomSkill,
 } from '../../agent/skills/CustomSkillStore';
@@ -104,15 +105,35 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
   const [githubStatus, setGithubStatus] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     const sync = () => setCustomSkills(loadCustomSkills());
     window.addEventListener('flowgraph:custom-skills-updated', sync);
     return () => {
+      mountedRef.current = false;
       window.removeEventListener('flowgraph:custom-skills-updated', sync);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    if (!editing && !pendingDeleteId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (isImeComposing(event) || event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (pendingDeleteId) {
+        setPendingDeleteId(null);
+      } else if (editing) {
+        setEditing(null);
+        setError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [editing, pendingDeleteId]);
 
   const allItems = useMemo<SkillListItem[]>(() => {
     const customItems: SkillListItem[] = customSkills.map((s) => {
@@ -205,6 +226,15 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
     if (!editing) return;
     setError(null);
     try {
+      if (!editing.id) {
+        const candidateId = toCustomSkillId(editing.title);
+        if (customSkills.some((s) => s.id === candidateId)) {
+          setError(
+            `Đã tồn tại kỹ năng tùy biến với lệnh /${candidateId.replace(/^custom:/, '')}. Hãy chọn tên khác hoặc mở sửa kỹ năng hiện có.`,
+          );
+          return;
+        }
+      }
       const saved = saveCustomSkill({
         id: editing.id,
         title: editing.title,
@@ -266,14 +296,18 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
   };
 
   const handleCopyCommand = async (command: string) => {
+    if (!navigator.clipboard?.writeText) return;
     try {
-      await navigator.clipboard?.writeText(`/${command} `);
+      await navigator.clipboard.writeText(`/${command} `);
+      if (!mountedRef.current) return;
+      setCopiedCommand(command);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setCopiedCommand(null);
+      }, 1800);
     } catch {
-      // Clipboard may be unavailable in restricted contexts; ignore safely.
+      if (mountedRef.current) setCopiedCommand(null);
     }
-    setCopiedCommand(command);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => setCopiedCommand(null), 1800);
   };
 
   const confirmDeleteActive = Boolean(
@@ -551,7 +585,12 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                       className="fg-btn"
                       aria-pressed={selectedItem.enabled}
                       onClick={() => {
-                        setCustomSkills(toggleCustomSkill(selectedItem.id, !selectedItem.enabled));
+                        setError(null);
+                        try {
+                          setCustomSkills(toggleCustomSkill(selectedItem.id, !selectedItem.enabled));
+                        } catch (e) {
+                          setError(formatSkillSaveError(e));
+                        }
                       }}
                     >
                       {selectedItem.enabled ? 'Tắt' : 'Bật'}
@@ -580,6 +619,12 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                 <h3 className="sk-detail-title">Kỹ năng lõi /{selectedItem.command}</h3>
               )}
 
+              {error && (
+                <div className="sk-error" role="alert">
+                  {error}
+                </div>
+              )}
+
               {confirmDeleteActive && (
                 <div className="sk-inline-confirm" role="alertdialog" aria-label="Xác nhận xóa kỹ năng">
                   <span>Xóa kỹ năng “{selectedItem.title}” khỏi máy?</span>
@@ -595,8 +640,13 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
                       type="button"
                       className="fg-btn fg-btn-danger"
                       onClick={() => {
-                        setCustomSkills(deleteCustomSkill(selectedItem.id));
-                        setPendingDeleteId(null);
+                        setError(null);
+                        try {
+                          setCustomSkills(deleteCustomSkill(selectedItem.id));
+                          setPendingDeleteId(null);
+                        } catch (e) {
+                          setError(formatSkillSaveError(e));
+                        }
                       }}
                     >
                       <Trash2 size={13} aria-hidden="true" /> Xác nhận xóa

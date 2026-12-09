@@ -71,6 +71,7 @@ const MediaLibraryVideoThumb = React.memo(function MediaLibraryVideoThumb({
     <span ref={hostRef} className="media-library-video-host" style={{ display: 'block', width: '100%', height: '100%' }}>
       {visible ? (
         <video
+          key={src}
           ref={videoRef}
           src={src}
           width={160}

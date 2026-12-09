@@ -105,16 +105,23 @@ function rowState(row:Row,busy:boolean,status:AgentStatus){
  return v.success===true||v.valid===true?['done','Hoàn thành']:['neutral','Đã trả kết quả'];
 }
 const NODE_MEDIA_RETRY_TOOLS = new Set(['run_autonomous_qc', 'trigger_render', 'plan_selective_repair', 'apply_selective_repair']);
-export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFocusNode,onRetryNode,onRetryPrompt,canRetryPrompt=true,fallbackNodeId}:{steps:AgentStep[];status:AgentStatus;active:boolean;pendingTools?:AgentStreamTool[];onFocusNode?:(nodeId:string)=>void;onRetryNode?:(nodeId:string)=>void;onRetryPrompt?:()=>void;canRetryPrompt?:boolean;fallbackNodeId?:string}){
+export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFocusNode,onRetryNode,onRetryPrompt,retryPromptText,canRetryPrompt=true,fallbackNodeId}:{steps:AgentStep[];status:AgentStatus;active:boolean;pendingTools?:AgentStreamTool[];onFocusNode?:(nodeId:string)=>void;onRetryNode?:(nodeId:string)=>void;onRetryPrompt?:(promptText?:string)=>void;retryPromptText?:string;canRetryPrompt?:boolean;fallbackNodeId?:string}){
  const busy=active&&['running','rendering','awaiting_approval'].includes(status);
  const [now,setNow]=useState(Date.now);
  const [expanded,setExpanded]=useState(true);
+ const [openPending,setOpenPending]=useState<Record<number,boolean>>({});
  useEffect(()=>{if(!busy)return;const id=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(id)},[busy]);
- const prepared=useMemo(()=>pairDirectorSteps(steps).map(row=>({
-  row,
-  input:publicToolFields(row.call?.toolArgs),
-  output:publicToolFields(row.result?.toolResult),
- })),[steps]);
+ const prepared=useMemo(()=>pairDirectorSteps(steps).map(row=>{
+  const input=publicToolFields(row.call?.toolArgs);
+  const output=publicToolFields(row.result?.toolResult);
+  return {
+   row,
+   input,
+   output,
+   inputText:Object.keys(input).length?JSON.stringify(input,null,2):'Không có metadata hiển thị.',
+   outputText:Object.keys(output).length?JSON.stringify(output,null,2):'Đã nhận phản hồi từ công cụ.',
+  };
+ }),[steps]);
  const tools=prepared.filter(item=>item.row.call||item.row.result),returned=tools.filter(item=>item.row.result).length;
  const hasMeaningfulActivity=tools.length>0||pendingTools.length>0||prepared.some(item=>item.row.event&&item.row.event.type!=='success');
  if(!hasMeaningfulActivity)return null;
@@ -131,7 +138,7 @@ export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace
    <Activity size={14} aria-hidden="true"/><strong>Hoạt động của AI</strong><span className="director-execution-count">{returned}/{tools.length} tool đã phản hồi</span><ChevronDown size={14} aria-hidden="true" className={expanded?'is-open':''}/>
   </button>
   {expanded&&<div className="director-execution-list">
-   {prepared.map(({row,input,output})=>{
+   {prepared.map(({row,input,output,inputText,outputText})=>{
     const [tone,label]=rowState(row,busy,status);
     const title=row.event?({approval_required:'Cổng phê duyệt',render_started:'Bắt đầu render',error:'Tác vụ gặp lỗi',success:'Tác vụ kết thúc'}[row.name]||row.name):(labels[row.name]||row.name);
     const duration=row.call&&(row.result||busy)?elapsed((row.result?.timestamp??now)-row.call.timestamp):null;
@@ -145,8 +152,8 @@ export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace
       <details className={'director-tool-row tone-'+tone}>
         <summary><Icon size={14} aria-hidden="true" className={tone==='running'?'director-spin':''}/><span className="director-tool-name"><strong>{title}</strong>{!row.event&&<code>{row.name}</code>}</span><span className="director-tool-state">{label}</span>{duration&&<span className="director-tool-time"><Clock3 size={10} aria-hidden="true"/>{duration}</span>}<ChevronDown size={12} aria-hidden="true"/></summary>
         <div className="director-tool-detail">
-         {row.call&&<><span>ĐẦU VÀO · thông tin an toàn</span><pre>{Object.keys(input).length?JSON.stringify(input,null,2):'Không có metadata hiển thị.'}</pre></>}
-         {row.result&&<><span>ĐẦU RA · thông tin an toàn</span><pre>{Object.keys(output).length?JSON.stringify(output,null,2):'Đã nhận phản hồi từ công cụ.'}</pre></>}
+         {row.call&&<><span>ĐẦU VÀO · thông tin an toàn</span><pre>{inputText}</pre></>}
+         {row.result&&<><span>ĐẦU RA · thông tin an toàn</span><pre>{outputText}</pre></>}
          {row.event&&<span>{label}</span>}
          <time>{new Date((row.call||row.result||row.event)!.timestamp).toLocaleTimeString('vi-VN')}</time>
         </div>
@@ -158,13 +165,13 @@ export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace
         {canRetrySingleNode&&targetNodeId&&<button type="button" className="director-tool-action-btn is-retry" onClick={()=>handleRetryNode(targetNodeId)} title={`Thử lại riêng node ${targetNodeId}`}>
           <RotateCcw size={11} aria-hidden="true"/> Thử lại
         </button>}
-        {canRetryAiPrompt&&<button type="button" className="director-tool-action-btn is-retry" disabled={!canRetryPrompt} onClick={()=>onRetryPrompt?.()} title="Gửi lại prompt cho AI Director (không chạy workflow)">
+        {canRetryAiPrompt&&<button type="button" className="director-tool-action-btn is-retry" disabled={!canRetryPrompt} onClick={()=>onRetryPrompt?.(retryPromptText)} title="Gửi lại prompt cho AI Director (không chạy workflow)">
           <RotateCcw size={11} aria-hidden="true"/> Thử lại prompt
         </button>}
       </div>}
     </div>;
    })}
-   {pendingTools.map(p=><details key={'partial-'+p.index} className="director-tool-row tone-running director-tool-partial"><summary><Loader2 size={14} aria-hidden="true" className="director-spin"/><span className="director-tool-name"><strong>{labels[p.name]||p.name||'Đang nhận tên công cụ'}</strong><code>{p.name||'tool'}</code></span><span className="director-tool-state">Đang nhận tham số · {p.argumentChars} ký tự</span><ChevronDown size={12} aria-hidden="true"/></summary><div className="director-tool-detail"><span>ĐẦU VÀO · bản xem trước, chưa thực thi</span><pre>{Object.keys(p.fields).length?JSON.stringify(p.fields,null,2):'Đang nhận JSON chưa hoàn chỉnh.'}</pre></div></details>)}
+   {pendingTools.map(p=><details key={'partial-'+p.index} className="director-tool-row tone-running director-tool-partial" onToggle={(e)=>{const isOpen=e.currentTarget.open;setOpenPending(prev=>prev[p.index]===isOpen?prev:{...prev,[p.index]:isOpen});}}><summary><Loader2 size={14} aria-hidden="true" className="director-spin"/><span className="director-tool-name"><strong>{labels[p.name]||p.name||'Đang nhận tên công cụ'}</strong><code>{p.name||'tool'}</code></span><span className="director-tool-state">Đang nhận tham số · {p.argumentChars} ký tự</span><ChevronDown size={12} aria-hidden="true"/></summary>{openPending[p.index]&&<div className="director-tool-detail"><span>ĐẦU VÀO · bản xem trước, chưa thực thi</span><pre>{Object.keys(p.fields).length?JSON.stringify(p.fields,null,2):'Đang nhận JSON chưa hoàn chỉnh.'}</pre></div>}</details>)}
   </div>}
  </section>
 });

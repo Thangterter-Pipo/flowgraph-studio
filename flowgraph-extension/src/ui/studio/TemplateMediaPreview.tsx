@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Columns2,
@@ -15,6 +15,39 @@ import {
   type TemplateSampleAsset,
   type TemplateSamplePackage,
 } from './templatePreviewMedia';
+import {
+  claimVideoPlayback,
+  registerVideoElement,
+  releaseVideoDecoder,
+} from './media/videoPlaybackCoordinator';
+
+function ManagedPreviewVideo(props: React.VideoHTMLAttributes<HTMLVideoElement>) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const { src, onPlay, ...rest } = props;
+
+  useEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const unregister = registerVideoElement(el);
+    return () => {
+      unregister();
+      releaseVideoDecoder(el);
+    };
+  }, [src]);
+
+  return (
+    <video
+      key={typeof src === 'string' ? src : undefined}
+      ref={videoRef}
+      src={src}
+      {...rest}
+      onPlay={(event) => {
+        claimVideoPlayback(event.currentTarget);
+        onPlay?.(event);
+      }}
+    />
+  );
+}
 
 export interface TemplateMediaPreviewProps {
   preview: TemplatePreviewMedia;
@@ -100,7 +133,7 @@ function TemplateMediaPreviewImpl({
         {thumbImg ? (
           <img src={thumbImg} alt={preview.alt} loading="lazy" decoding="async" />
         ) : mediaUrl ? (
-          <video
+          <ManagedPreviewVideo
             muted
             playsInline
             preload="metadata"
@@ -142,7 +175,7 @@ function TemplateMediaPreviewImpl({
       <div className="tpl-lightbox-stage">
         {preview.kind === 'video' ? (
           mediaUrl ? (
-            <video
+            <ManagedPreviewVideo
               controls
               autoPlay={!reducedMotion}
               loop
@@ -169,7 +202,7 @@ function TemplateMediaPreviewImpl({
     <div className={`tpl-inspector-media${ratioClass}`}>
       {preview.kind === 'video' ? (
         mediaUrl ? (
-          <video
+          <ManagedPreviewVideo
             controls
             muted
             loop
@@ -248,7 +281,7 @@ function SampleAssetTile({
       <div className={`tpl-sample-asset-media${ratioClass}`}>
         {asset.media.kind === 'video' && !compact ? (
           mediaUrl ? (
-            <video
+            <ManagedPreviewVideo
               controls
               muted
               playsInline
@@ -265,7 +298,7 @@ function SampleAssetTile({
         ) : thumbImg ? (
           <img src={thumbImg} alt={asset.media.alt || asset.label} loading="lazy" decoding="async" />
         ) : mediaUrl ? (
-          <video
+          <ManagedPreviewVideo
             muted
             playsInline
             preload="metadata"

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { DeveloperModeToggle } from '../components/DeveloperModeToggle';
 import {
   X,
@@ -22,6 +22,7 @@ import {
   type FlowGraphTheme,
 } from '../themeSystem';
 import { isImeComposing } from './canvasKeyboard';
+import { RUN_HISTORY_CHANGED } from './workflowLog';
 import { CODEX_IMAGE_MODEL_PRESETS, fetchGatewayImageModels } from '../../agent/gatewayImageClient';
 import {
   ensureGatewayHostPermission,
@@ -75,9 +76,22 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   const [showApiKey, setShowApiKey] = useState(false);
   const [showMcpToken, setShowMcpToken] = useState(false);
   const [copiedMcpToken, setCopiedMcpToken] = useState(false);
+  const [saveError, setSaveError] = useState<string>('');
+  const mountedRef = useRef(true);
+  const fetchModelsSeqRef = useRef(0);
+  const fetchModelsAbortRef = useRef<AbortController | null>(null);
+  const settingsRef = useRef(settings);
+  useLayoutEffect(() => {
+    settingsRef.current = settings;
+  }, [settings]);
   const mcpCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (mcpCopyTimerRef.current) clearTimeout(mcpCopyTimerRef.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      fetchModelsAbortRef.current?.abort();
+      if (mcpCopyTimerRef.current) clearTimeout(mcpCopyTimerRef.current);
+    };
   }, []);
   const [testStatus, setTestStatus] = useState<{ testing: boolean; message: string; ok?: boolean } | null>(null);
   const [cacheSize, setCacheSize] = useState<string>('Đang tính...');
@@ -136,7 +150,13 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   };
 
   const fetchModels = async (baseUrl: string, apiKey: string, showToast = false) => {
-    const url = `${baseUrl.replace(/\/$/, '')}/models`;
+    const trimmedBase = (baseUrl || '').trim();
+    if (!trimmedBase) return null;
+    fetchModelsAbortRef.current?.abort();
+    const controller = new AbortController();
+    fetchModelsAbortRef.current = controller;
+    const seq = ++fetchModelsSeqRef.current;
+    const url = `${trimmedBase.replace(/\/$/, '')}/models`;
     const headers: Record<string, string> = apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
     try {
       let data: GatewayModelListPayload | null = null;
@@ -153,6 +173,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             (reply) => resolve(reply)
           );
         });
+        if (!mountedRef.current || seq !== fetchModelsSeqRef.current || controller.signal.aborted) return null;
         const resp = bridgeRes?.data || bridgeRes?.payload;
         if (resp?.ok) {
           data = JSON.parse(resp.text || '{}') as GatewayModelListPayload;
@@ -160,7 +181,8 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
           throw new Error(`HTTP ${resp?.status}: ${resp?.text || resp?.statusText || 'Fetch failed'}`);
         }
       } else {
-        const res = await fetch(url, { headers });
+        const res = await fetch(url, { headers, signal: controller.signal });
+        if (!mountedRef.current || seq !== fetchModelsSeqRef.current) return null;
         if (res.ok) {
           data = (await res.json()) as GatewayModelListPayload;
         } else {
@@ -174,6 +196,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
         .sort();
 
       if (list.length > 0) {
+        if (!mountedRef.current || seq !== fetchModelsSeqRef.current) return null;
         setAvailableModels(list);
         try {
           localStorage.setItem('flowgraph.aiModels.v1', JSON.stringify(list));
@@ -189,6 +212,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
         throw new Error('Không tìm thấy model nào trong phản hồi.');
       }
     } catch (err) {
+      if (!mountedRef.current || seq !== fetchModelsSeqRef.current || controller.signal.aborted) return null;
       if (showToast) {
         setTestStatus({ testing: false, ok: false, message: `Không thể kết nối Gateway: ${err instanceof Error ? err.message : String(err)}` });
       }
@@ -197,33 +221,41 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   };
 
   useEffect(() => {
-    if (open) {
-      setForm(settings);
-      setDirectorProfile(loadDirectorProfile());
-      setProfileNotice('');
-      setShowApiKey(false);
-      setTestStatus(null);
-      setClearCacheConfirm(false);
-      setCacheMessage('');
-      // Auto fetch models on modal open if gateway url exists
-      if (settings.aiGatewayUrl) {
-        void fetchModels(settings.aiGatewayUrl, settings.aiApiKey, false);
-      }
-      // Calculate local media cache
-      try {
-        let itemsCount = 0;
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i) || '';
-          if (k.startsWith('flowgraph.')) itemsCount++;
-        }
-        setCacheSize(`~${itemsCount} khóa cấu hình & phiên`);
-      } catch {
-        setCacheSize('Không xác định');
-      }
+    if (!open) {
+      fetchModelsAbortRef.current?.abort();
+      return;
     }
-  }, [open, settings]);
+    const current = settingsRef.current;
+    setForm(current);
+    setDirectorProfile(loadDirectorProfile());
+    setProfileNotice('');
+    setShowApiKey(false);
+    setShowMcpToken(false);
+    setCopiedMcpToken(false);
+    setSaveError('');
+    setTestStatus(null);
+    setClearCacheConfirm(false);
+    setCacheMessage('');
+    // Auto fetch models once when modal opens if gateway url exists
+    if (current.aiGatewayUrl) {
+      void fetchModels(current.aiGatewayUrl, current.aiApiKey, false);
+    }
+    // Calculate local media cache
+    try {
+      let itemsCount = 0;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i) || '';
+        if (k.startsWith('flowgraph.')) itemsCount++;
+      }
+      setCacheSize(`~${itemsCount} khóa cấu hình & phiên`);
+    } catch {
+      setCacheSize('Không xác định');
+    }
+  }, [open]);
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   const clearCacheConfirmRef = useRef(clearCacheConfirm);
   useEffect(() => {
@@ -278,11 +310,16 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
     onClose();
   };
 
-  const update = <K extends keyof FlowGraphSettings>(key: K, value: FlowGraphSettings[K]) => {
-    const updated = { ...form, [key]: value };
+  const patch = (changes: Partial<FlowGraphSettings>) => {
+    const updated = { ...form, ...changes };
     setForm(updated);
-    saveSettings(updated);
+    const saved = saveSettings(updated);
+    setSaveError(saved ? '' : 'Không thể lưu cài đặt vào bộ nhớ trình duyệt (bộ nhớ đầy hoặc bị chặn).');
     onSave(updated);
+  };
+
+  const update = <K extends keyof FlowGraphSettings>(key: K, value: FlowGraphSettings[K]) => {
+    patch({ [key]: value } as Partial<FlowGraphSettings>);
   };
 
   const updateDirectorProfileDoc = (key: DirectorProfileKey, value: string) => {
@@ -328,6 +365,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   const handleClearCache = () => {
     try {
       localStorage.removeItem('flowgraph.runHistory.v1');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event(RUN_HISTORY_CHANGED));
+      }
       setClearCacheConfirm(false);
       setCacheMessage('Đã xóa lịch sử chạy của Studio.');
       setCacheSize('Đã dọn lịch sử chạy');
@@ -562,10 +602,12 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                     value={form.aiRefImageSource ?? 'google_flow'}
                     onChange={(e) => {
                       const next = e.target.value as 'google_flow' | 'ai_gateway';
-                      update('aiRefImageSource', next);
-                      if (next === 'ai_gateway' && !(form.aiImageModel || '').trim()) {
-                        update('aiImageModel', CODEX_IMAGE_MODEL_PRESETS[0]);
-                      }
+                      patch({
+                        aiRefImageSource: next,
+                        ...(next === 'ai_gateway' && !(form.aiImageModel || '').trim()
+                          ? { aiImageModel: CODEX_IMAGE_MODEL_PRESETS[0] }
+                          : {}),
+                      });
                     }}
                   >
                     <option value="google_flow">Google Flow (Nano Banana t2i — khuyên dùng)</option>
@@ -758,11 +800,14 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                           if (!token) return;
                           try {
                             await navigator.clipboard.writeText(token);
+                            if (!mountedRef.current) return;
                             setCopiedMcpToken(true);
                             if (mcpCopyTimerRef.current) clearTimeout(mcpCopyTimerRef.current);
-                            mcpCopyTimerRef.current = setTimeout(() => setCopiedMcpToken(false), 2000);
+                            mcpCopyTimerRef.current = setTimeout(() => {
+                              if (mountedRef.current) setCopiedMcpToken(false);
+                            }, 2000);
                           } catch {
-                            setCopiedMcpToken(false);
+                            if (mountedRef.current) setCopiedMcpToken(false);
                           }
                         }}
                       >
@@ -1047,7 +1092,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
           </div>
         </div>
         <div className="settings-save-footer" role="status">
-          <Check size={14} aria-hidden="true" /> Thay đổi được lưu tự động.
+          {saveError
+            ? <span style={{ color: 'var(--danger, #ef4444)' }}>{saveError}</span>
+            : <><Check size={14} aria-hidden="true" /> Thay đổi được lưu tự động.</>}
         </div>
       </div>
     </div>

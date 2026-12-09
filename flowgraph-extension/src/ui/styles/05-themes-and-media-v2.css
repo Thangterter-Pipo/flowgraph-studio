@@ -1841,8 +1841,7 @@ html[data-theme="modern-minimal-light"] .note-text-area {
   height: 42px;
   margin: auto;
   border: 1px solid rgba(255, 255, 255, 0.72);
-  background: rgba(15, 23, 42, 0.58);
-  backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.78);
   box-shadow: none;
   pointer-events: auto;
 }
@@ -2922,8 +2921,7 @@ html[data-theme="modern-minimal-light"] .note-text-area {
   right: 4px;
   bottom: 4px;
   color: #ffffff;
-  background: rgba(0, 0, 0, 0.7);
-  backdrop-filter: blur(4px);
+  background: rgba(0, 0, 0, 0.80);
   border: 1px solid transparent;
   border-radius: 4px;
   padding: 2px 4px;

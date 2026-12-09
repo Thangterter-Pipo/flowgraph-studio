@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   Activity, CheckCircle2, XCircle, AlertTriangle, Clock, RefreshCw,
-  ChevronRight, ChevronDown, Copy, Check, Trash2, Terminal
+  Copy, Check, Trash2, Terminal
 } from 'lucide-react';
 import { isImeComposing } from './canvasKeyboard';
 import { RUN_HISTORY_KEY, RUN_HISTORY_CHANGED, scopedRunHistory, clearScopedRunHistory, logEventStatus, safeLogText } from './workflowLog';
@@ -32,13 +32,34 @@ interface RunRecord {
   nodeRuns: NodeRunLog[];
 }
 
+interface LiveRunEvent {
+  timestamp?: number | string;
+  nodeId?: string;
+  kind?: string;
+  type?: string;
+  status?: string;
+  message?: string;
+  error?: { code?: string; message?: string };
+  telemetry?: {
+    code?: string;
+    requestId?: string;
+    fromTabId?: number;
+    toTabId?: number;
+  };
+  result?: {
+    mediaId?: string;
+    type?: string;
+  };
+  [key: string]: unknown;
+}
+
 interface DebugLogDrawerProps {
   projectId?: string;
   workflowId: string;
   open: boolean;
   onClose: () => void;
   nodeTitles?: Record<string, string>;
-  activeLiveEvents?: any[];
+  activeLiveEvents?: LiveRunEvent[];
   liveStatus?: string;
 }
 
@@ -51,8 +72,9 @@ const RUN_STATUS_LABELS: Record<string, string> = {
 };
 
 export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitles = {}, activeLiveEvents = [], liveStatus }: DebugLogDrawerProps) {
-  const [runs, setRuns] = useState<RunRecord[]>([]);
+  const [historyVersion, setHistoryVersion] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState<string>('');
+  const [clearError, setClearError] = useState('');
   const [copiedId, setCopiedId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<'realtime' | 'history'>('realtime');
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -62,9 +84,14 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
   const clearTriggerRef = useRef<HTMLButtonElement | null>(null);
   const clearCancelRef = useRef<HTMLButtonElement | null>(null);
   const wasClearConfirmOpenRef = useRef(false);
-  useEffect(() => () => {
-    resizeControllerRef.current?.abort();
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      resizeControllerRef.current?.abort();
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
   }, []);
   useEffect(() => {
     if (clearConfirmOpen) {
@@ -88,25 +115,29 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
     }, { signal: controller.signal });
     window.addEventListener('pointerup', () => controller.abort(), { once: true, signal: controller.signal });
     window.addEventListener('pointercancel', () => controller.abort(), { once: true, signal: controller.signal });
+    window.addEventListener('blur', () => controller.abort(), { once: true, signal: controller.signal });
   };
 
-  const [historyError, setHistoryError] = useState('');
   const loadHistory = React.useCallback(() => {
+    setClearError('');
+    setHistoryVersion((v) => v + 1);
+  }, []);
+
+  const { runs, readError } = useMemo(() => {
+    if (!open) return { runs: [] as RunRecord[], readError: '' };
+    void historyVersion;
     try {
       const parsed = scopedRunHistory(localStorage.getItem(RUN_HISTORY_KEY), { projectId, workflowId }) as RunRecord[];
-      setRuns(parsed);
-      setSelectedRunId(previous => parsed.some(run => run.runId === previous) ? previous : parsed[0]?.runId ?? '');
-      setHistoryError('');
+      return { runs: parsed, readError: '' };
     } catch {
-      setRuns([]);
-      setSelectedRunId('');
-      setHistoryError('Không đọc được lịch sử chạy.');
+      return { runs: [] as RunRecord[], readError: 'Không đọc được lịch sử chạy.' };
     }
-  }, [projectId, workflowId]);
+  }, [open, projectId, workflowId, historyVersion]);
+
+  const historyError = clearError || readError;
 
   useEffect(() => {
     if (!open) return;
-    loadHistory();
     window.addEventListener(RUN_HISTORY_CHANGED, loadHistory);
     window.addEventListener('storage', loadHistory);
     return () => {
@@ -116,7 +147,9 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
   }, [open, loadHistory]);
 
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -139,19 +172,27 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
       setClearConfirmOpen(false);
       loadHistory();
     } catch {
-      setHistoryError('Không thể xóa lịch sử của workflow này.');
+      setClearError('Không thể xóa lịch sử của workflow này.');
       setClearConfirmOpen(false);
     }
   };
 
   const handleCopy = (text: string, id: string) => {
-    void navigator.clipboard?.writeText(text).catch(() => {});
-    setCopiedId(id);
-    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = window.setTimeout(() => {
-      copyTimerRef.current = null;
-      setCopiedId('');
-    }, 2000);
+    if (!navigator.clipboard?.writeText) return;
+    void navigator.clipboard.writeText(text).then(
+      () => {
+        if (!mountedRef.current) return;
+        setCopiedId(id);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null;
+          if (mountedRef.current) setCopiedId('');
+        }, 2000);
+      },
+      () => {
+        if (mountedRef.current) setCopiedId('');
+      },
+    );
   };
 
   if (!open) return null;
@@ -259,7 +300,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                     onClick={() => {
                       const lines = activeLiveEvents.map((evt) => {
                         const t = new Date(evt.timestamp || Date.now()).toISOString();
-                        const title = nodeTitles[evt.nodeId] || evt.nodeId || 'System';
+                        const title = (evt.nodeId ? nodeTitles[evt.nodeId] : undefined) || evt.nodeId || 'System';
                         const detail = evt.error
                           ? `${evt.error.code}: ${evt.error.message}`
                           : evt.message || (evt.result?.mediaId ? `Media ID: ${safeLogText(evt.result.mediaId)}` : '');
@@ -294,7 +335,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                   const isErr = logEventStatus(evt) === 'failed' || evt.kind?.includes('error');
                   const isWarn = logEventStatus(evt) === 'warning' || evt.kind?.includes('focus:steal');
                   const isSuccess = logEventStatus(evt) === 'success' || evt.kind?.includes('result');
-                  const nodeTitle = safeLogText(nodeTitles[evt.nodeId] || evt.nodeId || 'System');
+                  const nodeTitle = safeLogText((evt.nodeId ? nodeTitles[evt.nodeId] : undefined) || evt.nodeId || 'System');
                   return (
                     <div key={idx} className={`realtime-event-row ${isErr ? 'event-error' : isWarn ? 'event-warning' : isSuccess ? 'event-success' : 'event-info'}`}>
                       <span className="realtime-time" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
