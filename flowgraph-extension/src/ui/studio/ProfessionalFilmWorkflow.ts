@@ -89,7 +89,7 @@ export function buildProfessionalFilm60(spec: Film60Spec = TIGER_FILM_60): Workf
     nodes.push(node(video, 'i2v', 1180, y, {
       title: String(n).padStart(2, '0') + ' · Omni I2V · 10s',
       subtitle: beat.title,
-      config: { model: 'Omni 1.1 Flash', duration: '10 seconds', targetResolution: '720p', aspectRatio: '16:9',
+      config: { model: 'Omni 1.2 Flash', duration: '10 seconds', targetResolution: '720p', aspectRatio: '16:9',
         serviceTier: 'SERVICE_TIER_INTERMEDIATE', batchCount: '1', promptSource: 'Input' },
     }));
     edges.push(link(key + '-p-img', picturePrompt, 'prompt', picture, 'prompt', 'PROMPT'));

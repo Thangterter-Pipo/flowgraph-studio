@@ -5,7 +5,7 @@ import type {AgentStatus,AgentStep} from '../../agent/types';
 
 const labels:Record<string,string>={
  get_available_nodes:'Đọc danh mục node',get_canvas:'Đọc canvas',get_graph_state:'Đọc đồ thị',get_current_graph:'Đọc canvas hiện tại',
- validate_graph:'Kiểm tra workflow',build_workflow:'Dựng workflow',build_planned_video:'Dựng workflow theo kế hoạch',plan_video_workflow:'Lập kế hoạch video',load_director_skills:'Nạp kỹ năng đạo diễn',
+ validate_graph:'Kiểm tra workflow',build_workflow:'Dựng workflow',build_planned_video:'Dựng workflow theo kế hoạch',plan_video_workflow:'Lập kế hoạch video',load_director_skills:'Nạp kỹ năng đạo diễn',get_production_handbook:'Tra cẩm nang sản xuất',
  add_node:'Thêm node',import_chat_image:'Nhập ảnh từ chat',remove_node:'Xóa node',update_node_config:'Cập nhật node',connect_nodes:'Nối node',disconnect_edge:'Ngắt dây nối',auto_layout:'Tự sắp xếp bố cục',clear_canvas:'Làm trống canvas',
  get_production_state:'Kiểm tra trạng thái sản xuất',get_film_bible:'Đọc Film Bible',save_story_dna:'Lưu Story DNA',update_film_bible:'Cập nhật Film Bible',clone_story_variation:'Tạo biến thể kịch bản',
  run_autonomous_qc:'Visual QC',get_visual_qc_report:'Đọc kết quả QC',

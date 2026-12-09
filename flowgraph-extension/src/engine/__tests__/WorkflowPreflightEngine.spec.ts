@@ -59,4 +59,65 @@ describe('WorkflowPreflightEngine',()=>{
   const result=await runPreflightCheck(dag,ctx);
   for(const code of ['DANGLING_EDGE','DUPLICATE_EDGE','TYPE_MISMATCH'])expect(result.errors.some(e=>e.code===code),code).toBe(true);
  });
+ it('blocks Veo 3.1 - Lite Extend and Edit Video at preflight while allowing Omni Edit and reused historical receipts',async()=>{
+  const extendDag=(extConfig:Record<string,string>):CompiledDagPlan=>({
+   nodes:[
+    spec('p1','prompt',{prompt:'Base clip'}),
+    spec('v1','t2v',{model:variant.familyName,usageKey:variant.usageKey,serviceTier:tier,duration:variant.durationSeconds+' seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'}),
+    spec('p2','prompt',{prompt:'Continue or edit clip'}),
+    spec('ext','extend',extConfig),
+    spec('dl','download'),
+   ],
+   edges:[
+    edge('e1','p1','prompt','v1','prompt'),
+    edge('e2','v1','video','ext','video'),
+    edge('e3','p2','prompt','ext','prompt'),
+    edge('e4','ext','video','dl','media'),
+   ],
+  });
+  const veoExtend=await runPreflightCheck(extendDag({model:'Veo 3.1 - Lite',mode:'Extend Forward',serviceTier:tier,duration:'8 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'}),ctx);
+  expect(veoExtend.status).toBe('FAILED');
+  expect(veoExtend.executionPlan).toBeNull();
+  expect(veoExtend.errors).toEqual(expect.arrayContaining([expect.objectContaining({code:'CAPABILITY_UNAVAILABLE',nodeIds:['ext']})]));
+
+  const veoLowPrioExtend=await runPreflightCheck(extendDag({model:'Veo 3.1 - Lite [Lower Priority]',mode:'Extend Forward',serviceTier:tier,duration:'8 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'}),ctx);
+  expect(veoLowPrioExtend.status).toBe('FAILED');
+  expect(veoLowPrioExtend.errors.some(e=>e.code==='CAPABILITY_UNAVAILABLE'&&e.nodeIds.includes('ext'))).toBe(true);
+
+  const veoEdit=await runPreflightCheck(extendDag({model:'Veo 3.1 - Lite',mode:'Edit Video',serviceTier:tier,aspectRatio:'16:9',resolution:'720p',batchCount:'1'}),ctx);
+  expect(veoEdit.status).toBe('FAILED');
+  expect(veoEdit.errors.some(e=>e.code==='CAPABILITY_UNAVAILABLE'&&e.nodeIds.includes('ext'))).toBe(true);
+
+  const omniEdit=await runPreflightCheck(extendDag({model:'Omni 1.2 Flash',usageKey:'abra_edit',mode:'Edit Video',serviceTier:tier,aspectRatio:'16:9',resolution:'720p',batchCount:'1'}),ctx);
+  expect(omniEdit.status,JSON.stringify(omniEdit.errors)).toBe('PASS');
+
+  const reusedHistorical=await runPreflightCheck(
+   extendDag({model:'Veo 3.1 - Lite',mode:'Extend Forward',serviceTier:tier,duration:'8 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'}),
+   {...ctx,completedNodeIds:new Set(['p1','v1','p2','ext'])},
+  );
+  expect(reusedHistorical.status,JSON.stringify(reusedHistorical.errors)).toBe('PASS');
+ });
+ it('blocks retired models and retired usageKeys at preflight without silently substituting, while preserving historical completed receipts',async()=>{
+  const singleShotDag=(cfg:Record<string,string>):CompiledDagPlan=>({
+   nodes:[spec('p','prompt',{prompt:'A lantern floating on calm water'}),spec('v','t2v',cfg),spec('dl','download')],
+   edges:[edge('e1','p','prompt','v','prompt'),edge('e2','v','video','dl','media')],
+  });
+  for(const cfg of [
+   {model:'Omni 1.1 Flash',usageKey:'veo_omni_flash_10s',serviceTier:tier,duration:'10 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'},
+   {model:'Veo 3.1 - Fast',usageKey:'veo_3_1_t2v_fast',serviceTier:tier,duration:'8 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'},
+   {model:'Veo 3.1 - Quality',usageKey:'veo_3_1_t2v',serviceTier:tier,duration:'8 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'},
+   {model:'Veo 3.1 - Lite',usageKey:'veo_3_1_t2v_fast',serviceTier:tier,duration:'8 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'},
+   {model:'Veo 3.1 - Lite',usageKey:'veo_3_1_t2v',serviceTier:tier,duration:'8 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'},
+  ]){
+   const res=await runPreflightCheck(singleShotDag(cfg),ctx);
+   expect(res.status,JSON.stringify(cfg)).toBe('FAILED');
+   expect(res.executionPlan).toBeNull();
+   expect(res.errors,JSON.stringify(cfg)).toEqual(expect.arrayContaining([expect.objectContaining({code:'CAPABILITY_UNAVAILABLE',nodeIds:['v']})]));
+  }
+  const historicalOmni11=await runPreflightCheck(
+   singleShotDag({model:'Omni 1.1 Flash',usageKey:'veo_omni_flash_10s',serviceTier:tier,duration:'10 seconds',aspectRatio:'16:9',resolution:'720p',batchCount:'1'}),
+   {...ctx,completedNodeIds:new Set(['p','v'])},
+  );
+  expect(historicalOmni11.status,JSON.stringify(historicalOmni11.errors)).toBe('PASS');
+ });
 });

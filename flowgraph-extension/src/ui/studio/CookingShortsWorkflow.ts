@@ -234,7 +234,7 @@ export function buildCookingShortsWorkflow(spec: CookingShortsSpec = EGG_FRIED_R
 
   const t2vBaseConfig = sourceSeconds === 10
     ? {
-        model: 'Omni 1.1 Flash', usageKey: 'veo_omni_flash_10s', duration: '10 seconds', aspectRatio: '9:16',
+        model: 'Omni 1.2 Flash', usageKey: 'veo_omni_flash_10s', duration: '10 seconds', aspectRatio: '9:16',
         targetResolution: '720p', resolution: '720p', serviceTier: 'SERVICE_TIER_INTERMEDIATE', batchCount: '1', nativeAudio: 'Enabled',
       }
     : chooseConfig('t2v', '9:16', 'SERVICE_TIER_INTERMEDIATE', sourceSeconds, 'standard')!;

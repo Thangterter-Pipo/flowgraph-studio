@@ -6,6 +6,7 @@ import { VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT } from '../runtime/executionPoli
 import { runtimeCapabilityMatrix } from '../ui/studio/capabilities';
 import { modeForNode, variantsForNode, videoResolutionOptions, serviceTierOptions, type ServiceTier } from '../ui/studio/flowModelRegistry';
 import { normalizeFlowUiModelLabel } from '../shared/sync/SyncCapabilityRegistry';
+import { checkDocumentedNodeCapability } from '../agent/knowledge/flowCapabilitySnapshot';
 
 export type Node = NodeSpecForValidation;
 export type Edge = RuntimePlanEdge;
@@ -82,6 +83,8 @@ export async function validateModelAvailability(nodes:Node[],provider?:ProviderS
     if(c.serviceTier&&!serviceTierOptions.includes(c.serviceTier as ServiceTier))issues.push(issue('INVALID_SERVICE_TIER','Invalid service tier.',[n.id]));
     if(!Number.isInteger(batch(c)))issues.push(issue('INVALID_BATCH_COUNT','Batch count must be 1–4.',[n.id]));
     if(generation.has(n.kind)){
+      const capabilityBlock=checkDocumentedNodeCapability(n);
+      if(capabilityBlock)issues.push(issue(capabilityBlock.code,capabilityBlock.message,[n.id]));
       const resolved=registryModelResolver(n);
       if(!resolved.valid||!exactVariants(n).length)issues.push(issue('INVALID_MODEL',resolved.reason??'No exact registered variant.',[n.id]));
       if(!ratioCodes[c.aspectRatio?.match(/\d+:\d+/)?.[0]??''])issues.push(issue('INVALID_ASPECT_RATIO','Missing or unsupported aspect ratio.',[n.id]));

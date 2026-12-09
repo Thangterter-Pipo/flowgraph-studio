@@ -501,10 +501,10 @@ describe('Autonomous AI Director Wave 1B End-to-End Integration', () => {
     expect(blockedBuild.error).toBe('PROMPT_CONTRADICTION_BLOCKED');
     expect(h.getNodes()).toHaveLength(0);
 
-    // Verify exact 44 AGENT_TOOLS / 50 allCatalog MCP tools and Zod .strict() acceptance of all Wave 1A/1B optional fields
-    expect(AGENT_TOOLS).toHaveLength(44);
-    expect(getStudioToolNames()).toHaveLength(44);
-    expect(getCatalogToolMetadata()).toHaveLength(50);
+    // Verify exact 45 AGENT_TOOLS / 51 allCatalog MCP tools and Zod .strict() acceptance of all Wave 1A/1B optional fields
+    expect(AGENT_TOOLS).toHaveLength(45);
+    expect(getStudioToolNames()).toHaveLength(45);
+    expect(getCatalogToolMetadata()).toHaveLength(51);
 
     expect(
       validateMcpToolInput('plan_video_workflow', {

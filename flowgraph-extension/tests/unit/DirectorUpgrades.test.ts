@@ -44,11 +44,11 @@ describe('AI Director Upgrades', () => {
     expect(masterTools.some((t) => t.function.name === 'download_master')).toBe(true);
     expect(masterTools.some((t) => t.function.name === 'run_autonomous_qc')).toBe(true);
   });
-  it('modularized AGENT_TOOLS preserves all 44 unique tools across 5 domain modules', () => {
+  it('modularized AGENT_TOOLS preserves all 45 unique tools across 5 domain modules', () => {
     const combined = [...MASTER_TOOL_DEFS, ...QC_REPAIR_TOOL_DEFS, ...BIBLE_TOOL_DEFS, ...GRAPH_TOOL_DEFS, ...RENDER_TOOL_DEFS];
-    expect(AGENT_TOOLS.length).toBe(44);
-    expect(combined.length).toBe(44);
-    expect(new Set(AGENT_TOOLS.map((t) => t.function.name)).size).toBe(44);
+    expect(AGENT_TOOLS.length).toBe(45);
+    expect(combined.length).toBe(45);
+    expect(new Set(AGENT_TOOLS.map((t) => t.function.name)).size).toBe(45);
   });
   it('enriched core skills stay within MAX_SKILL_CHARS budget on production route', () => {
     const ctx = composeDirectorContext('Tạo video phim ngắn có nhân vật liên mạch với âm thanh');

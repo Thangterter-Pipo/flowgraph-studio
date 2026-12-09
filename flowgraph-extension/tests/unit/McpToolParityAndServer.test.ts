@@ -129,14 +129,14 @@ describe('FlowGraph Studio MCP tool parity & server transports', () => {
     }
   });
 
-  it('exposes 100% of AGENT_TOOLS (44) plus bridge/media/audit MCP tools (50 total) with complete LLM docstrings', () => {
+  it('exposes 100% of AGENT_TOOLS (45) plus bridge/media/audit MCP tools (51 total) with complete LLM docstrings', () => {
     const agentToolNames = AGENT_TOOLS.map((t) => t.function.name).sort();
     const mcpStudioNames = getStudioToolNames().sort();
-    expect(agentToolNames).toHaveLength(44);
+    expect(agentToolNames).toHaveLength(45);
     expect(mcpStudioNames).toEqual(agentToolNames);
 
     const allCatalog = getCatalogToolMetadata();
-    expect(allCatalog).toHaveLength(50);
+    expect(allCatalog).toHaveLength(51);
     expect(allCatalog.some((t) => t.name === 'get_studio_connection_status')).toBe(true);
     expect(allCatalog.some((t) => t.name === 'upload_media_to_canvas')).toBe(true);
     expect(allCatalog.some((t) => t.name === 'audit_post_message')).toBe(true);
@@ -194,7 +194,7 @@ describe('FlowGraph Studio MCP tool parity & server transports', () => {
     const listedTools = ((toolsList.result as { tools?: Array<{ name: string }> })?.tools ?? []).map(
       (t) => t.name,
     );
-    expect(listedTools).toHaveLength(50);
+    expect(listedTools).toHaveLength(51);
     expect(listedTools).toContain('plan_video_workflow');
     expect(listedTools).toContain('get_studio_connection_status');
     expect(listedTools).toContain('upload_media_to_canvas');

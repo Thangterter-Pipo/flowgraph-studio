@@ -19,6 +19,28 @@ export const SKILL_IDS = [
   'self-healing',
 ] as const;
 
+/** Mirrors HANDBOOK_SECTION_IDS in src/agent/knowledge/productionHandbook.ts (parity-tested). */
+export const HANDBOOK_SECTION_IDS = [
+  'director-directive',
+  'sources-trust',
+  'capability-snapshot',
+  'credits',
+  'policy-region',
+  'pipeline-gates',
+  'brief-genre',
+  'action-budget',
+  'reference-bible',
+  'prompt-templates',
+  'workflow-guardrails',
+  'failure-taxonomy',
+  'visual-qc',
+  'selective-repair',
+  'assembly-delivery',
+  'case-study-cooking',
+  'benchmark-tests',
+  'output-contract',
+] as const;
+
 export interface McpToolAnnotations {
   readOnlyHint?: boolean;
   destructiveHint?: boolean;
@@ -886,7 +908,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     parameters: EMPTY_OBJECT_PARAMS,
   },
 
-  // === Film Bible, Skills, Templates, Research & Story DNA Tools (15) ===
+  // === Film Bible, Skills, Handbook, Templates, Research & Story DNA Tools (16) ===
   {
     name: 'get_production_state',
     title: 'Get Production State',
@@ -917,6 +939,26 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
         skillIds: { type: 'array', items: { type: 'string', enum: SKILL_IDS } },
       },
       required: ['skillIds'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_production_handbook',
+    title: 'Get Production Handbook',
+    category: 'bible',
+    description: formatMcpDoc({
+      what: 'Reads sections of the FlowGraph AI Video Production Handbook: director priorities, action budget and state ledger, ShotSpec and prompt templates, preflight and failure codes, Visual QC rubric and hard fails, selective repair, delivery, and the documented Google Flow capability/credit snapshot compared with the live registry.',
+      when: 'Call when planning shots, budgeting action timing, choosing a generation mode, estimating documented credits, scoring QC evidence, planning repairs or checking retired models. Call with no arguments to get the section index.',
+      params: 'sections (optional array of section ids), query (optional free-text keyword search). Returns at most about 12k characters; extra sections are listed as deferred.',
+      returns: 'JSON with handbook version, verifiedOn, requested sections (id, title, handbookRef, body), deferred ids, unknown ids and an index when no section was requested.',
+    }),
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    parameters: {
+      type: 'object',
+      properties: {
+        sections: { type: 'array', items: { type: 'string', enum: HANDBOOK_SECTION_IDS }, maxItems: 8 },
+        query: { type: 'string', maxLength: 200 },
+      },
       additionalProperties: false,
     },
   },

@@ -30,8 +30,8 @@ export function parseConfigFromPrompt(text: string): ParsedPromptConfig {
     res.aspectRatio = '3:4';
   }
 
-  // 2. Duration: normalize to the same labels used by the model registry/UI.
-  const durMatch = t.match(/\b(4|6|8|10)\s*(s|sec|seconds|giây)\b/);
+  // 2. Duration: normalize to the same labels used by the model registry/UI (Omni 3..15s, Veo Lite 4/6/8s).
+  const durMatch = t.match(/\b(1[0-5]|[3-9])\s*(s|sec|seconds|giây)\b/);
   if (durMatch) {
     res.duration = `${durMatch[1]} seconds`;
   }
@@ -52,15 +52,13 @@ export function parseConfigFromPrompt(text: string): ParsedPromptConfig {
     res.batchCount = num;
   }
 
-  // 5. Model Keywords
+  // 5. Model Keywords (only active Google Flow models; never auto-assign retired Veo Fast/Quality or Omni 1.1)
   if (/veo\s*3\.?1\s*-?\s*lite|veo lite/i.test(t)) {
     res.modelKeyword = 'Veo 3.1 - Lite';
-  } else if (/veo\s*3\.?1\s*-?\s*fast|veo fast/i.test(t)) {
-    res.modelKeyword = 'Veo 3.1 - Fast';
-  } else if (/omni\s*1\.?1\s*-?\s*flash|omni flash/i.test(t)) {
-    res.modelKeyword = 'Omni 1.1 Flash';
-  } else if (/omni\s*1\.?1/i.test(t)) {
-    res.modelKeyword = 'Omni 1.1';
+  } else if (/omni\s*(?:1\.?2\s*-?\s*flash|flash\s*1\.?2)|omni\s*1\.?2\b|omni\s+flash(?!\s*1\.?1\b)\b/i.test(t)) {
+    res.modelKeyword = 'Omni 1.2 Flash';
+  } else if (/nano banana 2\s*lite|banana 2\s*lite/i.test(t)) {
+    res.modelKeyword = '🍌 Nano Banana 2 Lite';
   } else if (/nano banana 2|banana 2/i.test(t)) {
     res.modelKeyword = '🍌 Nano Banana 2';
   } else if (/nano banana pro|banana pro/i.test(t)) {

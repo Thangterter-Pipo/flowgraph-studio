@@ -4,6 +4,7 @@ import { WorkflowReconciler, type WorkflowSnapshot } from '../engine/WorkflowRec
 import { checkNodeConnectionSemantics, nodePortCatalog, portTypesCompatible } from '../ui/studio/ports';
 import { validateGraph, type NodeSpecForValidation, type ValidationReport } from '../runtime/GraphValidator';
 import { estimateCreditConsumption } from '../engine/WorkflowPreflightEngine';
+import { checkDocumentedNodeCapability } from './knowledge/flowCapabilitySnapshot';
 import { APPROVAL_TTL_MS } from '../shared/approval-types';
 import { deriveRegistryConfig } from '../ui/studio/flowModelRegistry';
 import { calculateAutoLayout, calculateAutoLayoutResult } from '../ui/studio/autoLayout';
@@ -492,7 +493,7 @@ interface CancelRenderResult {
 }
 
 const ACTIONABLE_PLAN_WARNING_RE =
-  /SPARSE_CHARACTER_DNA|NO_STRICT_ANCHOR_IN_NARRATIVE|unanchored|MISSING_EMOTIONAL_CLOSEUP|MISSING_VOICE_PROFILE|UNSPECIFIED_LIPSYNC_SPEAKER|TOO_MANY_SPEAKERS_PER_SHOT|DIALOGUE_TOO_LONG_FOR_DURATION|CONFLICTING_LIGHTING_WEATHER|MULTI_CAMERA_MOVE_IN_SHOT|ABSTRACT_BUZZWORD_OVERLOAD|CONFLICT|DUPLICATE|MISMATCH|avoid per-shot background music/i;
+  /CAPABILITY_UNAVAILABLE|SPARSE_CHARACTER_DNA|NO_STRICT_ANCHOR_IN_NARRATIVE|unanchored|MISSING_EMOTIONAL_CLOSEUP|MISSING_VOICE_PROFILE|UNSPECIFIED_LIPSYNC_SPEAKER|TOO_MANY_SPEAKERS_PER_SHOT|DIALOGUE_TOO_LONG_FOR_DURATION|CONFLICTING_LIGHTING_WEATHER|MULTI_CAMERA_MOVE_IN_SHOT|ABSTRACT_BUZZWORD_OVERLOAD|CONFLICT|DUPLICATE|MISMATCH|avoid per-shot background music/i;
 
 function classifyActionablePlanWarnings(warnings: readonly string[]): string[] {
   return warnings.filter((w) => ACTIONABLE_PLAN_WARNING_RE.test(w));
@@ -738,6 +739,7 @@ export class FlowGraphAgentToolRunner {
         return executeQcRepairTool(name, args, { state: this.qcState, getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), qcSnapshot: () => this.qcSnapshot(), planEvidenceIdentity: () => this.planEvidenceIdentity(), clearApprovedRender: () => { this.approvedRender = null; }, validateGraph: () => this.toolValidateGraph(), onRequestApproval: (req) => this.ctx.onRequestApproval(req), updateNodeConfig: (a) => this.toolUpdateNodeConfig(a) }, signal);
       case 'get_production_state':
       case 'load_director_skills':
+      case 'get_production_handbook':
       case 'list_custom_skills':
       case 'list_workflow_templates':
       case 'inspect_workflow_template':
@@ -2287,11 +2289,22 @@ export class FlowGraphAgentToolRunner {
         .map((p) => p.kind),
     );
 
-    return validateGraph(nodeSpecs, edges, {
+    const report = validateGraph(nodeSpecs, edges, {
       activeProject,
       supportedKinds,
       modelResolver: registryModelResolver,
     });
+    const capabilityWarnings = nodes
+      .filter((n) => n.data.status !== 'success')
+      .flatMap((n) => {
+        const block = checkDocumentedNodeCapability({ kind: n.data.kind, config: n.data.config });
+        return block
+          ? [{ severity: 'WARNING' as const, code: block.code, message: block.message, nodeIds: [n.id] }]
+          : [];
+      });
+    return capabilityWarnings.length > 0
+      ? { ...report, warnings: [...report.warnings, ...capabilityWarnings] }
+      : report;
   }
 
   private computeEstimatedCreditsLabel(nodes: FlowNode[], genNodeCount: number): string {
@@ -2313,6 +2326,7 @@ export class FlowGraphAgentToolRunner {
     const nodes = this.ctx.getNodes();
     if (this.renderDispatchInFlight || this.ctx.getRunStatus?.() === 'running' || nodes.some(n => n.data.status === 'running' || n.data.status === 'queued'))
       return { success: false, error: 'RUN_ALREADY_ACTIVE', message: 'A runtime execution is already running or queued; inspect it first.' };
+    let scheduledNodes = nodes;
     if (mode === 'continue') {
       const edges = this.ctx.getEdges();
       const safety = evaluateContinueSafety(projectId, nodes, edges);
@@ -2321,6 +2335,8 @@ export class FlowGraphAgentToolRunner {
         nodeIds: [...new Set([...safety.successfulPaidAtRisk, ...safety.runtime.blocked])],
         message: 'Continue blocked: successful media or graph evidence cannot be reused safely. Inspect get_production_state; reconcile receipts or explicitly request restart with separate approval.'
       };
+      const runNodeIds = new Set(safety.runtime.run);
+      scheduledNodes = nodes.filter((n) => runNodeIds.has(n.id));
       const VIDEO_SHOT_KINDS = new Set(['t2v', 'i2v', 'reference', 'interpolation', 'extend']);
       const pendingVideoIds = new Set(
         nodes.filter((n) => VIDEO_SHOT_KINDS.has(n.data.kind) && n.data.status !== 'success').map((n) => n.id),
@@ -2371,6 +2387,17 @@ export class FlowGraphAgentToolRunner {
           }
         }
       }
+    }
+    const capabilityBlocks = scheduledNodes
+      .map((n) => ({ nodeId: n.id, block: checkDocumentedNodeCapability({ kind: n.data.kind, config: n.data.config }) }))
+      .filter((item): item is { nodeId: string; block: NonNullable<ReturnType<typeof checkDocumentedNodeCapability>> } => item.block !== null);
+    if (capabilityBlocks.length > 0) {
+      return {
+        success: false,
+        error: 'CAPABILITY_UNAVAILABLE',
+        nodeIds: capabilityBlocks.map((item) => item.nodeId),
+        message: capabilityBlocks.map((item) => `[${item.nodeId}] ${item.block.message}`).join(' | '),
+      };
     }
     return undefined;
   }

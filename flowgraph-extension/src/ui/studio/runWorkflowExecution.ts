@@ -37,6 +37,7 @@ import {
 import { RuntimeError } from '../../runtime/RuntimeError';
 import { supportedKinds } from '../../runtime/executors';
 import { runPreflightCheck, type ProviderSnapshot } from '../../engine/WorkflowPreflightEngine';
+import { checkDocumentedNodeCapability } from '../../agent/knowledge/flowCapabilitySnapshot';
 import { workflowRetrySnapshot } from '../../runtime/workflowSnapshot';
 import type { FlowSyncController } from '../../shared/sync/FlowSyncController';
 import type { SyncNodeKind } from '../../shared/sync/SyncCapabilityRegistry';
@@ -941,6 +942,16 @@ export async function retryFailedNodeRun(
       return;
     }
 
+    const retryTarget = nodes.find((n) => n.id === nodeId);
+    if (retryTarget) {
+      const capabilityBlock = checkDocumentedNodeCapability({ kind: retryTarget.data.kind, config: retryTarget.data.config });
+      if (capabilityBlock) {
+        setValidationIssues?.([`${capabilityBlock.code}: ${capabilityBlock.message}`]);
+        reportRetryFailure(capabilityBlock.code, capabilityBlock.message, false);
+        return;
+      }
+    }
+
     const effectiveQualityMode = qualityMode ?? 'MASTER';
     const flowUiPipeline = settings?.flowUiPipeline === true;
     const storage = typeof localStorage !== 'undefined' ? localStorage : undefined;
@@ -1067,6 +1078,14 @@ export async function retryFailedNodeRun(
             false,
           );
           return;
+        }
+        for (const reqNode of required) {
+          const capabilityBlock = checkDocumentedNodeCapability({ kind: reqNode.data.kind, config: reqNode.data.config });
+          if (capabilityBlock) {
+            setValidationIssues?.([`${capabilityBlock.code}: ${capabilityBlock.message}`]);
+            reportRetryFailure(capabilityBlock.code, capabilityBlock.message, false);
+            return;
+          }
         }
         runGenerationRef.current = { runId: PENDING_RUN_ID, projectId };
         setRunStatus('running');

@@ -16,6 +16,7 @@ import {
  type ObjectLedgerEntry,
 } from '../screenplay/ObjectStateLedger';
 import { validateCompiledDag } from '../DirectorWorkflowArchitect';
+import { checkDocumentedNodeCapability } from '../knowledge/flowCapabilitySnapshot';
 export { parseVideoIntent } from './workflowIntentParser';
 type PlanNode={alias:string;kind:string;title:string;config:Config;x:number;y:number};
 type PlanEdge={source:string;sourceHandle:string;target:string;targetHandle:string};
@@ -637,7 +638,7 @@ export function compileVideoIntent(
    }else{
     const labels=s.speakerIds.map(id=>speakerLabel(entities.find(e=>e.id===id)!));
     lipSyncDirective=`Sequential non-overlapping lip-sync in strict turn order (${labels.join(' -> ')}) with silent closed-mouth listeners between turns.`;
-    warnings.push(`TOO_MANY_SPEAKERS_PER_SHOT:${s.id} — ${s.speakerIds.length} speakers in one ${s.durationSeconds}s shot degrades native Veo/Omni lip-sync; prefer 1 speaker per 8s shot (max 2 alternating with 1s pause) or split into a boundary="extend" 16s pair.`);
+    warnings.push(`TOO_MANY_SPEAKERS_PER_SHOT:${s.id} — ${s.speakerIds.length} speakers in one ${s.durationSeconds}s shot degrades native Veo/Omni lip-sync; prefer 1 speaker per 8s shot (max 2 alternating with 1s pause) or split into two shots with boundary="continuous" or boundary="hard_cut".`);
    }
   }else if(hasDialogue){
    if(visibleChars.length===1){
@@ -653,7 +654,7 @@ export function compileVideoIntent(
    const wordCount=countDialogueWords(s.dialogue);
    const maxWords=Math.max(8,Math.floor(s.durationSeconds*3)-(s.speakerIds&&s.speakerIds.length>=2?3:0));
    if(wordCount>maxWords){
-    warnings.push(`DIALOGUE_TOO_LONG_FOR_DURATION:${s.id} — dialogue has ${wordCount} words in ${s.durationSeconds}s (recommended <= ${maxWords} words for crisp lip-sync with reaction beat); shorten the line or chain a boundary="extend" 8s continuation.`);
+    warnings.push(`DIALOGUE_TOO_LONG_FOR_DURATION:${s.id} — dialogue has ${wordCount} words in ${s.durationSeconds}s (recommended <= ${maxWords} words for crisp lip-sync with reaction beat); shorten the line or split into a second shot with boundary="continuous" or boundary="hard_cut".`);
    }
   }
   const transitionCue=boundaryContinuityCue(s.boundary,intent.shots[index+1]?.boundary);
@@ -727,6 +728,8 @@ export function compileVideoIntent(
   }else if(s.boundary==='extend'){
    method='extend';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,`EXTEND_UNSUPPORTED — Extend Forward supports up to 8s per segment (got ${s.durationSeconds}s); use durationSeconds=8 for an 8s+8s=16s extend pair or boundary="hard_cut".`);
    c={...c!,mode:'Extend Forward'};
+   const extendCapBlock=checkDocumentedNodeCapability({kind:'extend',config:c});
+   if(extendCapBlock)warnings.push(`CAPABILITY_UNAVAILABLE:${s.id} — ${extendCapBlock.message}`);
    requireOk(clips.length>0,'PREVIOUS_CLIP_REQUIRED');
    const prev=intent.shots[index-1];
    requireOk(generationDurations[index-1]===prev.durationSeconds,`EXTEND_AFTER_TRIM_UNSUPPORTED — ${s.id} cannot chain boundary="extend" after ${prev.id} because ${prev.id} is trimmed (${prev.durationSeconds}s < generated ${generationDurations[index-1]}s); set ${prev.id}.durationSeconds=${generationDurations[index-1]} or use boundary="hard_cut".`);
@@ -800,7 +803,7 @@ export function compileVideoIntent(
   if(method==='i2v')connect(start!,'image',a,'image');
   if(method==='extend')connect(clips[clips.length-1],'video',a,'video');
   if(method==='interpolation'){connect(start!,'image',a,'startImage');connect(end!,'image',a,'endImage');}
-  if(index>0&&s.boundary==='hard_cut'&&/(?:one.?shot|continuous|seamless|liền mạch|tiếp nối|from previous frame)/i.test((s.action+' '+(s.camera||'')).toLowerCase())){warnings.push(s.id+': action/camera implies continuous motion but boundary is hard_cut; consider boundary="continuous" for videoLastFrame->i2v or boundary="extend" for 16s Extend Forward.');}
+  if(index>0&&s.boundary==='hard_cut'&&/(?:one.?shot|continuous|seamless|liền mạch|tiếp nối|from previous frame)/i.test((s.action+' '+(s.camera||'')).toLowerCase())){warnings.push(s.id+': action/camera implies continuous motion but boundary is hard_cut; consider boundary="continuous" for videoLastFrame->i2v.');}
   if(refs.size>0&&method==='t2v'&&anchors.length===0&&s.boundary!=='continuous'&&s.boundary!=='extend'){warnings.push(s.id+': unanchored t2v shot inside a character/anchor-driven workflow risks wardrobe/sleeve/table/prop drift; bind relevant strict entityIds or use strategy="keyframe_i2v" with matching sleeve, surface, lighting, and cooked-dish details.');}
   const lightWeatherProbe=`${s.lighting??''} ${s.environment??''} ${s.action} ${intent.style??''}`.toLowerCase();
   if(/\b(?:golden\s+hour|bright\s+sunlight|harsh\s+noon\s+sun|sunny\s+midday)\b/i.test(lightWeatherProbe)&&/\b(?:heavy\s+downpour|torrential\s+rain|pitch\s+dark|midnight|blizzard|thick\s+storm\s+night)\b/i.test(lightWeatherProbe)){

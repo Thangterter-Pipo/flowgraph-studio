@@ -9,6 +9,7 @@ const READ_ONLY_CORE = [
   'get_production_state',
   'get_run_status',
   'load_director_skills',
+  'get_production_handbook',
   'list_custom_skills',
   'list_workflow_templates',
   'inspect_workflow_template',

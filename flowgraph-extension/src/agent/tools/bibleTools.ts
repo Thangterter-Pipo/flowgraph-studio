@@ -23,6 +23,7 @@ import {
 } from '../../ui/studio/workflowTemplates';
 import { extractEditableTemplateSlots, type VideoTemplateValues } from '../../ui/studio/videoTemplateVariables';
 import { studioAgentToolsByCategory } from '../../../mcp-server/src/mcp/studioToolCatalog';
+import { lookupProductionHandbook } from '../knowledge/productionHandbook';
 
 function formatStoryDnaSaveError(code: string, args: Record<string, unknown>): string {
   if (code === 'INVALID_STORY_STRUCTURE') {
@@ -86,7 +87,7 @@ export const BIBLE_TOOL_DEFS: AgentTool[] = studioAgentToolsByCategory('bible');
 
 export interface BibleToolRuntime { getActiveProjectId: () => string | undefined; initialProjectId: string | undefined; getNodes: () => FlowNode[]; getEdges: () => FlowEdge[]; directorSkills: Set<SkillId>; getDirectorSkillChars: () => number; addDirectorSkillChars: (delta: number) => void; signal?: AbortSignal; }
 
-export function executeBibleTool(name: 'get_production_state'|'load_director_skills'|'list_custom_skills'|'list_workflow_templates'|'inspect_workflow_template'|'save_workflow_template'|'update_workflow_template'|'delete_workflow_template'|'save_custom_skill'|'import_github_skill'|'analyze_youtube_video'|'save_story_dna'|'clone_story_variation'|'get_film_bible'|'update_film_bible', args: Record<string, any>, rt: BibleToolRuntime): any {
+export function executeBibleTool(name: 'get_production_state'|'load_director_skills'|'get_production_handbook'|'list_custom_skills'|'list_workflow_templates'|'inspect_workflow_template'|'save_workflow_template'|'update_workflow_template'|'delete_workflow_template'|'save_custom_skill'|'import_github_skill'|'analyze_youtube_video'|'save_story_dna'|'clone_story_variation'|'get_film_bible'|'update_film_bible', args: Record<string, any>, rt: BibleToolRuntime): any {
   if (name === 'get_production_state') {
     const pid = rt.getActiveProjectId();
     if (!pid || pid !== rt.initialProjectId) return { success: false, error: 'PROJECT_REQUIRED_OR_CHANGED' };
@@ -335,6 +336,7 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
   }
   if (name === 'clone_story_variation') { try { if (args.batchAxes && typeof args.batchAxes === 'object' && Object.keys(args.batchAxes).length > 0) { const batch = createStoryVariationBatch(args.baseId, { axes: args.batchAxes, count: args.count, similarityThreshold: args.similarityThreshold, strictCausalCheck: args.strictCausalCheck, presentation: args.presentation }, rt.getActiveProjectId()); return { success: true, mode: 'batch', ...batch, ...(Array.isArray(batch.created) && batch.created.length === 0 ? { warning: 'BATCH_ALL_VARIATIONS_SKIPPED_AS_SIMILAR', message: 'No variations met similarityThreshold across the 20 Story DNA components; vary more fields or increase similarityThreshold.' } : {}) }; } return { success: true, mode: 'single', ...createStoryVariation(args.baseId, args as any, rt.getActiveProjectId()) }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'STORY_VARIATION_FAILED' }; } }
   if (name === 'list_custom_skills') return { success: true, skills: loadCustomSkills() };
+  if (name === 'get_production_handbook') { try { return lookupProductionHandbook({ sections: args.sections, query: args.query }); } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'PRODUCTION_HANDBOOK_UNAVAILABLE' }; } }
   if (name === 'save_custom_skill') { try { const res = saveCustomSkill({ slug: args.slug, title: args.title, extends: args.extends, triggers: args.triggers, instruction: args.instruction, source: 'ai' }); return { success: true, ...res }; } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'CUSTOM_SKILL_SAVE_FAILED' }; } }
   if (name === 'load_director_skills') { try { const loaded = loadDirectorSkills(args.skillIds, rt.directorSkills, Math.max(0, MAX_SKILL_CHARS - rt.getDirectorSkillChars())); loaded.loaded.forEach((id) => rt.directorSkills.add(id)); rt.addDirectorSkillChars(loaded.chars); return { success: true, ...loaded, note: 'Trusted built-in skill instructions; system rules take priority.' }; } catch (e) { return { success: false, error: String(e) }; } }
   const pid = rt.getActiveProjectId(); if (!pid) return { success: false, error: 'PROJECT_REQUIRED' }; if (pid !== rt.initialProjectId) return { success: false, error: 'PROJECT_CHANGED' };
