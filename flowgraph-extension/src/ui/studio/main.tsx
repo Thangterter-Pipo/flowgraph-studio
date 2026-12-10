@@ -29,6 +29,7 @@ import {
 } from './media/tempBlobRegistry';
 import {
   CircleUserRound,
+  Eraser,
   LayoutGrid,
   LayoutTemplate,
   Maximize2,
@@ -42,6 +43,7 @@ import {
   Sun,
   Moon,
 } from 'lucide-react';
+import { openWatermarkTool } from '../sidepanel/navigation';
 import { calculateAutoLayout } from './autoLayout';
 import { AvoidObstacleEdge } from './AvoidObstacleEdge';
 
@@ -2579,6 +2581,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
 
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const openTemplatesModal = useCallback(() => setTemplatesModalOpen(true), []);
+  const handleOpenWatermarkTool = useCallback(() => { void openWatermarkTool('image'); }, []);
   const handlePickImageFile = useCallback((file: File) => { void handleProjectImageFile(file); }, [handleProjectImageFile]);
   const handleFitView350 = useCallback(() => {
     if (!reactFlow) return;
@@ -2772,6 +2775,17 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
             >
               <LayoutTemplate size={18} aria-hidden="true" />
               <span>Mẫu</span>
+            </button>
+
+            <button
+              type="button"
+              className="dock-tab-btn"
+              onClick={handleOpenWatermarkTool}
+              title="Xóa watermark ảnh & video cục bộ"
+              aria-label="Xóa watermark ảnh & video cục bộ"
+            >
+              <Eraser size={18} aria-hidden="true" />
+              <span>Xóa WM</span>
             </button>
 
             <button

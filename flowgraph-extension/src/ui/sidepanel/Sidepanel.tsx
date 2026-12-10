@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Check, ChevronDown, CloudDownload, Coins, Copy, ExternalLink, FolderOpen, Image, LoaderCircle, Moon, Plus, RefreshCcw, Search, ArrowDownWideNarrow, Sun, Video, Workflow, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, CloudDownload, Coins, Copy, Eraser, ExternalLink, FolderOpen, Image, LoaderCircle, Moon, Plus, RefreshCcw, Search, ArrowDownWideNarrow, Sun, Video, Workflow, X } from 'lucide-react';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { formatProjectDisplayName, formatProjectCreationDate } from '../projectNameFormat';
 import {
@@ -12,7 +12,7 @@ import {
 } from '../themeSystem';
 import { createSidepanelController } from './controller';
 import { bindSidepanel } from './lifecycle';
-import { openFlow, openStudio, studioIsOpen } from './navigation';
+import { openFlow, openStudio, openWatermarkTool, studioIsOpen } from './navigation';
 import { formatCreditsResetLabel } from '../../background/flowCreditsRpc';
 import { FlowGraphLogo } from '../FlowGraphLogo';
 
@@ -472,6 +472,12 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
       <div className="sp-header-top">
         <h1><span className="sp-logo" aria-label="FlowGraph logo"><FlowGraphLogo /></span><span>Flow<span className="sp-brand-accent">Graph</span></span></h1>
         <div className="sp-header-actions">
+          <button type="button" className="sp-icon-button"
+            aria-label="Mở công cụ xóa watermark ảnh và video"
+            title="Xóa watermark ảnh & video (cục bộ)"
+            onClick={() => void openWatermarkTool('image')}>
+            <Eraser size={15} aria-hidden="true" />
+          </button>
           <button type="button" className="sp-icon-button sp-theme-toggle"
             aria-label={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
             title={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}

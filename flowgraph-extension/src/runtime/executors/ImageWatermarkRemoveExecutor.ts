@@ -1,4 +1,4 @@
-import { removeWatermarkFromImageData } from '@pilio/gemini-watermark-remover/image-data';
+import { removeGeminiImageWatermark } from '../image/imageWatermarkEngine';
 import type { NodeExecutor, NodeExecutorOutput, NodeExecutionContext, ValidationResult } from '../../engine/execution/NodeExecutor';
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { asMedia, mediaValue } from '../RuntimeValue';
@@ -73,7 +73,7 @@ export class ImageWatermarkRemoveExecutor implements NodeExecutor {
       if (!ctx) throw Error('Canvas 2D unavailable.');
       ctx.drawImage(bitmap, 0, 0);
       const original = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
-      const cleaned = await removeWatermarkFromImageData(original, { adaptiveMode: 'auto' });
+      const cleaned = await removeGeminiImageWatermark(original);
       abort();
       if (!cleaned.meta.applied) {
         // A valid source without a compatible Gemini overlay is not a processing

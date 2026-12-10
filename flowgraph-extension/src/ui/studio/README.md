@@ -7,12 +7,13 @@
 ## Core Workspace Architecture
 
 - **Project Gate ([`ProjectGate.tsx`](ProjectGate.tsx), [`useStudioConnection.ts`](useStudioConnection.ts))**: Locks the canvas and execution controls fail-closed until Google Account auth, Google Flow tab readiness, and active `projectId` match.
-- **Minimal 5-Item Left Navigation Dock ([`main.tsx`](main.tsx))**:
+- **Minimal 6-Item Left Navigation Dock ([`main.tsx`](main.tsx))**:
   1. **Node** ([`NodeLibrary.tsx`](NodeLibrary.tsx)) — categorized draggable node sidebar with `⌘K`/`Ctrl+K` search and `Tất cả` / `Ảnh` / `Video` filter pills (`Tiện ích` filter pill currently disabled).
   2. **Media** ([`MediaLibrary.tsx`](MediaLibrary.tsx)) — verified active-project images/videos and local uploads.
   3. **Mẫu** ([`TemplatesModal.tsx`](TemplatesModal.tsx), [`AiSkillsPanel.tsx`](AiSkillsPanel.tsx)) — built-in & custom templates, variable forms, and AI Skills / Director Profile (`SOUL.md`, `IDENTITY.md`, `USER.md`) manager.
-  4. **Nhật ký** ([`DebugLogDrawer.tsx`](DebugLogDrawer.tsx)) — runtime diagnostics and run history.
-  5. **Cài đặt** ([`SettingsModal.tsx`](SettingsModal.tsx), [`SettingsModalDialog.tsx`](SettingsModalDialog.tsx)) — theme, AI Gateway / 9Router & Codex image model settings, Full Autopilot toggle, and default aspect/model preferences.
+  4. **Xóa WM** ([`watermark.html`](../../../watermark.html), [`src/ui/watermark/main.ts`](../watermark/main.ts)) — local 100% client-side image/video watermark remover (PSF Subpixel Reverse-Alpha + offline ROI PatchMatch brush + FDnCNN video).
+  5. **Nhật ký** ([`DebugLogDrawer.tsx`](DebugLogDrawer.tsx)) — runtime diagnostics and run history.
+  6. **Cài đặt** ([`SettingsModal.tsx`](SettingsModal.tsx), [`SettingsModalDialog.tsx`](SettingsModalDialog.tsx)) — theme, AI Gateway / 9Router & Codex image model settings, Full Autopilot toggle, and default aspect/model preferences.
   - Legacy `preview`, `sceneGroup`, `Hồ sơ` (`FilmBiblePanel`), and `QC` (`VisualQcPanel`) panels have been removed from the Studio dock; Film Bible and Visual QC operate internally via AI Director tools.
 - **Canvas Utilities**: Undo/redo, auto-layout ([`autoLayout.ts`](autoLayout.ts)), fit-view, keyboard shortcuts ([`canvasKeyboard.ts`](canvasKeyboard.ts)), obstacle-avoiding edges ([`AvoidObstacleEdge.tsx`](AvoidObstacleEdge.tsx)), compatible-node quick-connect menu ([`CompatibleNodesMenu.tsx`](nodes/base/CompatibleNodesMenu.tsx), [`spawnAndConnect.ts`](spawnAndConnect.ts)), and live AI Director canvas activity indicator ([`CanvasDirectorActivity.tsx`](CanvasDirectorActivity.tsx)).
 
@@ -21,7 +22,7 @@
 ## Node UI & Connection Contracts
 
 - **Sidebar vs Palette vs Executors ([`model.ts`](model.ts), [`NodeLibrary.tsx`](NodeLibrary.tsx), [`capabilities.ts`](capabilities.ts))**:
-  - `21` runtime executors (`RUNTIME_SUPPORTED_KINDS`), `19` specs in `palette` (`uploadImage` and `mediaInput` hidden from new-node palette), and **`16` visible sidebar nodes** in `NodeLibrary.tsx` (`reference`, `imageWatermarkRemove`, and `videoWatermarkRemove` remain runnable executors for existing/tool-built workflows while omitted from default sidebar categories).
+  - `21` runtime executors (`RUNTIME_SUPPORTED_KINDS`), `19` specs in `palette` (`uploadImage` and `mediaInput` hidden from new-node palette), and **`17` visible sidebar nodes** in `NodeLibrary.tsx` (`imageWatermarkRemove` is visible under `ẢNH`; `reference` and `videoWatermarkRemove` remain runnable executors for existing/tool-built workflows while omitted from default sidebar categories).
 - **Unified I2V / Reference Node (`i2v`)**:
   - Single video generation node supporting mutually exclusive **Start** frame (`image`, 1 image) XOR **Ref** (`references`, 1–3 images) plus **Prompt**, dropping the legacy `reference` `Char` port. Enforced consistently in [`ports.ts`](ports.ts), [`WorkflowNode.tsx`](WorkflowNode.tsx), `GraphValidator`, and `ImageToVideoExecutor`.
 - **Storyboard 9-Grid (`storyboardSplit`)**:

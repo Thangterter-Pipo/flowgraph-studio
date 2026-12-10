@@ -122,7 +122,7 @@ const allPaletteSpecs: PaletteSpec[] = [
   {
     kind: 'imageWatermarkRemove',
     title: 'Xóa watermark ảnh',
-    subtitle: 'Hậu xử lý Gemini · reverse alpha blending',
+    subtitle: 'Tự động xóa sao Gemini/Flow (mọi cỡ) · cục bộ 0 cr',
     tone: 'blue',
     group: 'Image',
     preview: 'image',

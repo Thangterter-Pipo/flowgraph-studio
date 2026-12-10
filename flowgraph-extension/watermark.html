@@ -1,3 +1,105 @@
 <!doctype html>
-<html lang="vi"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="color-scheme" content="light dark"/><title>FlowGraph · Xử lý watermark</title></head>
-<body><main class="wm-shell"><header><div><p class="wm-eyebrow">FLOWGRAPH · LOCAL POST-PROCESSING</p><h1>Xử lý watermark Gemini</h1><p>Ảnh và video được xử lý trên máy. File gốc không bị thay đổi.</p></div><a href="./studio.html" class="wm-back">← Studio</a></header><div class="wm-tabs"><button id="imageTab" type="button" class="active">Ảnh Gemini</button><button id="videoTab" type="button">Video Gemini / Veo</button></div><section id="imageSection" class="wm-section"><div class="wm-actions"><label class="wm-file">Chọn ảnh<input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/avif" /></label><button id="processImage" type="button" disabled>Xử lý ảnh</button><button id="saveImage" type="button" disabled>Tải ảnh đã xử lý</button></div><div class="wm-compare"><figure class="is-empty"><img id="before" alt="Ảnh gốc" hidden/><span class="wm-placeholder">Chưa chọn ảnh gốc</span><figcaption>Ảnh gốc</figcaption></figure><figure class="is-empty"><img id="after" alt="Ảnh đã xử lý" hidden/><span class="wm-placeholder">Kết quả xử lý sẽ hiển thị tại đây</span><figcaption>Kết quả</figcaption></figure></div><p id="status" role="status">Chọn ảnh Gemini để bắt đầu.</p></section><section id="videoSection" class="wm-section" hidden><h2>Xử lý video bằng AI FDnCNN</h2><p>Công nghệ nguồn hỗ trợ MP4 và WebM, xử lý từng khung hình và giữ âm thanh khi codec tương thích. Đầu ra video có thể được mã hóa lại.</p><a id="videoEditor" class="wm-primary" href="./watermark-engine/video-preview.html" target="_blank" rel="noopener">Mở trình xử lý video cục bộ</a><p>Trong cửa sổ xử lý video, chọn MP4 đã tải từ node Xuất video, bấm xử lý và tải thành phẩm. Không cần tải video lên dịch vụ bên ngoài.</p></section><footer>Công nghệ: <a href="https://github.com/GargantuaX/gemini-watermark-remover" target="_blank" rel="noopener">GargantuaX/gemini-watermark-remover</a> · MIT. Chỉ xử lý media mà bạn có quyền chỉnh sửa; kết quả phụ thuộc định dạng watermark.</footer></main><script type="module" src="/src/ui/watermark/main.ts"></script></body></html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>FlowGraph · Xóa Watermark Cục Bộ</title>
+  </head>
+  <body>
+    <main class="wm-shell">
+      <header class="wm-header">
+        <div>
+          <p class="wm-eyebrow">FLOWGRAPH · XỬ LÝ CỤC BỘ 100% TRÊN TRÌNH DUYỆT</p>
+          <h1>Xóa Watermark Ảnh &amp; Video</h1>
+          <p class="wm-subtitle">
+            Khôi phục pixel gốc bằng Reverse Alpha đa tỉ lệ (sao Gemini/Flow mọi cỡ) và xóa logo/chữ đục bằng PatchMatch ngoại tuyến. Không tải ảnh ra ngoài, không tốn tín dụng.
+          </p>
+        </div>
+        <a href="./studio.html" class="wm-back">← Quay lại Studio</a>
+      </header>
+
+      <div class="wm-tabs" role="tablist" aria-label="Loại phương tiện">
+        <button id="imageTab" type="button" role="tab" aria-selected="true" class="active">Xóa Watermark Ảnh</button>
+        <button id="videoTab" type="button" role="tab" aria-selected="false">Xóa Watermark Video</button>
+      </div>
+
+      <section id="imageSection" class="wm-section">
+        <div class="wm-toolbar">
+          <div class="wm-mode-group" role="group" aria-label="Chế độ xóa watermark ảnh">
+            <button id="modeAuto" type="button" class="wm-mode-btn active" aria-pressed="true">
+              Tự động (Sao AI)
+            </button>
+            <button id="modeBrush" type="button" class="wm-mode-btn" aria-pressed="false">
+              Tô cọ thủ công (Logo / Chữ đục)
+            </button>
+          </div>
+
+          <div class="wm-actions">
+            <label class="wm-file" for="fileInput">
+              <span>Chọn ảnh (hoặc kéo thả / Ctrl+V)</span>
+              <input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,image/avif" />
+            </label>
+            <button id="processImage" type="button" disabled>Xóa watermark tự động</button>
+            <button id="useResultAsInput" type="button" class="wm-secondary" disabled>
+              Dùng kết quả sửa tiếp
+            </button>
+            <button id="toggleZoom" type="button" class="wm-secondary" aria-pressed="false" disabled>
+              Soi góc 3×
+            </button>
+            <button id="saveImage" type="button" class="wm-secondary" disabled>Tải ảnh PNG</button>
+          </div>
+        </div>
+
+        <div id="brushToolbar" class="wm-brush-bar" hidden>
+          <label class="wm-slider-label" for="brushSize">
+            <span>Cỡ cọ: <strong id="brushSizeValue">24 px</strong></span>
+            <input id="brushSize" type="range" min="8" max="72" step="2" value="24" />
+          </label>
+          <button id="undoMask" type="button" class="wm-secondary" disabled>Hoàn tác nét</button>
+          <button id="clearMask" type="button" class="wm-secondary" disabled>Xóa vùng tô</button>
+          <span class="wm-brush-hint">Giữ chuột trái tô phủ kín watermark cần xóa rồi bấm "Xóa vùng đã tô".</span>
+        </div>
+
+        <div id="dropZone" class="wm-compare">
+          <figure id="beforeFigure" class="is-empty">
+            <div class="wm-stage">
+              <img id="before" alt="Ảnh gốc" hidden />
+              <canvas id="brushCanvas" class="wm-brush-canvas" aria-label="Vùng tô mặt nạ watermark" hidden></canvas>
+            </div>
+            <span class="wm-placeholder">Chưa chọn ảnh gốc — nhấn "Chọn ảnh", kéo thả vào đây hoặc nhấn Ctrl+V</span>
+            <figcaption id="beforeCaption">Ảnh gốc</figcaption>
+          </figure>
+          <figure id="afterFigure" class="is-empty">
+            <div class="wm-stage">
+              <img id="after" alt="Ảnh đã xử lý" hidden />
+            </div>
+            <span class="wm-placeholder">Kết quả xử lý sẽ hiển thị tại đây</span>
+            <figcaption id="afterCaption">Kết quả</figcaption>
+          </figure>
+        </div>
+
+        <div id="metricsBar" class="wm-metrics" hidden></div>
+        <p id="status" role="status">Chọn ảnh để bắt đầu — hỗ trợ PNG, JPEG, WebP, AVIF (tối đa 40 MB).</p>
+      </section>
+
+      <section id="videoSection" class="wm-section" hidden>
+        <h2>Xử lý watermark video cục bộ (FDnCNN ONNX)</h2>
+        <p class="wm-video-desc">
+          Hỗ trợ MP4 và WebM, xử lý từng khung hình ngay trên máy và giữ nguyên âm thanh khi codec tương thích.
+        </p>
+        <a id="videoEditor" class="wm-primary" href="./watermark-engine/video-preview.html" target="_blank" rel="noopener">
+          Mở trình xử lý video cục bộ
+        </a>
+        <p class="wm-video-desc">
+          Trong cửa sổ xử lý video, chọn tệp MP4 đã tải từ Studio, bấm xử lý và lưu bản sạch mà không cần tải lên máy chủ ngoài.
+        </p>
+      </section>
+
+      <footer>
+        Xử lý hoàn toàn trên thiết bị · Reverse Alpha đa tỉ lệ PSF + PatchMatch ngoại tuyến (Chrome MV3). Chỉ áp dụng cho media bạn có quyền chỉnh sửa.
+      </footer>
+    </main>
+    <script type="module" src="/src/ui/watermark/main.ts"></script>
+  </body>
+</html>
