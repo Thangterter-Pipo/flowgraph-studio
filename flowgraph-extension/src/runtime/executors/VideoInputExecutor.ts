@@ -17,7 +17,7 @@ export class VideoInputExecutor implements NodeExecutor {
 
     if (!mediaId) {
       errors.push('Video Input requires a configured mediaId from the active project.');
-    } else if (isLocalMediaKey(mediaId)) {
+    } else if (isLocalMediaKey(mediaId) || /^(?:local-vid-|stitched-|concat-)/i.test(mediaId)) {
       errors.push('Local video upload is not runtime-verified. Bind an existing Flow video.');
     }
 
@@ -54,7 +54,7 @@ export class VideoInputExecutor implements NodeExecutor {
     if (!mediaId) {
       throw new RuntimeError('INVALID_INPUT', 'Video Input has no configured mediaId.', { nodeId: context.nodeId });
     }
-    if (isLocalMediaKey(mediaId)) {
+    if (isLocalMediaKey(mediaId) || /^(?:local-vid-|stitched-|concat-)/i.test(mediaId)) {
       throw new RuntimeError('INVALID_INPUT', 'Local video upload is not runtime-verified. Bind an existing Flow video.', { nodeId: context.nodeId });
     }
 

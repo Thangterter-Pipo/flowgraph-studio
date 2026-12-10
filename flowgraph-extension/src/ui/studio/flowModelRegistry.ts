@@ -285,10 +285,30 @@ export function resolveVariant(kind: string, config: Record<string, string>): Fl
   });
 }
 
+function normalizeModelFamilyName(value?: string): string {
+  return String(value ?? '')
+    .replace(/^[^\p{L}\p{N}]+/u, '')
+    .trim()
+    .toLowerCase();
+}
+
 export function deriveRegistryConfig(kind: string, config: Record<string, string>): Record<string, string> {
   const next = { ...config };
   const families = modelFamilyOptions(kind, next);
-  if (families.length && !families.includes(next.model)) next.model = families[0];
+  if (families.length && !families.includes(next.model)) {
+    const requested = normalizeModelFamilyName(next.model);
+    const normalizedMatch = requested
+      ? families.find((family) => normalizeModelFamilyName(family) === requested)
+      : undefined;
+    const upscaleTargetMatch =
+      !normalizedMatch && kind === 'imageUpscale' && next.targetResolution
+        ? families.find(
+            (family) =>
+              normalizeModelFamilyName(family) === normalizeModelFamilyName(next.targetResolution),
+          )
+        : undefined;
+    next.model = normalizedMatch ?? upscaleTargetMatch ?? families[0];
+  }
 
   const durations = durationOptions(kind, next);
   if (durations.length) {

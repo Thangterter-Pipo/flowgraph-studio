@@ -365,7 +365,7 @@ describe('Sidebar filter pills unified FlowGraph Blue & WCAG AA contrast (Light 
     fireEvent.click(utilBtn);
     expect(utilBtn).toHaveAttribute('aria-pressed', 'false');
     expect(screen.queryByText('Storyboard 9-Grid')).toBeNull();
-    expect(screen.queryByText('Xóa watermark video')).toBeNull();
+    expect(screen.queryByText('Xóa watermark video')).not.toBeNull();
     expect(screen.queryByText('Xóa watermark ảnh')).toBeNull();
   });
 });
@@ -404,5 +404,41 @@ describe('Cascade alignment for search containers & inputs in owned CSS files', 
     );
     expect(colorSysInnerInput.get('border')).toBe('0');
     expect(colorSysInnerInput.get('box-shadow')).toBe('none');
+  });
+});
+
+describe('Studio Light Mode 3-tier surface hierarchy & WCAG edge/node contrast', () => {
+  it('enforces Light canvas (#e8edf4), WCAG >= 3:1 edge tokens, visible selected node border, and Info Blue MCP unlock banner', () => {
+    const tokensCss = parseCss('src/ui/styles/01-tokens.css');
+    const lightCss = parseCss('src/ui/studio/flowgraph-light.css');
+    const copilotSrc = readRepoFile('src/ui/studio/FloatingCopilotDock.tsx');
+
+    const lightTokens = getRuleDeclarations(
+      tokensCss,
+      (sel) => sel === 'html[data-theme="modern-minimal-light"]',
+    );
+    const canvasBg = lightTokens.get('--bg');
+    expect(canvasBg).toBe('#e8edf4');
+    expect(lightTokens.get('--panel')).toBe('#ffffff');
+
+    for (const token of ['--edge-purple', '--edge-blue', '--edge-green', '--edge-orange']) {
+      const color = lightTokens.get(token);
+      expect(color, `${token} must be defined in Light theme`).toBeTruthy();
+      expect(
+        contrastRatio(color!, canvasBg!, '#ffffff'),
+        `${token} (${color}) must meet WCAG >= 3:1 non-text contrast on ${canvasBg}`,
+      ).toBeGreaterThanOrEqual(3.0);
+    }
+
+    const selectedNode = getRuleDeclarations(
+      lightCss,
+      (sel) =>
+        sel.includes('modern-minimal-light') &&
+        sel.includes('.flow-card-stitch.media-first-node.selected'),
+    );
+    expect(selectedNode.get('border-color')).toBe('#356be6');
+
+    expect(copilotSrc).toContain('copilot-mcp-locked-banner');
+    expect(copilotSrc).toContain('Về Chat AI');
   });
 });

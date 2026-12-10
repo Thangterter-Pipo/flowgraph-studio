@@ -103,7 +103,8 @@ export class DownloadExecutor implements NodeExecutor {
       }
       return { outputs: { file: { type: 'file', value: savedFile } },
         result: { type: 'video', mediaId: media.mediaId, projectId: activeProject,
-          previewUrl: await stitchArtifactUrl(media.mediaId,activeProject), mimeType: media.mimeType, fileName: autoDownload ? savedFile : undefined } };
+          previewUrl: await stitchArtifactUrl(media.mediaId,activeProject), mimeType: media.mimeType, fileName: autoDownload ? savedFile : undefined,
+          ...(media.watermarkStatus ? { watermarkStatus: media.watermarkStatus } : {}) } };
       }finally{lease?.release();}
     }
 
@@ -165,6 +166,7 @@ export class DownloadExecutor implements NodeExecutor {
         previewUrl: media.previewUrl ?? '',
         mimeType: media.mimeType ?? (media.type === 'IMAGE' ? 'image/jpeg' : 'video/mp4'),
         fileName: savedFilename,
+        ...(media.watermarkStatus ? { watermarkStatus: media.watermarkStatus } : {}),
       },
     };
   }

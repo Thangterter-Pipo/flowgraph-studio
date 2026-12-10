@@ -203,10 +203,11 @@ OUTPUT RULE: Return ONLY the final enhanced English prompt. Do not write any pre
               payload: { url, method: 'POST', headers, body: bodyStr },
             },
             (reply) => {
+              // Always consume chrome.runtime.lastError before checking settled.
+              const err = chrome.runtime?.lastError?.message;
               if (settled) return;
               settled = true;
               cleanup();
-              const err = chrome.runtime?.lastError?.message;
               resolve(err ? { ok: false, error: { message: err } } : (reply as ProxyFetchReply | undefined));
             }
           );

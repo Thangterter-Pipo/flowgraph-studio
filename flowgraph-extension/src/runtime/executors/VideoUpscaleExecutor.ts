@@ -169,8 +169,12 @@ export class VideoUpscaleExecutor implements NodeExecutor {
         const mediaId = await saveStitchArtifact(projectId, { blob, ...metadata }, signal);
         const previewUrl = await stitchArtifactUrl(mediaId, projectId);
         const fileName = 'flowgraph-video-' + targetResolution.toLowerCase() + '.mp4';
-        const output = { mediaId, projectId, type: 'VIDEO' as const, provider: 'GOOGLE_FLOW' as const,
+        const inputSegments = (refVideo as { segments?: Array<{ provider: 'GOOGLE_FLOW'; mediaId: string; type: 'IMAGE' | 'VIDEO'; projectId: string; previewUrl?: string; mimeType?: string; fileName?: string }> }).segments;
+        const baseOutput = { mediaId, projectId, type: 'VIDEO' as const, provider: 'GOOGLE_FLOW' as const,
           previewUrl, mimeType: 'video/mp4', fileName };
+        const output = inputSegments?.length
+          ? { ...baseOutput, segments: [...inputSegments.slice(0, -1), baseOutput] }
+          : baseOutput;
         return {
           outputs: { video: mediaRefFromPayload(output) },
           result: { type: 'video', mediaId, projectId, previewUrl, mimeType: 'video/mp4', fileName },

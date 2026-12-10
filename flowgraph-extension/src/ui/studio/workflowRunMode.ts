@@ -140,7 +140,8 @@ function validOutputs(
     if (!media || media.watermarkStatus === 'unchanged') return false;
   }
   if (node.data.kind === 't2i') {
-    const count = Number(node.data.config.batchCount ?? '1');
+    const rawBatch = String(node.data.config.batchCount ?? '1').trim().replace(/^x/i, '');
+    const count = Number(rawBatch);
     if (!Number.isInteger(count) || count < 1 || count > 4) return false;
     if (count > 1) {
       const images = outputs.images;
@@ -151,6 +152,7 @@ function validOutputs(
     }
   }
   return portsForKind(node.data.kind).outputs.every((port) => {
+    if (port.connectable === false && !outputs[port.id]) return true;
     if (port.required === false && !outputs[port.id]) return true;
     const value = outputs[port.id];
     if (Array.isArray(value)) return false;

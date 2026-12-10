@@ -11,17 +11,21 @@ import {
 import { readQualityGateReceipts } from '../evaluation/GateVerdictTypes';
 import { inspectProductionState } from '../memory/ProductionStateStore';
 import { loadCustomSkills, saveCustomSkill } from '../skills/CustomSkillStore';
-import { inspectAndInstallGitHubSkill } from '../skills/GitHubSkillImporter';
 import { createStoryVariation, createStoryVariationBatch, saveStoryDna } from '../story/UniversalStoryEngine';
 import { analyzeYoutubeVideo } from '../youtube/YoutubeVideoAnalyzer';
 import {
+  buildTemplateNodesFromPromptTemplate,
   cloneAsCustomTemplate,
   deleteCustomTemplate,
   loadAllTemplates,
   saveCustomTemplate,
   updateCustomTemplate,
 } from '../../ui/studio/workflowTemplates';
-import { extractEditableTemplateSlots, type VideoTemplateValues } from '../../ui/studio/videoTemplateVariables';
+import {
+  extractEditableTemplateSlots,
+  extractVariablesFromText,
+  type VideoTemplateValues,
+} from '../../ui/studio/videoTemplateVariables';
 import { studioAgentToolsByCategory } from '../../../mcp-server/src/mcp/studioToolCatalog';
 import { lookupProductionHandbook } from '../knowledge/productionHandbook';
 
@@ -87,7 +91,7 @@ export const BIBLE_TOOL_DEFS: AgentTool[] = studioAgentToolsByCategory('bible');
 
 export interface BibleToolRuntime { getActiveProjectId: () => string | undefined; initialProjectId: string | undefined; getNodes: () => FlowNode[]; getEdges: () => FlowEdge[]; directorSkills: Set<SkillId>; getDirectorSkillChars: () => number; addDirectorSkillChars: (delta: number) => void; signal?: AbortSignal; }
 
-export function executeBibleTool(name: 'get_production_state'|'load_director_skills'|'get_production_handbook'|'list_custom_skills'|'list_workflow_templates'|'inspect_workflow_template'|'save_workflow_template'|'update_workflow_template'|'delete_workflow_template'|'save_custom_skill'|'import_github_skill'|'analyze_youtube_video'|'save_story_dna'|'clone_story_variation'|'get_film_bible'|'update_film_bible', args: Record<string, any>, rt: BibleToolRuntime): any {
+export function executeBibleTool(name: 'get_production_state'|'load_director_skills'|'get_production_handbook'|'list_custom_skills'|'list_workflow_templates'|'inspect_workflow_template'|'save_workflow_template'|'update_workflow_template'|'delete_workflow_template'|'save_custom_skill'|'analyze_youtube_video'|'save_story_dna'|'clone_story_variation'|'get_film_bible'|'update_film_bible', args: Record<string, any>, rt: BibleToolRuntime): any {
   if (name === 'get_production_state') {
     const pid = rt.getActiveProjectId();
     if (!pid || pid !== rt.initialProjectId) return { success: false, error: 'PROJECT_REQUIRED_OR_CHANGED' };
@@ -120,16 +124,18 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     }
   }
   if (name === 'list_workflow_templates') {
+    const foldVi = (s: string) =>
+      s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
     const all = loadAllTemplates();
     const cat = typeof args.category === 'string' ? args.category : 'all';
-    const q = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+    const q = typeof args.query === 'string' ? foldVi(args.query.trim()) : '';
     const filtered = all.filter((tpl) => {
       if (cat !== 'all') {
         if (cat === 'custom' && tpl.category !== 'custom') return false;
         if (cat !== 'custom' && (tpl.templateKind ?? 'workflow') !== cat) return false;
       }
       if (!q) return true;
-      return `${tpl.id} ${tpl.title} ${tpl.description} ${tpl.tags.join(' ')}`.toLowerCase().includes(q);
+      return foldVi(`${tpl.id} ${tpl.title} ${tpl.description} ${tpl.tags.join(' ')}`).includes(q);
     });
     return {
       success: true,
@@ -156,6 +162,31 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     const tpl = loadAllTemplates().find((t) => t.id === tid);
     if (!tpl) return { success: false, error: 'TEMPLATE_NOT_FOUND', templateId: tid };
     const analysis = extractEditableTemplateSlots(tpl);
+    const INSPECT_CONFIG_KEYS = [
+      'model',
+      'mode',
+      'duration',
+      'aspectRatio',
+      'resolution',
+      'targetResolution',
+      'batchCount',
+      'index',
+      'gridFormat',
+      'gridSize',
+      'transition',
+      'fps',
+      'expectedClipCount',
+      'expectedDurationSeconds',
+      'clipDurationsSeconds',
+      'audioCrossfadeSeconds',
+      'normalizeAudioLoudness',
+      'processing',
+      'denoiseMode',
+      'preserveOriginal',
+      'fileName',
+      'format',
+      'autoDownload',
+    ] as const;
     return {
       success: true,
       template: {
@@ -166,26 +197,61 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
         isBuiltin: tpl.category !== 'custom',
         templateKind: analysis.templateKind,
         tags: tpl.tags,
+        variables: tpl.variables ?? [],
         defaultValues: tpl.defaultValues ?? {},
         promptTemplate: tpl.promptTemplate,
-        nodesSummary: tpl.nodes.map((n) => ({
-          id: n.id,
-          kind: n.data.kind,
-          title: n.data.title,
-          config: {
-            ...(n.data.config?.model ? { model: n.data.config.model } : {}),
-            ...(n.data.config?.duration ? { duration: n.data.config.duration } : {}),
-            ...(n.data.config?.aspectRatio ? { aspectRatio: n.data.config.aspectRatio } : {}),
-            ...(n.data.config?.transition ? { transition: n.data.config.transition } : {}),
-            ...(n.data.config?.prompt ? { promptPreview: String(n.data.config.prompt).slice(0, 260) } : {}),
-          },
-        })),
+        ...(tpl.durationSpec ? { durationSpec: tpl.durationSpec } : {}),
+        ...(tpl.durationFormula ? { durationFormula: tpl.durationFormula } : {}),
+        ...(tpl.sampleCharacterOutput ? { sampleCharacterOutput: tpl.sampleCharacterOutput } : {}),
+        nodesSummary: tpl.nodes.map((n) => {
+          const pickedConfig: Record<string, string> = {};
+          for (const key of INSPECT_CONFIG_KEYS) {
+            const val = n.data.config?.[key];
+            if (typeof val === 'string' && val.length > 0) {
+              pickedConfig[key] = val;
+            }
+          }
+          const fullPrompt = typeof n.data.config?.prompt === 'string' ? n.data.config.prompt : undefined;
+          return {
+            id: n.id,
+            kind: n.data.kind,
+            title: n.data.title,
+            config: {
+              ...pickedConfig,
+              ...(fullPrompt ? { prompt: fullPrompt, promptPreview: fullPrompt.slice(0, 260) } : {}),
+            },
+          };
+        }),
         edges: tpl.edges.map((e) => ({ source: e.source, sourceHandle: e.sourceHandle, target: e.target, targetHandle: e.targetHandle })),
       },
       editableAnalysis: analysis,
-      note: 'Use editableAnalysis.directConfigSlots and contentSlots to list customizable components clearly for the user or remix via plan_video_workflow preserving Google Flow constraints (1 camera move/clip, clean reference anchors, diegetic audio instead of per-clip BGM).',
+      note: 'Call apply_workflow_template(templateId, { mode, variables, promptOverrides }) to instantiate this exact verified Google Flow topology onto the Canvas without losing Upscale/Storyboard/Watermark/Select nodes.',
     };
   }
+  const sanitizeStringMap = (raw: unknown): VideoTemplateValues | undefined => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const entries = Object.entries(raw as Record<string, unknown>).filter(([, v]) => typeof v === 'string') as Array<
+      [string, string]
+    >;
+    return entries.length > 0 ? (Object.fromEntries(entries) as VideoTemplateValues) : undefined;
+  };
+  const syncPromptTemplateIntoNodes = (
+    nodes: readonly FlowNode[],
+    promptTemplate: string,
+  ): FlowNode[] => {
+    const trimmed = promptTemplate.trim();
+    if (!trimmed) return [...nodes];
+    const promptNodes = nodes.filter((n) => n.data?.kind === 'prompt');
+    if (promptNodes.length === 1) {
+      const targetId = promptNodes[0].id;
+      return nodes.map((n) =>
+        n.id === targetId
+          ? { ...n, data: { ...n.data, config: { ...n.data.config, prompt: trimmed } } }
+          : n,
+      );
+    }
+    return [...nodes];
+  };
   if (name === 'save_workflow_template') {
     const title = typeof args.title === 'string' ? args.title.trim() : '';
     if (!title) return { success: false, error: 'TEMPLATE_TITLE_REQUIRED' };
@@ -194,26 +260,53 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     const templateKind = args.templateKind === 'character' || args.templateKind === 'video' || args.templateKind === 'workflow'
       ? args.templateKind
       : 'workflow';
+    const safeDefaults = sanitizeStringMap(args.defaultValues);
+    const rawPromptTemplate = typeof args.promptTemplate === 'string' ? args.promptTemplate.trim() : '';
     if (sourceId) {
       const source = loadAllTemplates().find((t) => t.id === sourceId);
       if (!source) return { success: false, error: 'SOURCE_TEMPLATE_NOT_FOUND', sourceTemplateId: sourceId };
       try {
         const cloned = cloneAsCustomTemplate(source, title);
+        const hasOverrides = Boolean(
+          typeof args.description === 'string' ||
+            Array.isArray(args.tags) ||
+            args.templateKind ||
+            safeDefaults ||
+            rawPromptTemplate,
+        );
+        if (!hasOverrides) {
+          return { success: true, template: { id: cloned.id, title: cloned.title, category: cloned.category, templateKind: cloned.templateKind, nodeCount: cloned.nodes.length, edgeCount: cloned.edges.length } };
+        }
+        const syncedNodes = rawPromptTemplate ? syncPromptTemplateIntoNodes(cloned.nodes, rawPromptTemplate) : undefined;
+        const nextVars = rawPromptTemplate ? extractVariablesFromText(rawPromptTemplate) : undefined;
         const patched = updateCustomTemplate(cloned.id, {
           ...(typeof args.description === 'string' ? { description: args.description.trim() } : {}),
           ...(Array.isArray(args.tags) ? { tags } : {}),
           ...(args.templateKind ? { templateKind } : {}),
-          ...(args.defaultValues && typeof args.defaultValues === 'object' ? { defaultValues: args.defaultValues as VideoTemplateValues } : {}),
-          ...(typeof args.promptTemplate === 'string' ? { promptTemplate: args.promptTemplate } : {}),
-        }) ?? cloned;
+          ...(safeDefaults ? { defaultValues: safeDefaults } : {}),
+          ...(rawPromptTemplate ? { promptTemplate: rawPromptTemplate } : {}),
+          ...(nextVars && nextVars.length > 0 ? { variables: nextVars } : {}),
+          ...(syncedNodes ? { nodes: syncedNodes } : {}),
+        });
+        if (!patched) {
+          return { success: false, error: 'TEMPLATE_UPDATE_FAILED', templateId: cloned.id };
+        }
         return { success: true, template: { id: patched.id, title: patched.title, category: patched.category, templateKind: patched.templateKind, nodeCount: patched.nodes.length, edgeCount: patched.edges.length } };
       } catch (e) {
         return { success: false, error: 'TEMPLATE_STORAGE_WRITE_FAILED', message: e instanceof Error ? e.message : 'Failed to save custom template.' };
       }
     }
-    const nodes = rt.getNodes();
-    const edges = rt.getEdges();
-    if (nodes.length === 0) return { success: false, error: 'CANVAS_EMPTY_FOR_TEMPLATE' };
+    let nodes = rt.getNodes();
+    let edges = rt.getEdges();
+    if (nodes.length === 0) {
+      if (rawPromptTemplate) {
+        const built = buildTemplateNodesFromPromptTemplate(rawPromptTemplate, safeDefaults, templateKind);
+        nodes = built.nodes;
+        edges = built.edges;
+      } else {
+        return { success: false, error: 'CANVAS_EMPTY_FOR_TEMPLATE' };
+      }
+    }
     const activePid = rt.getActiveProjectId();
     const bible = activePid ? readFilmBible(activePid) : null;
     const inferredDefaults: VideoTemplateValues = {};
@@ -221,7 +314,7 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
       inferredDefaults['nhân_vật'] = bible.characters.map((c) => c.name).filter(Boolean).join(', ');
     } else {
       const refTitles = nodes
-        .filter((n) => (n.data?.kind === 'uploadImage' || n.data?.kind === 't2i') && n.data?.title)
+        .filter((n) => (n.data?.kind === 'imageInput' || n.data?.kind === 'uploadImage' || n.data?.kind === 't2i') && n.data?.title)
         .map((n) => String(n.data.title).replace(/^Ảnh\s*\d+\s*[·:-]?\s*/i, '').replace(/\s*[·-]\s*Phục hồi chi tiết$/i, '').trim())
         .filter(Boolean);
       const uniqueRefs = Array.from(new Set(refTitles)).slice(0, 4);
@@ -240,19 +333,22 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     if (aspectMatch) inferredDefaults['tỷ_lệ'] = aspectMatch;
     const mergedDefaults: VideoTemplateValues = {
       ...inferredDefaults,
-      ...(args.defaultValues && typeof args.defaultValues === 'object' ? (args.defaultValues as VideoTemplateValues) : {}),
+      ...(safeDefaults ?? {}),
     };
+    const promptVars = rawPromptTemplate ? extractVariablesFromText(rawPromptTemplate) : [];
+    const finalNodes = rawPromptTemplate ? syncPromptTemplateIntoNodes(nodes, rawPromptTemplate) : nodes;
     try {
       const created = saveCustomTemplate({
         title,
-        description: typeof args.description === 'string' ? args.description.trim() : `Mẫu quy trình tạo từ Canvas (${nodes.length} node).`,
+        description: typeof args.description === 'string' ? args.description.trim() : `Mẫu quy trình tạo từ Canvas (${finalNodes.length} node).`,
         category: 'custom',
         templateKind,
         tags,
-        nodes,
+        nodes: finalNodes,
         edges,
+        ...(promptVars.length > 0 ? { variables: promptVars } : {}),
         ...(Object.keys(mergedDefaults).length > 0 ? { defaultValues: mergedDefaults } : {}),
-        ...(typeof args.promptTemplate === 'string' ? { promptTemplate: args.promptTemplate } : {}),
+        ...(rawPromptTemplate ? { promptTemplate: rawPromptTemplate } : {}),
       });
       return { success: true, template: { id: created.id, title: created.title, category: created.category, templateKind: created.templateKind, nodeCount: created.nodes.length, edgeCount: created.edges.length } };
     } catch (e) {
@@ -269,13 +365,23 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     if (typeof args.description === 'string') updates.description = args.description.trim();
     if (args.templateKind === 'character' || args.templateKind === 'video' || args.templateKind === 'workflow') updates.templateKind = args.templateKind;
     if (Array.isArray(args.tags)) updates.tags = args.tags.map(String).filter(Boolean);
-    if (args.defaultValues && typeof args.defaultValues === 'object') updates.defaultValues = args.defaultValues as VideoTemplateValues;
-    if (typeof args.promptTemplate === 'string') updates.promptTemplate = args.promptTemplate;
+    const safeDefaults = sanitizeStringMap(args.defaultValues);
+    if (safeDefaults) updates.defaultValues = safeDefaults;
     if (args.syncFromCanvas === true) {
       const nodes = rt.getNodes();
       if (nodes.length === 0) return { success: false, error: 'CANVAS_EMPTY_FOR_TEMPLATE' };
       updates.nodes = nodes;
       updates.edges = rt.getEdges();
+    }
+    if (typeof args.promptTemplate === 'string') {
+      const nextPrompt = args.promptTemplate.trim();
+      updates.promptTemplate = nextPrompt;
+      const nextVars = extractVariablesFromText(nextPrompt);
+      if (nextVars.length > 0) updates.variables = nextVars;
+      const baseNodes = Array.isArray(updates.nodes) ? (updates.nodes as FlowNode[]) : existing.nodes;
+      if (nextPrompt) {
+        updates.nodes = syncPromptTemplateIntoNodes(baseNodes, nextPrompt);
+      }
     }
     try {
       const updated = updateCustomTemplate(tid, updates);
@@ -293,7 +399,6 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     const ok = deleteCustomTemplate(tid);
     return ok ? { success: true, deletedTemplateId: tid } : { success: false, error: 'TEMPLATE_DELETE_FAILED', templateId: tid };
   }
-  if (name === 'import_github_skill') { return inspectAndInstallGitHubSkill(String(args.url || ''), { autoInstall: args.autoInstall !== false, signal: rt.signal }).then((res) => ({ success: true, ...res })).catch((e) => ({ success: false, error: e instanceof Error ? e.message : 'GITHUB_SKILL_IMPORT_FAILED' })); }
   if (name === 'analyze_youtube_video') { return analyzeYoutubeVideo(String(args.url || ''), rt.signal).then((res) => ({ success: true, ...res })).catch((e) => ({ success: false, error: e instanceof Error ? e.message : 'YOUTUBE_ANALYSIS_FAILED' })); }
   if ((name === 'save_story_dna' || name === 'clone_story_variation') && (!rt.getActiveProjectId() || rt.getActiveProjectId() !== rt.initialProjectId)) return {success:false,error:'PROJECT_REQUIRED_OR_CHANGED'};
   if (name === 'save_story_dna') {

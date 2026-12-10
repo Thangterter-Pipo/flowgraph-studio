@@ -1,7 +1,16 @@
 import type { FlowEdge, FlowNode, FlowNodeData } from '../ui/studio/model';
 import { node, palette, paletteSpecForKind } from '../ui/studio/model';
 import { WorkflowReconciler, type WorkflowSnapshot } from '../engine/WorkflowReconciler';
-import { checkNodeConnectionSemantics, nodePortCatalog, portTypesCompatible } from '../ui/studio/ports';
+import {
+  checkNodeConnectionSemantics,
+  effectiveOutputPortType,
+  evaluateEdgeConnection,
+  findInvalidEdgesAfterMutation,
+  nodePortCatalog,
+  portTypesCompatible,
+  type NodeLike,
+} from '../ui/studio/ports';
+import { STUDIO_SUPPORTED_KINDS } from '../ui/studio/studioGraphValidation';
 import { validateGraph, type NodeSpecForValidation, type ValidationReport } from '../runtime/GraphValidator';
 import { estimateCreditConsumption } from '../engine/WorkflowPreflightEngine';
 import { checkDocumentedNodeCapability } from './knowledge/flowCapabilitySnapshot';
@@ -36,7 +45,6 @@ import {
   validateNewRequiredInputs,
   isLegacyPlanChunk,
   autoWireReferenceInputs,
-  validateSourcePortForConfig,
 } from './DirectorWorkflowArchitect';
 import { productionContext, saveProductionCheckpoint, type ProductionDescriptor } from './memory/ProductionStateStore';
 import { evaluateContinueSafety } from './policies/RecoveryPolicy';
@@ -54,6 +62,8 @@ import { BIBLE_TOOL_DEFS, executeBibleTool } from './tools/bibleTools';
 import { QC_REPAIR_TOOL_DEFS, executeQcRepairTool, type QcRepairState } from './tools/qcRepairTools';
 import { GRAPH_TOOL_DEFS } from './tools/graphTools';
 import { RENDER_TOOL_DEFS } from './tools/renderTools';
+import { loadAllTemplates, sanitizeTemplateNodes } from '../ui/studio/workflowTemplates';
+import { resolveTemplateWithVariables, type VideoTemplateValues } from '../ui/studio/videoTemplateVariables';
 
 export { MASTER_TOOL_DEFS, BIBLE_TOOL_DEFS, QC_REPAIR_TOOL_DEFS, GRAPH_TOOL_DEFS, RENDER_TOOL_DEFS };
 
@@ -345,6 +355,15 @@ interface AvailableNodesResult {
     description: string;
     reason: string;
   }>;
+  internalRunnableNodes?: Array<{
+    kind: string;
+    title: string;
+    runnable: boolean;
+    inputs: Array<{ id: string; type: string; required: boolean; multiple: boolean; connectable: boolean; configKey?: string; note?: string }>;
+    outputs: Array<{ id: string; type: string; connectable: boolean; note?: string }>;
+    note: string;
+  }>;
+  semanticRestrictions?: string[];
   totalKinds: number;
   note: string;
   practicalRules: string[];
@@ -399,6 +418,7 @@ type UpdateNodeConfigResult =
       nodeId: string;
       updatedConfig: Record<string, string>;
       invalidatedNodeIds: string[];
+      removedInvalidEdgeIds?: string[];
       mediaState: 'invalidated_pending_new_render' | 'unchanged';
     }
   | { success: false; error: string; message: string };
@@ -714,15 +734,15 @@ export class FlowGraphAgentToolRunner {
    */
   public async executeTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
     if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
-    if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
-    if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
+    if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'apply_workflow_template', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
+    if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'apply_workflow_template', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
     if (this.planAttempted && ['add_node', 'import_chat_image', 'generate_reference_image', 'upload_media_to_canvas', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
     if (this.authoredScreenplayRequired && !this.directorPlan && !this.appliedPlan && ['build_workflow','add_node','update_node_config','connect_nodes','request_render_approval','trigger_render'].includes(name))
       return {success:false,error:'AUTHORED_SCREENPLAY_PLAN_REQUIRED'};
     if (this.directorPlan && ['request_render_approval','trigger_render'].includes(name) && this.directorPlan.scriptReport.status!=='UNVERIFIED')
       return {success:false,error:'BUILD_VALIDATED_SCREENPLAY_FIRST'};
     if (this.planAttempted && !this.directorPlan && !this.appliedPlan && name === 'build_workflow') return { success: false, error: 'COMPILED_PLAN_REQUIRED', message: 'Repair the failed video plan before applying any workflow. ' + (this.planFailure ?? '') };
-    if (['build_workflow', 'build_planned_video', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
+    if (['build_workflow', 'build_planned_video', 'apply_workflow_template', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge',
       'remove_node', 'clear_canvas', 'auto_layout'].includes(name)) this.approvedRender = null;
     switch (name) {
       case 'get_master_sources':
@@ -747,7 +767,6 @@ export class FlowGraphAgentToolRunner {
       case 'update_workflow_template':
       case 'delete_workflow_template':
       case 'save_custom_skill':
-      case 'import_github_skill':
       case 'analyze_youtube_video':
       case 'save_story_dna':
       case 'clone_story_variation':
@@ -764,6 +783,8 @@ export class FlowGraphAgentToolRunner {
           }
           return result;
         }
+      case 'apply_workflow_template':
+        return this.toolApplyWorkflowTemplate(args, signal);
       case 'plan_video_workflow': {
         this.planAttempted = true;
         this.planFailure = undefined;
@@ -1147,6 +1168,26 @@ export class FlowGraphAgentToolRunner {
         defaultConfig: spec.config,
       };
     });
+    const paletteKinds = new Set(palette.map((s) => s.kind));
+    const internalRunnableNodes = runtimeCapabilityMatrix
+      .filter((row) => row.executor && !paletteKinds.has(row.kind))
+      .map((row) => {
+        const spec = paletteSpecForKind(row.kind);
+        const ports = nodePortCatalog[row.kind] || { inputs: [], outputs: [] };
+        return {
+          kind: row.kind,
+          title: spec?.title || row.kind,
+          runnable: true,
+          inputs: ports.inputs.map((p) => ({
+            id: p.id, type: p.type, required: Boolean(p.required), multiple: Boolean(p.multiple),
+            connectable: p.connectable !== false, configKey: p.configKey, note: p.note,
+          })),
+          outputs: ports.outputs.map((p) => ({
+            id: p.id, type: p.type, connectable: p.connectable !== false, note: p.note,
+          })),
+          note: row.note,
+        };
+      });
     const unavailableNodes = runtimeCapabilityMatrix
       .filter(row => !row.executor)
       .map(row => ({
@@ -1156,18 +1197,27 @@ export class FlowGraphAgentToolRunner {
       }));
     return {
       availableNodes: list,
+      internalRunnableNodes,
       unavailableNodes,
       totalKinds: list.length,
-      note: 'Catalog đọc từ palette/runtime hiện tại; không dùng node ẩn hoặc node thiếu executor. Chỉ dùng output connectable và cổng đúng kiểu. Tạo workflow nhiều cảnh bằng build_workflow, validate_graph trước khi báo thành công. Không tự render.',
+      note: 'Catalog đọc từ palette/runtime hiện tại; không dùng node thiếu executor. Chỉ dùng output connectable và cổng đúng kiểu. Tạo workflow nhiều cảnh bằng build_workflow, validate_graph trước khi báo thành công. Không tự render.',
+      semanticRestrictions: [
+        'STORYBOARD_REQUIRES_UPSCALE: KHÔNG nối trực tiếp t2i / imageSelect / imageUpscale(1K) / imageWatermarkRemove(từ t2i 1K) → storyboardSplit. Bắt buộc đặt Image Upscale (2K/4K) TRƯỚC Storyboard Split.',
+        'IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE: Image Upscale (2K/4K) chỉ nhận ảnh do Google Flow sinh ra (t2i / imageSelect / imageInput Flow UUID); KHÔNG nhận uploadImage, imageWatermarkRemove, imageUpscale, videoLastFrame, storyboardSplit hoặc imageInput cục bộ.',
+        'VIDEO_UPSCALE_REQUIRES_FLOW_CLIP: Video Upscale chỉ nhận clip video gốc từ Google Flow (t2v/i2v/interpolation/reference/extend/videoInput Flow UUID); KHÔNG nhận videoConcat, videoWatermarkRemove, videoUpscale hoặc videoInput cục bộ.',
+        'EXTEND_REQUIRES_FLOW_CLIP: Extend / Edit Video chỉ nhận clip video gốc từ Google Flow; đặt TRƯỚC Stitch / Video Upscale / Xóa Watermark.',
+      ],
       practicalRules: [
-        'i2v cần IMAGE vào cổng image và PROMPT vào cổng prompt (hoặc config.prompt nếu hợp lệ).',
-        't2i batchCount=1 dùng output image; batchCount>1 dùng output images và imageSelect.',
-        't2v/i2v.lastFrame không connectable; dùng videoLastFrame riêng.',
-        'videoConcat nhận nhiều VIDEO ở cổng videos, không tự tạo AUDIO.',
-        'audioInput không có executor; không hứa sản xuất soundtrack qua node chưa hỗ trợ.',
-        '4K upscale có thể cần tài khoản Ultra; không giả định entitlement.',
-        'Cấu hình duration/model phải đúng registry; Omni hiện có 3–15 giây ở các mode được hỗ trợ.',
-        'Nguồn imageInput/videoInput cần mediaId thực của đúng dự án.',
+        'i2v bắt buộc có ĐÚNG 1 trong 2: cổng image (1 ảnh Start) HOẶC cổng references (1–3 ảnh Ref) — KHÔNG nối cả hai cùng lúc (CONFLICTING_IMAGE_INPUTS), kèm prompt.',
+        'reference.references và i2v.references tối đa 3 ảnh tham chiếu (REFERENCE_LIMIT_EXCEEDED).',
+        't2i và t2v chỉ dùng config.customPrompt khi config.promptSource === "Custom"; mặc định phải nối dây vào cổng prompt.',
+        't2i batchCount=1 dùng output image; batchCount=2..4 dùng output images nối vào imageSelect.images (index phải < batchCount).',
+        'storyboardSplit gridFormat="2x2" chỉ xuất shot1..shot4 (không dùng shot5..shot9); gridFormat="3x3" xuất shot1..shot9.',
+        't2v/i2v.lastFrame và download.file không connectable; dùng videoLastFrame riêng để lấy khung cuối.',
+        'videoConcat chỉ nhận nhiều VIDEO ở cổng videos, không đọc prompt và không tự tạo AUDIO.',
+        'uploadImage (tạo bởi import_chat_image / upload_media_to_canvas / generate_reference_image) hợp lệ khi validate_graph nhưng không nối vào imageUpscale 2K/4K.',
+        '4K upscale có thể cần tài khoản Ultra; extend mặc định dùng Edit Video (Omni 1.2 Flash).',
+        'Nguồn imageInput/videoInput cần mediaId thực của đúng dự án; mediaInput chỉ nối vào IMAGE/VIDEO khớp config.mediaType.',
       ],
     };
   }
@@ -1227,7 +1277,11 @@ export class FlowGraphAgentToolRunner {
       planned.push(newNode);
     }
     let newEdges: FlowEdge[] = [];
-    const edgeKeys = new Set<string>();
+    const edgeKeys = new Set<string>(
+      mode === 'append'
+        ? previousEdges.map((e) => `${e.source}:${e.sourceHandle ?? ''}>${e.target}:${e.targetHandle ?? ''}`)
+        : [],
+    );
     for (const edge of inputEdges) {
       const existingSource = mode !== 'replace' && edge.source.startsWith('existing:') ? previousNodes.find(n => n.id === edge.source.slice(9)) : undefined;
       const existingTarget = mode !== 'replace' && edge.target.startsWith('existing:') ? previousNodes.find(n => n.id === edge.target.slice(9)) : undefined;
@@ -1238,21 +1292,30 @@ export class FlowGraphAgentToolRunner {
       const targetNodeObj = (existingTarget ?? planned.find(n => n.id === dst))!;
       const sourceKind = sourceNodeObj.data.kind;
       const targetKind = targetNodeObj.data.kind;
-      const output = nodePortCatalog[sourceKind]?.outputs.find(p => p.id === edge.sourceHandle && p.connectable !== false);
-      const input = nodePortCatalog[targetKind]?.inputs.find(p => p.id === edge.targetHandle && p.connectable !== false);
-      if (!output || !input || !portTypesCompatible(output.type, input.type)) {
-        return { success: false, error: 'INVALID_EDGE_PORT', message: 'Cổng nối không hợp lệ: ' + edge.source + '.' + edge.sourceHandle + ' → ' + edge.target + '.' + edge.targetHandle };
+      const srcHandle = edge.sourceHandle.trim();
+      const dstHandle = edge.targetHandle.trim();
+      const output = nodePortCatalog[sourceKind]?.outputs.find(p => p.id === srcHandle && p.connectable !== false);
+      const input = nodePortCatalog[targetKind]?.inputs.find(p => p.id === dstHandle && p.connectable !== false);
+      const effectiveOutType = output ? effectiveOutputPortType(sourceNodeObj.data, output) : undefined;
+      if (!output || !input || !effectiveOutType || !portTypesCompatible(effectiveOutType, input.type)) {
+        const validOut = (nodePortCatalog[sourceKind]?.outputs ?? []).filter(p => p.connectable !== false).map(p => p.id).join(', ') || '(none)';
+        const validIn = (nodePortCatalog[targetKind]?.inputs ?? []).filter(p => p.connectable !== false).map(p => p.id).join(', ') || '(none)';
+        return {
+          success: false,
+          error: 'INVALID_EDGE_PORT',
+          message: `Cổng nối không hợp lệ: ${edge.source}.${srcHandle} → ${edge.target}.${dstHandle} (${sourceKind} outputs: [${validOut}]; ${targetKind} inputs: [${validIn}]).`,
+        };
       }
       const semantic = checkNodeConnectionSemantics(sourceNodeObj.data, targetNodeObj.data);
       if (!semantic.compatible) {
         return { success: false, error: semantic.code ?? 'INCOMPATIBLE_NODE_CONNECTION', message: semantic.reason ?? ('Không thể nối ' + sourceKind + ' → ' + targetKind) };
       }
-      const key = src + ':' + edge.sourceHandle + '>' + dst + ':' + edge.targetHandle;
+      const key = src + ':' + srcHandle + '>' + dst + ':' + dstHandle;
       if (edgeKeys.has(key)) return { success: false, error: 'DUPLICATE_EDGE', message: 'Dây nối trùng: ' + key };
       edgeKeys.add(key);
       newEdges.push({
         id: 'e_' + key.replace(/[^a-zA-Z0-9]/g, '_'), source: src,
-        sourceHandle: edge.sourceHandle, target: dst, targetHandle: edge.targetHandle, type: 'default'
+        sourceHandle: srcHandle, target: dst, targetHandle: dstHandle, type: 'default'
       });
     }
     // Compiled plans already contain their complete reference bindings. Legacy
@@ -1283,9 +1346,21 @@ export class FlowGraphAgentToolRunner {
       // Only explicitly AI-owned nodes can be removed automatically. Legacy nodes may
       // participate as exact reuse candidates but remain protected from implicit deletion.
       const ownedIds = new Set(previousNodes.filter(n => n.data.createdBy === 'ai' && !n.data.locked && !n.data.pinned).map(n => n.id));
-      const externalIds = new Set(newEdges.filter(e => existingIds.has(e.source)).map(e => e.source));
+      const externalIds = new Set<string>();
+      for (const e of newEdges) {
+        if (existingIds.has(e.source)) externalIds.add(e.source);
+        if (existingIds.has(e.target)) externalIds.add(e.target);
+      }
       let grow = true;
-      while (grow) { grow = false; for (const e of previousEdges) if (externalIds.has(e.target) && !externalIds.has(e.source)) { externalIds.add(e.source); grow = true; } }
+      while (grow) {
+        grow = false;
+        for (const e of previousEdges) {
+          if (externalIds.has(e.target) && !externalIds.has(e.source)) {
+            externalIds.add(e.source);
+            grow = true;
+          }
+        }
+      }
       const externalNodes = previousNodes.filter(n => externalIds.has(n.id));
       const externalEdges = previousEdges.filter(e => externalIds.has(e.source) && externalIds.has(e.target));
       try {
@@ -1333,7 +1408,7 @@ export class FlowGraphAgentToolRunner {
     const inputErrors = validateNewRequiredInputs(nodeSpecs.filter(n => [...aliases.values()].includes(n.id)), candidateEdges);
     const report = validateGraph(nodeSpecs, candidateEdges, {
       activeProject: this.ctx.getActiveProject() || { projectId: 'preview-project' },
-      supportedKinds: new Set(runtimeCapabilityMatrix.filter(row => row.executor).map(row => row.kind)),
+      supportedKinds: STUDIO_SUPPORTED_KINDS,
       modelResolver: registryModelResolver,
     });
     inputErrors.push(...referenceRepair.issues);
@@ -1400,6 +1475,163 @@ export class FlowGraphAgentToolRunner {
       addedNodes: reconciliation?.added ?? planned.length, addedEdges: reconciliation?.edgeAdds ?? newEdges.length, reconciliation, autoWiredRefCount: referenceRepair.repairs.length, referenceRepairs: referenceRepair.repairs,
       aliases: Object.fromEntries(aliases), warnings: report.warnings,
       message: 'Đã dựng và xác minh toàn bộ workflow; chưa kích hoạt render.'
+    };
+  }
+
+  private async toolApplyWorkflowTemplate(args: Record<string, unknown>, signal?: AbortSignal) {
+    if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
+    if (this.ctx.getRunStatus?.() === 'running' || this.ctx.getNodes().some((n) => n.data.status === 'running' || n.data.status === 'queued')) {
+      return { success: false, error: 'WORKFLOW_RUNTIME_BUSY' };
+    }
+    const tid = typeof args.templateId === 'string' ? args.templateId.trim() : '';
+    const tpl = loadAllTemplates().find((t) => t.id === tid);
+    if (!tpl) return { success: false, error: 'TEMPLATE_NOT_FOUND', templateId: tid };
+
+    const mode: 'replace' | 'append' = args.mode === 'append' ? 'append' : 'replace';
+    const rawVars =
+      args.variables && typeof args.variables === 'object' && !Array.isArray(args.variables)
+        ? (Object.fromEntries(
+            Object.entries(args.variables as Record<string, unknown>).filter(([, v]) => typeof v === 'string'),
+          ) as VideoTemplateValues)
+        : {};
+    const promptOverrides =
+      args.promptOverrides && typeof args.promptOverrides === 'object' && !Array.isArray(args.promptOverrides)
+        ? (Object.fromEntries(
+            Object.entries(args.promptOverrides as Record<string, unknown>).filter(([, v]) => typeof v === 'string'),
+          ) as Record<string, string>)
+        : {};
+
+    const resolved = resolveTemplateWithVariables(tpl, rawVars);
+    const sanitized = sanitizeTemplateNodes(resolved.nodes).map((n) => {
+      const override = n.data.kind === 'prompt' ? promptOverrides[n.id] : undefined;
+      const withPrompt =
+        typeof override === 'string' && override.trim()
+          ? { ...n, data: { ...n.data, config: { ...n.data.config, prompt: override.trim() } } }
+          : n;
+      return this.applyEffectiveServiceTier(withPrompt);
+    });
+    const templateEdges: FlowEdge[] = JSON.parse(JSON.stringify(resolved.edges));
+
+    const previousNodes = this.ctx.getNodes();
+    const previousEdges = this.ctx.getEdges();
+    const originalIdentity = this.graphIdentity();
+
+    let candidateNodes: FlowNode[];
+    let candidateEdges: FlowEdge[];
+    let appliedNodeIds: string[];
+
+    if (mode === 'append' && previousNodes.length > 0) {
+      const existingIds = new Set(previousNodes.map((n) => n.id));
+      const existingEdgeIds = new Set(previousEdges.map((e) => e.id));
+      const maxX = Math.max(...previousNodes.map((n) => n.position.x));
+      const minTplX = Math.min(...sanitized.map((n) => n.position.x));
+      const offsetX = maxX + 480 - minTplX;
+      const suffix = `${Date.now().toString(36).slice(-4)}`;
+      const idMap = new Map<string, string>();
+      const remappedNodes = sanitized.map((n) => {
+        let nextId = existingIds.has(n.id) ? `${n.id}_${suffix}` : n.id;
+        let counter = 2;
+        while (existingIds.has(nextId)) {
+          nextId = `${n.id}_${suffix}_${counter++}`;
+        }
+        existingIds.add(nextId);
+        idMap.set(n.id, nextId);
+        return {
+          ...n,
+          id: nextId,
+          position: { x: Math.round(n.position.x + offsetX), y: n.position.y },
+        };
+      });
+      const remappedEdges = templateEdges.map((e) => {
+        let nextEdgeId = existingEdgeIds.has(e.id) ? `${e.id}_${suffix}` : e.id;
+        let counter = 2;
+        while (existingEdgeIds.has(nextEdgeId)) {
+          nextEdgeId = `${e.id}_${suffix}_${counter++}`;
+        }
+        existingEdgeIds.add(nextEdgeId);
+        return {
+          ...e,
+          id: nextEdgeId,
+          source: idMap.get(e.source) ?? e.source,
+          target: idMap.get(e.target) ?? e.target,
+        };
+      });
+      candidateNodes = [...previousNodes, ...remappedNodes];
+      candidateEdges = [...previousEdges, ...remappedEdges];
+      appliedNodeIds = remappedNodes.map((n) => n.id);
+    } else {
+      candidateNodes = sanitized;
+      candidateEdges = templateEdges;
+      appliedNodeIds = sanitized.map((n) => n.id);
+    }
+
+    const activeProject = this.ctx.getActiveProject();
+    const report = validateGraph(this.buildNodeSpecsForValidation(candidateNodes), candidateEdges, {
+      activeProject: activeProject ?? { projectId: 'template-preview' },
+      supportedKinds: STUDIO_SUPPORTED_KINDS,
+    });
+    if (!report.valid) {
+      return {
+        success: false,
+        validated: false,
+        error: 'WORKFLOW_VALIDATION_FAILED',
+        errors: report.errors.map((e) => ({ code: e.code, message: e.message, nodeIds: e.nodeIds })),
+        warnings: report.warnings,
+      };
+    }
+
+    if (mode === 'replace' && (previousNodes.length > 0 || previousEdges.length > 0)) {
+      if (!this.ctx.onRequestApproval) {
+        return { success: false, requiresApproval: true, message: 'Cần xác nhận trước khi thay thế workflow hiện tại bằng mẫu.' };
+      }
+      const approved = await this.ctx.onRequestApproval({
+        id: 'apply_tpl_' + Date.now(),
+        kind: 'destructive',
+        title: `Áp dụng mẫu "${tpl.title}"?`,
+        summary: `Thay thế ${previousNodes.length} node hiện tại bằng mẫu "${tpl.title}" (${sanitized.length} node, ${templateEdges.length} dây nối).`,
+        scenes: [],
+        nodeCount: previousNodes.length,
+        edgeCount: previousEdges.length,
+        graphSnapshot: { nodes: previousNodes, edges: previousEdges },
+      });
+      if (!approved) return { success: false, cancelled: true, message: 'Đã giữ nguyên canvas.' };
+      if (this.graphIdentity() !== originalIdentity) {
+        return { success: false, reason: 'STALE_GRAPH', message: 'Canvas đã thay đổi trong lúc chờ xác nhận.' };
+      }
+    }
+
+    if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
+    if (this.ctx.getRunStatus?.() === 'running' || this.ctx.getNodes().some((n) => n.data.status === 'running' || n.data.status === 'queued')) {
+      return { success: false, error: 'WORKFLOW_RUNTIME_BUSY' };
+    }
+
+    this.ctx.onBeforeGraphMutation?.('apply_workflow_template');
+    if (this.ctx.commitGraph) {
+      if (!this.ctx.commitGraph(candidateNodes, candidateEdges)) {
+        return { success: false, error: 'WORKFLOW_COMMIT_REJECTED', message: 'Canvas owner changed before commit.' };
+      }
+    } else {
+      this.ctx.setNodes(() => candidateNodes);
+      this.ctx.setEdges(() => candidateEdges);
+    }
+
+    return {
+      success: true,
+      changed: true,
+      validated: true,
+      templateId: tpl.id,
+      title: tpl.title,
+      mode,
+      nodeCount: candidateNodes.length,
+      edgeCount: candidateEdges.length,
+      addedNodes: sanitized.length,
+      addedEdges: templateEdges.length,
+      appliedNodeIds,
+      warnings: report.warnings,
+      message:
+        mode === 'append'
+          ? `Đã chèn thêm mẫu "${tpl.title}" (${sanitized.length} node) vào canvas; chưa kích hoạt render.`
+          : `Đã nạp nguyên vẹn mẫu "${tpl.title}" (${sanitized.length} node) lên canvas; chưa kích hoạt render.`,
     };
   }
 
@@ -1682,8 +1914,17 @@ export class FlowGraphAgentToolRunner {
       : (fileName.length > 28 ? `${fileName.slice(0, 26)}…` : fileName);
 
     if (existingTarget && (existingTarget.data.kind === 'uploadImage' || existingTarget.data.kind === 'imageInput')) {
-      const downstream = collectDownstreamNodeIds([existingTarget.id], this.ctx.getEdges());
+      const currentEdges = this.ctx.getEdges();
+      const downstream = collectDownstreamNodeIds([existingTarget.id], currentEdges);
       downstream.delete(existingTarget.id);
+      const nextLikes: NodeLike[] = currentNodes.map((n) => ({
+        id: n.id,
+        kind: n.data.kind,
+        config: n.id === existingTarget.id
+          ? { ...n.data.config, source: fileName, fileName, mediaId: localMediaId, mediaType: 'IMAGE' }
+          : n.data.config,
+      }));
+      const invalidEdges = findInvalidEdgesAfterMutation(new Set([existingTarget.id]), nextLikes, currentEdges);
       this.ctx.onBeforeGraphMutation?.(mutationKind);
       this.ctx.setNodes((prev) => {
         const patched = prev.map((n) => (
@@ -1720,6 +1961,9 @@ export class FlowGraphAgentToolRunner {
         ));
         return downstream.size > 0 ? resetRuntimeStateForNodes(patched, downstream) : patched;
       });
+      if (invalidEdges.size > 0) {
+        this.ctx.setEdges((prev) => prev.filter((e) => !invalidEdges.has(e.id)));
+      }
       return {
         success: true,
         updatedExisting: true,
@@ -1729,6 +1973,7 @@ export class FlowGraphAgentToolRunner {
         mediaId: localMediaId,
         fileName,
         mimeType,
+        ...(invalidEdges.size > 0 ? { removedInvalidEdgeIds: [...invalidEdges] } : {}),
       };
     }
 
@@ -1761,16 +2006,20 @@ export class FlowGraphAgentToolRunner {
     this.ctx.setNodes((prev) => [...prev, newNode]);
 
     let connectedTo: { nodeId: string; handle: string } | undefined;
+    let connectionWarning: string | undefined;
     if (existingTarget) {
       const requestedHandle = typeof args.targetHandle === 'string' && args.targetHandle.trim()
         ? args.targetHandle.trim()
         : undefined;
       const spec = nodePortCatalog[existingTarget.data.kind];
+      const existingTargetEdges = this.ctx.getEdges().filter((e) => e.target === existingTarget.id);
       const defaultHandle = existingTarget.data.kind === 't2i' || existingTarget.data.kind === 'reference'
         ? 'references'
-        : existingTarget.data.kind === 'interpolation'
-          ? 'startImage'
-          : spec?.inputs.find((p) => p.type === 'IMAGE' || p.type === 'MEDIA')?.id;
+        : existingTarget.data.kind === 'i2v'
+          ? (existingTargetEdges.some((e) => e.targetHandle === 'references') ? 'references' : 'image')
+          : existingTarget.data.kind === 'interpolation'
+            ? (existingTargetEdges.some((e) => e.targetHandle === 'startImage') ? 'endImage' : 'startImage')
+            : spec?.inputs.find((p) => p.type === 'IMAGE' || p.type === 'MEDIA')?.id;
       const chosenHandle = requestedHandle ?? defaultHandle;
       if (chosenHandle) {
         try {
@@ -1781,8 +2030,8 @@ export class FlowGraphAgentToolRunner {
             targetHandle: chosenHandle,
           });
           connectedTo = { nodeId: existingTarget.id, handle: chosenHandle };
-        } catch {
-          // Leave the imported uploadImage node on canvas even if target handle rejected.
+        } catch (err) {
+          connectionWarning = err instanceof Error ? err.message : 'Không thể tự động nối vào node đích.';
         }
       }
     }
@@ -1796,6 +2045,7 @@ export class FlowGraphAgentToolRunner {
       fileName,
       mimeType,
       ...(connectedTo ? { connectedTo } : {}),
+      ...(connectionWarning ? { connectionWarning } : {}),
     };
   }
 
@@ -1900,16 +2150,20 @@ export class FlowGraphAgentToolRunner {
     this.ctx.setNodes((prev) => [...prev, newNode]);
 
     let connectedTo: { nodeId: string; handle: string } | undefined;
+    let connectionWarning: string | undefined;
     if (existingTarget) {
       const requestedHandle = typeof args.targetHandle === 'string' && args.targetHandle.trim()
         ? args.targetHandle.trim()
         : undefined;
       const spec = nodePortCatalog[existingTarget.data.kind];
+      const existingTargetEdges = this.ctx.getEdges().filter((e) => e.target === existingTarget.id);
       const defaultHandle = existingTarget.data.kind === 't2i' || existingTarget.data.kind === 'reference'
         ? 'references'
-        : existingTarget.data.kind === 'interpolation'
-          ? 'startImage'
-          : spec?.inputs.find((p) => p.type === 'IMAGE' || p.type === 'MEDIA')?.id;
+        : existingTarget.data.kind === 'i2v'
+          ? (existingTargetEdges.some((e) => e.targetHandle === 'references') ? 'references' : 'image')
+          : existingTarget.data.kind === 'interpolation'
+            ? (existingTargetEdges.some((e) => e.targetHandle === 'startImage') ? 'endImage' : 'startImage')
+            : spec?.inputs.find((p) => p.type === 'IMAGE' || p.type === 'MEDIA')?.id;
       const chosenHandle = requestedHandle ?? defaultHandle;
       if (chosenHandle) {
         try {
@@ -1920,7 +2174,9 @@ export class FlowGraphAgentToolRunner {
             targetHandle: chosenHandle,
           });
           connectedTo = { nodeId: existingTarget.id, handle: chosenHandle };
-        } catch { /* leave node on canvas */ }
+        } catch (err) {
+          connectionWarning = err instanceof Error ? err.message : 'Không thể tự động nối vào node đích.';
+        }
       }
     }
 
@@ -1934,6 +2190,7 @@ export class FlowGraphAgentToolRunner {
       model: generated.model,
       size: generated.size,
       ...(connectedTo ? { connectedTo } : {}),
+      ...(connectionWarning ? { connectionWarning } : {}),
       message: connectedTo
         ? `Đã sinh ảnh tham chiếu (${generated.model}, ${generated.size}) thành node uploadImage (${newNode.id}) và nối vào ${connectedTo.nodeId}.${connectedTo.handle}.`
         : `Đã sinh ảnh tham chiếu (${generated.model}, ${generated.size}) thành node uploadImage (${newNode.id}). Có thể truyền referenceNodeId="${newNode.id}" hoặc nối vào i2v/reference.`,
@@ -1985,6 +2242,14 @@ export class FlowGraphAgentToolRunner {
       );
 
     const nextTitle = typeof args.title === 'string' && args.title ? args.title : undefined;
+    const nextLikes: NodeLike[] = currentNodes.map((n) => ({
+      id: n.id,
+      kind: n.data.kind,
+      config: n.id === nodeId ? updatedConfig : n.data.config,
+    }));
+    const invalidEdgeIds = configChanged
+      ? findInvalidEdgesAfterMutation(new Set([nodeId]), nextLikes, currentEdges)
+      : new Set<string>();
     this.ctx.onBeforeGraphMutation?.('update_node_config');
     this.ctx.setNodes((prev) => {
       const patched = prev.map((n) => {
@@ -2006,21 +2271,25 @@ export class FlowGraphAgentToolRunner {
       // prompt while still showing its predecessor's provider video ID.
       return configChanged ? resetRuntimeStateForNodes(synced, affected) : synced;
     });
+    if (invalidEdgeIds.size > 0) {
+      this.ctx.setEdges((prev) => prev.filter((e) => !invalidEdgeIds.has(e.id)));
+    }
 
     return {
       success: true,
       nodeId,
       updatedConfig,
       invalidatedNodeIds: [...affected],
+      ...(invalidEdgeIds.size > 0 ? { removedInvalidEdgeIds: [...invalidEdgeIds] } : {}),
       mediaState: configChanged ? 'invalidated_pending_new_render' : 'unchanged',
     };
   }
 
   private toolConnectNodes(args: Record<string, unknown>): ConnectNodesResult {
-    const sourceNodeId = typeof args.sourceNodeId === 'string' ? args.sourceNodeId : '';
-    const sourceHandle = typeof args.sourceHandle === 'string' ? args.sourceHandle : '';
-    const targetNodeId = typeof args.targetNodeId === 'string' ? args.targetNodeId : '';
-    const targetHandle = typeof args.targetHandle === 'string' ? args.targetHandle : '';
+    const sourceNodeId = typeof args.sourceNodeId === 'string' ? args.sourceNodeId.trim() : '';
+    const sourceHandleRaw = typeof args.sourceHandle === 'string' ? args.sourceHandle.trim() : '';
+    const targetNodeId = typeof args.targetNodeId === 'string' ? args.targetNodeId.trim() : '';
+    const targetHandleRaw = typeof args.targetHandle === 'string' ? args.targetHandle.trim() : '';
 
     const nodes = this.ctx.getNodes();
     const sourceNode = nodes.find((n) => n.id === sourceNodeId);
@@ -2029,75 +2298,31 @@ export class FlowGraphAgentToolRunner {
     if (!sourceNode) throw codedError('NODE_NOT_FOUND', `Node nguồn ID "${String(args.sourceNodeId)}" không tồn tại.`);
     if (!targetNode) throw codedError('NODE_NOT_FOUND', `Node đích ID "${String(args.targetNodeId)}" không tồn tại.`);
 
-    const sourceSpec = nodePortCatalog[sourceNode.data.kind];
-    const targetSpec = nodePortCatalog[targetNode.data.kind];
-
-    if (!sourceSpec) throw codedError('PORT_SPEC_NOT_FOUND', `Không tìm thấy cấu hình cổng cho loại node "${sourceNode.data.kind}".`);
-    if (!targetSpec) throw codedError('PORT_SPEC_NOT_FOUND', `Không tìm thấy cấu hình cổng cho loại node "${targetNode.data.kind}".`);
-
-    const sourcePort = sourceSpec.outputs.find((p) => p.id === sourceHandle && p.connectable !== false);
-    const targetPort = targetSpec.inputs.find((p) => p.id === targetHandle && p.connectable !== false);
-
-    if (!sourcePort) {
-      throw codedError('INVALID_PORT_HANDLE', `Cổng ra "${sourceHandle}" không hợp lệ hoặc không thể nối trên node "${sourceNode.data.title}" (${sourceNode.data.kind}). Các cổng ra hợp lệ: ${sourceSpec.outputs.filter((p) => p.connectable !== false).map((p) => p.id).join(', ')}`);
+    if (!nodePortCatalog[sourceNode.data.kind]) {
+      throw codedError('PORT_SPEC_NOT_FOUND', `Không tìm thấy cấu hình cổng cho loại node "${sourceNode.data.kind}".`);
     }
-    if (!targetPort) {
-      throw codedError('INVALID_PORT_HANDLE', `Cổng vào "${targetHandle}" không hợp lệ hoặc không thể nối trên node "${targetNode.data.title}" (${targetNode.data.kind}). Các cổng vào hợp lệ: ${targetSpec.inputs.filter((p) => p.connectable !== false).map((p) => p.id).join(', ')}`);
-    }
-
-    if (sourceNodeId === targetNodeId) {
-      throw codedError('SELF_CONNECTION_FORBIDDEN', 'Không thể nối một node vào chính nó.');
-    }
-
-    const portIssue = validateSourcePortForConfig(sourceNode.data.kind, sourceNode.data.config, sourceHandle);
-    if (portIssue?.code === 'BATCH_OUTPUT_PORT_MISMATCH') {
-      throw codedError(portIssue.code, `T2I batchCount=${portIssue.batchCount} chỉ xuất cổng "${portIssue.validHandle}", không thể nối "${sourceHandle}".`);
-    }
-    if (portIssue?.code === 'STORYBOARD_2X2_HANDLE_UNSUPPORTED') {
-      throw codedError(portIssue.code, `Storyboard 2x2 chỉ có shot1..shot4, không có cổng "${sourceHandle}".`);
+    if (!nodePortCatalog[targetNode.data.kind]) {
+      throw codedError('PORT_SPEC_NOT_FOUND', `Không tìm thấy cấu hình cổng cho loại node "${targetNode.data.kind}".`);
     }
 
     const existingEdges = this.ctx.getEdges();
-    if (
-      existingEdges.some(
-        (e) =>
-          e.source === sourceNodeId &&
-          e.sourceHandle === sourceHandle &&
-          e.target === targetNodeId &&
-          e.targetHandle === targetHandle,
-      )
-    ) {
-      throw codedError('DUPLICATE_EDGE', 'Đường nối này đã tồn tại giữa hai cổng đã chọn.');
-    }
-    if (!targetPort.multiple && existingEdges.some((e) => e.target === targetNodeId && e.targetHandle === targetHandle)) {
-      throw codedError('SINGLE_PORT_OCCUPIED', `Cổng vào "${targetHandle}" của node "${targetNode.data.title}" chỉ nhận 1 dây nối và đã được kết nối.`);
-    }
-    if (targetNode.data.kind === 'reference' && targetHandle === 'references'
-      && existingEdges.filter((e) => e.target === targetNodeId && e.targetHandle === 'references').length >= 3) {
-      throw codedError('REFERENCE_LIMIT_EXCEEDED', 'Reference Video chỉ nhận tối đa 3 ảnh tham chiếu.');
-    }
-    const seen = new Set<string>([targetNodeId]);
-    const queue = [targetNodeId];
-    while (queue.length > 0) {
-      const cur = queue.shift()!;
-      if (cur === sourceNodeId) {
-        throw codedError('CYCLE_DETECTED', 'Kết nối này tạo vòng lặp (cycle) trong workflow.');
-      }
-      for (const e of existingEdges) {
-        if (e.source === cur && !seen.has(e.target)) {
-          seen.add(e.target);
-          queue.push(e.target);
-        }
-      }
+    const nodesById = new Map<string, NodeLike>(
+      nodes.map((n) => [n.id, { id: n.id, kind: n.data.kind, config: n.data.config }]),
+    );
+    const checked = evaluateEdgeConnection({
+      sourceNode: { id: sourceNode.id, kind: sourceNode.data.kind, config: sourceNode.data.config },
+      targetNode: { id: targetNode.id, kind: targetNode.data.kind, config: targetNode.data.config },
+      sourceHandle: sourceHandleRaw,
+      targetHandle: targetHandleRaw,
+      edges: existingEdges,
+      supportedKinds: STUDIO_SUPPORTED_KINDS,
+      nodesById,
+    });
+    if (!checked.ok) {
+      throw codedError(checked.code, checked.reason);
     }
 
-    if (!portTypesCompatible(sourcePort.type, targetPort.type)) {
-      throw codedError('PORT_TYPE_MISMATCH', `Không tương thích kiểu dữ liệu: Cổng ra "${sourceHandle}" (${sourcePort.type}) không thể nối vào cổng vào "${targetHandle}" (${targetPort.type}).`);
-    }
-    const semantic = checkNodeConnectionSemantics(sourceNode.data, targetNode.data);
-    if (!semantic.compatible) {
-      throw codedError(semantic.code || 'INCOMPATIBLE_NODE_CONNECTION', semantic.reason ?? `Không thể nối "${sourceNode.data.kind}" → "${targetNode.data.kind}".`);
-    }
+    const { sourceHandle, targetHandle, sourcePort } = checked;
 
     const strokeColor =
       sourcePort.type === 'PROMPT'
@@ -2283,15 +2508,10 @@ export class FlowGraphAgentToolRunner {
     const edges = this.ctx.getEdges();
     const activeProject = this.ctx.getActiveProject();
     const nodeSpecs = this.buildNodeSpecsForValidation(nodes);
-    const supportedKinds = new Set(
-      palette
-        .filter((p) => !p.paletteDisabled && runtimeCapabilityMatrix.some((row) => row.kind === p.kind && row.executor))
-        .map((p) => p.kind),
-    );
 
     const report = validateGraph(nodeSpecs, edges, {
       activeProject,
-      supportedKinds,
+      supportedKinds: STUDIO_SUPPORTED_KINDS,
       modelResolver: registryModelResolver,
     });
     const capabilityWarnings = nodes

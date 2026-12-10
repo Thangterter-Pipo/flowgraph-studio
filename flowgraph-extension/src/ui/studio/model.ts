@@ -191,7 +191,7 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'green',
     group: 'Video',
     preview: 'video',
-    config: { model: 'Veo 3.1 - Lite', serviceTier: 'SERVICE_TIER_INTERMEDIATE', mode: 'Extend Forward', duration: '8 seconds', aspectRatio: '16:9 (Landscape)', frameRate: '24 fps', videoSource: 'Input MediaRef' },
+    config: { model: 'Omni 1.2 Flash', usageKey: 'abra_edit', serviceTier: 'SERVICE_TIER_INTERMEDIATE', mode: 'Edit Video', aspectRatio: '16:9 (Landscape)', resolution: '720p', frameRate: '24 fps', videoSource: 'Input MediaRef' },
   },
   {
     kind: 'interpolation',
@@ -360,13 +360,23 @@ const allPaletteSpecs: PaletteSpec[] = [
     group: 'Utility',
     config: { note: 'Add workflow documentation here.' },
   },
+  {
+    kind: 'audioInput',
+    title: 'Audio Input',
+    subtitle: 'Coming soon · audio runtime not verified',
+    tone: 'orange',
+    group: 'Utility',
+    experimental: true,
+    paletteDisabled: true,
+    config: { mediaId: '', mediaType: 'AUDIO' },
+  },
 ];
 
 const runnableKinds = new Set(
   runtimeCapabilityMatrix.filter((row) => row.executor).map((row) => row.kind),
 );
 
-const HIDDEN_NEW_WORKFLOW_KINDS = new Set(['uploadImage', 'mediaInput']);
+const HIDDEN_NEW_WORKFLOW_KINDS = new Set(['uploadImage', 'mediaInput', 'audioInput']);
 
 export const palette: PaletteSpec[] = allPaletteSpecs.filter((spec) => {
   if (HIDDEN_NEW_WORKFLOW_KINDS.has(spec.kind)) return false;
@@ -427,7 +437,7 @@ export const initialNodes: FlowNode[] = [
   node('3', 'i2v', 740, 140, {
     config: {
       model: 'Omni 1.2 Flash',
-      mode: 'Thành phần',
+      mode: 'Khung hình',
       serviceTier: 'SERVICE_TIER_INTERMEDIATE',
       duration: '8 seconds',
       aspectRatio: '16:9',

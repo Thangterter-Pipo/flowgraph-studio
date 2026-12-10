@@ -112,7 +112,7 @@ export function extractMentionedTemplates(
   const byId = new Map(options.map((o) => [o.id.toLowerCase(), o]));
   const found: TemplateMentionOption[] = [];
   const seen = new Set<string>();
-  const tokenRe = /(^|\s)@([a-zA-Z0-9][a-zA-Z0-9._:-]{1,64})(?=$|\s|[,.;:!?])/g;
+  const tokenRe = /(^|[\s("'[])@([a-zA-Z0-9][a-zA-Z0-9._:-]{1,64})(?=$|[\s,.;:!?)"'\]])/g;
   let m: RegExpExecArray | null;
   while ((m = tokenRe.exec(text)) !== null) {
     const opt = byId.get(m[2].toLowerCase());
@@ -138,7 +138,7 @@ export function expandTemplateMentionsForDirector(
     '[TEMPLATE_MENTION — GOOGLE FLOW]',
     'Người dùng đã gắn thẻ Mẫu quy trình có sẵn bằng @:',
     ...lines,
-    'Hãy gọi inspect_workflow_template(templateId) để đọc khung Google Flow và bảng các thành phần có thể thay đổi. Nếu người dùng chưa nêu rõ muốn đổi gì, hãy liệt kê ngắn gọn các thành phần có thể đổi để người dùng chọn; nếu đã nêu thay đổi, hãy giữ nguyên khung Google Flow của mẫu và remix đúng các thành phần đó.',
+    'Hãy gọi inspect_workflow_template(templateId) để đọc đầy đủ prompt, cấu hình và bảng thành phần có thể thay đổi. Nếu người dùng chưa nêu rõ muốn đổi gì, hãy liệt kê ngắn gọn các thành phần có thể đổi để người dùng chọn; nếu đã nêu thay đổi, hãy gọi apply_workflow_template(templateId, { mode, variables, promptOverrides }) để giữ nguyên đúng khung Google Flow của mẫu và chỉ thay các thành phần được yêu cầu.',
   ].join('\n');
   return `${fullPrompt}\n\n${block}`;
 }

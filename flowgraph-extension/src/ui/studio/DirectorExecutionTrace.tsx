@@ -12,7 +12,8 @@ const labels:Record<string,string>={
  get_quality_action_plan:'Đánh giá chất lượng',get_qc_repair_plan:'Đọc phương án sửa QC',plan_selective_repair:'Lập phương án sửa',
  apply_selective_repair:'Sửa cảnh chọn lọc',trigger_render:'Khởi chạy render',cancel_render:'Hủy render',
  request_render_approval:'Yêu cầu duyệt render',get_run_status:'Kiểm tra tiến độ',analyze_youtube_video:'Phân tích video YouTube',
- save_custom_skill:'Lưu kỹ năng tùy chỉnh',list_custom_skills:'Đọc kỹ năng tùy chỉnh',import_github_skill:'Nhập kỹ năng GitHub',
+ save_custom_skill:'Lưu kỹ năng tùy chỉnh',list_custom_skills:'Đọc kỹ năng tùy chỉnh',
+ list_workflow_templates:'Đọc thư viện mẫu',inspect_workflow_template:'Xem chi tiết mẫu',apply_workflow_template:'Áp dụng mẫu lên canvas',save_workflow_template:'Lưu mẫu quy trình',update_workflow_template:'Cập nhật mẫu quy trình',delete_workflow_template:'Xóa mẫu quy trình',
  get_master_sources:'Đọc nguồn master',authorize_master_signoff:'Xác nhận nghiệm thu',
  prepare_master:'Chuẩn bị master',verify_master:'Xác minh master',download_master:'Tải master'
 };

@@ -384,9 +384,12 @@ export function extractTemplateVariables(template: WorkflowTemplate): VideoTempl
 function cleanupSubstitutedText(text: string): string {
   return text
     .replace(/\(\s*\)/g, '')
+    .replace(/\([ \t]+/g, '(')
+    .replace(/[ \t]+\)/g, ')')
     .replace(/[ \t]*,[ \t]*(?:,[ \t]*)+/g, ', ')
     .replace(/[ \t]+([,.;:!?])/g, '$1')
     .replace(/([(:])[ \t]*,[ \t]*/g, '$1 ')
+    .replace(/:\s*\./g, '.')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n[ \t]+/g, '\n')
@@ -431,8 +434,9 @@ export function mergeTemplateValues(
 }
 
 const MEDIA_GEN_KINDS = new Set(['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend']);
-const ASPECT_KINDS = new Set(['t2i', 't2v', 'i2v', 'interpolation', 'reference']);
+const ASPECT_KINDS = new Set(['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend', 'videoUpscale']);
 const VIDEO_GEN_KINDS = new Set(['t2v', 'i2v', 'interpolation', 'reference']);
+const VIDEO_COMPATIBLE_ASPECTS = new Set(['16:9', '9:16']);
 
 const VALID_ASPECT_RATIO_RE = /^(?:16:9|9:16|1:1|3:4|4:3)(?:\s*\([^)]+\))?$/i;
 const VALID_DURATION_RE = /^(\d+)\s*(?:s|giây|sec|seconds?)?$/i;
@@ -482,9 +486,12 @@ export function formatDynamicWorkflowFormula(
 
   if (extendCount > 0 && videoGenCount > 0) {
     const extendTotal = extendCount * 4;
-    const baseSec = Math.max(3, Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, totalSec - extendTotal));
-    const actualTotal = baseSec + extendTotal;
-    return `1 gốc ${baseSec}s + ${extendCount} extend × 4s = ${actualTotal}s`;
+    const baseSec = Math.max(
+      3,
+      Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, Math.round((totalSec - extendTotal) / videoGenCount)),
+    );
+    const actualTotal = baseSec * videoGenCount + extendTotal;
+    return `${videoGenCount} gốc × ${baseSec}s + ${extendCount} extend × 4s = ${actualTotal}s`;
   }
 
   if (videoGenCount > 1) {
@@ -505,6 +512,7 @@ export function applyQuickBriefToValues(
   template: WorkflowTemplate,
   userValues: VideoTemplateValues = {},
   quickBrief = '',
+  lockedSlots?: TemplateSlotLocks,
 ): {
   values: VideoTemplateValues;
   appliedToKey: VideoTemplateVarKey | null;
@@ -518,6 +526,7 @@ export function applyQuickBriefToValues(
   const templateVars = extractTemplateVariables(template);
   const defaults = template.defaultValues ?? {};
   const isDefaultOrEmpty = (key: VideoTemplateVarKey): boolean => {
+    if (lockedSlots?.[key]) return false;
     const val = (userValues[key] ?? '').trim();
     const defVal = (defaults[key] ?? '').trim();
     return !val || val === defVal;
@@ -589,56 +598,6 @@ function parseDurationSecondsOverride(raw?: string): number | undefined {
   return Number.isFinite(sec) && sec > 0 ? sec : undefined;
 }
 
-function buildInlineOverrideBrief(effective: VideoTemplateValues): string {
-  const parts: string[] = [];
-  for (const def of VIDEO_TEMPLATE_VARIABLES) {
-    if (def.key === 'tỷ_lệ' || def.key === 'thời_lượng') continue;
-    const val = effective[def.key]?.trim();
-    if (val) parts.push(`${def.label}: ${val}`);
-  }
-  return parts.length ? `\n[Biến mẫu] ${parts.join(' | ')}` : '';
-}
-
-function buildWorkflowOverrideBlock(
-  template: WorkflowTemplate,
-  resolvedUserValues: VideoTemplateValues,
-  defaults?: VideoTemplateValues,
-): string {
-  const promptTextPool = [
-    template.promptTemplate ?? '',
-    ...template.nodes
-      .filter((n) => n.data.kind === 'prompt')
-      .map((n) => String(n.data.config?.prompt ?? '')),
-  ].join('\n');
-  const tokenKeysInPrompts = new Set(extractVariablesFromText(promptTextPool));
-  const parts: string[] = [];
-  for (const def of VIDEO_TEMPLATE_VARIABLES) {
-    if (def.key === 'tỷ_lệ' || def.key === 'thời_lượng') continue;
-    if (tokenKeysInPrompts.has(def.key)) continue;
-    if (!Object.prototype.hasOwnProperty.call(resolvedUserValues, def.key)) continue;
-    const nextVal = (resolvedUserValues[def.key] ?? '').trim();
-    const defVal = (defaults?.[def.key] ?? '').trim();
-    if (nextVal && nextVal !== defVal) {
-      parts.push(`${def.label}: ${nextVal}`);
-    }
-  }
-  return parts.length ? `\n[Tùy chỉnh quy trình] ${parts.join(' | ')}` : '';
-}
-
-function buildGoogleFlowExtendedBlock(
-  extendedValues?: GoogleFlowExtendedValues,
-  lockedSlots?: TemplateSlotLocks,
-): string {
-  if (!extendedValues) return '';
-  const parts: string[] = [];
-  for (const def of GOOGLE_FLOW_EXTENDED_SLOTS) {
-    if (lockedSlots?.[def.key]) continue;
-    const val = extendedValues[def.key]?.trim();
-    if (val) parts.push(`${def.label}: ${val}`);
-  }
-  return parts.length ? `\n[Google Flow] ${parts.join(' | ')}` : '';
-}
-
 function isDocumentedDefaultDurationSupported(
   kind: string,
   family: string,
@@ -671,7 +630,7 @@ export function resolveTemplateWithVariables(
   template: WorkflowTemplate,
   userValues: VideoTemplateValues = {},
   quickBrief = '',
-  extendedValues?: GoogleFlowExtendedValues,
+  _extendedValues?: GoogleFlowExtendedValues,
   lockedSlots?: TemplateSlotLocks,
 ): WorkflowTemplate {
   const cloned: WorkflowTemplate = JSON.parse(JSON.stringify(template));
@@ -684,17 +643,13 @@ export function resolveTemplateWithVariables(
       unlockedUserValues[k] = v;
     }
   }
-  const briefApplication = applyQuickBriefToValues(template, unlockedUserValues, quickBrief);
+  const briefApplication = applyQuickBriefToValues(template, unlockedUserValues, quickBrief, lockedSlots);
   const resolvedUserValues: VideoTemplateValues = { ...briefApplication.values };
   if (briefApplication.appliedToKey && lockedSlots?.[briefApplication.appliedToKey]) {
     const defVal = template.defaultValues?.[briefApplication.appliedToKey];
     if (defVal !== undefined) resolvedUserValues[briefApplication.appliedToKey] = defVal;
     else delete resolvedUserValues[briefApplication.appliedToKey];
   }
-  const googleFlowSuffix = buildGoogleFlowExtendedBlock(extendedValues, lockedSlots);
-  const fallbackBriefSuffix = briefApplication.fallbackBrief
-    ? `\n[Mô tả ngắn] ${briefApplication.fallbackBrief}`
-    : '';
   const templateVars = extractTemplateVariables(template);
   const hasExplicitUserValues = Object.values(resolvedUserValues).some(
     (v) => typeof v === 'string' && v.trim().length > 0,
@@ -704,9 +659,17 @@ export function resolveTemplateWithVariables(
     if (target.templateKind !== 'character') return target;
     const ensured = ensureSampleCharacterOutput(target, target.preview);
     if (!ensured) return target;
+    const swappedCharacter =
+      resolvedUserValues['nhân_vật'] &&
+      resolvedUserValues['nhân_vật'].trim() &&
+      resolvedUserValues['nhân_vật'].trim() !== (template.defaultValues?.['nhân_vật'] ?? '').trim()
+        ? resolvedUserValues['nhân_vật'].trim()
+        : undefined;
     const substitutedSample = {
       ...ensured,
-      characterName: substituteTemplateString(ensured.characterName, resolvedUserValues, template.defaultValues),
+      characterName: ensured.characterName.includes('{')
+        ? substituteTemplateString(ensured.characterName, resolvedUserValues, template.defaultValues)
+        : (swappedCharacter ? swappedCharacter.slice(0, 64) : ensured.characterName),
       roleSummary: substituteTemplateString(ensured.roleSummary, resolvedUserValues, template.defaultValues),
       visualAppearance: substituteTemplateString(ensured.visualAppearance, resolvedUserValues, template.defaultValues),
     };
@@ -717,17 +680,15 @@ export function resolveTemplateWithVariables(
     };
   };
 
-  if (templateVars.length === 0 && !hasExplicitUserValues && !fallbackBriefSuffix && !googleFlowSuffix) {
+  if (templateVars.length === 0 && !hasExplicitUserValues) {
     return finalizeSampleCharacter(cloned);
   }
 
   const effective = mergeTemplateValues(template.defaultValues, resolvedUserValues);
   const defaults = template.defaultValues;
-  const workflowOverrideSuffix = buildWorkflowOverrideBlock(template, resolvedUserValues, defaults);
 
   if (typeof cloned.promptTemplate === 'string') {
-    const substituted = substituteTemplateString(cloned.promptTemplate, resolvedUserValues, defaults);
-    cloned.promptTemplate = `${substituted}${workflowOverrideSuffix}${googleFlowSuffix}${fallbackBriefSuffix}`.trim();
+    cloned.promptTemplate = substituteTemplateString(cloned.promptTemplate, resolvedUserValues, defaults).trim();
   }
   if (typeof cloned.title === 'string' && cloned.title.includes('{')) {
     cloned.title = substituteTemplateString(cloned.title, resolvedUserValues, defaults) || template.title;
@@ -736,11 +697,17 @@ export function resolveTemplateWithVariables(
     cloned.description = substituteTemplateString(cloned.description, resolvedUserValues, defaults);
   }
 
-  const targetAspect = parseAspectRatioOverride(effective['tỷ_lệ']);
+  const rawTargetAspect = parseAspectRatioOverride(effective['tỷ_lệ']);
   const totalSec = parseDurationSecondsOverride(effective['thời_lượng']);
   const videoNodeCount = cloned.nodes.filter((n) => VIDEO_GEN_KINDS.has(n.data.kind)).length;
   const extendNodeCount = cloned.nodes.filter((n) => n.data.kind === 'extend').length;
   const maxClipDuration = STANDARD_FLOW_MAX_DURATION_SECONDS;
+
+  // On video-producing graphs, never split square/4:3 T2I images against 16:9/9:16 video nodes.
+  const targetAspect =
+    rawTargetAspect && videoNodeCount > 0 && !VIDEO_COMPATIBLE_ASPECTS.has(rawTargetAspect)
+      ? undefined
+      : rawTargetAspect;
 
   let perClipSec: number | undefined;
   if (totalSec && videoNodeCount > 0) {
@@ -759,20 +726,46 @@ export function resolveTemplateWithVariables(
     Object.prototype.hasOwnProperty.call(resolvedUserValues, 'thời_lượng') &&
       parseDurationSecondsOverride(resolvedUserValues['thời_lượng']),
   );
-  const hasSmartClipDurations = cloned.nodes.some(
-    (n) => n.data.kind === 'videoConcat' && Boolean(n.data.config?.clipDurationsSeconds),
+  const hasValidSmartClipDurations = cloned.nodes.some((n) => {
+    if (n.data.kind !== 'videoConcat' || !n.data.config?.clipDurationsSeconds) return false;
+    try {
+      const arr = JSON.parse(n.data.config.clipDurationsSeconds);
+      const expectedClips = Number.parseInt(n.data.config.expectedClipCount ?? '', 10);
+      return (
+        Array.isArray(arr) &&
+        arr.length > 0 &&
+        (!Number.isFinite(expectedClips) || expectedClips <= 0 || arr.length === expectedClips) &&
+        arr.every((item) => {
+          const sec =
+            typeof item === 'number'
+              ? item
+              : typeof item === 'string' && item.trim() !== ''
+                ? Number(item)
+                : Number.NaN;
+          return Number.isFinite(sec) && sec >= 0.5 && sec <= maxClipDuration;
+        })
+      );
+    } catch {
+      return false;
+    }
+  });
+  const matchesSmartTrimBaseline = Boolean(
+    hasValidSmartClipDurations &&
+      totalSec !== undefined &&
+      template.durationFormula?.totalSeconds !== undefined &&
+      totalSec === template.durationFormula.totalSeconds,
   );
   const templateBindsAspect = Boolean(targetAspect && (templateVars.includes('tỷ_lệ') || template.defaultValues?.['tỷ_lệ']));
   const templateBindsDuration = Boolean(
     perClipSec &&
-      !hasSmartClipDurations &&
+      !hasValidSmartClipDurations &&
       (templateVars.includes('thời_lượng') || template.defaultValues?.['thời_lượng']),
   );
 
   const shouldApplyAspect = Boolean(targetAspect && (userProvidedAspect || templateBindsAspect));
-  const shouldApplyDuration = Boolean(perClipSec && (userProvidedDuration || templateBindsDuration));
-  const legacyPromptSuffix =
-    templateVars.length === 0 && hasExplicitUserValues ? buildInlineOverrideBrief(effective) : '';
+  const shouldApplyDuration = Boolean(
+    perClipSec && !matchesSmartTrimBaseline && (userProvidedDuration || templateBindsDuration),
+  );
 
   cloned.nodes = cloned.nodes.map((node) => {
     const kind = node.data.kind;
@@ -781,13 +774,6 @@ export function resolveTemplateWithVariables(
 
     for (const [k, v] of Object.entries(rawConfig)) {
       nextConfig[k] = typeof v === 'string' ? substituteTemplateString(v, resolvedUserValues, defaults) : v;
-    }
-
-    if (kind === 'prompt' && typeof nextConfig.prompt === 'string') {
-      const combinedSuffix = `${legacyPromptSuffix || workflowOverrideSuffix}${googleFlowSuffix}${fallbackBriefSuffix}`;
-      if (combinedSuffix) {
-        nextConfig.prompt = `${nextConfig.prompt}${combinedSuffix}`.trim();
-      }
     }
 
     let touchedMediaConfig = false;
@@ -923,7 +909,16 @@ export function buildDirectorPromptFromTemplate(
   extendedValues?: GoogleFlowExtendedValues,
   lockedSlots?: TemplateSlotLocks,
 ): string {
-  const effective = mergeTemplateValues(template.defaultValues, userValues);
+  const sanitizedUserValues: VideoTemplateValues = {};
+  for (const [k, v] of Object.entries(userValues) as Array<[VideoTemplateVarKey, string | undefined]>) {
+    if (lockedSlots?.[k]) {
+      const defVal = template.defaultValues?.[k];
+      if (defVal !== undefined) sanitizedUserValues[k] = defVal;
+    } else if (v !== undefined) {
+      sanitizedUserValues[k] = v;
+    }
+  }
+  const effective = mergeTemplateValues(template.defaultValues, sanitizedUserValues);
   const trimmedBrief = userBrief.trim();
   const lockedKeys = Object.entries(lockedSlots ?? {})
     .filter(([, isLocked]) => Boolean(isLocked))
@@ -943,32 +938,27 @@ export function buildDirectorPromptFromTemplate(
   }).filter((line): line is string => line !== null);
 
   if (template.templateKind === 'character') {
-    const sections = (template.blueprintSections ?? CHARACTER_SHEET_BLUEPRINT_SECTIONS)
-      .map((s) => `- ${s.title}: ${s.detail}`)
-      .join('\n');
     const briefBlock = trimmedBrief
       ? `Mô tả nhân vật cần tạo:\n"${trimmedBrief}"\n`
       : 'Chưa nhập mô tả mới — dùng thông số mẫu hoặc đề xuất nhân vật mẫu nổi bật.\n';
     const sampleBlock = template.sampleCharacterOutput
       ? `Đầu ra nhân vật mẫu tham chiếu: ${template.sampleCharacterOutput.characterName} (${template.sampleCharacterOutput.outputFormat}) — ${template.sampleCharacterOutput.visualAppearance}.\n`
       : '';
-    const overrideLines = [
-      userValues['phong_cách_hình_ảnh']?.trim()
-        ? `- Phong cách hình ảnh: ${userValues['phong_cách_hình_ảnh'].trim()}`
-        : null,
-      userValues['tỷ_lệ']?.trim() ? `- Tỷ lệ: ${userValues['tỷ_lệ'].trim()}` : null,
-      userValues['thời_lượng']?.trim() ? `- Thời lượng video kèm theo: ${userValues['thời_lượng'].trim()}` : null,
-    ].filter(Boolean);
-    const extraOverrides = overrideLines.length
-      ? `Tùy chọn nhanh đã chọn:\n${overrideLines.join('\n')}\n\n`
+    const blueprintPart = template.blueprintSections?.length
+      ? `Cấu trúc Character Sheet:\n${template.blueprintSections.map((s) => `- ${s.title}: ${s.detail}`).join('\n')}`
+      : '';
+    const varsSection = explicitLines.length
+      ? `Thông số nhân vật & biến đã chọn:\n${explicitLines.join('\n')}`
       : '';
 
     return [
-      `Hãy áp dụng mẫu "${template.title}" và tự suy luận đầy đủ chi tiết (không hỏi lại form rườm rà) để dựng workflow trên Canvas:`,
+      `Hãy gọi inspect_workflow_template("${template.id}") và apply_workflow_template("${template.id}") để giữ đúng cấu trúc mẫu "${template.title}" [templateId: ${template.id}], tự suy luận đầy đủ chi tiết (không hỏi lại form rườm rà) rồi cập nhật prompt/config lên Canvas:`,
       briefBlock + sampleBlock,
-      extraOverrides + `Cấu trúc 6 khu vực bắt buộc của Character Sheet:\n${sections}`,
-      'Hãy khóa ngoại hình, bảng màu, trang phục và khuôn mặt nhất quán xuyên suốt các ô.',
-    ].join('\n');
+      [varsSection, blueprintPart].filter(Boolean).join('\n\n') + extendedBlock + lockedNote,
+      'Hãy khóa ngoại hình, bảng màu, trang phục và khuôn mặt nhất quán xuyên suốt các node.',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
 
   if (template.templateKind === 'video') {
@@ -976,8 +966,12 @@ export function buildDirectorPromptFromTemplate(
       ? `Ý tưởng ngắn của tôi:\n"${trimmedBrief}"\n\n`
       : '';
     const manualOverrides = VIDEO_TEMPLATE_VARIABLES.filter((def) =>
-      Boolean(Object.prototype.hasOwnProperty.call(userValues, def.key) && userValues[def.key]?.trim()),
-    ).map((def) => `- ${def.token}: ${userValues[def.key]!.trim()}`);
+      Boolean(
+        !lockedSlots?.[def.key] &&
+          Object.prototype.hasOwnProperty.call(sanitizedUserValues, def.key) &&
+          sanitizedUserValues[def.key]?.trim(),
+      ),
+    ).map((def) => `- ${def.token}: ${sanitizedUserValues[def.key]!.trim()}`);
     const blueprintVars = VIDEO_TEMPLATE_VARIABLES.map((v) => v.token).join(', ');
     const overrideBlock = manualOverrides.length
       ? `Thông số tôi đã cố định:\n${manualOverrides.join('\n')}\n\n`
@@ -985,18 +979,26 @@ export function buildDirectorPromptFromTemplate(
     const durationLimitNote = `Ràng buộc Video mẫu chuẩn Google Flow: sinh 1 clip đơn trong thời lượng chuẩn (tối đa ${STANDARD_FLOW_MAX_DURATION_SECONDS}s, khuyên dùng 5s–10s), KHÔNG thêm node extend hay nối ghép nhiều hồi.`;
 
     return [
-      `Hãy dùng mẫu "${template.title}", tự suy luận và điền hoàn chỉnh toàn bộ 17 biến (${blueprintVars}) từ ý tưởng ngắn dưới đây rồi dựng workflow lên Canvas (không bắt người dùng tự điền form):`,
+      `Hãy gọi inspect_workflow_template("${template.id}") và apply_workflow_template("${template.id}") để giữ đúng khung mẫu "${template.title}" [templateId: ${template.id}], tự suy luận và điền hoàn chỉnh các biến phù hợp (${blueprintVars}) từ ý tưởng dưới đây rồi áp dụng lên Canvas:`,
       durationLimitNote,
-      briefBlock + overrideBlock + `Giá trị tham chiếu hiện tại:\n${explicitLines.join('\n') || '- Dùng cấu hình mặc định của mẫu.'}`,
+      briefBlock +
+        overrideBlock +
+        `Giá trị tham chiếu hiện tại:\n${explicitLines.join('\n') || '- Dùng cấu hình mặc định của mẫu.'}` +
+        extendedBlock +
+        lockedNote,
     ].join('\n\n');
   }
 
+  const hasVideoNodes = template.nodes.some((n) => VIDEO_GEN_KINDS.has(n.data.kind) || n.data.kind === 'extend');
   const briefPart = trimmedBrief ? `Yêu cầu bổ sung: "${trimmedBrief}"\n\n` : '';
-  const formulaSummary = formatDynamicWorkflowFormula(template, effective['thời_lượng']);
-  const header = `Dựng quy trình phim ngắn hoàn chỉnh dựa trên mẫu “${template.title}” [templateId: ${template.id}] (Công thức thời lượng: ${formulaSummary}) với các tham số tùy chỉnh sau (hãy gọi inspect_workflow_template("${template.id}") để giữ đúng khung Google Flow của mẫu và chỉ thay các thành phần được yêu cầu):`;
+  const formulaSummary = hasVideoNodes
+    ? ` (Công thức thời lượng: ${formatDynamicWorkflowFormula(template, effective['thời_lượng'])})`
+    : '';
+  const leadVerb = hasVideoNodes ? 'Dựng quy trình phim ngắn hoàn chỉnh' : 'Dựng quy trình xử lý/tạo media';
+  const header = `${leadVerb} dựa trên mẫu “${template.title}” [templateId: ${template.id}]${formulaSummary} với các tham số tùy chỉnh sau (hãy gọi inspect_workflow_template("${template.id}") và apply_workflow_template("${template.id}") để giữ đúng khung Google Flow của mẫu và chỉ thay các thành phần được yêu cầu):`;
   const varsBlock = explicitLines.length ? explicitLines.join('\n') : '- Dùng cấu hình mặc định của mẫu.';
   const outline = template.promptTemplate
-    ? `\n\nKhung kịch bản mẫu:\n${substituteTemplateString(template.promptTemplate, userValues, template.defaultValues)}`
+    ? `\n\nKhung kịch bản mẫu:\n${substituteTemplateString(template.promptTemplate, sanitizedUserValues, template.defaultValues)}`
     : '';
 
   return `${briefPart}${header}\n${varsBlock}${extendedBlock}${lockedNote}${outline}`;

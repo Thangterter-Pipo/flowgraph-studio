@@ -281,7 +281,7 @@ export class VideoWatermarkRemoveExecutor implements NodeExecutor {
       const mediaId = await saveStitchArtifact(projectId, { blob: processed, ...metadata }, signal);
       const previewUrl = await stitchArtifactUrl(mediaId, projectId);
       const fileName = 'watermark-clean-' + input.mediaId.slice(0, 12).replace(/[^a-z0-9_-]/gi, '') + '.mp4';
-      const media = {
+      const baseMedia = {
         provider: 'GOOGLE_FLOW' as const,
         type: 'VIDEO' as const,
         mediaId,
@@ -291,6 +291,9 @@ export class VideoWatermarkRemoveExecutor implements NodeExecutor {
         fileName,
         watermarkStatus: 'cleaned' as const,
       };
+      const media = input.segments?.length
+        ? { ...baseMedia, segments: [...input.segments.slice(0, -1), baseMedia] }
+        : baseMedia;
       return {
         outputs: { video: mediaValue(media) },
         result: {

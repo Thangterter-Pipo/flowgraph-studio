@@ -92,7 +92,7 @@ describe('Wave 2 — Multi-Port <Handle> Separation, Drag-vs-Click & CompatibleN
     ['interpolation', ['startImage', 'endImage', 'prompt']],
     ['i2v', ['image', 'references', 'prompt']],
     ['t2i', ['references', 'prompt']],
-    ['videoConcat', ['videos', 'prompt']],
+    ['extend', ['video', 'prompt']],
     ['reference', ['references', 'prompt']],
   ])('separates input Handle top coordinates cleanly on multi-input %s node', (kind, expectedIds) => {
     const n = node(`n-${kind}`, kind, 0, 0);

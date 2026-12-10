@@ -26,7 +26,7 @@ export const TIGER_FILM_60: Film60Spec = {
     { title: 'Đe dọa', keyframe: 'Low angle, three BLACK hunter drones with narrow RED searchlight beams high in wet jungle, adult cyborg tiger shielding cub.', motion: '10s: Three drones descend through the trees and the adult tiger steps its body between the red scan beams and the cub. One slow push-in. Drone motors, beeping scans and rain only, no music.' },
     { title: 'Truy đuổi', keyframe: 'Dynamic side view of SAME cybernetic adult tiger sprinting away from cub while drones pursue along turquoise forest path.', motion: '10s: The adult cyber tiger sprints along the turquoise forest path to lure the drones away from the cub, physically plausible foot strikes. One continuous lateral tracking shot. Splashing paws and drone motors only, no music.' },
     { title: 'Hy sinh và hồi sinh', keyframe: 'Emotional medium shot of same adult cyber tiger protecting small cub under hanging vines, shoulder armor and blue reactor visible.', motion: '10s: The cub touches the dimmed robotic paw and glowing vines re-energize the blue chest core as the adult slowly rises. One slow push-in. Rain, soft crackle of vines and a calm exhale only, no music, no graphic violence.' },
-    { title: 'Bình minh', keyframe: 'Very wide back three-quarter shot of same cyber tiger and rescued cub heading toward golden dawn beyond wet turquoise forest.', motion: '10s: The adult tiger and the rescued cub walk side by side away from the ruined lab toward the golden dawn as clouds part. One graceful crane-up pull-back. Birdsong and wind only, no music, no credits or text.' },
+    { title: 'Bình minh', keyframe: 'Very wide back three-quarter shot of same cyber tiger and rescued cub heading toward golden dawn beyond wet turquoise forest.', motion: '10s: The adult tiger and the rescued cub walk side by side away from the ruined lab toward the golden dawn as clouds part. One slow crane-up. Birdsong and wind only, no music, no credits or text.' },
   ],
 };
 
@@ -89,7 +89,7 @@ export function buildProfessionalFilm60(spec: Film60Spec = TIGER_FILM_60): Workf
     nodes.push(node(video, 'i2v', 1180, y, {
       title: String(n).padStart(2, '0') + ' · Omni I2V · 10s',
       subtitle: beat.title,
-      config: { model: 'Omni 1.2 Flash', duration: '10 seconds', targetResolution: '720p', aspectRatio: '16:9',
+      config: { model: 'Omni 1.2 Flash', mode: 'Khung hình', duration: '10 seconds', targetResolution: '720p', aspectRatio: '16:9',
         serviceTier: 'SERVICE_TIER_INTERMEDIATE', batchCount: '1', promptSource: 'Input' },
     }));
     edges.push(link(key + '-p-img', picturePrompt, 'prompt', picture, 'prompt', 'PROMPT'));

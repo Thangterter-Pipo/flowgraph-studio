@@ -278,12 +278,17 @@ describe('Template sample preview capture, showcase UI, and live-run contracts',
 
   it('validates all built-in templates with live-run sample packages on disk have valid byte budgets, zero orphan files, and honest empty states for uncaptured templates', () => {
     const publicDir = resolve(__dirname, '../../public');
-    expect(BUILTIN_TEMPLATES).toHaveLength(17);
+    expect(BUILTIN_TEMPLATES).toHaveLength(20);
     const referencedRelPaths = new Set<string>();
     const withSamples = BUILTIN_TEMPLATES.filter((tpl) => tpl.sample !== undefined);
     const withoutSamples = BUILTIN_TEMPLATES.filter((tpl) => tpl.sample === undefined);
     expect(withSamples).toHaveLength(16);
-    expect(withoutSamples.map((tpl) => tpl.id)).toEqual(['tpl-pro-vn-reality-drama-12scene-9x16']);
+    expect(withoutSamples.map((tpl) => tpl.id).sort()).toEqual([
+      'tpl-pro-local-image-watermark-clean',
+      'tpl-pro-local-video-watermark-clean',
+      'tpl-pro-photo-to-video-8s',
+      'tpl-pro-vn-reality-drama-12scene-9x16',
+    ]);
     for (const tpl of withoutSamples) {
       expect(tpl.preview, `uncaptured built-in ${tpl.id} must omit fake preview media`).toBeUndefined();
     }

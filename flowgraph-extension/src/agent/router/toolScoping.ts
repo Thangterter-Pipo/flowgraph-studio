@@ -13,7 +13,6 @@ const READ_ONLY_CORE = [
   'list_custom_skills',
   'list_workflow_templates',
   'inspect_workflow_template',
-  'import_github_skill',
   'analyze_youtube_video',
 ] as const;
 const QC_READ_TOOLS = ['get_visual_qc_report', 'get_quality_action_plan', 'get_qc_repair_plan'] as const;
@@ -35,6 +34,7 @@ const RENDER_TOOLS = ['request_render_approval', 'trigger_render', 'cancel_rende
 const BUILD_TOOLS = [
   'update_film_bible',
   'save_custom_skill',
+  'apply_workflow_template',
   'save_workflow_template',
   'update_workflow_template',
   'delete_workflow_template',

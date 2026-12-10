@@ -44,7 +44,7 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
     outputs: [p('prompt', 'Prompt', 'PROMPT', 'Prompt thô')],
   },
   gemini: {
-    inputs: [p('prompt', 'Prompt', 'PROMPT', 'Prompt thô', { required: true })],
+    inputs: [p('prompt', 'Prompt', 'PROMPT', 'Prompt thô', { required: true, configKey: 'prompt' })],
     outputs: [p('enhancedPrompt', 'Enhance', 'PROMPT', 'Prompt đã enhance')],
   },
   t2i: {
@@ -136,7 +136,7 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
   videoConcat: {
     inputs: [
       p('videos', 'Videos', 'VIDEO', 'Danh sách video', { required: true, multiple: true }),
-      p('prompt', 'Prompt', 'PROMPT', 'Kịch bản / Ghi chú'),
+      p('prompt', 'Prompt', 'PROMPT', 'Chưa dùng khi ghép clip', { connectable: false }),
     ],
     outputs: [p('video', 'Video', 'VIDEO', 'Video đã ghép')],
   },
@@ -181,7 +181,7 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
   },
   download: {
     inputs: [p('media', 'Media', 'MEDIA', 'Ảnh hoặc video', { required: true })],
-    outputs: [p('file', 'File', 'FILE', 'File tải')],
+    outputs: [p('file', 'File', 'FILE', 'File tải', { connectable: false })],
   },
   mediaInput: {
     inputs: [],
@@ -245,6 +245,47 @@ export function portTypesCompatible(source: PortDataType, target: PortDataType):
   return false;
 }
 
+/** Parse T2I batchCount strings ("1".."4" or "x1".."x4") into a normalized integer (1..4). */
+export function parseBatchCount(value: unknown): number {
+  const raw = String(value ?? '1').trim().replace(/^x/i, '');
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= 4 ? n : 1;
+}
+
+/** Whether a dynamic source port is currently active for the given node config. */
+export function isSourcePortActiveForNode(
+  source: { kind: string; config?: Record<string, string | undefined> },
+  portId: string,
+): boolean {
+  if (source.kind === 't2i') {
+    const count = parseBatchCount(source.config?.batchCount);
+    const validHandle = count > 1 ? 'images' : 'image';
+    if ((portId === 'image' || portId === 'images') && portId !== validHandle) return false;
+  }
+  if (source.kind === 'storyboardSplit' && source.config?.gridFormat === '2x2' && /^shot[5-9]$/.test(portId)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Resolve the concrete output PortDataType for a configured node instance.
+ * Pure `portTypesCompatible('MEDIA', 'IMAGE'|'VIDEO')` stays false so generic
+ * untyped MEDIA never down-casts blindly; an explicit `mediaInput` with
+ * `config.mediaType = 'IMAGE' | 'VIDEO'` emits its declared concrete media type.
+ */
+export function effectiveOutputPortType(
+  source: { kind: string; config?: Record<string, string | undefined> },
+  port: { id: string; type: PortDataType },
+): PortDataType {
+  if (source.kind === 'mediaInput' && port.id === 'media') {
+    const declared = String(source.config?.mediaType ?? source.config?.type ?? '').trim().toUpperCase();
+    if (declared === 'IMAGE') return 'IMAGE';
+    if (declared === 'VIDEO') return 'VIDEO';
+  }
+  return port.type;
+}
+
 export interface NodeConnectionSemanticResult {
   compatible: boolean;
   code?: string;
@@ -278,7 +319,7 @@ export function checkNodeConnectionSemantics(
         : 'Google Flow Video Upscale chỉ nhận clip video gốc từ Google Flow (t2v/i2v/interpolation/reference/extend), không nhận file cục bộ từ Stitch hoặc Xóa Watermark. Hãy đặt Video Upscale TRƯỚC Stitch / Xóa Watermark.';
       return { compatible: false, code: 'VIDEO_UPSCALE_REQUIRES_FLOW_CLIP', reason };
     }
-    if (source.kind === 'videoInput') {
+    if (source.kind === 'videoInput' || source.kind === 'mediaInput') {
       const mediaId = String(source.config?.mediaId ?? '').trim();
       if (mediaId && LOCAL_VIDEO_MEDIA_RE.test(mediaId)) {
         return {
@@ -298,7 +339,7 @@ export function checkNodeConnectionSemantics(
         reason: 'Google Flow Extend / Edit Video chỉ nhận clip video gốc từ Google Flow (t2v/i2v/interpolation/reference/extend), không nhận file cục bộ từ Stitch, Video Upscale hoặc Xóa Watermark. Hãy đặt Extend TRƯỚC các bước hậu xử lý cục bộ.',
       };
     }
-    if (source.kind === 'videoInput') {
+    if (source.kind === 'videoInput' || source.kind === 'mediaInput') {
       const mediaId = String(source.config?.mediaId ?? '').trim();
       if (mediaId && LOCAL_VIDEO_MEDIA_RE.test(mediaId)) {
         return {
@@ -321,7 +362,7 @@ export function checkNodeConnectionSemantics(
             : 'Google Flow Image Upscale 2K/4K chỉ hỗ trợ ảnh do Google Flow (T2I / Chọn ảnh) sinh ra, không hỗ trợ ảnh tải lên cục bộ, khung cuối cắt từ video hoặc ô cắt từ Storyboard. Hãy nối qua T2I (cổng Ref) để tái tạo bản nét trước.';
         return { compatible: false, code: 'IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE', reason };
       }
-      if (source.kind === 'imageInput') {
+      if (source.kind === 'imageInput' || source.kind === 'mediaInput') {
         const mediaId = String(source.config?.mediaId ?? '').trim();
         if (mediaId && LOCAL_IMAGE_MEDIA_RE.test(mediaId)) {
           return {
@@ -334,15 +375,326 @@ export function checkNodeConnectionSemantics(
     }
   }
 
-  if (target.kind === 'storyboardSplit' && (source.kind === 't2i' || source.kind === 'imageSelect')) {
-    return {
-      compatible: false,
-      code: 'STORYBOARD_REQUIRES_UPSCALE',
-      reason: 'Ảnh lưới T2I 1K chia 3×3/2×2 sẽ bị mờ (~340px/ô). Bắt buộc đặt Image Upscale (4K) TRƯỚC Storyboard Split: T2I → Image Upscale (4K) → Storyboard Split → I2V → Stitch (chỉ tốn 1 lần upscale cho cả 9 cảnh).',
-    };
+  if (target.kind === 'storyboardSplit') {
+    if (source.kind === 't2i' || source.kind === 'imageSelect') {
+      return {
+        compatible: false,
+        code: 'STORYBOARD_REQUIRES_UPSCALE',
+        reason: 'Ảnh lưới T2I 1K chia 3×3/2×2 sẽ bị mờ (~340px/ô). Bắt buộc đặt Image Upscale (4K) TRƯỚC Storyboard Split: T2I → Image Upscale (4K) → Storyboard Split → I2V → Stitch (chỉ tốn 1 lần upscale cho cả 9 cảnh).',
+      };
+    }
+    if (source.kind === 'imageUpscale' && String(source.config?.targetResolution ?? source.config?.resolution ?? '2K') === '1K') {
+      return {
+        compatible: false,
+        code: 'STORYBOARD_REQUIRES_UPSCALE',
+        reason: 'Image Upscale đang đặt 1K (giữ nguyên độ phân giải gốc), không đủ nét để chia lưới Storyboard. Hãy đặt Image Upscale lên 2K hoặc 4K trước Storyboard Split.',
+      };
+    }
   }
 
   return { compatible: true };
+}
+
+export interface EdgeLike {
+  id?: string;
+  source: string;
+  sourceHandle?: string | null;
+  target: string;
+  targetHandle?: string | null;
+}
+
+export interface NodeLike {
+  id: string;
+  kind: string;
+  config?: Record<string, string | undefined>;
+}
+
+/**
+ * Prevent transitive bypass of `STORYBOARD_REQUIRES_UPSCALE` such as
+ * `t2i -> imageWatermarkRemove -> storyboardSplit` or `t2i -> imageUpscale(1K) -> storyboardSplit`.
+ * Chains that pass through `imageUpscale (2K/4K)` are valid.
+ */
+export function checkTransitiveStoryboardUpscale(
+  sourceId: string,
+  targetKind: string,
+  nodesById: ReadonlyMap<string, NodeLike>,
+  edges: readonly EdgeLike[],
+): NodeConnectionSemanticResult {
+  if (targetKind !== 'storyboardSplit') return { compatible: true };
+  const visited = new Set<string>();
+  const stack = [sourceId];
+  while (stack.length > 0) {
+    const curId = stack.pop()!;
+    if (visited.has(curId)) continue;
+    visited.add(curId);
+    const node = nodesById.get(curId);
+    if (!node) continue;
+    if (node.kind === 't2i' || node.kind === 'imageSelect') {
+      return {
+        compatible: false,
+        code: 'STORYBOARD_REQUIRES_UPSCALE',
+        reason: 'Ảnh lưới từ T2I 1K chưa qua Image Upscale 2K/4K sẽ bị mờ khi cắt Storyboard. Bắt buộc đặt Image Upscale (4K) TRƯỚC Xóa Watermark / Storyboard Split.',
+      };
+    }
+    const isPassthrough1k =
+      node.kind === 'imageWatermarkRemove'
+      || (node.kind === 'imageUpscale' && String(node.config?.targetResolution ?? node.config?.resolution ?? '2K') === '1K');
+    if (!isPassthrough1k) continue;
+    for (const edge of edges) {
+      if (edge.target === curId && !visited.has(edge.source)) {
+        stack.push(edge.source);
+      }
+    }
+  }
+  return { compatible: true };
+}
+
+export type EdgeConnectionCheckResult =
+  | {
+      ok: true;
+      sourceHandle: string;
+      targetHandle: string;
+      sourcePort: NodePortDefinition;
+      targetPort: NodePortDefinition;
+    }
+  | {
+      ok: false;
+      code: string;
+      reason: string;
+    };
+
+function resolveEdgeTargetHandle(targetNode: NodeLike | undefined, edge: EdgeLike): string | undefined {
+  const trimmed = edge.targetHandle?.trim();
+  if (trimmed) return trimmed;
+  if (!targetNode) return undefined;
+  return inputPort(targetNode.kind, null)?.id;
+}
+
+function resolveEdgeSourceHandle(sourceNode: NodeLike | undefined, edge: EdgeLike): string | undefined {
+  const trimmed = edge.sourceHandle?.trim();
+  if (trimmed) return trimmed;
+  if (!sourceNode) return undefined;
+  return outputPort(sourceNode.kind, null)?.id;
+}
+
+function wouldCreateCycle(sourceId: string, targetId: string, edges: readonly EdgeLike[]): boolean {
+  if (sourceId === targetId) return true;
+  const seen = new Set<string>([targetId]);
+  const queue = [targetId];
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur === sourceId) return true;
+    for (const edge of edges) {
+      if (edge.source === cur && !seen.has(edge.target)) {
+        seen.add(edge.target);
+        queue.push(edge.target);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Single Source of Truth edge-connection guard shared by Canvas drag-connect,
+ * CompatibleNodesMenu, AI Director / MCP `connect_nodes`, and DAG compiler checks.
+ */
+export function evaluateEdgeConnection(args: {
+  sourceNode: NodeLike;
+  targetNode: NodeLike;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+  edges: readonly EdgeLike[];
+  ignoreEdgeId?: string;
+  supportedKinds?: ReadonlySet<string>;
+  nodesById?: ReadonlyMap<string, NodeLike>;
+}): EdgeConnectionCheckResult {
+  const { sourceNode, targetNode, ignoreEdgeId, supportedKinds, nodesById } = args;
+  if (sourceNode.id === targetNode.id) {
+    return { ok: false, code: 'SELF_CONNECTION_FORBIDDEN', reason: 'Không thể nối một node vào chính nó.' };
+  }
+  if (supportedKinds && (!supportedKinds.has(sourceNode.kind) || !supportedKinds.has(targetNode.kind))) {
+    const unsupported = !supportedKinds.has(sourceNode.kind) ? sourceNode.kind : targetNode.kind;
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_NODE',
+      reason: `Node "${unsupported}" chưa có executor hoạt động trong runtime hiện tại.`,
+    };
+  }
+
+  const rawSourceHandle = typeof args.sourceHandle === 'string' ? args.sourceHandle.trim() : args.sourceHandle;
+  const rawTargetHandle = typeof args.targetHandle === 'string' ? args.targetHandle.trim() : args.targetHandle;
+  const sourcePort = outputPort(sourceNode.kind, rawSourceHandle || null);
+  const targetPort = inputPort(targetNode.kind, rawTargetHandle || null);
+  if (!sourcePort) {
+    const valid = portsForKind(sourceNode.kind).outputs.filter((port) => port.connectable !== false).map((port) => port.id).join(', ');
+    return {
+      ok: false,
+      code: 'INVALID_PORT_HANDLE',
+      reason: `Cổng ra "${rawSourceHandle ?? ''}" không hợp lệ trên node (${sourceNode.kind}). Cổng ra hợp lệ: ${valid || '(không có)'}.`,
+    };
+  }
+  if (!targetPort) {
+    const valid = portsForKind(targetNode.kind).inputs.filter((port) => port.connectable !== false).map((port) => port.id).join(', ');
+    return {
+      ok: false,
+      code: 'INVALID_PORT_HANDLE',
+      reason: `Cổng vào "${rawTargetHandle ?? ''}" không hợp lệ trên node (${targetNode.kind}). Cổng vào hợp lệ: ${valid || '(không có)'}.`,
+    };
+  }
+
+  if (!isSourcePortActiveForNode(sourceNode, sourcePort.id)) {
+    if (sourceNode.kind === 't2i') {
+      const count = parseBatchCount(sourceNode.config?.batchCount);
+      const validHandle = count > 1 ? 'images' : 'image';
+      return {
+        ok: false,
+        code: 'BATCH_OUTPUT_PORT_MISMATCH',
+        reason: `T2I batchCount=${count} chỉ xuất cổng "${validHandle}", không thể nối "${sourcePort.id}".`,
+      };
+    }
+    return {
+      ok: false,
+      code: 'STORYBOARD_2X2_HANDLE_UNSUPPORTED',
+      reason: `Storyboard 2x2 chỉ có shot1..shot4, không có cổng "${sourcePort.id}".`,
+    };
+  }
+
+  const effectiveSourceType = effectiveOutputPortType(sourceNode, sourcePort);
+  if (!portTypesCompatible(effectiveSourceType, targetPort.type)) {
+    return {
+      ok: false,
+      code: 'PORT_TYPE_MISMATCH',
+      reason: `Không tương thích kiểu dữ liệu: Cổng ra "${sourcePort.id}" (${effectiveSourceType}) không thể nối vào cổng vào "${targetPort.id}" (${targetPort.type}).`,
+    };
+  }
+
+  const semantic = checkNodeConnectionSemantics(sourceNode, targetNode);
+  if (!semantic.compatible) {
+    return {
+      ok: false,
+      code: semantic.code ?? 'INCOMPATIBLE_NODE_CONNECTION',
+      reason: semantic.reason ?? `Không thể nối "${sourceNode.kind}" → "${targetNode.kind}".`,
+    };
+  }
+
+  const activeEdges = ignoreEdgeId ? args.edges.filter((edge) => edge.id !== ignoreEdgeId) : args.edges;
+  if (nodesById) {
+    const transitive = checkTransitiveStoryboardUpscale(sourceNode.id, targetNode.kind, nodesById, activeEdges);
+    if (!transitive.compatible) {
+      return {
+        ok: false,
+        code: transitive.code ?? 'STORYBOARD_REQUIRES_UPSCALE',
+        reason: transitive.reason ?? 'Cần Image Upscale 2K/4K trước Storyboard Split.',
+      };
+    }
+  }
+
+  if (
+    activeEdges.some(
+      (edge) =>
+        edge.source === sourceNode.id
+        && resolveEdgeSourceHandle(sourceNode, edge) === sourcePort.id
+        && edge.target === targetNode.id
+        && resolveEdgeTargetHandle(targetNode, edge) === targetPort.id,
+    )
+  ) {
+    return { ok: false, code: 'DUPLICATE_EDGE', reason: 'Đường nối này đã tồn tại giữa hai cổng đã chọn.' };
+  }
+
+  const targetIncoming = activeEdges.filter((edge) => edge.target === targetNode.id);
+  if (targetNode.kind === 'i2v') {
+    const hasStart = targetIncoming.some((edge) => resolveEdgeTargetHandle(targetNode, edge) === 'image');
+    const hasRefs = targetIncoming.some((edge) => resolveEdgeTargetHandle(targetNode, edge) === 'references');
+    if (targetPort.id === 'image' && hasRefs) {
+      return {
+        ok: false,
+        code: 'CONFLICTING_IMAGE_INPUTS',
+        reason: 'Image to Video chỉ nhận Khung đầu (image) HOẶC Ảnh tham chiếu (references), không dùng đồng thời cả hai.',
+      };
+    }
+    if (targetPort.id === 'references' && hasStart) {
+      return {
+        ok: false,
+        code: 'CONFLICTING_IMAGE_INPUTS',
+        reason: 'Image to Video chỉ nhận Khung đầu (image) HOẶC Ảnh tham chiếu (references), không dùng đồng thời cả hai.',
+      };
+    }
+  }
+
+  if (!targetPort.multiple) {
+    if (targetIncoming.some((edge) => resolveEdgeTargetHandle(targetNode, edge) === targetPort.id)) {
+      return {
+        ok: false,
+        code: 'SINGLE_PORT_OCCUPIED',
+        reason: `Cổng vào "${targetPort.id}" chỉ nhận 1 dây nối và đã được kết nối.`,
+      };
+    }
+  } else if ((targetNode.kind === 'reference' || targetNode.kind === 'i2v') && targetPort.id === 'references') {
+    const refCount = targetIncoming.filter((edge) => resolveEdgeTargetHandle(targetNode, edge) === 'references').length;
+    if (refCount >= 3) {
+      return {
+        ok: false,
+        code: 'REFERENCE_LIMIT_EXCEEDED',
+        reason: `${targetNode.kind === 'i2v' ? 'Image to Video' : 'Reference Video'} chỉ nhận tối đa 3 ảnh tham chiếu.`,
+      };
+    }
+  }
+
+  if (wouldCreateCycle(sourceNode.id, targetNode.id, activeEdges)) {
+    return { ok: false, code: 'CYCLE_DETECTED', reason: 'Kết nối này tạo vòng lặp (cycle) trong workflow.' };
+  }
+
+  return {
+    ok: true,
+    sourceHandle: sourcePort.id,
+    targetHandle: targetPort.id,
+    sourcePort,
+    targetPort,
+  };
+}
+
+/**
+ * Find all edges touching `nodeIds` that became invalid after a config or media
+ * mutation (e.g., T2I batchCount, Storyboard 2x2, Image Upscale 1K->2K/4K,
+ * ImageInput/VideoInput local/IDB drop or bind, MediaInput IMAGE<->VIDEO).
+ */
+export function findInvalidEdgesAfterMutation(
+  mutatedNodeIds: ReadonlySet<string>,
+  nodes: readonly NodeLike[],
+  edges: readonly EdgeLike[],
+): Set<string> {
+  const byId = new Map<string, NodeLike>(nodes.map((n) => [n.id, n]));
+  const invalid = new Set<string>();
+  for (const edge of edges) {
+    if (!edge.id) continue;
+    const touchesDirect = mutatedNodeIds.has(edge.source) || mutatedNodeIds.has(edge.target);
+    const targetNode = byId.get(edge.target);
+    const sourceNode = byId.get(edge.source);
+    if (!sourceNode || !targetNode) continue;
+    if (!touchesDirect && targetNode.kind !== 'storyboardSplit') continue;
+    const srcPort = outputPort(sourceNode.kind, edge.sourceHandle ?? null);
+    const dstPort = inputPort(targetNode.kind, edge.targetHandle ?? null);
+    if (!srcPort || !dstPort) {
+      invalid.add(edge.id);
+      continue;
+    }
+    if (!isSourcePortActiveForNode(sourceNode, srcPort.id)) {
+      invalid.add(edge.id);
+      continue;
+    }
+    if (!portTypesCompatible(effectiveOutputPortType(sourceNode, srcPort), dstPort.type)) {
+      invalid.add(edge.id);
+      continue;
+    }
+    if (!checkNodeConnectionSemantics(sourceNode, targetNode).compatible) {
+      invalid.add(edge.id);
+      continue;
+    }
+    if (targetNode.kind === 'storyboardSplit' && !checkTransitiveStoryboardUpscale(sourceNode.id, targetNode.kind, byId, edges).compatible) {
+      invalid.add(edge.id);
+    }
+  }
+  return invalid;
 }
 
 export function portTypeClass(type: PortDataType): string {

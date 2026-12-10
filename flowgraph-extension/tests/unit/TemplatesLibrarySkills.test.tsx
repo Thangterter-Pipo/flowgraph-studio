@@ -76,16 +76,10 @@ describe('Library & AI Skills redesign', () => {
     }
   });
 
-  it('keeps the GitHub import drawer collapsed by default and opens it on click', () => {
-    const { getByRole, queryByLabelText } = render(<AiSkillsPanel />);
+  it('does not expose the removed GitHub skill importer UI', () => {
+    const { queryByRole, queryByLabelText } = render(<AiSkillsPanel />);
+    expect(queryByRole('button', { name: /Nhập GitHub/i })).toBeNull();
     expect(queryByLabelText('Link GitHub skill')).toBeNull();
-
-    const toggleBtn = getByRole('button', { name: /Nhập GitHub/i });
-    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(toggleBtn);
-
-    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
-    expect(queryByLabelText('Link GitHub skill')).not.toBeNull();
   });
 
   it('supports creating, toggling, and inline-confirm deleting custom skills without window.confirm', () => {

@@ -81,6 +81,12 @@
     --red: #f16d83;
     --yellow: #f4b544;
 
+    /* Semantic Graph Edge & Port Tones (Dark) */
+    --edge-purple: #9a52f8;
+    --edge-blue: #4e9fff;
+    --edge-green: #3ad39c;
+    --edge-orange: #ff9941;
+
     /* Node Media-First Surface Tokens */
     --mf-surface: #222b38;
     --mf-surface-soft: #293548;
@@ -120,9 +126,9 @@
   html[data-theme="modern-minimal-light"] {
     color-scheme: light;
 
-    /* Core Surfaces */
-    --bg: #f5f7fb;
-    --bg-app: #f5f7fb;
+    /* Core Surfaces (Level 0 Canvas #e8edf4 -> Level 1 Chrome #f8fafc -> Level 2 Card #ffffff) */
+    --bg: #e8edf4;
+    --bg-app: #e8edf4;
     --panel: #ffffff;
     --bg-surface: #ffffff;
     --panel-2: #edf1f6;
@@ -132,7 +138,7 @@
     --bg-hover: #e8eef7;
     --surface-hover: #e8eef7;
     --surface-input: #ffffff;
-    --canvas-dot: #d5deea;
+    --canvas-dot: #b5c3d6;
 
     /* Borders */
     --line: #d0d9e5;
@@ -189,10 +195,16 @@
     --red: #b91c1c;
     --yellow: #b45309;
 
+    /* Semantic Graph Edge & Port Tones (Light — WCAG Non-Text >= 4.3:1 on #e8edf4 canvas) */
+    --edge-purple: #6d28d9;
+    --edge-blue: #2563b8;
+    --edge-green: #15803d;
+    --edge-orange: #b45309;
+
     /* Node Media-First Surface Tokens */
     --mf-surface: #ffffff;
     --mf-surface-soft: #edf1f6;
-    --mf-line: #bcc8d8;
+    --mf-line: #a7b6ca;
     --mf-line-soft: #d0d9e5;
     --mf-text: #1d2a3d;
     --mf-muted: #52627A;

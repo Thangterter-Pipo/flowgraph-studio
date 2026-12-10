@@ -9,6 +9,7 @@ import {
   saveCustomTemplate,
 } from '../../src/ui/studio/workflowTemplates';
 import {
+  buildDirectorPromptFromTemplate,
   CHARACTER_SHEET_BLUEPRINT_SECTIONS,
   extractTemplateVariables,
   resolveTemplateWithVariables,
@@ -414,11 +415,18 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
     expect(saved.nodes[0].data.config.model).toBe('Nano Banana 2');
   });
 
-  it('respects lockedSlots and injects Google Flow extended slots cleanly for manual template reuse', () => {
+  it('respects lockedSlots without polluting canvas prompts and forwards extended slots cleanly to AI Director', () => {
     const storyTpl = BUILTIN_TEMPLATES.find(
-      (t) => Boolean(t.defaultValues?.['nhân_vật']) && t.nodes.some((n) => n.data.kind === 'prompt'),
+      (t) =>
+        Boolean(t.defaultValues?.['nhân_vật']) &&
+        Boolean(t.defaultValues?.['bối_cảnh']) &&
+        t.nodes.some((n) => n.data.kind === 'prompt' && (n.data.config.prompt ?? '').includes('{bối_cảnh}')),
     )!;
     const defaultChar = storyTpl.defaultValues?.['nhân_vật'] ?? '';
+    const extendedSlots = {
+      'sản_phẩm_món_ăn': 'Đèn lồng tre thủ công',
+      'âm_thanh_hiện_trường': 'Tiếng mưa rơi trên mái ngói, không nhạc nền',
+    };
     const resolved = resolveTemplateWithVariables(
       storyTpl,
       {
@@ -426,10 +434,7 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
         'bối_cảnh': 'Phố cổ Hội An đêm mưa đèn lồng',
       },
       '',
-      {
-        'sản_phẩm_món_ăn': 'Đèn lồng tre thủ công',
-        'âm_thanh_hiện_trường': 'Tiếng mưa rơi trên mái ngói, không nhạc nền',
-      },
+      extendedSlots,
       {
         'nhân_vật': true,
       },
@@ -440,8 +445,25 @@ describe('Studio Character Sheet Templates & 17-Variable Video Templates', () =>
     expect(joined).toContain(defaultChar);
     expect(joined).not.toContain('Nhân vật bị chặn đổi');
     expect(joined).toContain('Phố cổ Hội An đêm mưa đèn lồng');
-    expect(joined).toContain('[Google Flow]');
-    expect(joined).toContain('Đèn lồng tre thủ công');
-    expect(joined).toContain('Tiếng mưa rơi trên mái ngói');
+    // Direct canvas apply must NOT append noisy Vietnamese wrapper labels onto English Veo prompts
+    expect(joined).not.toContain('[Google Flow]');
+    expect(joined).not.toContain('[Tùy chỉnh quy trình]');
+
+    // AI Director handoff carries full lockedSlots + extendedSlots + apply_workflow_template instructions
+    const directorPrompt = buildDirectorPromptFromTemplate(
+      storyTpl,
+      {
+        'nhân_vật': 'Nhân vật bị chặn đổi',
+        'bối_cảnh': 'Phố cổ Hội An đêm mưa đèn lồng',
+      },
+      '',
+      extendedSlots,
+      { 'nhân_vật': true },
+    );
+    expect(directorPrompt).toContain(storyTpl.id);
+    expect(directorPrompt).toContain('apply_workflow_template');
+    expect(directorPrompt).toContain('nhân_vật');
+    expect(directorPrompt).toContain('Đèn lồng tre thủ công');
+    expect(directorPrompt).toContain('Tiếng mưa rơi trên mái ngói');
   });
 });

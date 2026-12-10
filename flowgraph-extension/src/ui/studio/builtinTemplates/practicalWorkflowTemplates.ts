@@ -1,5 +1,5 @@
 import { node, type FlowNode, type FlowEdge } from '../model';
-import type { WorkflowTemplate } from '../customTemplateStorage';
+import { sanitizeTemplateNodes, type WorkflowTemplate } from '../customTemplateStorage';
 
 const wire = (id: string, source: string, sourceHandle: string, target: string, targetHandle: string): FlowEdge => ({
   id, source, sourceHandle, target, targetHandle, type: 'default', animated: false,
@@ -8,7 +8,7 @@ const wire = (id: string, source: string, sourceHandle: string, target: string, 
 const prompt = (id: string, x: number, y: number, title: string, text: string): FlowNode =>
   node(id, 'prompt', x, y, { title, config: { prompt: text } });
 const image = (id: string, x: number, y: number, title: string, batchCount = '1'): FlowNode =>
-  node(id, 't2i', x, y, { title, config: { model: 'Nano Banana 2', aspectRatio: '16:9', batchCount, promptSource: 'Input' } });
+  node(id, 't2i', x, y, { title, config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount, promptSource: 'Input' } });
 const video = (id: string, kind: 't2v' | 'i2v' | 'reference', x: number, y: number, title: string): FlowNode =>
   node(id, kind, x, y, { title, config: { model: 'Omni 1.2 Flash', aspectRatio: '16:9', duration: '8 seconds', resolution: '720p', targetResolution: '720p', batchCount: '1', ...(kind === 'i2v' ? { mode: 'Khung hình' } : {}) } });
 const out = (id: string, x: number, y: number, fileName: string): FlowNode =>
@@ -129,13 +129,117 @@ function buildVideo1080p(): WorkflowTemplate {
     promptTemplate:text,durationSpec:{seconds:8,maxSeconds:15,extended:false,label:'Chuẩn Flow · 8s (1 clip, không extend/ghép)'},
     nodes:[
       prompt('vd-p',60,120,'01 · Prompt video',text),video('vd-v','t2v',460,120,'02 · Video gốc 720p'),
-      node('vd-up','videoUpscale',860,120,{title:'03 · Nâng video 1080p',config:{targetResolution:'1080p',aspectRatio:'16:9',duration:'8 seconds'}}),
+      node('vd-up','videoUpscale',860,120,{title:'03 · Nâng video 1080p',config:{targetResolution:'1080p',aspectRatio:'16:9'}}),
       out('vd-out',1260,120,'video-delivery-1080p'),
     ],
     edges:[wire('vd-e1','vd-p','prompt','vd-v','prompt'),wire('vd-e2','vd-v','video','vd-up','video'),wire('vd-e3','vd-up','video','vd-out','media')],
   };
 }
 
+function buildLocalImageWatermarkClean(): WorkflowTemplate {
+  return {
+    id: 'tpl-pro-local-image-watermark-clean',
+    title: 'Xóa watermark ảnh cục bộ · 0 cr',
+    description: 'Tải ảnh Gemini/Flow có sẵn từ máy (hoặc kho Media), xóa sạch watermark ngôi sao hoàn toàn cục bộ 0 credit rồi xuất ảnh sạch. Giữ nguyên độ phân giải và ảnh gốc.',
+    category: 'standard',
+    templateKind: 'workflow',
+    tags: ['Watermark', 'Ảnh', 'Cục bộ', '0 cr', 'Từ ảnh sẵn'],
+    variables: ['chủ_đề', 'phong_cách_hình_ảnh', 'tỷ_lệ'],
+    defaultValues: {
+      'chủ_đề': 'Ảnh Gemini / Google Flow tải lên từ máy',
+      'phong_cách_hình_ảnh': 'Giữ nguyên chất lượng ảnh gốc · Xóa watermark cục bộ 0 cr',
+      'tỷ_lệ': '16:9',
+    },
+    nodes: sanitizeTemplateNodes([
+      node('wmi-in', 'imageInput', 60, 120, { title: '01 · Ảnh của bạn (chọn hoặc kéo thả)' }),
+      node('wmi-clean', 'imageWatermarkRemove', 460, 120, {
+        title: '02 · Xóa watermark ảnh (0 cr)',
+        config: { processing: 'Local', preserveOriginal: 'true' },
+      }),
+      out('wmi-out', 860, 120, 'clean-image-no-wm'),
+    ]),
+    edges: [
+      wire('wmi-e1', 'wmi-in', 'image', 'wmi-clean', 'image'),
+      wire('wmi-e2', 'wmi-clean', 'image', 'wmi-out', 'media'),
+    ],
+  };
+}
+
+function buildLocalVideoWatermarkClean(): WorkflowTemplate {
+  return {
+    id: 'tpl-pro-local-video-watermark-clean',
+    title: 'Xóa watermark video cục bộ · 0 cr',
+    description: 'Nạp video Veo/Flow có sẵn của bạn, tự động xóa watermark bằng bộ xử lý cục bộ (0 credit, giữ nguyên âm thanh và ảnh gốc) rồi xuất MP4 sạch.',
+    category: 'standard',
+    templateKind: 'workflow',
+    tags: ['Watermark', 'Video', 'Cục bộ', '0 cr', 'Từ video sẵn'],
+    variables: ['chủ_đề', 'phong_cách_hình_ảnh', 'tỷ_lệ'],
+    defaultValues: {
+      'chủ_đề': 'Video Google Flow / Veo có sẵn',
+      'phong_cách_hình_ảnh': 'Giữ nguyên âm thanh gốc · Xóa watermark cục bộ 0 cr',
+      'tỷ_lệ': '16:9',
+    },
+    nodes: sanitizeTemplateNodes([
+      node('wmv-in', 'videoInput', 60, 120, { title: '01 · Video của bạn (chọn từ dự án)' }),
+      node('wmv-clean', 'videoWatermarkRemove', 460, 120, {
+        title: '02 · Xóa watermark video (0 cr)',
+        config: { processing: 'Local', denoiseMode: 'fast', preserveOriginal: 'true' },
+      }),
+      out('wmv-out', 860, 120, 'clean-video-no-wm'),
+    ]),
+    edges: [
+      wire('wmv-e1', 'wmv-in', 'video', 'wmv-clean', 'video'),
+      wire('wmv-e2', 'wmv-clean', 'video', 'wmv-out', 'media'),
+    ],
+  };
+}
+
+function buildPhotoToVideoClean8s(): WorkflowTemplate {
+  const motion = 'Animate directly from the supplied start photograph of {chủ_đề} in {bối_cảnh}. {mục_tiêu}. One slow, smooth camera dolly-in with stable lighting and faithful subject geometry. {phong_cách_hình_ảnh}. ' + audio;
+  return {
+    id: 'tpl-pro-photo-to-video-8s',
+    title: 'Ảnh sẵn của bạn → Video 8s + Xóa WM',
+    description: 'Biến ảnh sản phẩm hoặc ảnh nhân vật có sẵn của bạn thành video 8 giây chuẩn Google Flow (Image-to-Video), tự động xóa watermark video cục bộ (0 cr) trước khi xuất.',
+    category: 'standard',
+    templateKind: 'video',
+    tags: ['Từ ảnh sẵn', 'I2V', 'Watermark', '8s'],
+    variables: ['chủ_đề', 'bối_cảnh', 'mục_tiêu', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
+    defaultValues: {
+      'chủ_đề': 'the main hero subject from the uploaded photo',
+      'bối_cảnh': 'the exact scene and lighting of the uploaded photo',
+      'mục_tiêu': 'subtle natural motion brings the subject to life while keeping exact proportions',
+      'phong_cách_hình_ảnh': 'Cinematic realistic, natural motion, consistent lighting',
+      'thời_lượng': '8s',
+      'tỷ_lệ': '16:9',
+    },
+    promptTemplate: motion,
+    durationSpec: { seconds: 8, maxSeconds: 15, extended: false, label: 'Chuẩn Flow · 8s (1 clip, không extend/ghép)' },
+    nodes: sanitizeTemplateNodes([
+      node('p2v-in', 'imageInput', 60, 60, { title: '01 · Ảnh gốc của bạn (kéo thả hoặc chọn)' }),
+      prompt('p2v-p', 60, 380, '02 · Prompt chuyển động 8s', motion),
+      video('p2v-v', 'i2v', 460, 220, '03 · Image to Video 8s'),
+      node('p2v-clean', 'videoWatermarkRemove', 860, 220, {
+        title: '04 · Xóa watermark video (0 cr)',
+        config: { processing: 'Local', denoiseMode: 'fast', preserveOriginal: 'true' },
+      }),
+      out('p2v-out', 1260, 220, 'photo-to-video-clean-8s'),
+    ]),
+    edges: [
+      wire('p2v-e1', 'p2v-in', 'image', 'p2v-v', 'image'),
+      wire('p2v-e2', 'p2v-p', 'prompt', 'p2v-v', 'prompt'),
+      wire('p2v-e3', 'p2v-v', 'video', 'p2v-clean', 'video'),
+      wire('p2v-e4', 'p2v-clean', 'video', 'p2v-out', 'media'),
+    ],
+  };
+}
+
 export const PRACTICAL_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
-  buildImage2k(), buildImageBatch(), buildReferenceScene(), buildLastFrameContinuity(), buildVideo1080p(),
+  buildImage2k(),
+  buildImageBatch(),
+  buildReferenceScene(),
+  buildLastFrameContinuity(),
+  buildVideo1080p(),
+  buildLocalImageWatermarkClean(),
+  buildLocalVideoWatermarkClean(),
+  buildPhotoToVideoClean8s(),
 ];

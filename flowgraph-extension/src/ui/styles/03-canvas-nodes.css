@@ -45,21 +45,21 @@
 
 /* Dynamic Flow Animated Edge Curves (Active prompt/generation state) */
 .react-flow__edge.running .react-flow__edge-path {
-  stroke: #ad70ff;
+  stroke: var(--edge-purple);
   stroke-width: 2.8;
   stroke-dasharray: 6 4;
   animation: flowEdgePulse 0.8s linear infinite;
   filter: none;
 }
 .react-flow__edge.running-active .react-flow__edge-path {
-  stroke: #5aa8ff;
+  stroke: var(--edge-blue);
   stroke-width: 3;
   stroke-dasharray: 7 3;
   animation: flowEdgePulse 0.6s linear infinite;
   filter: none;
 }
 .react-flow__edge.running-success .react-flow__edge-path {
-  stroke: #48d7a8;
+  stroke: var(--edge-green);
   stroke-width: 2.5;
   filter: none;
 }
@@ -915,19 +915,19 @@ html[data-theme="modern-minimal-light"] .flowgraph-combobox-portal .custom-combo
   right: -5px;
 }
 .stitch-port-handle.port-prompt {
-  background: #a855f7;
+  background: var(--edge-purple);
   box-shadow: none;
 }
 .stitch-port-handle.port-image {
-  background: #0ea5e9;
+  background: var(--edge-blue);
   box-shadow: none;
 }
 .stitch-port-handle.port-video {
-  background: #10b981;
+  background: var(--edge-green);
   box-shadow: none;
 }
 .stitch-port-handle.port-media {
-  background: #f97316;
+  background: var(--color-cyan);
   box-shadow: none;
 }
 .stitch-port-handle.port-character {
@@ -961,10 +961,10 @@ html[data-theme="modern-minimal-light"] .flowgraph-combobox-portal .custom-combo
 .node-empty-preview { height:58px; border:1px dashed #2a3951; border-radius:7px; display:grid; place-items:center; color:#5f6d82; font-size:8px; }
 .node-port-labels { display:flex; justify-content:space-between; color:#69778d; font-size:7px; margin-top:5px; }
 .react-flow__handle { width:10px; height:10px; border:2px solid #111827; }
-.handle-purple { background:#9a52f8; }
-.handle-blue { background:#4e9fff; }
-.handle-green { background:#3ad39c; }
-.handle-orange { background:#ff9941; }
+.handle-purple { background:var(--edge-purple); }
+.handle-blue { background:var(--edge-blue); }
+.handle-green { background:var(--edge-green); }
+.handle-orange { background:var(--edge-orange); }
 
 .inspector { background:#0b111b; border-left:1px solid #1e2a3d; min-width:0; display:flex; flex-direction:column; overflow:hidden; }
 .inspector-tabs { height:49px; display:flex; align-items:center; gap:5px; padding:0 11px; border-bottom:1px solid #1d293c; }
@@ -1259,18 +1259,18 @@ textarea.form-control { min-height: 66px; padding-top: 6px; }
 }
 .node-port-row.input .typed-port-handle { left: -16px; }
 .node-port-row.output .typed-port-handle { right: -16px; left: auto; }
-.port-type-prompt { --port-color: #ad70ff; }
-.port-type-text { --port-color: #c58cff; }
-.port-type-image { --port-color: #5aa8ff; }
-.port-type-video { --port-color: #48d7a8; }
-.port-type-audio { --port-color: #f2c94c; }
+.port-type-prompt { --port-color: var(--edge-purple); }
+.port-type-text { --port-color: var(--edge-purple); }
+.port-type-image { --port-color: var(--edge-blue); }
+.port-type-video { --port-color: var(--edge-green); }
+.port-type-audio { --port-color: var(--color-warning); }
 .port-type-character,
-.port-type-character-list { --port-color: #ef79c7; }
-.port-type-boolean { --port-color: #ff9e55; }
-.port-type-number { --port-color: #6fd9e8; }
-.port-type-file { --port-color: #a7b1c2; }
-.port-type-media { --port-color: #70c9d5; }
-.port-type-any { --port-color: #92a0b5; }
+.port-type-character-list { --port-color: #db2777; }
+.port-type-boolean { --port-color: var(--edge-orange); }
+.port-type-number { --port-color: var(--color-cyan); }
+.port-type-file { --port-color: var(--text-muted); }
+.port-type-media { --port-color: var(--color-cyan); }
+.port-type-any { --port-color: var(--text-muted); }
 
 /* Inspector port overview */
 .inspector-ports-section { margin-top: 10px; }

@@ -141,8 +141,13 @@ describe('Sidepanel professional redesign UX & CSS architecture', () => {
 
     const alert = container.querySelector('.sp-poster-alerts [role="alert"].sp-error');
     expect(alert?.textContent).toContain('Chỉ kết nối khi trang Google Flow đang mở.');
+    expect(alert?.classList.contains('sp-error-neutral')).toBe(true);
     expect(screen.getByRole('heading', { name: 'Workflow AI trực quan cho Google Flow' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Mở Google Flow' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Kiểm tra lại kết nối' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Xóa watermark ảnh' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Xóa watermark video' })).toBeNull();
+    expect(container.querySelectorAll('.sp-quickstart-step').length).toBe(3);
     expect(container.querySelector('.sp-browser-art')).toBeNull();
     expect(container.textContent).not.toContain('ĐƯỜNG ỐNG LÀM PHIM AI');
   });

@@ -73,7 +73,10 @@ function aspectModifierClass(aspect?: TemplatePreviewMedia['aspect']): string {
   return '';
 }
 
-function useResolvedMediaPair(src?: string, poster?: string): { mediaUrl: string; posterUrl: string } {
+function useResolvedMediaPair(
+  src?: string,
+  poster?: string,
+): { mediaUrl: string; posterUrl: string; loading: boolean } {
   const [resolvedSrc, setResolvedSrc] = useState<{ key: string; url: string } | null>(null);
   const [resolvedPoster, setResolvedPoster] = useState<{ key: string; url: string } | null>(null);
 
@@ -94,6 +97,9 @@ function useResolvedMediaPair(src?: string, poster?: string): { mediaUrl: string
     };
   }, [src, poster]);
 
+  const waitingSrc = Boolean(src && src.startsWith('idb:') && resolvedSrc?.key !== src);
+  const waitingPoster = Boolean(poster && poster.startsWith('idb:') && resolvedPoster?.key !== poster);
+
   const mediaUrl = !src
     ? ''
     : src.startsWith('idb:')
@@ -110,7 +116,7 @@ function useResolvedMediaPair(src?: string, poster?: string): { mediaUrl: string
         : ''
       : resolveBundledPreviewUrl(poster);
 
-  return { mediaUrl, posterUrl };
+  return { mediaUrl, posterUrl, loading: waitingSrc || waitingPoster };
 }
 
 function TemplateMediaPreviewImpl({
@@ -119,29 +125,44 @@ function TemplateMediaPreviewImpl({
   onOpenLightbox,
   honestEmptyMessage,
 }: TemplateMediaPreviewProps) {
-  const { mediaUrl, posterUrl } = useResolvedMediaPair(preview.src, preview.poster);
-  const reducedMotion = prefersReducedMotion();
+  const { mediaUrl, posterUrl, loading } = useResolvedMediaPair(preview.src, preview.poster);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const reducedMotion = React.useMemo(() => prefersReducedMotion(), []);
   const dims = aspectDimensions(preview.aspect);
   const ratioClass = aspectModifierClass(preview.aspect);
+  const effectiveMediaUrl = mediaUrl && failedUrl !== mediaUrl ? mediaUrl : '';
+  const effectivePosterUrl = posterUrl && failedUrl !== posterUrl ? posterUrl : '';
 
   if (variant === 'card') {
     const isVideo = preview.kind === 'video';
-    const thumbImg = isVideo ? posterUrl : mediaUrl;
-    const hasVisual = Boolean(thumbImg || mediaUrl);
+    const thumbImg = isVideo ? effectivePosterUrl : effectiveMediaUrl;
+    const hasVisual = Boolean(thumbImg || effectiveMediaUrl);
     return (
       <div className={`tpl-card-media${ratioClass}`}>
         {thumbImg ? (
-          <img src={thumbImg} alt={preview.alt} loading="lazy" decoding="async" />
-        ) : mediaUrl ? (
+          <img
+            src={thumbImg}
+            alt={preview.alt}
+            loading="lazy"
+            decoding="async"
+            onError={() => setFailedUrl(thumbImg)}
+          />
+        ) : effectiveMediaUrl ? (
           <ManagedPreviewVideo
             muted
             playsInline
             preload="metadata"
             width={dims.width}
             height={dims.height}
-            src={mediaUrl}
+            src={effectiveMediaUrl}
             aria-label={preview.alt}
+            onError={() => setFailedUrl(effectiveMediaUrl)}
           />
+        ) : loading ? (
+          <div className="tpl-media-empty-state is-loading" aria-busy="true">
+            <ImageIcon size={22} opacity={0.45} aria-hidden="true" />
+            <span>Đang tải mẫu...</span>
+          </div>
         ) : (
           <div className="tpl-media-empty-state">
             <ImageIcon size={24} opacity={0.55} aria-hidden="true" />
@@ -174,34 +195,52 @@ function TemplateMediaPreviewImpl({
     return (
       <div className="tpl-lightbox-stage">
         {preview.kind === 'video' ? (
-          mediaUrl ? (
+          effectiveMediaUrl ? (
             <ManagedPreviewVideo
               controls
+              muted
               autoPlay={!reducedMotion}
               loop
               playsInline
               width={dims.width}
               height={dims.height}
-              poster={posterUrl || undefined}
-              src={mediaUrl}
+              poster={effectivePosterUrl || undefined}
+              src={effectiveMediaUrl}
               aria-label={preview.alt}
+              onError={() => setFailedUrl(effectiveMediaUrl)}
             />
-          ) : null
-        ) : mediaUrl ? (
-          <img src={mediaUrl} alt={preview.alt} decoding="async" />
-        ) : null}
+          ) : (
+            <div className="tpl-media-empty-state is-inspector">
+              <ImageIcon size={28} opacity={0.55} aria-hidden="true" />
+              <span>{loading ? 'Đang tải video mẫu...' : 'Không thể hiển thị video mẫu này.'}</span>
+            </div>
+          )
+        ) : effectiveMediaUrl ? (
+          <img
+            src={effectiveMediaUrl}
+            alt={preview.alt}
+            decoding="async"
+            onError={() => setFailedUrl(effectiveMediaUrl)}
+          />
+        ) : (
+          <div className="tpl-media-empty-state is-inspector">
+            <ImageIcon size={28} opacity={0.55} aria-hidden="true" />
+            <span>{loading ? 'Đang tải ảnh mẫu...' : 'Không thể hiển thị ảnh mẫu này.'}</span>
+          </div>
+        )}
       </div>
     );
   }
 
-  const hasInspectorVisual = Boolean(mediaUrl || posterUrl);
-  const emptyCopy =
-    honestEmptyMessage ?? 'Chưa có mẫu thực tế — nhấn "Sửa" để tải ảnh hoặc video mẫu riêng';
+  const hasInspectorVisual = Boolean(effectiveMediaUrl || effectivePosterUrl);
+  const emptyCopy = loading
+    ? 'Đang tải media mẫu...'
+    : (honestEmptyMessage ?? 'Chưa có mẫu thực tế — nhấn "Sửa" để tải ảnh hoặc video mẫu riêng');
 
   return (
     <div className={`tpl-inspector-media${ratioClass}`}>
       {preview.kind === 'video' ? (
-        mediaUrl ? (
+        effectiveMediaUrl ? (
           <ManagedPreviewVideo
             controls
             muted
@@ -211,20 +250,31 @@ function TemplateMediaPreviewImpl({
             preload="metadata"
             width={dims.width}
             height={dims.height}
-            poster={posterUrl || undefined}
-            src={mediaUrl}
+            poster={effectivePosterUrl || undefined}
+            src={effectiveMediaUrl}
             aria-label={preview.alt}
+            onError={() => setFailedUrl(effectiveMediaUrl)}
           />
-        ) : posterUrl ? (
-          <img src={posterUrl} alt={preview.alt} decoding="async" />
+        ) : effectivePosterUrl ? (
+          <img
+            src={effectivePosterUrl}
+            alt={preview.alt}
+            decoding="async"
+            onError={() => setFailedUrl(effectivePosterUrl)}
+          />
         ) : (
           <div className="tpl-media-empty-state is-inspector">
             <ImageIcon size={28} opacity={0.55} aria-hidden="true" />
             <span>{emptyCopy}</span>
           </div>
         )
-      ) : mediaUrl ? (
-        <img src={mediaUrl} alt={preview.alt} decoding="async" />
+      ) : effectiveMediaUrl ? (
+        <img
+          src={effectiveMediaUrl}
+          alt={preview.alt}
+          decoding="async"
+          onError={() => setFailedUrl(effectiveMediaUrl)}
+        />
       ) : (
         <div className="tpl-media-empty-state is-inspector">
           <ImageIcon size={28} opacity={0.55} aria-hidden="true" />
@@ -488,7 +538,7 @@ export function TemplateSampleShowcase({
         {isVerifiedCredits ? (
           <span
             className="tpl-sample-meta-chip is-verified"
-            title={`Đã xác minh từ run ${metadata.runId}`}
+            title={`Đã xác minh từ run ${metadata.runId} (số credit thực tế có thể khác theo gói tài khoản Flow)`}
           >
             <CheckCircle2 size={11} aria-hidden="true" /> {metadata.creditsUsed} credits · Verified
           </span>
@@ -532,6 +582,7 @@ export function TemplateSampleShowcase({
         compare.items[0].media.kind === 'image' &&
         compare.items[1].media.kind === 'image' ? (
           <ImageBeforeAfterCompare
+            key={`${compare.label}-${compare.items[0].media.src}-${compare.items[1].media.src}`}
             label={compare.label}
             before={compare.items[0]}
             after={compare.items[1]}

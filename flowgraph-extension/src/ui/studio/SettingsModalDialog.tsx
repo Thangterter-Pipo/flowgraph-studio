@@ -170,7 +170,10 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
               type: 'FLOWGRAPH_PROXY_FETCH',
               payload: { url, method: 'GET', headers },
             },
-            (reply) => resolve(reply)
+            (reply) => {
+              const lastError = chrome.runtime.lastError;
+              resolve(lastError ? undefined : reply);
+            }
           );
         });
         if (!mountedRef.current || seq !== fetchModelsSeqRef.current || controller.signal.aborted) return null;

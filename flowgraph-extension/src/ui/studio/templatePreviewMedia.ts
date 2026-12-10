@@ -255,9 +255,15 @@ export async function captureAndPersistCanvasPreview(
   ): Promise<TemplatePreviewMedia> => {
     const posterDataUrl = await captureVideoPosterDataUrl(rawDataUrl);
     const src = await persistPreviewBlob(storageKey, rawDataUrl);
-    const poster = posterDataUrl
-      ? await persistPreviewBlob(`${storageKey}:poster`, posterDataUrl)
-      : undefined;
+    let poster: string | undefined;
+    if (posterDataUrl) {
+      try {
+        poster = await persistPreviewBlob(`${storageKey}:poster`, posterDataUrl);
+      } catch (err) {
+        if (src.startsWith('idb:')) await deleteMediaBlob(src.slice(4)).catch(() => {});
+        throw err;
+      }
+    }
     return {
       kind: 'video',
       src,
@@ -337,6 +343,8 @@ export async function captureAndPersistCanvasPreview(
     for (const candidate of candidates) {
       try {
         if (candidate.startsWith('data:video/')) {
+          const approxBytes = Math.ceil((candidate.length * 3) / 4);
+          if (approxBytes > MAX_CAPTURE_VIDEO_BYTES) continue;
           return await persistVideoCapture(candidate, node);
         }
         if (candidate.startsWith('data:image/')) {
@@ -483,6 +491,70 @@ async function persistPreviewBlob(key: string, dataUrl: string): Promise<string>
   return dataUrl.length > 64_000 ? '' : dataUrl;
 }
 
+function inferAspectFromDimensions(width: number, height: number): '16/9' | '9/16' | '1/1' {
+  if (!width || !height) return '16/9';
+  const ratio = width / height;
+  if (ratio < 0.85) return '9/16';
+  if (ratio <= 1.18) return '1/1';
+  return '16/9';
+}
+
+async function detectImageAspect(dataUrl: string): Promise<'16/9' | '9/16' | '1/1'> {
+  if (typeof Image === 'undefined') return '16/9';
+  return await new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(inferAspectFromDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height));
+    img.onerror = () => resolve('16/9');
+    img.src = dataUrl;
+  });
+}
+
+async function captureVideoMetadata(
+  dataUrl: string,
+): Promise<{ poster?: string; aspect: '16/9' | '9/16' | '1/1' }> {
+  try {
+    if (typeof document === 'undefined') return { aspect: '16/9' };
+    return await new Promise((resolve) => {
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'metadata';
+      let done = false;
+      const finish = (result: { poster?: string; aspect: '16/9' | '9/16' | '1/1' }) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        video.removeAttribute('src');
+        video.load();
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish({ aspect: '16/9' }), 3000);
+      video.onloadeddata = () => {
+        const vw = video.videoWidth || 1280;
+        const vh = video.videoHeight || 720;
+        const aspect = inferAspectFromDimensions(vw, vh);
+        try {
+          const maxDim = 960;
+          const scale = Math.min(1, maxDim / Math.max(vw, vh));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(vw * scale));
+          canvas.height = Math.max(1, Math.round(vh * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return finish({ aspect });
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          finish({ poster: canvas.toDataURL('image/jpeg', 0.8), aspect });
+        } catch {
+          finish({ aspect });
+        }
+      };
+      video.onerror = () => finish({ aspect: '16/9' });
+      video.src = dataUrl;
+    });
+  } catch {
+    return { aspect: '16/9' };
+  }
+}
+
 export async function saveUploadedTemplatePreview(
   file: File,
   keyHint?: string,
@@ -505,25 +577,34 @@ export async function saveUploadedTemplatePreview(
   const rawDataUrl = await readFileAsDataUrl(file);
 
   if (isImage) {
+    const aspect = await detectImageAspect(rawDataUrl);
     const optimized = await downscaleImageDataUrl(rawDataUrl);
     const src = await persistPreviewBlob(storageKey, optimized);
     return {
       kind: 'image',
       src,
       alt: file.name || 'Ảnh mẫu tùy chỉnh',
-      aspect: '16/9',
+      aspect,
     };
   }
 
-  const posterDataUrl = await captureVideoPosterDataUrl(rawDataUrl);
+  const { poster: posterDataUrl, aspect } = await captureVideoMetadata(rawDataUrl);
   const src = await persistPreviewBlob(storageKey, rawDataUrl);
-  const poster = posterDataUrl ? await persistPreviewBlob(`${storageKey}:poster`, posterDataUrl) : undefined;
+  let poster: string | undefined;
+  if (posterDataUrl) {
+    try {
+      poster = await persistPreviewBlob(`${storageKey}:poster`, posterDataUrl);
+    } catch (err) {
+      if (src.startsWith('idb:')) await deleteMediaBlob(src.slice(4)).catch(() => {});
+      throw err;
+    }
+  }
   return {
     kind: 'video',
     src,
     ...(poster ? { poster } : {}),
     alt: file.name || 'Video mẫu tùy chỉnh',
-    aspect: '16/9',
+    aspect,
   };
 }
 

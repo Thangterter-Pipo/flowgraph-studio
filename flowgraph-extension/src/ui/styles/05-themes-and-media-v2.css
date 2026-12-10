@@ -28,10 +28,6 @@
   animation: slideUpLog 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-.studio-main.has-sidebar .debug-log-drawer {
-  left: 320px;
-}
-
 @keyframes slideUpLog {
   from { transform: translateY(100%); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }

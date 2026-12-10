@@ -82,6 +82,7 @@ export interface WorkflowTemplate {
 }
 
 export const TEMPLATE_STORAGE_KEY = 'flowgraph.customTemplates.v1';
+export const CORRUPTED_TEMPLATES_BACKUP_KEY = 'flowgraph.customTemplates.corrupted.v1';
 
 function getStorage(storage?: Pick<Storage, 'getItem' | 'setItem'>): Pick<Storage, 'getItem' | 'setItem'> | null {
   if (storage) return storage;
@@ -101,6 +102,13 @@ const TRANSIENT_TEMPLATE_CONFIG_KEYS = [
   'posterUrl',
   'mediaId',
   'projectId',
+  'flowStartImageMediaId',
+  'flowEndImageMediaId',
+  'flowReferenceMediaIds',
+  'characterId',
+  'flowMode',
+  'localOnly',
+  'handoffOriginalPrompt',
 ] as const;
 
 /**
@@ -110,27 +118,62 @@ const TRANSIENT_TEMPLATE_CONFIG_KEYS = [
  */
 export function sanitizeTemplateNodes(nodes: readonly FlowNode[]): FlowNode[] {
   const cloned: FlowNode[] = JSON.parse(JSON.stringify(nodes));
-  return cloned.map((n) => {
-    const config = { ...(n.data?.config || {}) };
-    for (const key of TRANSIENT_TEMPLATE_CONFIG_KEYS) {
-      delete config[key];
+  return cloned
+    .filter((n) => n && typeof n === 'object' && n.data?.kind !== 'preview')
+    .map((n) => {
+      const config = { ...(n.data?.config || {}) };
+      for (const key of TRANSIENT_TEMPLATE_CONFIG_KEYS) {
+        delete config[key];
+      }
+      const nextNode = {
+        ...n,
+        data: {
+          ...n.data,
+          config,
+          status: 'idle' as const,
+          result: undefined,
+          runReceipt: undefined,
+          cacheHit: false,
+          errorMessage: undefined,
+          errorCode: undefined,
+          errorRetryable: undefined,
+          diagnosticId: undefined,
+        },
+      };
+      delete (nextNode as { selected?: boolean }).selected;
+      return nextNode;
+    });
+}
+
+function sanitizeTemplateEdges(nodes: readonly FlowNode[], edges: readonly FlowEdge[]): FlowEdge[] {
+  const validNodeIds = new Set(nodes.map((n) => n.id));
+  const rawEdges: FlowEdge[] = Array.isArray(edges) ? JSON.parse(JSON.stringify(edges)) : [];
+  return rawEdges.filter((e) => e && validNodeIds.has(e.source) && validNodeIds.has(e.target));
+}
+
+function readCustomTemplatesSafe(s: Pick<Storage, 'getItem' | 'setItem'>): WorkflowTemplate[] {
+  const raw = s.getItem(TEMPLATE_STORAGE_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter(
+        (item): item is WorkflowTemplate =>
+          Boolean(item && typeof item === 'object' && typeof item.id === 'string' && typeof item.title === 'string'),
+      );
     }
-    return {
-      ...n,
-      data: {
-        ...n.data,
-        config,
-        status: 'idle' as const,
-        result: undefined,
-        runReceipt: undefined,
-        cacheHit: false,
-        errorMessage: undefined,
-        errorCode: undefined,
-        errorRetryable: undefined,
-        diagnosticId: undefined,
-      },
-    };
-  });
+  } catch {
+    // Fall through to backup & reset
+  }
+  try {
+    s.setItem(
+      CORRUPTED_TEMPLATES_BACKUP_KEY,
+      JSON.stringify({ backedUpAt: new Date().toISOString(), raw }),
+    );
+  } catch {
+    // Best-effort backup
+  }
+  return [];
 }
 
 const DEFAULT_CHARACTER_PALETTE: readonly string[] = [
@@ -257,19 +300,50 @@ export function attachSampleCharacterOutputToNodes(
   });
 }
 
-function isPreviewStillReferenced(
+const captureEpochById = new Map<string, number>();
+
+function bumpCaptureEpoch(id: string): number {
+  const next = (captureEpochById.get(id) ?? 0) + 1;
+  captureEpochById.set(id, next);
+  return next;
+}
+
+function isKeyReferencedInTemplates(
   custom: readonly WorkflowTemplate[],
-  preview: TemplatePreviewMedia,
+  key: string,
   ignoreId?: string,
 ): boolean {
+  if (!key.startsWith('idb:')) return false;
   return custom.some((tpl) => {
     if (ignoreId && tpl.id === ignoreId) return false;
     const samplePreview = tpl.sampleCharacterOutput?.preview;
     return (
-      (preview.src?.startsWith('idb:') && (tpl.preview?.src === preview.src || samplePreview?.src === preview.src)) ||
-      (preview.poster?.startsWith('idb:') && (tpl.preview?.poster === preview.poster || samplePreview?.poster === preview.poster))
+      tpl.preview?.src === key ||
+      tpl.preview?.poster === key ||
+      samplePreview?.src === key ||
+      samplePreview?.poster === key
     );
   });
+}
+
+function cleanupUnreferencedPreviewKeys(
+  custom: readonly WorkflowTemplate[],
+  preview?: TemplatePreviewMedia,
+): void {
+  if (!preview) return;
+  const dropSrc = Boolean(preview.src && !isKeyReferencedInTemplates(custom, preview.src));
+  const dropPoster = Boolean(preview.poster && !isKeyReferencedInTemplates(custom, preview.poster));
+  if (!dropSrc && !dropPoster) return;
+  if (dropSrc && (!preview.poster || dropPoster)) {
+    void cleanupTemplatePreviewMedia(preview).catch(() => {});
+    return;
+  }
+  const toDelete: TemplatePreviewMedia = {
+    ...preview,
+    src: dropSrc ? preview.src : '',
+    poster: dropPoster ? preview.poster : undefined,
+  };
+  void cleanupTemplatePreviewMedia(toDelete).catch(() => {});
 }
 
 function notifyCustomTemplatesUpdated(): void {
@@ -294,19 +368,43 @@ export function inferDurationFormulaFromNodes(
     const parsed = m ? Number.parseInt(m[1], 10) : 8;
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 8;
   };
-  const allClips = [...shotNodes, ...extendNodes];
-  const totalSeconds = allClips.reduce((sum, n) => sum + parseSec(n), 0);
+  const concatNode = nodes.find((n) => n.data?.kind === 'videoConcat');
+  const clipTrimRaw = String(concatNode?.data?.config?.clipDurationsSeconds ?? '').trim();
+  const clipTrims = clipTrimRaw
+    ? clipTrimRaw
+        .split(',')
+        .map((s) => Number.parseFloat(s.trim()))
+        .filter((v) => Number.isFinite(v) && v > 0)
+    : [];
+
+  const baseSeconds = shotNodes.reduce((sum, n) => sum + parseSec(n), 0);
+  const extendSeconds = extendNodes.length * 4;
+  const rawTotal = baseSeconds + extendSeconds;
+  const totalSeconds =
+    clipTrims.length > 0 && clipTrims.length === shotNodes.length
+      ? Math.round(clipTrims.reduce((sum, v) => sum + v, 0))
+      : rawTotal;
   const effectiveShots = Math.max(1, shotCount || extendNodes.length);
-  const secondsPerShot = Math.max(1, Math.round(totalSeconds / allClips.length));
-  const hasConcat = nodes.some((n) => n.data?.kind === 'videoConcat');
+  const secondsPerShot = Math.max(
+    1,
+    Math.round((shotCount > 0 ? baseSeconds / shotCount : 4)),
+  );
+  const hasConcat = Boolean(concatNode);
   const hasStoryboard = nodes.some((n) => n.data?.kind === 'storyboardSplit');
   const mode: WorkflowDurationFormulaSpec['mode'] = hasStoryboard
     ? 'storyboard-grid'
-    : hasConcat
-      ? 'multi-scene-concat'
-      : extendNodes.length > 0
-        ? 'extend-chain'
+    : extendNodes.length > 0
+      ? 'extend-chain'
+      : hasConcat
+        ? 'multi-scene-concat'
         : 'hybrid';
+
+  const formulaLabel =
+    clipTrims.length > 0 && clipTrims.length === shotNodes.length
+      ? `${effectiveShots} cảnh (cắt thông minh) = ${totalSeconds}s`
+      : extendNodes.length > 0 && shotCount > 0
+        ? `${shotCount} gốc (${baseSeconds}s) + ${extendNodes.length} extend × 4s = ${totalSeconds}s`
+        : `${effectiveShots} cảnh × ${secondsPerShot}s = ${totalSeconds}s`;
 
   return {
     mode,
@@ -314,18 +412,40 @@ export function inferDurationFormulaFromNodes(
     secondsPerShot,
     totalSeconds,
     ...(extendNodes.length > 0 ? { extendStages: extendNodes.length } : {}),
-    formulaLabel: `${effectiveShots} cảnh × ${secondsPerShot}s = ${totalSeconds}s`,
+    formulaLabel,
   };
 }
 
 const MAX_INLINE_PREVIEW_DATA_URL_CHARS = 64_000;
 
+function isTransientRemoteUrl(url?: string): boolean {
+  return Boolean(url && /^https?:\/\//i.test(url.trim()));
+}
+
 function isOversizedInlinePreview(preview?: TemplatePreviewMedia): boolean {
-  return Boolean(
+  const srcOversized = Boolean(
     preview?.src &&
       preview.src.startsWith('data:') &&
       preview.src.length > MAX_INLINE_PREVIEW_DATA_URL_CHARS,
   );
+  const posterOversized = Boolean(
+    preview?.poster &&
+      preview.poster.startsWith('data:') &&
+      preview.poster.length > MAX_INLINE_PREVIEW_DATA_URL_CHARS,
+  );
+  return srcOversized || posterOversized;
+}
+
+function sanitizePreviewForPersistence(preview?: TemplatePreviewMedia): TemplatePreviewMedia | undefined {
+  if (!preview) return undefined;
+  const cleanSrc = isTransientRemoteUrl(preview.src) ? '' : preview.src;
+  const cleanPoster = isTransientRemoteUrl(preview.poster) ? undefined : preview.poster;
+  if (!cleanSrc) return undefined;
+  return {
+    ...preview,
+    src: cleanSrc,
+    ...(cleanPoster ? { poster: cleanPoster } : { poster: undefined }),
+  };
 }
 
 function buildCaptureCandidateNodes(
@@ -365,20 +485,28 @@ export function saveCustomTemplate(
     throw new Error('Không thể lưu mẫu quy trình: bộ nhớ lưu trữ không khả dụng.');
   }
   const id = `custom-tpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const oversizedExplicitPreview = isOversizedInlinePreview(template.preview)
-    ? template.preview
-    : isOversizedInlinePreview(template.sampleCharacterOutput?.preview)
-      ? template.sampleCharacterOutput?.preview
+  const captureEpoch = bumpCaptureEpoch(id);
+  const cleanInputPreview = sanitizePreviewForPersistence(template.preview);
+  const cleanSamplePreview = sanitizePreviewForPersistence(template.sampleCharacterOutput?.preview);
+  const oversizedExplicitPreview = isOversizedInlinePreview(cleanInputPreview)
+    ? cleanInputPreview
+    : isOversizedInlinePreview(cleanSamplePreview)
+      ? cleanSamplePreview
       : undefined;
   const safeExplicitPreview =
-    template.preview && !isOversizedInlinePreview(template.preview) ? template.preview : undefined;
+    cleanInputPreview && !isOversizedInlinePreview(cleanInputPreview) ? cleanInputPreview : undefined;
   const preview = safeExplicitPreview ?? defaultPreviewForTemplate(template);
   const safeInputSample =
-    template.sampleCharacterOutput && isOversizedInlinePreview(template.sampleCharacterOutput.preview)
+    template.sampleCharacterOutput &&
+    (!cleanSamplePreview || isOversizedInlinePreview(cleanSamplePreview))
       ? { ...template.sampleCharacterOutput, preview }
       : template.sampleCharacterOutput;
-  const durationFormula = template.durationFormula ?? inferDurationFormulaFromNodes(template.nodes);
   const sanitizedBaseNodes = sanitizeTemplateNodes(template.nodes);
+  const sanitizedEdges = sanitizeTemplateEdges(sanitizedBaseNodes, template.edges);
+  const durationFormula =
+    !template.templateKind || template.templateKind === 'workflow'
+      ? (template.durationFormula ?? inferDurationFormulaFromNodes(sanitizedBaseNodes))
+      : template.durationFormula;
   const sampleCharacterOutput = ensureSampleCharacterOutput(
     { ...template, sampleCharacterOutput: safeInputSample, nodes: sanitizedBaseNodes, preview },
     preview,
@@ -390,16 +518,16 @@ export function saveCustomTemplate(
   const newTpl: WorkflowTemplate = {
     ...template,
     nodes: sanitizedNodes,
-    edges: JSON.parse(JSON.stringify(template.edges)),
+    edges: sanitizedEdges,
     id,
     category: 'custom',
+    tags: Array.isArray(template.tags) ? [...template.tags] : [],
     preview,
     ...(durationFormula ? { durationFormula } : {}),
     ...(sampleCharacterOutput ? { sampleCharacterOutput } : {}),
   };
   try {
-    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
-    const custom: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
+    const custom = readCustomTemplatesSafe(s);
     custom.unshift(newTpl);
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
     notifyCustomTemplatesUpdated();
@@ -416,7 +544,15 @@ export function saveCustomTemplate(
     if (nodesForCapture.length > 0) {
       void captureAndPersistCanvasPreview(nodesForCapture, template.title, template.edges)
         .then((captured) => {
-          if (captured?.src) updateCustomTemplate(id, { preview: captured }, storage);
+          if (!captured?.src) return;
+          if (captureEpochById.get(id) !== captureEpoch) {
+            void cleanupTemplatePreviewMedia(captured).catch(() => {});
+            return;
+          }
+          const updated = updateCustomTemplate(id, { preview: captured }, storage);
+          if (!updated) {
+            void cleanupTemplatePreviewMedia(captured).catch(() => {});
+          }
         })
         .catch(() => {});
     }
@@ -432,38 +568,83 @@ export function updateCustomTemplate(
   const s = getStorage(storage);
   if (!s) return null;
   try {
-    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
-    if (!raw) return null;
-    const custom: WorkflowTemplate[] = JSON.parse(raw);
+    const custom = readCustomTemplatesSafe(s);
     const index = custom.findIndex((t) => t.id === id);
     if (index === -1) return null;
 
     const previous = custom[index];
-    const oversizedUpdatePreview = isOversizedInlinePreview(updates.preview)
-      ? updates.preview
+    const hasExplicitPreviewUpdate = Object.prototype.hasOwnProperty.call(updates, 'preview');
+    const cleanUpdatePreview = hasExplicitPreviewUpdate
+      ? sanitizePreviewForPersistence(updates.preview)
       : undefined;
+    const cleanSampleUpdatePreview = updates.sampleCharacterOutput?.preview
+      ? sanitizePreviewForPersistence(updates.sampleCharacterOutput.preview)
+      : undefined;
+    const oversizedUpdatePreview = isOversizedInlinePreview(cleanUpdatePreview)
+      ? cleanUpdatePreview
+      : isOversizedInlinePreview(cleanSampleUpdatePreview)
+        ? cleanSampleUpdatePreview
+        : undefined;
+
+    const nextNodes = updates.nodes ? sanitizeTemplateNodes(updates.nodes) : previous.nodes;
+    const nextEdges = updates.edges
+      ? sanitizeTemplateEdges(nextNodes, updates.edges)
+      : updates.nodes
+        ? sanitizeTemplateEdges(nextNodes, previous.edges)
+        : previous.edges;
+
+    const resolvedPreview = hasExplicitPreviewUpdate
+      ? oversizedUpdatePreview
+        ? defaultPreviewForTemplate(previous)
+        : (cleanUpdatePreview ?? defaultPreviewForTemplate({ ...previous, ...updates, nodes: nextNodes }))
+      : previous.preview;
+
     const sanitizedUpdates: Partial<Omit<WorkflowTemplate, 'id'>> = {
       ...updates,
-      ...(oversizedUpdatePreview ? { preview: defaultPreviewForTemplate(previous) } : {}),
-      ...(updates.nodes ? { nodes: sanitizeTemplateNodes(updates.nodes) } : {}),
-      ...(updates.edges ? { edges: JSON.parse(JSON.stringify(updates.edges)) } : {}),
+      category: 'custom',
+      preview: resolvedPreview,
+      nodes: nextNodes,
+      edges: nextEdges,
     };
-    if (
-      sanitizedUpdates.preview &&
-      !sanitizedUpdates.sampleCharacterOutput &&
-      previous.sampleCharacterOutput
-    ) {
+
+    if (updates.sampleCharacterOutput) {
+      const samplePreview =
+        cleanSampleUpdatePreview && !isOversizedInlinePreview(cleanSampleUpdatePreview)
+          ? cleanSampleUpdatePreview
+          : resolvedPreview;
+      sanitizedUpdates.sampleCharacterOutput = {
+        ...updates.sampleCharacterOutput,
+        ...(samplePreview ? { preview: samplePreview } : {}),
+      };
+    } else if (hasExplicitPreviewUpdate && previous.sampleCharacterOutput && resolvedPreview) {
       sanitizedUpdates.sampleCharacterOutput = {
         ...previous.sampleCharacterOutput,
-        preview: sanitizedUpdates.preview,
+        preview: resolvedPreview,
       };
+    }
+
+    const nextKind = updates.templateKind ?? previous.templateKind;
+    if (!Object.prototype.hasOwnProperty.call(updates, 'durationFormula')) {
+      if (nextKind && nextKind !== 'workflow') {
+        sanitizedUpdates.durationFormula = undefined;
+      } else if (updates.nodes || updates.templateKind) {
+        sanitizedUpdates.durationFormula = inferDurationFormulaFromNodes(nextNodes);
+      }
+    }
+
+    if (hasExplicitPreviewUpdate) {
+      bumpCaptureEpoch(id);
     }
 
     const mergedCandidate: WorkflowTemplate = {
       ...previous,
       ...sanitizedUpdates,
       id, // id bất biến
+      category: 'custom',
     };
+    if (mergedCandidate.templateKind !== 'character') {
+      delete mergedCandidate.sampleCharacterOutput;
+    }
     const nextSampleOutput = ensureSampleCharacterOutput(mergedCandidate, mergedCandidate.preview);
     const updated: WorkflowTemplate = {
       ...mergedCandidate,
@@ -479,6 +660,7 @@ export function updateCustomTemplate(
     notifyCustomTemplatesUpdated();
 
     if (oversizedUpdatePreview?.src) {
+      const epoch = bumpCaptureEpoch(id);
       const nodesForCapture = buildCaptureCandidateNodes(
         updates.nodes ?? previous.nodes,
         updated.title,
@@ -486,19 +668,20 @@ export function updateCustomTemplate(
       );
       void captureAndPersistCanvasPreview(nodesForCapture, updated.title, updates.edges ?? previous.edges)
         .then((captured) => {
-          if (captured?.src) updateCustomTemplate(id, { preview: captured }, storage);
+          if (!captured?.src) return;
+          if (captureEpochById.get(id) !== epoch) {
+            void cleanupTemplatePreviewMedia(captured).catch(() => {});
+            return;
+          }
+          const applied = updateCustomTemplate(id, { preview: captured }, storage);
+          if (!applied) void cleanupTemplatePreviewMedia(captured).catch(() => {});
         })
         .catch(() => {});
     }
 
-    const prevPreview = previous.preview;
-    if (
-      prevPreview &&
-      (prevPreview.src?.startsWith('idb:') || prevPreview.poster?.startsWith('idb:')) &&
-      (prevPreview.src !== updated.preview?.src || prevPreview.poster !== updated.preview?.poster) &&
-      !isPreviewStillReferenced(custom, prevPreview)
-    ) {
-      void cleanupTemplatePreviewMedia(prevPreview).catch(() => {});
+    cleanupUnreferencedPreviewKeys(custom, previous.preview);
+    if (previous.sampleCharacterOutput?.preview) {
+      cleanupUnreferencedPreviewKeys(custom, previous.sampleCharacterOutput.preview);
     }
 
     return updated;
@@ -515,19 +698,140 @@ export function deleteCustomTemplate(
   const s = getStorage(storage);
   if (!s) return false;
   try {
-    const raw = s.getItem(TEMPLATE_STORAGE_KEY);
-    if (!raw) return false;
-    const custom: WorkflowTemplate[] = JSON.parse(raw);
+    const custom = readCustomTemplatesSafe(s);
     const removed = custom.find((t) => t.id === id);
     if (!removed) return false;
+    bumpCaptureEpoch(id);
     const filtered = custom.filter((t) => t.id !== id);
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(filtered));
     notifyCustomTemplatesUpdated();
-    if (removed.preview && !isPreviewStillReferenced(filtered, removed.preview)) {
-      void cleanupTemplatePreviewMedia(removed.preview).catch(() => {});
+    cleanupUnreferencedPreviewKeys(filtered, removed.preview);
+    if (removed.sampleCharacterOutput?.preview) {
+      cleanupUnreferencedPreviewKeys(filtered, removed.sampleCharacterOutput.preview);
     }
     return true;
   } catch {
     return false;
   }
+}
+
+export const TEMPLATE_BUNDLE_FORMAT = 'flowgraph.template.v1' as const;
+
+export interface ExportedTemplateBundle {
+  format: typeof TEMPLATE_BUNDLE_FORMAT;
+  exportedAt: string;
+  template: Omit<WorkflowTemplate, 'id' | 'sample'>;
+}
+
+export function exportTemplateToBundleJson(template: WorkflowTemplate): string {
+  const sanitizedNodes = sanitizeTemplateNodes(template.nodes);
+  const sanitizedEdges = sanitizeTemplateEdges(sanitizedNodes, template.edges);
+  const portablePreview =
+    template.preview && !template.preview.src?.startsWith('idb:') && !isTransientRemoteUrl(template.preview.src)
+      ? template.preview
+      : undefined;
+  const bundle: ExportedTemplateBundle = {
+    format: TEMPLATE_BUNDLE_FORMAT,
+    exportedAt: new Date().toISOString(),
+    template: {
+      title: template.title,
+      description: template.description || '',
+      category: 'custom',
+      ...(template.templateKind ? { templateKind: template.templateKind } : {}),
+      tags: Array.isArray(template.tags) ? [...template.tags] : [],
+      nodes: sanitizedNodes,
+      edges: sanitizedEdges,
+      ...(portablePreview ? { preview: portablePreview } : {}),
+      ...(template.blueprintSections ? { blueprintSections: [...template.blueprintSections] } : {}),
+      ...(template.variables ? { variables: [...template.variables] } : {}),
+      ...(template.defaultValues ? { defaultValues: { ...template.defaultValues } } : {}),
+      ...(template.promptTemplate ? { promptTemplate: template.promptTemplate } : {}),
+      ...(template.sampleCharacterOutput
+        ? {
+            sampleCharacterOutput: {
+              ...template.sampleCharacterOutput,
+              preview: portablePreview ?? defaultPreviewForTemplate(template),
+            },
+          }
+        : {}),
+      ...(template.durationSpec ? { durationSpec: { ...template.durationSpec } } : {}),
+      ...(template.durationFormula ? { durationFormula: { ...template.durationFormula } } : {}),
+    },
+  };
+  return JSON.stringify(bundle, null, 2);
+}
+
+export function importTemplateFromBundleJson(
+  rawJson: string,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): WorkflowTemplate {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('Tệp mẫu không đúng định dạng JSON hợp lệ.');
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Nội dung tệp mẫu không hợp lệ.');
+  }
+  const envelope = parsed as Partial<ExportedTemplateBundle> & Partial<WorkflowTemplate>;
+  const candidate =
+    envelope.format === TEMPLATE_BUNDLE_FORMAT && envelope.template && typeof envelope.template === 'object'
+      ? envelope.template
+      : (envelope as Partial<WorkflowTemplate>);
+
+  const title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
+  if (!title) {
+    throw new Error('Tệp mẫu thiếu tên mẫu (title).');
+  }
+  if (!Array.isArray(candidate.nodes) || candidate.nodes.length === 0) {
+    throw new Error('Tệp mẫu phải chứa ít nhất 1 node hợp lệ.');
+  }
+  const nodes = sanitizeTemplateNodes(candidate.nodes as FlowNode[]);
+  if (nodes.length === 0) {
+    throw new Error('Không tìm thấy node hợp lệ sau khi chuẩn hóa tệp mẫu.');
+  }
+  const edges = sanitizeTemplateEdges(nodes, Array.isArray(candidate.edges) ? (candidate.edges as FlowEdge[]) : []);
+  const rawDefaults =
+    candidate.defaultValues && typeof candidate.defaultValues === 'object' && !Array.isArray(candidate.defaultValues)
+      ? Object.fromEntries(
+          Object.entries(candidate.defaultValues).filter(([, v]) => typeof v === 'string'),
+        )
+      : undefined;
+  const kind: WorkflowTemplate['templateKind'] =
+    candidate.templateKind === 'character' || candidate.templateKind === 'video' || candidate.templateKind === 'workflow'
+      ? candidate.templateKind
+      : nodes.some((n) => VIDEO_SHOT_NODE_KINDS.has(n.data?.kind))
+        ? nodes.filter((n) => VIDEO_SHOT_NODE_KINDS.has(n.data?.kind)).length === 1 && !nodes.some((n) => n.data?.kind === 'videoConcat' || n.data?.kind === 'extend')
+          ? 'video'
+          : 'workflow'
+        : 'workflow';
+
+  return saveCustomTemplate(
+    {
+      title,
+      description: typeof candidate.description === 'string' ? candidate.description : '',
+      category: 'custom',
+      templateKind: kind,
+      tags: Array.isArray(candidate.tags)
+        ? candidate.tags.filter((t): t is string => typeof t === 'string' && t.trim().length > 0).slice(0, 12)
+        : ['Imported'],
+      nodes,
+      edges,
+      ...(Array.isArray(candidate.variables)
+        ? {
+            variables: candidate.variables.filter(
+              (v): v is VideoTemplateVarKey => typeof v === 'string' && v.trim().length > 0,
+            ),
+          }
+        : {}),
+      ...(rawDefaults && Object.keys(rawDefaults).length > 0 ? { defaultValues: rawDefaults } : {}),
+      ...(typeof candidate.promptTemplate === 'string' && candidate.promptTemplate.trim()
+        ? { promptTemplate: candidate.promptTemplate }
+        : {}),
+      ...(candidate.durationSpec ? { durationSpec: candidate.durationSpec } : {}),
+      ...(candidate.durationFormula ? { durationFormula: candidate.durationFormula } : {}),
+    },
+    storage,
+  );
 }

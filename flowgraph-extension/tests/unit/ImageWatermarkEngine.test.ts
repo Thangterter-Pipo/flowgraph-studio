@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { createWatermarkEngine } from '@pilio/gemini-watermark-remover/image-data';
 import { removeGeminiImageWatermark } from '../../src/runtime/image/imageWatermarkEngine';
 import { inpaintMaskedRegionPatchMatch } from '../../src/runtime/image/patchMatchInpaint';
-import { watermarkToolUrl } from '../../src/ui/sidepanel/navigation';
 
 function makeTexturedBackground(width: number, height: number): Uint8ClampedArray {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -278,10 +277,5 @@ describe('Offline ROI PatchMatch inpainter for opaque watermarks', () => {
     expect(() =>
       inpaintMaskedRegionPatchMatch({ width: W, height: H, data: clean }, new Uint8Array(10)),
     ).toThrow(/Mask dimensions/i);
-  });
-
-  it('builds valid extension URLs for the standalone watermark tool', () => {
-    expect(watermarkToolUrl('image')).toBe('./watermark.html');
-    expect(watermarkToolUrl('video')).toBe('./watermark.html?type=video');
   });
 });

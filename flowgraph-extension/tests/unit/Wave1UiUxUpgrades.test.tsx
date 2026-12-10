@@ -118,14 +118,12 @@ describe('Wave 1 — IME composition guard (isComposing & keyCode 229)', () => {
     expect(createProject).toHaveBeenCalledWith('');
   });
 
-  it('blocks premature Enter in AiSkillsPanel GitHub import when keyCode is 229', () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+  it('blocks premature Escape in AiSkillsPanel custom skill editor when keyCode is 229', () => {
     render(<AiSkillsPanel />);
-    fireEvent.click(screen.getByRole('button', { name: /Nhập GitHub/i }));
-    const input = screen.getByLabelText('Link GitHub skill');
-    fireEvent.change(input, { target: { value: 'https://github.com/example/repo' } });
-    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
-    expect(fetchSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Tạo kỹ năng/i }));
+    const titleInput = screen.getByLabelText('Tên kỹ năng');
+    fireEvent.keyDown(titleInput, { key: 'Escape', keyCode: 229 });
+    expect(screen.getByLabelText('Tên kỹ năng')).toBeTruthy();
   });
 });
 

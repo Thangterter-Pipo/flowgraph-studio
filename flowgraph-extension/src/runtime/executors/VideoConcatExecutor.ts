@@ -5,7 +5,7 @@ import { RuntimeError } from '../RuntimeError';
 import { stitchInBrowser, stitchWait } from '../stitch/BrowserStitchEngine';
 import { NativeStitchBridge, nativeCompatible } from '../stitch/NativeStitchBridge';
 import type { StitchArtifact } from '../stitch/StitchArtifactStore';
-import { isStitchArtifact, saveStitchArtifact, stitchArtifactUrl, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
+import { isStitchArtifact, loadStitchArtifact, saveStitchArtifact, stitchArtifactUrl, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
 import {
   EXTEND_DEDUP_DONE_KEY,
   EXTEND_LINEAGE_CONFIG_KEY,
@@ -265,9 +265,14 @@ export class VideoConcatExecutor implements NodeExecutor {
       for (const [index, video] of videos.entries()) {
         phase = 'exact-source-' + (index + 1);
         if (isStitchArtifact(video.mediaId)) {
-          const lease=await stitchWait(acquireStitchArtifactUrl(video.mediaId,projectId,'stitch-source'),signal,15000,l=>l.release());
-          releases.push(lease.release);
-          await addSource(video.mediaId,lease.url);
+          try {
+            const loaded = await stitchWait(loadStitchArtifact(video.mediaId, projectId), signal, 15000);
+            await addBlobSource(video.mediaId, loaded.blob);
+          } catch {
+            const lease=await stitchWait(acquireStitchArtifactUrl(video.mediaId,projectId,'stitch-source'),signal,15000,l=>l.release());
+            releases.push(lease.release);
+            await addSource(video.mediaId,lease.url);
+          }
           continue;
         }
         if (this.options.adapter?.captureStitchVideo) {

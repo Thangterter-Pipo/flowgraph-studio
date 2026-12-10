@@ -1674,7 +1674,7 @@
           projectId: getProjectId(),
           title: document.title,
         });
-        return true;
+        return false;
       case 'GET_FX_SESSION':
         void fetchFlowSession()
           .then(sendResponse)

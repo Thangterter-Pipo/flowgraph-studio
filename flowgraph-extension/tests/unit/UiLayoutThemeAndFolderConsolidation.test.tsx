@@ -139,27 +139,12 @@ describe('Cross-page Light/Dark theme synchronization', () => {
     expect(meta.getAttribute('content')).toBe('dark');
   });
 
-  it('Studio and Watermark synchronize theme on boot and on cross-tab storage events', () => {
+  it('Studio synchronizes theme on boot and on cross-tab storage events', () => {
     const studioMainSrc = readRepoFile('src/ui/studio/main.tsx');
-    const watermarkHtml = readRepoFile('watermark.html');
-    const watermarkMainSrc = readRepoFile('src/ui/watermark/main.ts');
-    const watermarkCss = parseCss('src/ui/watermark/watermark.css');
 
     expect(studioMainSrc).toContain('applyStoredTheme');
     expect(studioMainSrc).toContain('THEME_SETTINGS_STORAGE_KEY');
     expect(studioMainSrc).toMatch(/addEventListener\(['"]storage['"]/);
-
-    expect(watermarkHtml).toMatch(/<meta\s+name="color-scheme"\s+content="light dark"/i);
-    expect(watermarkMainSrc).toContain('applyStoredTheme');
-    expect(watermarkMainSrc).toContain('THEME_SETTINGS_STORAGE_KEY');
-    expect(watermarkMainSrc).toMatch(/addEventListener\(['"]storage['"]/);
-
-    const wmDark = getDeclarationsForSelector(watermarkCss, 'html[data-theme="modern-minimal-dark"]');
-    const wmLight = getDeclarationsForSelector(watermarkCss, 'html[data-theme="modern-minimal-light"]');
-    expect(wmDark.get('color-scheme')).toBe('dark');
-    expect(wmDark.get('--wm-bg')).toBe('#11151c');
-    expect(wmLight.get('color-scheme')).toBe('light');
-    expect(wmLight.get('--wm-bg')).toBe('#f5f7fb');
   });
 });
 

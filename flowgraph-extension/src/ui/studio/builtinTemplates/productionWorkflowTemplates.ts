@@ -38,33 +38,23 @@ const TIER = 'SERVICE_TIER_INTERMEDIATE';
 
 const t2iConfig = (aspectRatio: string): Record<string, string> =>
   deriveRegistryConfig('t2i', {
-    model: '🍌 Nano Banana Pro',
+    model: '🍌 Nano Banana 2',
     serviceTier: TIER,
     aspectRatio,
     batchCount: '1',
     promptSource: 'Input',
   });
 
-const i2vConfig = (aspectRatio: string): Record<string, string> =>
+const i2vConfig = (aspectRatio: string, mode: 'Khung hình' | 'Thành phần' = 'Khung hình'): Record<string, string> =>
   deriveRegistryConfig('i2v', {
     model: 'Omni 1.2 Flash',
+    mode,
     serviceTier: TIER,
     aspectRatio,
     duration: '8 seconds',
     targetResolution: '720p',
     batchCount: '1',
     promptSource: 'Input',
-  });
-
-const extendConfig = (aspectRatio: string): Record<string, string> =>
-  deriveRegistryConfig('extend', {
-    model: 'Veo 3.1 - Lite',
-    mode: 'Extend Forward',
-    serviceTier: TIER,
-    aspectRatio,
-    duration: '8 seconds',
-    targetResolution: '720p',
-    batchCount: '1',
   });
 
 const promptNode = (id: string, x: number, y: number, title: string, subtitle: string, prompt: string): FlowNode =>
@@ -142,7 +132,7 @@ function buildStoryboard9GridFilm(): WorkflowTemplate {
   );
   nodes.push(
     node('sb9-grid-t2i', 't2i', 440, midY, {
-      title: '02 · T2I lưới 9 ô (Nano Banana Pro)',
+      title: '02 · T2I lưới 9 ô (Nano Banana 2)',
       subtitle: 'Ảnh lưới gốc, chưa tách',
       config: t2iConfig(aspect),
     }),
@@ -251,7 +241,7 @@ function buildStoryboard9GridFilm(): WorkflowTemplate {
 }
 
 // ---------------------------------------------------------------------------
-// 7. Two-shot dialogue 16s: 2 hero refs -> i2v 8s -> extend 8s
+// 7. Two-shot dialogue 16s: 2 hero refs -> i2v 8s -> videoLastFrame -> i2v 8s -> concat
 // ---------------------------------------------------------------------------
 
 function buildDialogueTwoShot16s(): WorkflowTemplate {
@@ -267,7 +257,7 @@ function buildDialogueTwoShot16s(): WorkflowTemplate {
     ),
     node('dlg-hero-a', 't2i', 440, 60, {
       title: '02 · Hero Ref nhân vật A',
-      subtitle: 'T2I · Nano Banana Pro',
+      subtitle: 'T2I · Nano Banana 2',
       config: t2iConfig(aspect),
     }),
     promptNode(
@@ -280,7 +270,7 @@ function buildDialogueTwoShot16s(): WorkflowTemplate {
     ),
     node('dlg-hero-b', 't2i', 440, 360, {
       title: '04 · Hero Ref nhân vật B',
-      subtitle: 'T2I · Nano Banana Pro',
+      subtitle: 'T2I · Nano Banana 2',
       config: t2iConfig(aspect),
     }),
     promptNode(
@@ -294,28 +284,32 @@ function buildDialogueTwoShot16s(): WorkflowTemplate {
     node('dlg-i2v', 'i2v', 1220, 60, {
       title: '06 · I2V 8s · Cảnh 1 (2 Ref)',
       subtitle: 'References: A + B, không dùng Start',
-      config: i2vConfig(aspect),
+      config: i2vConfig(aspect, 'Thành phần'),
+    }),
+    node('dlg-last-frame', 'videoLastFrame', 1600, 60, {
+      title: '07 · Trích khung cuối cảnh 1',
+      subtitle: 'Cầu nối khung hình liền mạch sang cảnh 2',
     }),
     promptNode(
       'dlg-motion-2',
-      1220,
+      1600,
       360,
-      '07 · Cảnh 2 · B đáp lời (Extend)',
+      '08 · Cảnh 2 · B đáp lời (Nối khung cuối)',
       'Cùng địa điểm, cùng ánh sáng',
-      'Same location, same framing and same lighting as the previous shot in {bối_cảnh}. {nhân_vật_phụ} answers {nhân_vật} with one short natural line of about eight words, then gives a small nod while {nhân_vật} listens. Camera holds steady with no movement. Clear natural voice and room tone only, no subtitles, no music, no on-screen text. Both characters keep identical faces, wardrobe and positions.',
+      'Begin directly from the supplied start frame in {bối_cảnh}. {nhân_vật_phụ} answers {nhân_vật} with one short natural line of about eight words, then gives a small nod while {nhân_vật} listens. Camera holds steady with no movement. Clear natural voice and room tone only, no subtitles, no music, no on-screen text. Both characters keep identical faces, wardrobe and positions.',
     ),
-    node('dlg-extend', 'extend', 1620, 60, {
-      title: '08 · Extend +4s · Cảnh 2',
-      subtitle: 'Nối tiếp clip gốc trên Flow → 12s',
-      config: extendConfig(aspect),
+    node('dlg-i2v-2', 'i2v', 2000, 60, {
+      title: '09 · I2V 8s · Cảnh 2 (Từ khung cuối)',
+      subtitle: 'Nối tiếp mượt từ khung cuối cảnh 1 → 16s',
+      config: i2vConfig(aspect, 'Khung hình'),
     }),
-    node('dlg-stitch', 'videoConcat', 2020, 60, {
-      title: '09 · Stitch clip gốc + đoạn Extend',
-      subtitle: 'Runtime mở rộng lineage từ clip Extend, không ghép lặp clip gốc',
-      config: { transition: 'cut', fps: '24', expectedClipCount: '1', expectedDurationSeconds: '12', outputName: 'dialogue-two-shot.webm' },
+    node('dlg-stitch', 'videoConcat', 2400, 60, {
+      title: '10 · Stitch 2 cảnh hội thoại (16s)',
+      subtitle: 'Ghép Cảnh 1 (8s) + Cảnh 2 (8s) theo thứ tự',
+      config: { transition: 'cut', fps: '24', expectedClipCount: '2', expectedDurationSeconds: '16', outputName: 'dialogue-two-shot-16s.webm' },
     }),
-    node('dlg-download', 'download', 2420, 60, {
-      title: '10 · Đầu ra hội thoại hoàn chỉnh',
+    node('dlg-download', 'download', 2800, 60, {
+      title: '11 · Đầu ra hội thoại hoàn chỉnh',
       subtitle: 'Xem và tải thủ công video đã ghép',
       config: { format: 'Original media', fileName: 'dialogue-two-shot-16s' },
     }),
@@ -326,20 +320,22 @@ function buildDialogueTwoShot16s(): WorkflowTemplate {
     edge('dlg-e-refa', 'dlg-hero-a', 'image', 'dlg-i2v', 'references', W_IMAGE),
     edge('dlg-e-refb', 'dlg-hero-b', 'image', 'dlg-i2v', 'references', W_IMAGE),
     edge('dlg-e-m1', 'dlg-motion-1', 'prompt', 'dlg-i2v', 'prompt', W_PROMPT),
-    edge('dlg-e-clip', 'dlg-i2v', 'video', 'dlg-extend', 'video', W_VIDEO),
-    edge('dlg-e-m2', 'dlg-motion-2', 'prompt', 'dlg-extend', 'prompt', W_PROMPT),
-    edge('dlg-e-stitch', 'dlg-extend', 'video', 'dlg-stitch', 'videos', W_VIDEO),
+    edge('dlg-e-lf', 'dlg-i2v', 'video', 'dlg-last-frame', 'video', W_VIDEO),
+    edge('dlg-e-lf-i2v', 'dlg-last-frame', 'image', 'dlg-i2v-2', 'image', W_IMAGE),
+    edge('dlg-e-m2', 'dlg-motion-2', 'prompt', 'dlg-i2v-2', 'prompt', W_PROMPT),
+    edge('dlg-e-stitch-1', 'dlg-i2v', 'video', 'dlg-stitch', 'videos', W_VIDEO),
+    edge('dlg-e-stitch-2', 'dlg-i2v-2', 'video', 'dlg-stitch', 'videos', W_VIDEO),
     edge('dlg-e-out', 'dlg-stitch', 'video', 'dlg-download', 'media', W_VIDEO),
   ];
 
   return {
     id: 'tpl-pro-dialogue-two-shot-16s',
-    title: 'Hội thoại hai nhân vật · 16s (Ref + Extend)',
+    title: 'Hội thoại hai nhân vật · 16s (Ref + Last Frame)',
     description:
-      'Cảnh đối thoại chuyên nghiệp 16s: 2 ảnh Hero Ref (T2I) → I2V 8s với 2 References → Extend +8s cùng địa điểm → Stitch cả clip gốc và đoạn nối. Khuôn mặt, trang phục và ánh sáng được khóa; âm thanh thoại và không khí hiện trường, không nhạc nền.',
+      'Cảnh đối thoại chuyên nghiệp 16s: 2 ảnh Hero Ref (T2I) → I2V 8s với 2 References → Trích khung cuối (Video Last Frame) → I2V 8s nối tiếp cùng bối cảnh → Stitch 2 cảnh 16s. Khóa khuôn mặt, trang phục và ánh sáng; chạy thông Preflight trên mọi gói tài khoản.',
     category: 'cinematic',
     templateKind: 'workflow',
-    tags: ['Dialogue', 'TwoShot', 'Extend', 'References', '16s', 'Chuyên nghiệp'],
+    tags: ['Dialogue', 'TwoShot', 'LastFrame', 'References', '16s', 'Chuyên nghiệp'],
     variables: ['nhân_vật', 'nhân_vật_phụ', 'bối_cảnh', 'câu_chuyện', 'phong_cách_hình_ảnh', 'thời_lượng', 'tỷ_lệ'],
     defaultValues: {
       'nhân_vật': 'Minh, a 35-year-old man with short black hair in a navy shirt with rolled sleeves',
@@ -347,19 +343,19 @@ function buildDialogueTwoShot16s(): WorkflowTemplate {
       'bối_cảnh': 'a quiet small cafe in the afternoon, wooden table by the window, soft sunlight',
       'câu_chuyện': 'Minh invites Lan to start a business together, Lan thinks it over and agrees with a gentle smile',
       'phong_cách_hình_ảnh': 'Cinematic photoreal drama, soft natural window light, shallow depth of field, naturalistic color',
-      'thời_lượng': '12s',
+      'thời_lượng': '16s',
       'tỷ_lệ': '16:9',
     },
     durationFormula: {
-      mode: 'extend-chain',
+      mode: 'multi-scene-concat',
       shotCount: 2,
       secondsPerShot: 8,
-      totalSeconds: 12,
-      extendStages: 1,
-      formulaLabel: '1 gốc 8s + 1 extend × 4s = 12s',
+      totalSeconds: 16,
+      extendStages: 0,
+      formulaLabel: '2 cảnh × 8s = 16s',
       presets: [
-        { label: '12s (8s + 4s)', totalDuration: '12s', formula: '1 gốc 8s + 1 extend × 4s = 12s' },
-        { label: '9s (5s + 4s)', totalDuration: '9s', formula: '1 gốc 5s + 1 extend × 4s = 9s' },
+        { label: '16s (2×8s)', totalDuration: '16s', formula: '2 cảnh × 8s = 16s' },
+        { label: '12s (2×6s)', totalDuration: '12s', formula: '2 cảnh × 6s = 12s' },
       ],
     },
     nodes,
@@ -414,7 +410,7 @@ function buildUgcAd32s(): WorkflowTemplate {
       'Clean studio product reference photo of {chủ_đề}, centered, three-quarter front angle, plain unbranded matte surface with a blank solid-color label area and no readable text, plain soft white background with a gentle contact shadow, even soft lighting. Exactly one product, no hands, no extra objects, no logos, no watermark. {phong_cách_hình_ảnh}.',
     ),
     node('ugc-product-ref', 't2i', 440, 60, {
-      title: '02 · Product Ref (Nano Banana Pro)',
+      title: '02 · Product Ref (Nano Banana 2)',
       subtitle: 'Khóa hình dạng và nhãn sản phẩm',
       config: t2iConfig(aspect),
     }),
@@ -427,7 +423,7 @@ function buildUgcAd32s(): WorkflowTemplate {
       'Clean waist-up reference portrait of {nhân_vật}, friendly natural expression, facing the camera, soft daylight, softly blurred {bối_cảnh} behind. One person only, no props, no text, no logos. {phong_cách_hình_ảnh}.',
     ),
     node('ugc-creator-ref', 't2i', 440, 360, {
-      title: '04 · Creator Ref (Nano Banana Pro)',
+      title: '04 · Creator Ref (Nano Banana 2)',
       subtitle: 'Khóa khuôn mặt và trang phục',
       config: t2iConfig(aspect),
     }),
@@ -447,7 +443,7 @@ function buildUgcAd32s(): WorkflowTemplate {
       node(`ugc-${beat.key}-i2v`, 'i2v', 1240, y, {
         title: `${String(n + 4).padStart(2, '0')} · I2V 8s · ${beat.title}`,
         subtitle: 'References: Product + Creator',
-        config: i2vConfig(aspect),
+        config: { ...i2vConfig(aspect), mode: 'Thành phần' },
       }),
     );
     edges.push(edge(`ugc-e-${beat.key}-prod`, 'ugc-product-ref', 'image', `ugc-${beat.key}-i2v`, 'references', W_IMAGE));

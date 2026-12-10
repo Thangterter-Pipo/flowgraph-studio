@@ -387,6 +387,9 @@ export function getPresentationSpec(kind: string): NodePresentationSpec {
   );
 }
 
-export function isVideoPresentationNode(kind: string): boolean {
+export function isVideoPresentationNode(kind: string, config?: Record<string, string>): boolean {
+  if (kind === 'mediaInput' && config?.mediaType) {
+    return config.mediaType.trim().toUpperCase() === 'VIDEO';
+  }
   return getPresentationSpec(kind).isVideoMedia;
 }

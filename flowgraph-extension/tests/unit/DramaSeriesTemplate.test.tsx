@@ -367,9 +367,9 @@ describe('Built-in 12-Scene 9:16 Vietnamese Reality Drama Workflow Template', ()
     expect(JSON.stringify(builtin)).toBe(builtinSnapshotBefore);
   });
 
-  it('preserves all 16 legacy built-in templates without unintended model hijacking or mutation', () => {
+  it('preserves all 19 other built-in templates without unintended model hijacking or mutation', () => {
     const legacyTemplates = BUILTIN_TEMPLATES.filter((t) => t.id !== VN_REALITY_DRAMA_TEMPLATE_ID);
-    expect(legacyTemplates).toHaveLength(16);
+    expect(legacyTemplates).toHaveLength(19);
 
     for (const tpl of legacyTemplates) {
       const before = JSON.stringify(tpl);

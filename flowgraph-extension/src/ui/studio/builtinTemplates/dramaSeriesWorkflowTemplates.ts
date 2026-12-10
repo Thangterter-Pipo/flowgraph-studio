@@ -81,6 +81,7 @@ const videoNodeConfig = (
     targetResolution: '720p',
     batchCount: '1',
     promptSource: 'Input',
+    ...(kind === 'i2v' ? { mode: 'Khung hình' } : {}),
   });
 
 const promptNode = (

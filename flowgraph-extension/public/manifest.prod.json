@@ -27,8 +27,6 @@
     "https://aisandbox-pa.googleapis.com/*",
     "https://api.openai.com/*",
     "https://generativelanguage.googleapis.com/*",
-    "https://api.github.com/*",
-    "https://raw.githubusercontent.com/*",
     "https://www.youtube.com/*",
     "https://youtube.com/*",
     "https://youtu.be/*",

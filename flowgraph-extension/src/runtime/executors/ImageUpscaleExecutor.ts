@@ -6,7 +6,6 @@ import { mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
 import { generateCancellable } from './generateCancellable';
 import { isImageArtifact, imageArtifactUrl } from '../image/ImageArtifactStore';
-import { resolveFlowUpscaleInput } from './ImageToVideoExecutor';
 import { admitUpscaleMedia, checkUpscaleAbort, upscaleError, upscaleInput, upscaleMediaLease } from './upscaleBoundary';
 
 export interface ImageUpscaleExecutorOptions {
@@ -30,7 +29,7 @@ export class ImageUpscaleExecutor implements NodeExecutor {
       errors.push('Image Upscale requires an image connected to the Image input.');
     } else {
       try {
-        upscaleInput(context, 'IMAGE');
+        upscaleInput(context, 'IMAGE', { allowLocalImage: targetResolution === '1K' });
       } catch {
         errors.push('Image Upscale input must strictly be a valid IMAGE MediaRef.');
       }
@@ -49,13 +48,14 @@ export class ImageUpscaleExecutor implements NodeExecutor {
 
   async execute(context: NodeExecutionContext, abortSignal?: AbortSignal): Promise<NodeExecutorOutput> {
     checkUpscaleAbort(context, abortSignal ?? context.context.abortSignal);
-    const refImage = upscaleInput(context, 'IMAGE');
+    const requestedResolution = String(context.config.targetResolution ?? context.config.resolution ?? '2K');
+    const refImage = upscaleInput(context, 'IMAGE', { allowLocalImage: requestedResolution === '1K' });
     const validation = this.validate(context);
     if (!validation.valid) throw new RuntimeError('INVALID_INPUT', validation.errors.join(' '), { nodeId: context.nodeId });
     const projectId = context.context.activeProject.projectId;
     // 1K is Flow's original image, not an AI upscale operation.
     // Preserve the verified incoming media identity without generating another image.
-    if (String(context.config.targetResolution ?? context.config.resolution ?? '2K') === '1K') {
+    if (requestedResolution === '1K') {
       const source = { ...refImage, projectId, type: 'IMAGE' as const };
       return {
         outputs: { image: mediaRefFromPayload(source) },
@@ -72,19 +72,12 @@ export class ImageUpscaleExecutor implements NodeExecutor {
 
     const lease = upscaleMediaLease(context.context);
     try {
-      let inputMediaId = refImage.mediaId;
-      if (isImageArtifact(inputMediaId)) {
-        if (!this.adapter.uploadImage) {
-          throw new RuntimeError('INVALID_INPUT', 'Adapter does not support uploading local image artifacts to Google Flow.', { nodeId: context.nodeId, retryable: false });
-        }
-        inputMediaId = await resolveFlowUpscaleInput(this.adapter, inputMediaId, projectId, context, abortSignal);
-      }
       const result = await generateCancellable(this.adapter, {
         kind: 'imageUpscale',
         projectId,
         modelKey,
         targetResolution,
-        imageRefs: [{ mediaId: inputMediaId }],
+        imageRefs: [{ mediaId: refImage.mediaId }],
       }, context.context, abortSignal, lease.track);
 
       checkUpscaleAbort(context, abortSignal ?? context.context.abortSignal);

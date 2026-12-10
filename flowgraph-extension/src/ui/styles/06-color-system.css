@@ -126,7 +126,7 @@
   top: 76px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 50;
+  z-index: 13000;
   background: var(--panel);
   border: 1px solid var(--accent);
   color: var(--text);
@@ -151,18 +151,27 @@
 }
 
 .tpl-editor-overlay {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 100;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(4px);
+  z-index: 11000;
+  background: rgba(7, 10, 16, 0.62);
   display: grid;
   place-items: center;
   padding: 20px;
+  box-sizing: border-box;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-width: 100vw;
+}
+
+[data-theme="modern-minimal-light"] .tpl-editor-overlay {
+  background: rgba(15, 23, 42, 0.42);
 }
 
 .tpl-editor-card {
-  width: min(540px, 94%);
+  width: min(600px, calc(100vw - 32px));
+  max-width: 100%;
+  box-sizing: border-box;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -196,7 +205,8 @@
   gap: 4px;
 }
 
-.tpl-editor-field span {
+.tpl-editor-field > label,
+.tpl-editor-field > span:not(.tpl-editor-help) {
   font-size: 10px;
   font-weight: 600;
   color: var(--muted);
@@ -358,7 +368,7 @@
 [data-theme="modern-minimal-light"] .canvas-wrap,
 [data-theme="modern-minimal-light"] .react-flow,
 [data-theme="modern-minimal-light"] .react-flow__background {
-  background: #f4f7fb;
+  background: var(--bg);
 }
 
 /* The project name is context, not the dominant topbar action. */
@@ -465,6 +475,12 @@
   color: var(--muted);
 }
 
+[data-theme="modern-minimal-light"] .close-modal-btn:hover {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: var(--line-strong, var(--line));
+  color: var(--text);
+}
+
 [data-theme="modern-minimal-light"] .tpl-inline-confirm {
   background: var(--panel);
   border-color: var(--line);
@@ -487,8 +503,9 @@
   }
 
   .tpl-modal-subbar {
-    align-items: stretch;
-    flex-direction: column;
+    align-items: center;
+    flex-direction: row;
+    flex-wrap: wrap;
     padding: 10px 16px;
   }
 
@@ -515,7 +532,7 @@
   }
 
   .tpl-cards-grid {
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
     padding: 14px 16px;
   }
 }
@@ -527,6 +544,14 @@
 
   .tpl-inspector-panel {
     display: none;
+  }
+
+  .tpl-modal-body.is-mobile-inspector .tpl-cards-grid {
+    display: none;
+  }
+
+  .tpl-modal-body.is-mobile-inspector .tpl-inspector-panel {
+    display: flex;
   }
 
   .tpl-modal-title p {
@@ -1318,6 +1343,11 @@
   color: var(--text);
 }
 
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .tpl-card-showcase:hover {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: color-mix(in oklab, var(--accent) 45%, transparent);
+}
+
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.tpl-tag-pill, .tpl-cat-btn) {
   background: var(--panel-2);
   border-color: transparent;
@@ -1331,24 +1361,7 @@
   box-shadow: none;
 }
 
-/* Debug / Logs */
-:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.debug-log-drawer, .debug-log-header, .debug-log-body, .debug-runs-sidebar, .debug-details-view, .debug-realtime-view, .debug-realtime-toolbar) {
-  background: var(--panel);
-  border-color: var(--line);
-  color: var(--text);
-}
-
-:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.debug-run-item, .debug-node-card, .debug-run-banner, .debug-icon-btn, .debug-close-btn, .debug-mode-btn) {
-  background: var(--panel-2);
-  border-color: var(--line);
-  color: var(--text);
-}
-
-:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.debug-run-item.selected, .debug-mode-btn.active) {
-  background: var(--accent-soft);
-  border-color: var(--accent-soft-strong);
-  color: var(--accent);
-}
+/* Debug / Logs styling is owned exclusively by src/ui/studio/debugLogDrawer.css. */
 
 /* Side Panel */
 :is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) .sidepanel-app {
@@ -1384,8 +1397,12 @@
   box-shadow: var(--shadow);
 }
 
-:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.modal-backdrop, .fg-modal-backdrop, .templates-modal-backdrop) {
+html[data-theme="modern-minimal-dark"] :is(.modal-backdrop, .fg-modal-backdrop, .templates-modal-backdrop) {
   background: rgba(7, 10, 16, .56);
+}
+
+html[data-theme="modern-minimal-light"] :is(.modal-backdrop, .fg-modal-backdrop, .templates-modal-backdrop) {
+  background: rgba(15, 23, 42, .34);
 }
 
 /* Semantic status remains semantic across all theme families. */

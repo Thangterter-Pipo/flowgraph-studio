@@ -11,22 +11,25 @@ describe('UI audit P0 guard and P1/P2 polish contracts', () => {
   it('guards any nonempty canvas on reset and template replacement via in-app ConfirmDialog', () => {
     const src = read('studio/main.tsx');
     const reset = src.split('const resetWorkflow = useCallback(')[1]?.split('const validate =')[0] ?? '';
+    const performApply = src.split('const performApplyTemplate = useCallback(')[1]?.split('const applyTemplate = useCallback(')[0] ?? '';
     const apply = src.split('const applyTemplate = useCallback(')[1]?.split('// Hook listener')[0] ?? '';
     expect(reset).toMatch(/nodes\.length \|\| edges\.length[\s\S]*setConfirmSpec/);
     expect(reset.indexOf('setConfirmSpec')).toBeLessThan(reset.indexOf('performResetWorkflow'));
-    expect(apply).toMatch(/nodes\.length \|\| edges\.length[\s\S]*setConfirmSpec/);
-    expect(apply.indexOf('setConfirmSpec')).toBeLessThan(apply.lastIndexOf('performApplyTemplate(template);'));
+    expect(apply).toMatch(/(?:liveNodes|nodes)\.length \|\| (?:liveEdges|edges)\.length[\s\S]*setConfirmSpec/);
+    expect(apply.indexOf('setConfirmSpec')).toBeLessThan(apply.lastIndexOf("performApplyTemplate(template, 'replace')"));
     expect(apply).toContain('return false');
-    expect(apply).toContain('return true');
+    expect(apply).toContain("return performApplyTemplate(template, 'replace')");
+    expect(performApply).toContain('return true');
     expect(src).toContain('<ConfirmDialog spec={confirmSpec}');
     expect(src).not.toMatch(/if \(confirmed\) resetWorkflow\(\)/);
     expect(src).not.toMatch(/window\.(confirm|alert|prompt)\s*\(/);
   });
   it('does not close template modal if user cancels replacement', () => {
     const modal = read('studio/TemplatesModal.tsx');
-    expect(modal).toContain('onApplyTemplate: (template: WorkflowTemplate) => boolean');
-    expect(modal).toMatch(/if \(onApplyTemplate\((?:tpl|resolvedForApply)\)\) onClose\(\)/);
-    expect(modal).toContain('if (onApplyTemplate(selectedTpl)) onClose()');
+    expect(modal).toContain("onApplyTemplate: (template: WorkflowTemplate, options?: { mode?: 'replace' | 'append' }) => boolean");
+    expect(modal).toMatch(/if \([^)]*onApplyTemplate\((?:tpl|resolvedForApply)\)\) onClose\(\)/);
+    expect(modal).toContain("if (liveTpl && onApplyTemplate(liveTpl, { mode: 'replace' })) onClose()");
+    expect(modal).toContain("if (liveTpl && onApplyTemplate(liveTpl, { mode: 'append' })) onClose()");
   });
   it('keeps responsive account/credits and scrollbar space', () => {
     const css = read('sidepanel/workspace-polish.css');

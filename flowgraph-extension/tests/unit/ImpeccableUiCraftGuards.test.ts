@@ -926,8 +926,12 @@ describe('Impeccable UI craft & anti-regression guards', () => {
       expect(searchBtnSvgDecls['left']).toBe('auto');
       expect(searchBtnSvgDecls['color']).toBe('currentColor');
 
+      const clearBtnDecls = getDeclarationsForSelector(libCssRoot, /^\.tpl-search-clear-btn$/);
+      expect(clearBtnDecls['min-inline-size']).toBe('28px');
+      expect(clearBtnDecls['min-block-size']).toBe('28px');
+
       const templatesModalSrc = readUiFile('studio/TemplatesModal.tsx');
-      expect(templatesModalSrc).toContain("position: 'static'");
+      expect(templatesModalSrc).toContain('className="tpl-search-clear-btn"');
 
       const compatMenuSrc = readUiFile('studio/nodes/base/CompatibleNodesMenu.tsx');
       expect(compatMenuSrc).not.toContain('data-node-id="${');

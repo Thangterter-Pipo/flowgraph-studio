@@ -99,8 +99,8 @@ const buildCharacterBibleSheet = (): WorkflowTemplate => {
       config: { prompt: CHARACTER_BIBLE_PROMPT },
     }),
     node('cbs-sheet-img', 't2i', 440, 120, {
-      title: '02 · Bảng nhân vật 16:9 (Nano Banana Pro)',
-      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+      title: '02 · Bảng nhân vật 16:9 (Nano Banana 2)',
+      config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
     }),
     node('cbs-up', 'imageUpscale', 840, 120, {
       title: '03 · Nâng 4K bảng nhân vật',
@@ -192,8 +192,8 @@ const buildCharacterConsistencyScenes = (): WorkflowTemplate => {
       config: { prompt: CONSISTENCY_HERO_PROMPT },
     }),
     node('ccs-hero-img', 't2i', 440, 60, {
-      title: '02 · Ảnh Hero khóa nhân vật (Nano Banana Pro)',
-      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+      title: '02 · Ảnh Hero khóa nhân vật (Nano Banana 2)',
+      config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
     }),
     node('ccs-hero-out', 'download', 840, 60, {
       title: '03 · Xuất ảnh Hero (nhân vật mẫu)',
@@ -206,7 +206,7 @@ const buildCharacterConsistencyScenes = (): WorkflowTemplate => {
     }),
     node('ccs-a-img', 't2i', 840, 380, {
       title: '05 · Cảnh 1 · Wide (Ref hero)',
-      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+      config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
     }),
     node('ccs-a-out', 'download', 1240, 380, {
       title: '06 · Xuất Cảnh 1',
@@ -219,7 +219,7 @@ const buildCharacterConsistencyScenes = (): WorkflowTemplate => {
     }),
     node('ccs-b-img', 't2i', 840, 720, {
       title: '08 · Cảnh 2 · Medium (Ref hero)',
-      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+      config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
     }),
     node('ccs-b-out', 'download', 1240, 720, {
       title: '09 · Xuất Cảnh 2',
@@ -232,7 +232,7 @@ const buildCharacterConsistencyScenes = (): WorkflowTemplate => {
     }),
     node('ccs-c-img', 't2i', 840, 1060, {
       title: '11 · Cảnh 3 · Close-up (Ref hero)',
-      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+      config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
     }),
     node('ccs-c-out', 'download', 1240, 1060, {
       title: '12 · Xuất Cảnh 3',
@@ -315,8 +315,8 @@ const buildProductHero8s = (): WorkflowTemplate => {
       config: { prompt: PRODUCT_PACKSHOT_PROMPT },
     }),
     node('phr-img', 't2i', 440, 60, {
-      title: '02 · Packshot khung đầu (Nano Banana Pro)',
-      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+      title: '02 · Packshot khung đầu (Nano Banana 2)',
+      config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
     }),
     node('phr-mo-p', 'prompt', 440, 360, {
       title: '03 · Prompt Dolly-in 8s',
@@ -458,16 +458,16 @@ const buildBeforeAfterMorph8s = (): WorkflowTemplate => {
       config: { prompt: MORPH_START_PROMPT },
     }),
     node('bam-s-img', 't2i', 440, 60, {
-      title: '02 · Ảnh Before (Nano Banana Pro)',
-      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+      title: '02 · Ảnh Before (Nano Banana 2)',
+      config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
     }),
     node('bam-e-p', 'prompt', 60, 400, {
       title: '03 · Prompt Khung CUỐI (After)',
       config: { prompt: MORPH_END_PROMPT },
     }),
     node('bam-e-img', 't2i', 440, 400, {
-      title: '04 · Ảnh After (Nano Banana Pro)',
-      config: { model: 'Nano Banana Pro', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
+      title: '04 · Ảnh After (Nano Banana 2)',
+      config: { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1', promptSource: 'Input' },
     }),
     node('bam-mo-p', 'prompt', 840, 640, {
       title: '05 · Prompt Chuyển hóa 8s',

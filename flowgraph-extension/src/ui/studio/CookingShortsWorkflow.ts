@@ -286,7 +286,7 @@ export function buildCookingShortsWorkflow(spec: CookingShortsSpec = EGG_FRIED_R
       nodes.push(node(videoId, 'i2v', 620, y, {
         title: String(index + 1).padStart(2, '0') + ' · Cooking I2V',
         subtitle: `${stage.seconds}s edit from ${sourceSeconds}s continuous video`,
-        config: { ...i2vBaseConfig, nativeAudio: 'Enabled' },
+        config: { ...i2vBaseConfig, mode: 'Khung hình', nativeAudio: 'Enabled' },
       }));
       edges.push(edge(prefix + '-last-' + stage.id, prevVideoId, 'video', frameId, 'video', 'green'));
       edges.push(edge(prefix + '-frame-' + stage.id, frameId, 'image', videoId, 'image', 'amber'));

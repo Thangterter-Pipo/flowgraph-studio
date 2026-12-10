@@ -136,7 +136,10 @@ async function fetchJsonViaProxyOrDirect(
     } | undefined>((resolve) => {
       chrome.runtime.sendMessage(
         { type: 'FLOWGRAPH_PROXY_FETCH', payload: { url, method: 'GET', headers } },
-        (reply) => resolve(reply),
+        (reply) => {
+          const lastError = chrome.runtime.lastError;
+          resolve(lastError ? undefined : reply);
+        },
       );
     });
     const res = bridgeRes?.data ?? bridgeRes?.payload;
@@ -307,7 +310,10 @@ export async function generateGatewayImage(req: GatewayImageRequest): Promise<Ga
           type: 'FLOWGRAPH_PROXY_FETCH',
           payload: { url: endpoint, method: 'POST', headers, body: JSON.stringify(body) },
         },
-        (reply) => resolve(reply),
+        (reply) => {
+          const lastError = chrome.runtime.lastError;
+          resolve(lastError ? undefined : reply);
+        },
       );
     });
     const proxyRes = bridgeRes?.data ?? bridgeRes?.payload;

@@ -1,5 +1,5 @@
 import { validateGraph, type NodeSpecForValidation, type RuntimePlanEdge, type ValidationIssue } from '../runtime/GraphValidator';
-import { portTypesCompatible } from '../ui/studio/ports';
+import { effectiveOutputPortType, portTypesCompatible } from '../ui/studio/ports';
 import { planGraph } from '../runtime/GraphPlanner';
 import { registryModelResolver } from '../runtime/registryModelResolver';
 import { VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT } from '../runtime/executionPolicy';
@@ -27,6 +27,8 @@ export interface PreflightContext {
   completedNodeIds?: ReadonlySet<string>;
   maxCredits?: number;
   requireKnownBudget?: boolean;
+  /** When true (live Run), unconfigured imageInput/videoInput/mediaInput nodes block preflight before Stage-0 starts. */
+  requireConfiguredInputs?: boolean;
   signal?: AbortSignal;
 }
 export interface ModelValidationResult { valid: boolean; issues: ValidationIssue[]; checkedNodeIds: string[]; availability: 'NOT_REQUIRED'|'REGISTRY_ONLY'|'PROVIDER_CONNECTED'|'UNAVAILABLE' }
@@ -47,10 +49,10 @@ export interface PreflightReport {
 }
 const generation = new Set(['t2i','t2v','i2v','reference','extend','interpolation']);
 const upscale = new Set(['imageUpscale','videoUpscale']);
-const local = new Set(['prompt','mediaInput','videoInput','imageSelect','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit']);
-const zeroCreditKinds = new Set(['prompt','mediaInput','videoInput','imageSelect','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit','download','uploadImage','videoLastFrame','gemini']);
+const local = new Set(['prompt','mediaInput','videoInput','imageSelect','videoConcat','imageWatermarkRemove','videoWatermarkRemove']);
+const zeroCreditKinds = new Set(['prompt','mediaInput','imageInput','videoInput','imageSelect','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit','download','uploadImage','videoLastFrame','gemini']);
 const supported = new Set(runtimeCapabilityMatrix.filter(x=>x.executor).map(x=>x.kind));
-const providerDependent = (n:Node) => !local.has(n.kind) && n.kind!=='gemini';
+const providerDependent = (n:Node) => !local.has(n.kind) && n.kind!=='gemini' && !(n.kind==='imageInput' && n.config.localOnly==='true');
 const issue = (code:string,message:string,nodeIds:string[]=[],severity:ValidationIssue['severity']='ERROR'):ValidationIssue=>({code,message,nodeIds,severity});
 const validNumber=(x:unknown):x is number=>typeof x==='number'&&Number.isFinite(x)&&x>=0;
 const batch=(c:Record<string,string>)=>/^x?[1-4]$/i.test(c.batchCount??'1')?Number((c.batchCount??'1').replace(/^x/i,'')):NaN;
@@ -117,33 +119,40 @@ export async function validateModelAvailability(nodes:Node[],provider?:ProviderS
   }
   return {valid:!issues.some(x=>x.severity==='ERROR'),issues,checkedNodeIds,availability};
 }
+const PASSIVE_PREFLIGHT_LEAVES = new Set(['note', 'prompt', 'imageInput', 'videoInput', 'mediaInput', 'uploadImage', 'imageSelect']);
 export function validateRequiredSockets(nodes:Node[],edges:Edge[]):SocketValidationResult{
   // The engine operates on real runtime port definitions. The caller builds them
   // from the registry, not from untrusted AI-provided port metadata.
   const report=validateGraph(nodes,edges,{activeProject:{projectId:'preflight-socket-check'},supportedKinds:supported});
+  const plan=planGraph(nodes.map(n=>({id:n.id,kind:n.kind})),edges.map(e=>({...e,sourceHandle:e.sourceHandle??undefined,targetHandle:e.targetHandle??undefined})));
+  const disconnected=new Set(plan.disconnected);
   const issues=[...report.errors.filter(x=>x.code!=='CYCLE_DETECTED'),...report.warnings];
   const ids=new Set<string>(),edgeIds=new Set<string>(),bindings=new Set<string>();
   const nodeById=new Map<string,Node>();
   for(const n of nodes){
     if(!nodeById.has(n.id))nodeById.set(n.id,n);
-    if(!n.id||ids.has(n.id))issues.push(issue('DUPLICATE_NODE_ID','Missing or duplicate node ID.',[n.id]));
+    if((!n.id||ids.has(n.id))&&!issues.some(x=>x.code==='DUPLICATE_NODE_ID'&&(!n.id||x.nodeIds.includes(n.id))))issues.push(issue('DUPLICATE_NODE_ID','Missing or duplicate node ID.',n.id?[n.id]:[]));
     ids.add(n.id);
+    const isPassiveDisconnected=disconnected.has(n.id)&&PASSIVE_PREFLIGHT_LEAVES.has(n.kind);
+    if(isPassiveDisconnected)continue;
     for(const p of n.inputs.filter(p=>p.required)){
       const incoming=edges.filter(e=>e.target===n.id&&e.targetHandle===p.id);
       const config=!!p.configKey&&!!n.config[p.configKey]?.trim()&&(p.configKey!=='customPrompt'||n.config.promptSource==='Custom');
       if(!incoming.length&&!config&&!issues.some(x=>x.code==='MISSING_REQUIRED_INPUT'&&x.nodeIds.includes(n.id)&&x.message.includes('"'+p.label+'"')))issues.push(issue('MISSING_REQUIRED_INPUT','Node requires "'+p.label+'" input but nothing is connected.',[n.id]));
     }
     if(n.kind==='prompt'&&!n.config.prompt?.trim()&&!issues.some(x=>x.code==='MISSING_CONFIG'&&x.nodeIds.includes(n.id)))issues.push(issue('MISSING_CONFIG','Empty prompt.',[n.id]));
-    if(n.kind==='reference'&&edges.filter(e=>e.target===n.id&&e.targetHandle==='references').length>3)issues.push(issue('REFERENCE_LIMIT_EXCEEDED','At most three reference connections are supported.',[n.id]));
+    if((n.kind==='reference'||n.kind==='i2v')&&edges.filter(e=>e.target===n.id&&e.targetHandle==='references').length>3&&!issues.some(x=>x.code==='REFERENCE_LIMIT_EXCEEDED'&&x.nodeIds.includes(n.id)))issues.push(issue('REFERENCE_LIMIT_EXCEEDED','At most three reference connections are supported.',[n.id]));
   }
   for(const e of edges){
     if(!e.id||edgeIds.has(e.id))issues.push(issue('DUPLICATE_EDGE_ID','Missing or duplicate edge ID.',[e.source,e.target]));
     edgeIds.add(e.id);
-    const out=nodeById.get(e.source)?.outputs.find(p=>p.id===e.sourceHandle);
+    const srcNode=nodeById.get(e.source);
+    const out=srcNode?.outputs.find(p=>p.id===e.sourceHandle);
     const inp=nodeById.get(e.target)?.inputs.find(p=>p.id===e.targetHandle);
-    if(out&&inp&&!portTypesCompatible(out.type,inp.type)&&!issues.some(i=>i.code==='TYPE_MISMATCH'&&i.message.includes('Edge "'+e.id+'"')))issues.push(issue('TYPE_MISMATCH','Edge "'+e.id+'" connects incompatible socket types.',[e.source,e.target]));
+    const effectiveType=srcNode&&out?effectiveOutputPortType(srcNode,out):out?.type;
+    if(out&&inp&&effectiveType&&!portTypesCompatible(effectiveType,inp.type)&&!issues.some(i=>i.code==='TYPE_MISMATCH'&&i.message.includes('Edge "'+e.id+'"')))issues.push(issue('TYPE_MISMATCH','Edge "'+e.id+'" connects incompatible socket types.',[e.source,e.target]));
     const key=JSON.stringify([e.source,e.sourceHandle,e.target,e.targetHandle]);
-    if(bindings.has(key))issues.push(issue('DUPLICATE_EDGE','Duplicate socket binding.',[e.source,e.target]));
+    if(bindings.has(key)&&!issues.some(x=>x.code==='DUPLICATE_EDGE'&&x.nodeIds.includes(e.source)&&x.nodeIds.includes(e.target)))issues.push(issue('DUPLICATE_EDGE','Duplicate socket binding.',[e.source,e.target]));
     bindings.add(key);
   }
   return {valid:!issues.some(x=>x.severity==='ERROR'),issues};
@@ -219,6 +228,15 @@ export async function runPreflightCheck(dag:CompiledDagPlan,context:PreflightCon
   const pendingIds=new Set(pending.map(n=>n.id));
   const issues=[...sockets.issues,...topology.issues];
   if(!context.projectId)issues.push(issue('PROJECT_REQUIRED','Select a project before running.'));
+  if(context.requireConfiguredInputs){
+    for(const n of pending){
+      if(n.kind==='imageInput'||n.kind==='videoInput'||n.kind==='mediaInput'){
+        if(!String(n.config.mediaId??'').trim()){
+          issues.push(issue('MISSING_MEDIA_INPUT',`Node "${n.kind}" chưa chọn hoặc thả tệp media trước khi chạy.`,[n.id]));
+        }
+      }
+    }
+  }
   let provider=context.provider;
   if(sockets.valid&&topology.valid&&context.projectId&&pending.some(providerDependent)&&context.probeProvider&&!context.signal?.aborted){
     try{provider=await probeBounded(context.probeProvider,context.signal);}

@@ -12,7 +12,16 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { checkNodeConnectionSemantics, portsForKind, portTypesCompatible, type PortDataType } from '../../ports';
+import {
+  effectiveOutputPortType,
+  evaluateEdgeConnection,
+  isSourcePortActiveForNode,
+  portsForKind,
+  portTypesCompatible,
+  type NodeLike,
+  type PortDataType,
+} from '../../ports';
+import { STUDIO_SUPPORTED_KINDS } from '../../studioGraphValidation';
 import { NodeIcon } from '../../WorkflowNode';
 import type { FlowNode, FlowEdge } from '../../model';
 import { resolveSpawnConnection } from '../../spawnAndConnect';
@@ -126,60 +135,39 @@ export function CompatibleNodesMenu({
   const allNodes = getNodes() as FlowNode[];
   const allEdges = getEdges() as FlowEdge[];
 
+  const currentNode = allNodes.find((n) => n.id === nodeId);
+  const nodesById = new Map<string, NodeLike>(
+    allNodes.map((n) => [n.id, { id: n.id, kind: n.data.kind, config: n.data.config }]),
+  );
   const myPorts = portsForKind(nodeKind);
   const allMyInputs = myPorts.inputs.filter((p) => p.connectable !== false);
   const allMyOutputs = myPorts.outputs.filter((p) => p.connectable !== false);
+  const activeMyOutputs = currentNode
+    ? allMyOutputs.filter((p) => isSourcePortActiveForNode(currentNode.data, p.id))
+    : allMyOutputs;
 
   const selectedInputPort = side === 'in' && portId ? allMyInputs.find((p) => p.id === portId) : undefined;
   const selectedOutputPort = side === 'out' && portId ? allMyOutputs.find((p) => p.id === portId) : undefined;
   const myInputs = selectedInputPort ? [selectedInputPort] : allMyInputs;
-  const myOutputs = selectedOutputPort ? [selectedOutputPort] : allMyOutputs;
+  const myOutputs = selectedOutputPort ? [selectedOutputPort] : activeMyOutputs;
   const activePortDef = selectedInputPort ?? selectedOutputPort;
 
   const candidates: CompatibleCandidate[] = [];
 
-  const currentNode = allNodes.find((n) => n.id === nodeId);
-  const createsCycle = (srcId: string, dstId: string): boolean => {
-    if (srcId === dstId) return true;
-    const seen = new Set<string>([dstId]);
-    const queue = [dstId];
-    while (queue.length > 0) {
-      const cur = queue.shift()!;
-      if (cur === srcId) return true;
-      for (const e of allEdges) {
-        if (e.source === cur && !seen.has(e.target)) {
-          seen.add(e.target);
-          queue.push(e.target);
-        }
-      }
-    }
-    return false;
-  };
-  const isSourcePortActive = (srcNode: FlowNode, outPortId: string): boolean => {
-    if (srcNode.data.kind === 't2i') {
-      const count = Number(String(srcNode.data.config.batchCount ?? '1').trim().replace(/^x/i, ''));
-      const validOut = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
-      if ((outPortId === 'image' || outPortId === 'images') && outPortId !== validOut) return false;
-    }
-    if (srcNode.data.kind === 'storyboardSplit' && srcNode.data.config.gridFormat === '2x2' && /^shot[5-9]$/.test(outPortId)) {
-      return false;
-    }
-    return true;
-  };
-  const canConnectAdditional = (srcNode: FlowNode, outPortId: string, dstNode: FlowNode, inPort: { id: string; multiple?: boolean }): boolean => {
-    if (createsCycle(srcNode.id, dstNode.id)) return false;
-    if (!checkNodeConnectionSemantics(srcNode.data, dstNode.data).compatible) return false;
-    if (dstNode.data.kind === 'i2v') {
-      if (inPort.id === 'image' && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === 'references')) return false;
-      if (inPort.id === 'references' && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === 'image')) return false;
-    }
-    if (!inPort.multiple && allEdges.some((e) => e.target === dstNode.id && e.targetHandle === inPort.id)) return false;
-    if ((dstNode.data.kind === 'reference' || dstNode.data.kind === 'i2v') && inPort.id === 'references') {
-      const refCount = allEdges.filter((e) => e.target === dstNode.id && e.targetHandle === 'references').length;
-      if (refCount >= 3) return false;
-    }
-    return isSourcePortActive(srcNode, outPortId);
-  };
+  const isSourcePortActive = (srcNode: FlowNode, outPortId: string): boolean => (
+    isSourcePortActiveForNode(srcNode.data, outPortId)
+  );
+  const canConnectAdditional = (srcNode: FlowNode, outPortId: string, dstNode: FlowNode, inPort: { id: string; multiple?: boolean }): boolean => (
+    evaluateEdgeConnection({
+      sourceNode: { id: srcNode.id, kind: srcNode.data.kind, config: srcNode.data.config },
+      targetNode: { id: dstNode.id, kind: dstNode.data.kind, config: dstNode.data.config },
+      sourceHandle: outPortId,
+      targetHandle: inPort.id,
+      edges: allEdges,
+      supportedKinds: STUDIO_SUPPORTED_KINDS,
+      nodesById,
+    }).ok
+  );
 
   if (side === 'in') {
     // Tìm mọi cặp cổng tương thích có thể TRUYỀN DỮ LIỆU VÀO node hiện tại (source -> currentNode)
@@ -189,8 +177,9 @@ export function CompatibleNodesMenu({
 
       for (const outP of sourceOutputs) {
         if (!isSourcePortActive(sourceNode, outP.id)) continue;
+        const effectiveOutType = effectiveOutputPortType(sourceNode.data, outP);
         for (const inP of myInputs) {
-          if (portTypesCompatible(outP.type, inP.type)) {
+          if (portTypesCompatible(effectiveOutType, inP.type)) {
             const connectedEdge = allEdges.find(
               (e) =>
                 e.source === sourceNode.id &&
@@ -201,13 +190,13 @@ export function CompatibleNodesMenu({
             if (!connectedEdge && currentNode && !canConnectAdditional(sourceNode, outP.id, currentNode, inP)) continue;
             const portLabel = allMyInputs.length > 1 || sourceOutputs.length > 1
               ? `${outP.label} → ${inP.label} (${inP.note || inP.type})`
-              : `${outP.label} · ${outP.type}`;
+              : `${outP.label} · ${effectiveOutType}`;
             candidates.push({
               node: sourceNode,
               pair: {
                 sourceHandle: outP.id,
                 targetHandle: inP.id,
-                sourceType: outP.type,
+                sourceType: effectiveOutType,
                 targetType: inP.type,
                 label: portLabel,
               },
@@ -226,8 +215,9 @@ export function CompatibleNodesMenu({
 
       for (const outP of myOutputs) {
         if (currentNode && !isSourcePortActive(currentNode, outP.id)) continue;
+        const effectiveOutType = currentNode ? effectiveOutputPortType(currentNode.data, outP) : outP.type;
         for (const inP of targetInputs) {
-          if (portTypesCompatible(outP.type, inP.type)) {
+          if (portTypesCompatible(effectiveOutType, inP.type)) {
             const connectedEdge = allEdges.find(
               (e) =>
                 e.source === nodeId &&
@@ -244,7 +234,7 @@ export function CompatibleNodesMenu({
               pair: {
                 sourceHandle: outP.id,
                 targetHandle: inP.id,
-                sourceType: outP.type,
+                sourceType: effectiveOutType,
                 targetType: inP.type,
                 label: portLabel,
               },
@@ -260,7 +250,7 @@ export function CompatibleNodesMenu({
   const quickSpawnKinds: Array<{ kind: string; label: string; icon: React.ComponentType<{ size?: number | string }> }> = [];
   if (side === 'in') {
     const acceptsTypes = new Set(myInputs.map((i) => i.type));
-    if (acceptsTypes.has('PROMPT') || acceptsTypes.has('TEXT')) {
+    if (acceptsTypes.has('PROMPT') || acceptsTypes.has('TEXT') || acceptsTypes.has('ANY')) {
       quickSpawnKinds.push({ kind: 'prompt', label: 'Prompt kịch bản', icon: MessageSquare });
       quickSpawnKinds.push({ kind: 'gemini', label: 'Gemini Enhance', icon: Sparkles });
     }
@@ -278,8 +268,10 @@ export function CompatibleNodesMenu({
       quickSpawnKinds.push({ kind: 'videoInput', label: 'Video Flow có sẵn', icon: Film });
     }
   } else {
-    const emitsTypes = new Set(myOutputs.map((o) => o.type));
-    if (emitsTypes.has('PROMPT')) {
+    const emitsTypes = new Set(
+      myOutputs.map((o) => (currentNode ? effectiveOutputPortType(currentNode.data, o) : o.type)),
+    );
+    if (emitsTypes.has('PROMPT') || emitsTypes.has('TEXT')) {
       quickSpawnKinds.push({ kind: 't2i', label: 'Text to Image (Nano Banana)', icon: ImageIcon });
       quickSpawnKinds.push({ kind: 't2v', label: 'Text to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'gemini', label: 'Gemini Enhance', icon: Sparkles });
@@ -295,11 +287,14 @@ export function CompatibleNodesMenu({
       quickSpawnKinds.push({ kind: 'download', label: 'Xuất ảnh', icon: ImageIcon });
     }
     if (emitsTypes.has('VIDEO')) {
-      quickSpawnKinds.push({ kind: 'extend', label: 'Mở rộng video (Extend)', icon: Film });
+      quickSpawnKinds.push({ kind: 'extend', label: 'Mở rộng / Chỉnh sửa video', icon: Film });
       quickSpawnKinds.push({ kind: 'videoLastFrame', label: 'Video Last Frame', icon: ImageIcon });
       quickSpawnKinds.push({ kind: 'videoConcat', label: 'Ghép timeline (Stitch)', icon: Film });
       quickSpawnKinds.push({ kind: 'videoUpscale', label: 'Nâng cấp video 1080p / 4K', icon: Film });
       quickSpawnKinds.push({ kind: 'download', label: 'Xuất video', icon: Film });
+    }
+    if (emitsTypes.has('MEDIA')) {
+      quickSpawnKinds.push({ kind: 'download', label: 'Xuất media', icon: ImageIcon });
     }
   }
 

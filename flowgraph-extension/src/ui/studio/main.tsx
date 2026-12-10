@@ -29,7 +29,6 @@ import {
 } from './media/tempBlobRegistry';
 import {
   CircleUserRound,
-  Eraser,
   LayoutGrid,
   LayoutTemplate,
   Maximize2,
@@ -43,7 +42,6 @@ import {
   Sun,
   Moon,
 } from 'lucide-react';
-import { openWatermarkTool } from '../sidepanel/navigation';
 import { calculateAutoLayout } from './autoLayout';
 import { AvoidObstacleEdge } from './AvoidObstacleEdge';
 
@@ -162,7 +160,11 @@ import {
   deriveRegistryConfig,
   modelFamilyOptions,
 } from './flowModelRegistry';
-import { checkNodeConnectionSemantics, inputPort, outputPort, portTypesCompatible } from './ports';
+import {
+  evaluateEdgeConnection,
+  findInvalidEdgesAfterMutation,
+  type NodeLike,
+} from './ports';
 import { useStudioConnection } from './useStudioConnection';
 import { ConnectionPill, CreditsPill, ProjectGateOverlay, accountPillLabel } from './ProjectGate';
 import {
@@ -181,7 +183,7 @@ import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdap
 
 import type { WorkflowRuntime } from '../../runtime/WorkflowRuntime';
 import { FlowSyncController } from '../../shared/sync/FlowSyncController';
-import { validateWorkflowGraph } from './studioGraphValidation';
+import { STUDIO_SUPPORTED_KINDS, validateWorkflowGraph } from './studioGraphValidation';
 import type {
   NodeErrorInfo,
   RunWorkflowExecutionContext,
@@ -200,7 +202,13 @@ const SYNC_WRITE_RETRY_DELAY_MS = 1_500;
 const SYNC_TRANSIENT_CODES = new Set(['UI_NOT_READY', 'NO_FLOW_TAB', 'TIMEOUT', 'PROVIDER_TIMEOUT', 'BRIDGE_TIMEOUT']);
 
 function colorForTone(tone: PaletteSpec['tone']) {
-  return tone === 'purple' ? '#9a52f8' : tone === 'blue' ? '#4e9fff' : tone === 'green' ? '#3ad39c' : '#ff9941';
+  return tone === 'purple'
+    ? 'var(--edge-purple)'
+    : tone === 'blue'
+      ? 'var(--edge-blue)'
+      : tone === 'green'
+        ? 'var(--edge-green)'
+        : 'var(--edge-orange)';
 }
 
 function releaseProjectLegacyArtifactUrls(
@@ -654,6 +662,7 @@ function Studio() {
 
   const handleGlobalKeyDown = (e: KeyboardEvent) => {
     if (isImeComposing(e)) return;
+    if (templatesModalOpen || settingsModalOpen || Boolean(confirmSpec)) return;
     const isCtrlOrCmd = e.ctrlKey || e.metaKey;
     if (isCtrlOrCmd && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 's' || e.code === 'KeyS')) {
       e.preventDefault();
@@ -989,74 +998,92 @@ useEffect(() => {
           if (event.field === 'resultMedia' || event.field === 'generationStatus') {
             return;
           }
-          setNodes((current) => applySemanticReverseSync(current, edgesRef.current, event, {
-            runActive: Boolean(runGenerationRef.current) || agentBusyRef.current,
-            patchConfig: (node, ev) => {
-              if (ev.field === 'prompt') {
-                return { ...node, data: { ...node.data, config: { ...node.data.config, prompt: String(ev.value ?? '') } } };
-              }
-              if (ev.field === 'mode') {
-                return { ...node, data: { ...node.data, config: { ...node.data.config, flowMode: String(ev.value ?? '') } } };
-              }
-              if (ev.field === 'model') {
-                const rawModel = String(ev.value ?? '');
-                const mappedModel = modelFamilyOptions(node.data.kind, node.data.config)
-                  .find((candidate) => flowUiModelLabelsEquivalent(candidate, rawModel)) ?? rawModel;
-                return { ...node, data: { ...node.data, config: { ...node.data.config, model: mappedModel } } };
-              }
-              if (ev.field === 'aspectRatio') {
-                const rawRatio = String(ev.value ?? '');
-                const mappedRatio = aspectRatioOptions(node.data.kind, node.data.config)
-                  .find((candidate) => ratioForFlow(candidate) === rawRatio) ?? rawRatio;
-                return { ...node, data: { ...node.data, config: { ...node.data.config, aspectRatio: mappedRatio } } };
-              }
-              if (ev.field === 'durationSeconds') {
-                return { ...node, data: { ...node.data, config: { ...node.data.config, duration: `${ev.value} seconds` } } };
-              }
-              if (ev.field === 'seed') {
-                return { ...node, data: { ...node.data, config: { ...node.data.config, seed: String(ev.value ?? '') } } };
-              }
-              if (ev.field === 'targetResolution') {
-                const value = String(ev.value ?? '');
-                const config = { ...node.data.config };
-                if ('targetResolution' in config) config.targetResolution = value;
-                if ('resolution' in config || !('targetResolution' in config)) config.resolution = value;
-                return { ...node, data: { ...node.data, config } };
-              }
-              if (ev.field === 'startImage') {
-                const mediaId = (ev.value as { mediaId?: unknown } | undefined)?.mediaId;
-                if (typeof mediaId !== 'string') return node;
-                return { ...node, data: { ...node.data, config: { ...node.data.config, flowStartImageMediaId: mediaId } } };
-              }
-              if (ev.field === 'endImage') {
-                const mediaId = (ev.value as { mediaId?: unknown } | undefined)?.mediaId;
-                if (typeof mediaId !== 'string') return node;
-                return { ...node, data: { ...node.data, config: { ...node.data.config, flowEndImageMediaId: mediaId } } };
-              }
-              if (ev.field === 'referenceMedia') {
-                const mediaIds = Array.isArray(ev.value)
-                  ? ev.value
-                    .map((binding) => (binding as { mediaId?: unknown } | null)?.mediaId)
-                    .filter((mediaId): mediaId is string => typeof mediaId === 'string' && mediaId.length > 0)
-                  : [];
-                return {
-                  ...node,
-                  data: {
-                    ...node.data,
-                    config: {
-                      ...node.data.config,
-                      references: `${mediaIds.length} Image MediaRef${mediaIds.length === 1 ? '' : 's'}`,
-                      flowReferenceMediaIds: mediaIds.join(','),
+          setNodes((current) => {
+            const next = applySemanticReverseSync(current, edgesRef.current, event, {
+              runActive: Boolean(runGenerationRef.current) || agentBusyRef.current,
+              patchConfig: (node, ev) => {
+                if (ev.field === 'prompt') {
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, prompt: String(ev.value ?? '') } } };
+                }
+                if (ev.field === 'mode') {
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, flowMode: String(ev.value ?? '') } } };
+                }
+                if (ev.field === 'model') {
+                  const rawModel = String(ev.value ?? '');
+                  const mappedModel = modelFamilyOptions(node.data.kind, node.data.config)
+                    .find((candidate) => flowUiModelLabelsEquivalent(candidate, rawModel)) ?? rawModel;
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, model: mappedModel } } };
+                }
+                if (ev.field === 'aspectRatio') {
+                  const rawRatio = String(ev.value ?? '');
+                  const mappedRatio = aspectRatioOptions(node.data.kind, node.data.config)
+                    .find((candidate) => ratioForFlow(candidate) === rawRatio) ?? rawRatio;
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, aspectRatio: mappedRatio } } };
+                }
+                if (ev.field === 'durationSeconds') {
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, duration: `${ev.value} seconds` } } };
+                }
+                if (ev.field === 'seed') {
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, seed: String(ev.value ?? '') } } };
+                }
+                if (ev.field === 'targetResolution') {
+                  const value = String(ev.value ?? '');
+                  const config = { ...node.data.config };
+                  if ('targetResolution' in config) config.targetResolution = value;
+                  if ('resolution' in config || !('targetResolution' in config)) config.resolution = value;
+                  return { ...node, data: { ...node.data, config } };
+                }
+                if (ev.field === 'startImage') {
+                  const mediaId = (ev.value as { mediaId?: unknown } | undefined)?.mediaId;
+                  if (typeof mediaId !== 'string') return node;
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, flowStartImageMediaId: mediaId } } };
+                }
+                if (ev.field === 'endImage') {
+                  const mediaId = (ev.value as { mediaId?: unknown } | undefined)?.mediaId;
+                  if (typeof mediaId !== 'string') return node;
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, flowEndImageMediaId: mediaId } } };
+                }
+                if (ev.field === 'referenceMedia') {
+                  const mediaIds = Array.isArray(ev.value)
+                    ? ev.value
+                      .map((binding) => (binding as { mediaId?: unknown } | null)?.mediaId)
+                      .filter((mediaId): mediaId is string => typeof mediaId === 'string' && mediaId.length > 0)
+                    : [];
+                  return {
+                    ...node,
+                    data: {
+                      ...node.data,
+                      config: {
+                        ...node.data.config,
+                        references: `${mediaIds.length} Image MediaRef${mediaIds.length === 1 ? '' : 's'}`,
+                        flowReferenceMediaIds: mediaIds.join(','),
+                      },
                     },
-                  },
-                };
+                  };
+                }
+                if (ev.field === 'batchCount') {
+                  return { ...node, data: { ...node.data, config: { ...node.data.config, batchCount: String(ev.value ?? '') } } };
+                }
+                return node;
+              },
+            });
+            if (event.field === 'batchCount' || event.field === 'targetResolution') {
+              const changedIds = new Set<string>();
+              for (let i = 0; i < next.length; i += 1) {
+                if (next[i] !== current[i]) changedIds.add(next[i].id);
               }
-              if (ev.field === 'batchCount') {
-                return { ...node, data: { ...node.data, config: { ...node.data.config, batchCount: String(ev.value ?? '') } } };
+              if (changedIds.size > 0) {
+                const nextLikes: NodeLike[] = next.map((n) => ({ id: n.id, kind: n.data.kind, config: n.data.config }));
+                const invalidIds = findInvalidEdgesAfterMutation(changedIds, nextLikes, edgesRef.current);
+                if (invalidIds.size > 0) {
+                  queueMicrotask(() => {
+                    setEdges((edgeList) => edgeList.filter((edge) => !invalidIds.has(edge.id)));
+                  });
+                }
               }
-              return node;
-            },
-          }));
+            }
+            return next;
+          });
         }
       },
     })
@@ -1455,21 +1482,28 @@ const onNodesChangeGuarded = useCallback((changes: NodeChange<FlowNode>[]) => {
   onNodesChange(next);
 }, [edges, nodes, onNodesChange, pushHistory, runStatus]);
 
-const wouldCreateEdgeCycle = (sourceId: string, targetId: string, activeEdges: FlowEdge[]): boolean => {
-  if (sourceId === targetId) return true;
-  const visited = new Set<string>([targetId]);
-  const queue = [targetId];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    if (current === sourceId) return true;
-    for (const edge of activeEdges) {
-      if (edge.source === current && !visited.has(edge.target)) {
-        visited.add(edge.target);
-        queue.push(edge.target);
-      }
-    }
-  }
-  return false;
+const resolveEdgeConnectionCheck = (
+  connection: Connection | FlowEdge,
+  allNodes: FlowNode[],
+  allEdges: FlowEdge[],
+  ignoreEdgeId?: string,
+) => {
+  const sourceNode = allNodes.find((node) => node.id === connection.source);
+  const targetNode = allNodes.find((node) => node.id === connection.target);
+  if (!sourceNode || !targetNode) return null;
+  const nodesById = new Map<string, NodeLike>(
+    allNodes.map((node) => [node.id, { id: node.id, kind: node.data.kind, config: node.data.config }]),
+  );
+  return evaluateEdgeConnection({
+    sourceNode: { id: sourceNode.id, kind: sourceNode.data.kind, config: sourceNode.data.config },
+    targetNode: { id: targetNode.id, kind: targetNode.data.kind, config: targetNode.data.config },
+    sourceHandle: connection.sourceHandle,
+    targetHandle: connection.targetHandle,
+    edges: allEdges,
+    ignoreEdgeId,
+    supportedKinds: STUDIO_SUPPORTED_KINDS,
+    nodesById,
+  });
 };
 
 const canConnectEdgePorts = (
@@ -1477,46 +1511,7 @@ const canConnectEdgePorts = (
   allNodes: FlowNode[],
   allEdges: FlowEdge[],
   ignoreEdgeId?: string,
-): boolean => {
-  const sourceNode = allNodes.find((node) => node.id === connection.source);
-  const targetNode = allNodes.find((node) => node.id === connection.target);
-  if (!sourceNode || !targetNode || sourceNode.id === targetNode.id) return false;
-
-  const source = outputPort(sourceNode.data.kind, connection.sourceHandle);
-  const target = inputPort(targetNode.data.kind, connection.targetHandle);
-  if (!source || !target || !portTypesCompatible(source.type, target.type)) return false;
-  if (!checkNodeConnectionSemantics(sourceNode.data, targetNode.data).compatible) return false;
-
-  if (sourceNode.data.kind === 't2i') {
-    const count = Number(String(sourceNode.data.config.batchCount ?? '1').trim().replace(/^x/i, ''));
-    const expectedOut = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
-    if ((source.id === 'image' || source.id === 'images') && source.id !== expectedOut) return false;
-  }
-  if (sourceNode.data.kind === 'storyboardSplit' && sourceNode.data.config.gridFormat === '2x2'
-    && /^shot[5-9]$/.test(source.id)) {
-    return false;
-  }
-
-  const activeEdges = ignoreEdgeId ? allEdges.filter((edge) => edge.id !== ignoreEdgeId) : allEdges;
-  if (targetNode.data.kind === 'i2v') {
-    if (target.id === 'image' && activeEdges.some((edge) => edge.target === targetNode.id && edge.targetHandle === 'references')) {
-      return false;
-    }
-    if (target.id === 'references' && activeEdges.some((edge) => edge.target === targetNode.id && edge.targetHandle === 'image')) {
-      return false;
-    }
-  }
-  if (!target.multiple) {
-    if (activeEdges.some((edge) => edge.target === targetNode.id && edge.targetHandle === target.id)) {
-      return false;
-    }
-  } else if ((targetNode.data.kind === 'reference' || targetNode.data.kind === 'i2v') && target.id === 'references') {
-    const refCount = activeEdges.filter((edge) => edge.target === targetNode.id && edge.targetHandle === 'references').length;
-    if (refCount >= 3) return false;
-  }
-
-  return !wouldCreateEdgeCycle(sourceNode.id, targetNode.id, activeEdges);
-};
+): boolean => Boolean(resolveEdgeConnectionCheck(connection, allNodes, allEdges, ignoreEdgeId)?.ok);
 
 const isValidConnection = useCallback((connection: Connection | FlowEdge) => (
   canConnectEdgePorts(connection, nodes, edges)
@@ -1525,23 +1520,35 @@ const isValidConnection = useCallback((connection: Connection | FlowEdge) => (
 const onConnect = useCallback((candidate: Connection) => {
   if (!isGraphEditable) return;
   if (isSemanticMutationLocked(runStatus)) return;
-  if (!isValidConnection(candidate)) return;
+  const checked = resolveEdgeConnectionCheck(candidate, nodes, edges);
+  if (!checked?.ok) return;
   pushHistory(nodes, edges);
   const source = nodes.find((node) => node.id === candidate.source);
   if (candidate.target) invalidateFromTargets([candidate.target], edges);
-  setEdges((current) => addEdge({ ...candidate, type: 'default', style: { stroke: colorForTone(source?.data.tone ?? 'purple') } }, current));
-}, [isGraphEditable, isValidConnection, nodes, edges, pushHistory, setEdges, invalidateFromTargets, runStatus]);
+  const normalized: Connection = {
+    ...candidate,
+    sourceHandle: checked.sourceHandle,
+    targetHandle: checked.targetHandle,
+  };
+  setEdges((current) => addEdge({ ...normalized, type: 'default', style: { stroke: colorForTone(source?.data.tone ?? 'purple') } }, current));
+}, [isGraphEditable, nodes, edges, pushHistory, setEdges, invalidateFromTargets, runStatus]);
 
 const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) => {
   if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
-  if (!canConnectEdgePorts(newConnection, nodes, edges, oldEdge.id)) return;
+  const checked = resolveEdgeConnectionCheck(newConnection, nodes, edges, oldEdge.id);
+  if (!checked?.ok) return;
   pushHistory(nodes, edges);
   const targetsToInvalidate = [oldEdge.target, newConnection.target].filter((v): v is string => Boolean(v));
   if (targetsToInvalidate.length) invalidateFromTargets(targetsToInvalidate, edges);
   const source = nodes.find((node) => node.id === newConnection.source);
+  const normalized: Connection = {
+    ...newConnection,
+    sourceHandle: checked.sourceHandle,
+    targetHandle: checked.targetHandle,
+  };
   setEdges((current) => reconnectEdge(
     { ...oldEdge, style: { stroke: colorForTone(source?.data.tone ?? 'purple') } },
-    newConnection,
+    normalized,
     current,
   ));
 }, [isGraphEditable, runStatus, nodes, edges, pushHistory, invalidateFromTargets, setEdges]);
@@ -1605,6 +1612,14 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     }
 
     registerTrackedBlobUrl(`node-drop:${detail.nodeId}`, detail.blobUrl);
+    const updatedNodeLikes: NodeLike[] = nodes.map((n) => ({
+      id: n.id,
+      kind: n.data.kind,
+      config: n.id === detail.nodeId && detail.type === 'image'
+        ? { ...n.data.config, mediaId: initialMediaId, fileName: detail.file.name }
+        : n.data.config,
+    }));
+    const invalidDropEdges = findInvalidEdgesAfterMutation(new Set([detail.nodeId]), updatedNodeLikes, edges);
     setNodes((current) => current.map((n) => {
       if (n.id !== detail.nodeId) return n;
       return {
@@ -1624,6 +1639,10 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         },
       };
     }));
+    if (invalidDropEdges.size > 0) {
+      setEdges((current) => current.filter((edge) => !invalidDropEdges.has(edge.id)));
+      setRunFeedback('Đã tự ngắt dây nối không còn tương thích với ảnh cục bộ vừa thả vào.');
+    }
   };
 
   const handleAddNodeClick = (e: Event) => {
@@ -1711,6 +1730,14 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       detail: { nodeId: detail.nodeId, ok: true },
     }));
     pushHistory(nodes, edges);
+    const updatedBindLikes: NodeLike[] = nodes.map((n) => ({
+      id: n.id,
+      kind: n.data.kind,
+      config: n.id === detail.nodeId
+        ? { ...n.data.config, mediaId: bound.mediaId, mediaType: bound.mediaType, projectId: bound.projectId }
+        : n.data.config,
+    }));
+    const invalidBindEdges = findInvalidEdgesAfterMutation(new Set([detail.nodeId]), updatedBindLikes, edges);
     setNodes((current) => current.map((n) => {
       if (n.id !== detail.nodeId) return n;
       return {
@@ -1733,6 +1760,10 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         },
       };
     }));
+    if (invalidBindEdges.size > 0) {
+      setEdges((current) => current.filter((edge) => !invalidBindEdges.has(edge.id)));
+      setRunFeedback('Đã tự ngắt dây nối không còn tương thích với nguồn media vừa chọn.');
+    }
   };
 
   const handleConnectNodes = (e: Event) => {
@@ -1778,12 +1809,15 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     }
     const spawnX = sourceNode ? sourceNode.position.x + 300 : targetNode!.position.x - 300;
     const spawnY = sourceNode ? sourceNode.position.y : targetNode!.position.y;
+    const spawnExtra = detail.kind === 't2i' && link.source === newId && link.sourceHandle === 'images'
+      ? { config: { batchCount: '2' } }
+      : undefined;
     const newNode: FlowNode = {
       id: newId,
       type: 'flowNode',
       position: { x: spawnX, y: spawnY },
       data: {
-        ...hydrateNodeData(spec),
+        ...hydrateNodeData(spec, spawnExtra),
         title: spec.title,
         subtitle: spec.subtitle,
         tone: spec.tone,
@@ -2070,18 +2104,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         }
       }
 
-      for (const edge of edges) {
-        if (edge.source !== effectiveId) continue;
-        if (editedBefore.data.kind === 't2i') {
-          const count = Number(String(derivedNextConfig.batchCount ?? '1').trim().replace(/^x/i, ''));
-          const validHandle = Number.isInteger(count) && count > 1 && count <= 4 ? 'images' : 'image';
-          if ((edge.sourceHandle === 'image' || edge.sourceHandle === 'images') && edge.sourceHandle !== validHandle) {
-            incompatibleEdgeIds.add(edge.id);
-          }
-        } else if (editedBefore.data.kind === 'storyboardSplit' && derivedNextConfig.gridFormat === '2x2'
-          && /^shot[5-9]$/.test(edge.sourceHandle ?? '')) {
-          incompatibleEdgeIds.add(edge.id);
-        }
+      const nextLikes: NodeLike[] = nodes.map((n) => ({
+        id: n.id,
+        kind: n.data.kind,
+        config: n.id === effectiveId ? derivedNextConfig! : n.data.config,
+      }));
+      for (const edgeId of findInvalidEdgesAfterMutation(new Set([effectiveId]), nextLikes, edges)) {
+        incompatibleEdgeIds.add(edgeId);
       }
     }
 
@@ -2390,65 +2419,126 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     });
   }, [edges, nodeStatusMap, runStatus, settings.edgeType, hoveredNodeId, hoveredEdgeId]);
 
-  const performApplyTemplate = useCallback((template: WorkflowTemplate) => {
-    pushHistory(nodes, edges);
+  const performApplyTemplate = useCallback((template: WorkflowTemplate, mode: 'replace' | 'append' = 'replace'): boolean => {
+    if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return false;
+    const liveNodes = preflightGraphRef.current.nodes;
+    const liveEdges = preflightGraphRef.current.edges;
+    pushHistory(liveNodes, liveEdges);
     const serviceTier = storedEntitlementServiceTier() ?? 'SERVICE_TIER_INTERMEDIATE';
-    const freshNodes = sanitizeTemplateNodes(cloneFlowNodes(template.nodes)).map((node) => ({
-      ...node,
-      data: {
-        ...node.data,
-        config: deriveRegistryConfig(node.data.kind, {
-          ...(node.data.config || {}),
-          serviceTier: node.data.config?.serviceTier || serviceTier,
-        }),
-        status: 'idle' as const,
-        result: undefined,
-        runReceipt: undefined,
-        cacheHit: false,
-        errorMessage: undefined,
-        errorCode: undefined,
-        errorRetryable: undefined,
-        diagnosticId: undefined,
-      },
-    }));
-    releaseProjectLegacyArtifactUrls(connection.activeProject?.projectId, freshNodes);
-    setNodes(freshNodes);
-    setEdges(cloneFlowEdges(template.edges));
-    setWorkflowName(template.title);
+    const TIER_NODE_KINDS = new Set(['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend', 'imageUpscale', 'videoUpscale']);
+    const preparedNodes = sanitizeTemplateNodes(cloneFlowNodes(template.nodes)).map((node) => {
+      const baseConfig = { ...(node.data.config || {}) };
+      const nextConfig = TIER_NODE_KINDS.has(node.data.kind)
+        ? deriveRegistryConfig(node.data.kind, { ...baseConfig, serviceTier })
+        : baseConfig;
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          config: nextConfig,
+          status: 'idle' as const,
+          result: undefined,
+          runReceipt: undefined,
+          cacheHit: false,
+          errorMessage: undefined,
+          errorCode: undefined,
+          errorRetryable: undefined,
+          diagnosticId: undefined,
+        },
+      };
+    });
+    const preparedEdges = cloneFlowEdges(template.edges);
+
+    if (mode === 'append' && liveNodes.length > 0) {
+      const existingNodeIds = new Set(liveNodes.map((n) => n.id));
+      const existingEdgeIds = new Set(liveEdges.map((e) => e.id));
+      const maxX = Math.max(...liveNodes.map((n) => n.position.x));
+      const minTplX = Math.min(...preparedNodes.map((n) => n.position.x));
+      const offsetX = maxX + 480 - minTplX;
+      const suffix = Date.now().toString(36).slice(-4);
+      const idMap = new Map<string, string>();
+      const appendedNodes = preparedNodes.map((n) => {
+        let nextId = existingNodeIds.has(n.id) ? `${n.id}_${suffix}` : n.id;
+        let counter = 2;
+        while (existingNodeIds.has(nextId)) {
+          nextId = `${n.id}_${suffix}_${counter++}`;
+        }
+        existingNodeIds.add(nextId);
+        idMap.set(n.id, nextId);
+        return {
+          ...n,
+          id: nextId,
+          position: { x: Math.round(n.position.x + offsetX), y: n.position.y },
+        };
+      });
+      const appendedEdges = preparedEdges.map((e) => {
+        let nextEdgeId = existingEdgeIds.has(e.id) ? `${e.id}_${suffix}` : e.id;
+        let counter = 2;
+        while (existingEdgeIds.has(nextEdgeId)) {
+          nextEdgeId = `${e.id}_${suffix}_${counter++}`;
+        }
+        existingEdgeIds.add(nextEdgeId);
+        return {
+          ...e,
+          id: nextEdgeId,
+          source: idMap.get(e.source) ?? e.source,
+          target: idMap.get(e.target) ?? e.target,
+        };
+      });
+      setNodes([...liveNodes.map((n) => ({ ...n, selected: false })), ...appendedNodes]);
+      setEdges([...liveEdges, ...appendedEdges]);
+      window.requestAnimationFrame(() => {
+        updateNodeInternals(appendedNodes.map((n) => n.id));
+        window.requestAnimationFrame(() => fitWorkflowView(300));
+      });
+      return true;
+    }
+
+    releaseProjectLegacyArtifactUrls(connection.activeProject?.projectId, preparedNodes);
+    setNodes(preparedNodes);
+    setEdges(preparedEdges);
+    setWorkflowName(template.title || 'Workflow');
     // React Flow v12 keeps newly replaced nodes hidden until their DOM bounds
     // are measured. A 50ms fitView race left template nodes at
     // visibility:hidden and the edge layer empty. Re-measure all fresh nodes
     // after React commits them, then fit only on the following frame.
     window.requestAnimationFrame(() => {
-      updateNodeInternals(freshNodes.map((node) => node.id));
+      updateNodeInternals(preparedNodes.map((node) => node.id));
       window.requestAnimationFrame(() => fitWorkflowView(300));
     });
-  }, [connection.activeProject?.projectId, nodes, edges, pushHistory, fitWorkflowView, setEdges, setNodes, updateNodeInternals]);
+    return true;
+  }, [connection.activeProject?.projectId, isGraphEditable, runStatus, pushHistory, fitWorkflowView, setEdges, setNodes, updateNodeInternals]);
 
-  const applyTemplate = useCallback((template: WorkflowTemplate): boolean => {
+  const applyTemplate = useCallback((template: WorkflowTemplate, options?: { mode?: 'replace' | 'append' }): boolean => {
     if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return false;
+    const mode = options?.mode === 'append' ? 'append' : 'replace';
+    if (mode === 'append') {
+      return performApplyTemplate(template, 'append');
+    }
+    const liveNodes = preflightGraphRef.current.nodes;
+    const liveEdges = preflightGraphRef.current.edges;
     // All callers (modal, AI Director and external events) share this guard.
     // We conservatively treat any nonempty canvas as potentially unsaved;
     // persistent dirty-state cannot be inferred from nodes alone.
-    if (nodes.length || edges.length) {
+    if (liveNodes.length || liveEdges.length) {
       setConfirmSpec({
-        title: `Thay thế canvas bằng mẫu “${template.title}”?`,
+        title: `Thay thế canvas bằng mẫu “${template.title || 'Mẫu quy trình'}”?`,
         description: 'Toàn bộ bố cục trên Studio sẽ được thay thế bằng mẫu đã chọn.',
-        metaChips: [`${nodes.length} node hiện có`, `${edges.length} dây nối`],
+        metaChips: [`${liveNodes.length} node hiện có`, `${liveEdges.length} dây nối`],
         hint: 'Thay đổi chưa lưu có thể mất nếu đóng Studio. Bạn có thể hoàn tác ngay bằng Ctrl+Z.',
         confirmLabel: 'Thay thế canvas',
         cancelLabel: 'Hủy',
         tone: 'warning',
         onConfirm: () => {
-          performApplyTemplate(template);
-          setTemplatesModalOpen(false);
+          if (performApplyTemplate(template, 'replace')) {
+            setTemplatesModalOpen(false);
+          }
         },
       });
       return false;
     }
-    performApplyTemplate(template);
-    return true;
-  }, [isGraphEditable, nodes.length, edges.length, performApplyTemplate, runStatus]);
+    return performApplyTemplate(template, 'replace');
+  }, [isGraphEditable, performApplyTemplate, runStatus]);
 
   // Hook listener — single stable ref-backed registration so 19+ window listeners
   // never detach & re-attach on every graph/render tick.
@@ -2458,10 +2548,15 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       workflow?: WorkflowTemplate;
       nodes?: FlowNode[];
       edges?: FlowEdge[];
+      mode?: 'replace' | 'append';
     }>).detail;
-    const tpl = detail?.template || detail?.workflow || (detail?.nodes && detail?.edges ? detail as unknown as WorkflowTemplate : null);
-    if (tpl && tpl.nodes && tpl.edges) {
-      applyTemplate(tpl);
+    const tpl = detail?.template || detail?.workflow || (Array.isArray(detail?.nodes) && Array.isArray(detail?.edges) ? detail as unknown as WorkflowTemplate : null);
+    if (tpl && Array.isArray(tpl.nodes) && Array.isArray(tpl.edges)) {
+      const normalizedTpl: WorkflowTemplate = {
+        ...tpl,
+        title: typeof tpl.title === 'string' && tpl.title.trim() ? tpl.title : 'Mẫu quy trình',
+      };
+      applyTemplate(normalizedTpl, detail?.mode === 'append' ? { mode: 'append' } : undefined);
     }
   };
 
@@ -2581,7 +2676,6 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
 
   const closeSidebar = useCallback(() => setSidebarOpen(false), []);
   const openTemplatesModal = useCallback(() => setTemplatesModalOpen(true), []);
-  const handleOpenWatermarkTool = useCallback(() => { void openWatermarkTool('image'); }, []);
   const handlePickImageFile = useCallback((file: File) => { void handleProjectImageFile(file); }, [handleProjectImageFile]);
   const handleFitView350 = useCallback(() => {
     if (!reactFlow) return;
@@ -2775,17 +2869,6 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
             >
               <LayoutTemplate size={18} aria-hidden="true" />
               <span>Mẫu</span>
-            </button>
-
-            <button
-              type="button"
-              className="dock-tab-btn"
-              onClick={handleOpenWatermarkTool}
-              title="Xóa watermark ảnh & video cục bộ"
-              aria-label="Xóa watermark ảnh & video cục bộ"
-            >
-              <Eraser size={18} aria-hidden="true" />
-              <span>Xóa WM</span>
             </button>
 
             <button
@@ -3036,6 +3119,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
             onApplyTemplate={applyTemplate}
             currentNodes={nodes}
             currentEdges={edges}
+            activeProjectId={activeProjectId}
             locked={!isGraphEditable || isSemanticMutationLocked(runStatus)}
           />
         )}

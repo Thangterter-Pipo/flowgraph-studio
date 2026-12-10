@@ -17,12 +17,6 @@ function declarations(root: Root, selector: string) {
   return values;
 }
 
-function neutral(value: string) {
-  expect(value).toMatch(/^#[\da-f]{6}$/i);
-  expect(value.slice(1, 3)).toBe(value.slice(3, 5));
-  expect(value.slice(3, 5)).toBe(value.slice(5, 7));
-}
-
 describe('FlowGraph two-mode color contract', () => {
   it('keeps primary actions readable and consistent across Studio and Side Panel', () => {
     const panel = parse(readFileSync(resolve(__dirname, '../../src/ui/sidepanel/workspace-polish.css'), 'utf8'));
@@ -71,14 +65,18 @@ describe('FlowGraph two-mode color contract', () => {
     expect(declarations(sidepanel, '.sp-dot').background).toBe('#22c55e');
   });
 
-  it('uses the exact Studio Dark/Light workspace colors for the Side Panel', () => {
+  it('uses the Studio Dark/Light palette contract for the Side Panel', () => {
     const sideCss = parse(readFileSync(resolve(__dirname, '../../src/ui/sidepanel/workspace-polish.css'), 'utf8'));
     const dark = declarations(sideCss, 'html[data-theme="modern-minimal-dark"]');
     const lightSide = declarations(sideCss, ':root,\n  html[data-theme="modern-minimal-light"]');
     const darkStudio = declarations(tokens, ':root,\n  html[data-theme="modern-minimal-dark"]');
     const lightStudio = declarations(tokens, 'html[data-theme="modern-minimal-light"]');
+    expect(dark['--sp-bg']).toBe(darkStudio['--bg']);
+    // Light Studio uses a deeper Level-0 canvas (#e8edf4) so #ffffff node cards pop,
+    // while Side Panel stays on the crisp bright companion surface (#f5f7fb).
+    expect(lightStudio['--bg']).toBe('#e8edf4');
+    expect(lightSide['--sp-bg']).toBe('#f5f7fb');
     for (const [side, studio] of [[dark, darkStudio], [lightSide, lightStudio]]) {
-      expect(side['--sp-bg']).toBe(studio['--bg']);
       expect(side['--sp-text']).toBe(studio['--text']);
       expect(side['--sp-primary']).toBe(studio['--accent']);
       expect(side['--sp-border']).toBe(studio['--line']);

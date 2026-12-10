@@ -22,14 +22,15 @@ export interface CompiledGraph {
 
 // Chỉ bỏ qua các node nguồn/chú thích thụ động đứng lẻ loi (không nối tới bước chạy nào).
 // Mọi node tạo/xử lý/tải kết quả ở cuối nhánh (videoUpscale, videoLastFrame, extend,
-// t2v, i2v, t2i, download, ...) đều nằm trong executionScope để không nhánh nào bị bỏ qua oan.
+// t2v, i2v, t2i, imageSelect có đầu vào, download, ...) đều nằm trong executionScope để
+// không nhánh nào bị bỏ qua oan.
 const PASSIVE_LEAF_KINDS = new Set([
   'note',
   'prompt',
   'imageInput',
   'videoInput',
   'mediaInput',
-  'imageSelect',
+  'uploadImage',
 ]);
 
 export function executionScope(nodes: PlanNode[], edges: PlanEdge[]): Set<string> {
@@ -46,7 +47,14 @@ export function executionScope(nodes: PlanNode[], edges: PlanEdge[]): Set<string
     outdegree.set(edge.source, (outdegree.get(edge.source) ?? 0) + 1);
   }
   const sinks = nodes
-    .filter((node) => (outdegree.get(node.id) ?? 0) === 0 && !PASSIVE_LEAF_KINDS.has(node.kind))
+    .filter((node) => {
+      if ((outdegree.get(node.id) ?? 0) !== 0) return false;
+      if (PASSIVE_LEAF_KINDS.has(node.kind)) return false;
+      // imageSelect standing completely alone (no incoming batch) is a passive leaf,
+      // while a connected terminal `t2i(batch) -> imageSelect` is an active branch sink.
+      if (node.kind === 'imageSelect' && (incoming.get(node.id)?.length ?? 0) === 0) return false;
+      return true;
+    })
     .map((node) => node.id);
   if (!sinks.length) return nodeIds;
   const scope = new Set<string>();
@@ -96,7 +104,7 @@ export function planGraph(nodes: PlanNode[], edges: PlanEdge[]): CompiledGraph {
 
   // Kahn's algorithm terminates early when a cycle remains — compute cycle membership.
   const leftover = [...nodeIds].filter((id) => (remaining.get(id) ?? 0) > 0);
-  return { order, cycles: leftover.length ? [leftover] : [], disconnected: [] };
+  return { order: leftover.length ? [] : order, cycles: leftover.length ? [leftover] : [], disconnected: [] };
 }
 
 /** Nodes whose required inputs are all satisfied and that haven't run yet. */

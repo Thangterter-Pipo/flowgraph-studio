@@ -86,9 +86,12 @@ export class ImageToVideoExecutor implements NodeExecutor {
     const { isDraft } = overrides;
     // Draft may only swap in the cheap Omni key when the node itself is Omni (or
     // unset); a Veo node must never be submitted as Omni (live 2026-10-31 01:48).
-    const refModeConfig = isRefMode && typeof context.config.usageKey === 'string' && /^abra_i2v_/i.test(context.config.usageKey)
-      ? { ...context.config, usageKey: context.config.usageKey.replace(/^abra_i2v_/i, 'abra_r2v_') }
-      : context.config;
+    const rawUsageKey = typeof context.config.usageKey === 'string' ? context.config.usageKey : '';
+    const refModeConfig = isRefMode && /^abra_i2v_/i.test(rawUsageKey)
+      ? { ...context.config, usageKey: rawUsageKey.replace(/^abra_i2v_/i, 'abra_r2v_') }
+      : isRefMode && /^veo_3_1_i2v_/i.test(rawUsageKey)
+        ? { ...context.config, usageKey: 'veo_3_1_reference' }
+        : context.config;
     const modelKey = isRefMode
       ? (refModeConfig.usageKey !== undefined || refModeConfig.model !== undefined || isDraft
         ? resolveExecutorModelKey({ isDraft, draftKey: 'abra_r2v_8s', config: refModeConfig })
@@ -199,6 +202,28 @@ async function transcodeWebpToPng(blob: Blob, nodeId: string): Promise<Blob> {
   }
 }
 
+async function compressOversizedImageToJpeg(blob: Blob, maxBytes: number): Promise<Blob | null> {
+  if (typeof createImageBitmap !== 'function' || typeof document === 'undefined') return null;
+  const bitmap = await createImageBitmap(blob);
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0);
+    for (const quality of [0.94, 0.88, 0.80]) {
+      const encoded = await new Promise<Blob | null>((resolve) => {
+        canvas.toBlob((out) => resolve(out && out.size > 0 ? out : null), 'image/jpeg', quality);
+      });
+      if (encoded && encoded.size <= maxBytes) return encoded;
+    }
+    return null;
+  } finally {
+    bitmap.close();
+  }
+}
+
 export async function resolveFlowUpscaleInput(
   adapter: Pick<GoogleFlowAdapter, 'uploadImage'>,
   artifactId: string,
@@ -222,8 +247,16 @@ export async function resolveFlowUpscaleInput(
     if (!['image/jpeg', 'image/png'].includes(blob.type)) {
       throw new RuntimeError('INVALID_INPUT', 'Google Flow only accepts PNG/JPEG from this pipeline.', { nodeId: context.nodeId });
     }
-    if (blob.size > 25 * 1024 * 1024) {
-      throw new RuntimeError('INVALID_INPUT', 'Upscale image exceeds the 25 MB upload safety limit.', { nodeId: context.nodeId });
+    const maxUploadBytes = 25 * 1024 * 1024;
+    if (blob.size > maxUploadBytes) {
+      // Lossless 4K PNGs from Image Upscale / Watermark Remove can reach 25-45 MB;
+      // transparently re-encode to high-quality JPEG so downstream Flow nodes succeed.
+      const compressed = await compressOversizedImageToJpeg(blob, maxUploadBytes);
+      if (compressed) {
+        blob = compressed;
+      } else {
+        throw new RuntimeError('INVALID_INPUT', 'Upscale image exceeds the 25 MB upload safety limit.', { nodeId: context.nodeId });
+      }
     }
     const dataUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();

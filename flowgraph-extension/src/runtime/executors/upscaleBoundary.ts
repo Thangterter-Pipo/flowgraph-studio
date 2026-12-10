@@ -21,7 +21,11 @@ export function upscaleError(error: unknown, nodeId: string): RuntimeError {
     : normalized;
 }
 
-export function upscaleInput(context: NodeExecutionContext, type: 'IMAGE' | 'VIDEO'): NormalizedMediaRef {
+export function upscaleInput(
+  context: NodeExecutionContext,
+  type: 'IMAGE' | 'VIDEO',
+  options: { allowLocalImage?: boolean } = {},
+): NormalizedMediaRef {
   const port = type === 'IMAGE' ? 'image' : 'video';
   const input = context.inputs[port];
   const single = Array.isArray(input) ? (input.length === 1 ? input[0] : undefined) : input;
@@ -36,6 +40,9 @@ export function upscaleInput(context: NodeExecutionContext, type: 'IMAGE' | 'VID
   }
   if (type === 'VIDEO' && /^(?:stitch-idb:|local-|dropped-|local-vid-|stitched-|concat-)/i.test(single.value.mediaId.trim())) {
     throw new RuntimeError('INVALID_INPUT', 'Video Upscale requires a real Google Flow video mediaId; local stitched/watermark artifacts are rejected fail-closed.', { nodeId: context.nodeId });
+  }
+  if (type === 'IMAGE' && !options.allowLocalImage && /^(?:image-idb:|local-|dropped-)/i.test(single.value.mediaId.trim())) {
+    throw new RuntimeError('INVALID_INPUT', 'Image Upscale 2K/4K requires a Google Flow generated image mediaId; local or watermark-cleaned artifacts are rejected fail-closed.', { nodeId: context.nodeId });
   }
   return single.value;
 }

@@ -154,11 +154,14 @@ function MediaLibraryImpl({
       data?: { projectId: string; items: RecentProjectUpload[] };
       error?: { message?: string };
     } | undefined) => {
+      // Always consume chrome.runtime.lastError even after unmount so Chrome
+      // does not report "Unchecked runtime.lastError" on studio.html.
+      const lastError = chrome.runtime.lastError;
       if (!alive) return;
-      if (chrome.runtime.lastError || !reply?.ok || reply.data?.projectId !== id
+      if (lastError || !reply?.ok || reply.data?.projectId !== id
         || !Array.isArray(reply.data.items)) {
         setListingState('error');
-        setListingError(chrome.runtime.lastError?.message || reply?.error?.message || 'Không thể đọc danh sách Google Flow.');
+        setListingError(lastError?.message || reply?.error?.message || 'Không thể đọc danh sách Google Flow.');
         return;
       }
       const items = reply.data.items.filter(item => item.projectId === id);
@@ -181,7 +184,8 @@ function MediaLibraryImpl({
               ok?: boolean;
               data?: { media?: { projectId?: string; type?: string; previewUrl?: string } };
             } | undefined) => {
-              if (chrome.runtime.lastError || !status?.ok || status.data?.media?.projectId !== id) {
+              const lastError = chrome.runtime.lastError;
+              if (!alive || lastError || !status?.ok || status.data?.media?.projectId !== id) {
                 resolve(null);
                 return;
               }

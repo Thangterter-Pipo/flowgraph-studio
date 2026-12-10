@@ -723,7 +723,10 @@ export class WorkflowRuntime {
             : resolveEffectiveConcurrency(options.concurrency);
 
         await this.executeBatch(session, byId, staged, options, emit, stageConcurrency, this.executors);
-        if (stage === 1 && staged.some((id) => completed.has(id) || failed.has(id))) {
+        if (stage === 1 && staged.some((id) => {
+          const kind = byId.get(id)?.kind;
+          return (completed.has(id) || failed.has(id)) && kind !== 'imageWatermarkRemove';
+        })) {
           newlyExecutedImageStage = true;
         }
 
@@ -1003,7 +1006,10 @@ export class WorkflowRuntime {
             }
           }
 
-          resolvedPrompt = asText(inputValues.prompt) ?? String(node.config.prompt ?? '');
+          resolvedPrompt = asText(inputValues.prompt)
+            ?? ((node.kind === 't2i' || node.kind === 't2v') && node.config.promptSource === 'Custom'
+              ? String(node.config.customPrompt ?? '')
+              : String(node.config.prompt ?? ''));
 
           // FG-0902 — cache hit short-circuits provider calls (credit protection).
           const upstreamMediaIds = Object.values(inputValues)

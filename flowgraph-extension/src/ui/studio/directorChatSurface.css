@@ -1571,6 +1571,64 @@ html[data-theme*="light"] .director-table-modal {
   color: var(--muted);
 }
 
+.copilot-docked-sidebar .copilot-mcp-locked-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--accent-soft-strong);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+html[data-theme*="light"] .copilot-docked-sidebar .copilot-mcp-locked-banner {
+  background: #eef4ff;
+  border-color: #bfdbfe;
+  color: #1e40af;
+}
+
+.copilot-docked-sidebar .copilot-mcp-info-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--accent);
+}
+
+.copilot-docked-sidebar .copilot-mcp-banner-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.copilot-docked-sidebar .copilot-mcp-switch-btn {
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--accent-soft-strong);
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.copilot-docked-sidebar .copilot-mcp-switch-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.copilot-docked-sidebar .copilot-mcp-switch-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .studio-app .copilot-dock-panel.copilot-director-compact.copilot-docked-sidebar .composer-ghost-btn {
   min-inline-size: 30px;
   min-block-size: 30px;

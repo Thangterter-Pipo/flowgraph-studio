@@ -32,8 +32,17 @@ describe('Swarm P0 Hardening Regression Suite', () => {
     const selected = selectStitchClipDurations(Array(10).fill(8.01), stitch.data.config);
     expect(selected).toEqual([6, 6, 6, 6, 8, 8, 8, 8, 8, 6]);
 
-    // When user explicitly overrides duration to 70s (7s/clip), invalid >7s clipDurationsSeconds is dropped safely
-    const overridden = resolveTemplateWithVariables(tpl, { 'thời_lượng': '70s' });
+    // Passing the template's own 70s baseline (e.g. from modal defaultValues) preserves 8s source clips + smart 70s trim
+    const baseline = resolveTemplateWithVariables(tpl, { 'thời_lượng': '70s' });
+    const stitchBaseline = baseline.nodes.find((n) => n.data.kind === 'videoConcat')!;
+    expect(stitchBaseline.data.config.clipDurationsSeconds).toBe('[6,6,6,6,8,8,8,8,8,6]');
+
+    // When user explicitly overrides duration away from baseline (e.g. 60s -> 6s/clip), invalid >6s clipDurationsSeconds is dropped safely
+    const overridden = resolveTemplateWithVariables(tpl, { 'thời_lượng': '60s' });
+    const overriddenVideos = overridden.nodes.filter((n) => n.data.kind === 't2v' || n.data.kind === 'i2v');
+    for (const n of overriddenVideos) {
+      expect(n.data.config.duration).toBe('6 seconds');
+    }
     const stitchOver = overridden.nodes.find((n) => n.data.kind === 'videoConcat')!;
     expect(stitchOver.data.config.clipDurationsSeconds).toBeUndefined();
   });

@@ -123,26 +123,3 @@ export function openFlow(): Promise<void> {
     } catch { return false; }
   });
 }
-
-export function watermarkToolUrl(type?: 'image' | 'video'): string {
-  const base = typeof chrome !== 'undefined' && chrome.runtime?.getURL
-    ? chrome.runtime.getURL('watermark.html')
-    : './watermark.html';
-  return type === 'video' ? `${base}?type=video` : base;
-}
-
-export async function openWatermarkTool(type?: 'image' | 'video'): Promise<void> {
-  const url = watermarkToolUrl(type);
-  const base = watermarkToolUrl();
-  if (
-    typeof chrome !== 'undefined' &&
-    typeof chrome.tabs?.query === 'function' &&
-    typeof chrome.tabs?.create === 'function'
-  ) {
-    await focusOrOpen(url, (candidate) => candidate === base || candidate.startsWith(`${base}?`) || candidate.startsWith(`${base}#`));
-    return;
-  }
-  if (typeof window !== 'undefined' && typeof window.open === 'function') {
-    window.open(url, '_blank', 'noopener');
-  }
-}

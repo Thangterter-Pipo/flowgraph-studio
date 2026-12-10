@@ -20,6 +20,7 @@ export type NodeKind =
   | 'imageSelect'
   | 'uploadImage'
   | 'imageTransform'
+  | 'imageWatermarkRemove'
   | 'imageUpscale'
   | 'storyboardSplit'
   | 't2v'
@@ -27,6 +28,7 @@ export type NodeKind =
   | 'extend'
   | 'interpolation'
   | 'reference'
+  | 'videoWatermarkRemove'
   | 'videoUpscale'
   | 'videoLastFrame'
   | 'videoConcat'
@@ -44,13 +46,13 @@ export type NodeKind =
   | 'delay'
   | 'note';
 
-export type EdgeKind = 'PROMPT' | 'IMAGE' | 'VIDEO';
+export type EdgeKind = 'PROMPT' | 'IMAGE' | 'IMAGE_LIST' | 'VIDEO' | 'MEDIA';
 
 export interface NodeParams {
   prompt?: string;
   durationSec?: number; // node video: tối đa MAX_VIDEO_SECONDS
   model?: string;
-  imageArtifactId?: string; // dạng 'stitch-idb:...', KHÔNG phải URL CDN tạm
+  imageArtifactId?: string; // dạng 'image-idb:...', KHÔNG phải URL CDN tạm
 }
 
 export interface GraphNode {

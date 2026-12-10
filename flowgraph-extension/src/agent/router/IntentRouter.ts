@@ -58,8 +58,14 @@ export function routeDirectorIntent(
   const mediaToVideo = hasMedia && hit(/\b(?:i2v|animate|chuyen dong|lam song dong|bien[^.!?\n]{0,60}thanh[^.!?\n]{0,30}(?:video|canh|phim|clip)|turn[^.!?\n]{0,60}into[^.!?\n]{0,30}(?:video|clip|shot)|bring[^.!?\n]{0,40}to life)\b/);
   const youtubeUrl = hit(/youtube\.com|youtu\.be/);
   const characterOrTemplate = hit(/character\s*sheet|bang\s*(?:thiet\s*ke\s*)?nhan\s*vat|ho\s*so\s*nhan\s*vat|turnaround|thiet\s*ke\s*nhan\s*vat|mau\s*nhan\s*vat|video\s*template|mau\s*video/);
+  const templateMention = /(?:^|[\s("'[])@(?:tpl|custom-tpl)-[a-z0-9._:-]+/i.test(raw);
+  const templateAction =
+    hit(/\b(?:apply_workflow_template|save_workflow_template|update_workflow_template|delete_workflow_template)\b/) ||
+    hit(/\b(?:luu|tao|cap\s+nhat|sua|xoa|nhan\s+ban|ap\s+dung|dung|nap|chen)\b[^.!?\n]{0,36}\b(?:mau|template|custom-tpl-|tpl-pro-)/) ||
+    (templateMention &&
+      hit(/\b(?:doi|thay|sua|chinh|lam|tao|dung|ap\s+dung|nap|chen|bien|chuyen|remix|luu|nhan\s+ban|xoa|cap\s+nhat)\b/));
   const feasibilityQuestion = hit(/(?:co (?:the )?(?:dung|lam|tao)|dung duoc khong|lam duoc khong|can (?:it|you) (?:be )?rebuilt|is it buildable)/);
-  const explain = hit(/^(?:tai sao|vi sao|giai thich|phan biet|khac nhau|what is|why|explain|how does|the nao|la gi)\b/) || (!planning && hit(/khac nhau[^.!?\n]{0,40}(?:the nao|gi)/));
+  const explain = hit(/^(?:tai sao|vi sao|giai thich|phan biet|khac nhau|what is|why|explain|how does|the nao|la gi)\b/) || (!planning && !templateAction && hit(/khac nhau[^.!?\n]{0,40}(?:the nao|gi)/));
   const executeInput = t.replace(/\b(?:khong|khong\s+can|ko|chua|chua\s+can|no|without|don'?t|do\s+not|skip)\s+(?:(?:chay|tu|tu\s+dong|auto|bam|kich\s+hoat|trigger|start|run)[- ]+){0,2}render(?:ing)?\b/g, '');
   const execute = /\b(?:render|chay workflow|run(?: the)? workflow|tiep tuc chay|chay tiep|xuat video|xuat ban master|export|download)\b/.test(executeInput);
   const approvalProceed = !explain && hit(/^(?:ok(?:ay|e)?|ukm?|uh|da|vang|duoc|tot|chuan|chot|duyet|dong y|trien khai|ap dung|lam di|lam luon|bat dau|tien hanh|go|proceed|approved?|lgtm|yes|yep)\b/)
@@ -72,7 +78,7 @@ export function routeDirectorIntent(
         ? 'repair'
         : youtubeUrl && feasibilityQuestion && !hit(/dung lai|tao workflow|build workflow|dung workflow/)
           ? 'inspect'
-          : approvalProceed || mediaToVideo || memoryOrSkillWrite || (planning && (video || graphEdit || characterOrTemplate)) || graphEdit
+          : approvalProceed || mediaToVideo || memoryOrSkillWrite || templateAction || (planning && (video || graphEdit || characterOrTemplate || templateMention)) || graphEdit
             ? 'production'
             : execute
               ? 'execute'

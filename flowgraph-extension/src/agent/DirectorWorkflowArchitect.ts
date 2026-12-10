@@ -1,6 +1,13 @@
 import type { NodeSpecForValidation, ValidationIssue, RuntimePlanEdge } from '../runtime/GraphValidator';
 import { paletteSpecForKind, type FlowNode, type FlowEdge } from '../ui/studio/model';
-import { nodePortCatalog, portTypesCompatible } from '../ui/studio/ports';
+import {
+  checkNodeConnectionSemantics,
+  checkTransitiveStoryboardUpscale,
+  effectiveOutputPortType,
+  nodePortCatalog,
+  portTypesCompatible,
+  type NodeLike,
+} from '../ui/studio/ports';
 import { buildRunModePlan, type RunReceipt } from '../ui/studio/workflowRunMode';
 import { planGraph } from '../runtime/GraphPlanner';
 import { runtimeCapabilityMatrix } from '../ui/studio/capabilities';
@@ -42,6 +49,12 @@ export function validateNewRequiredInputs(nodes:NodeSpecForValidation[],edges:Ru
    const connected=edges.some(e=>e.target===node.id&&e.targetHandle===input.id);
    const configured=!!input.configKey&&typeof node.config[input.configKey]==='string'&&node.config[input.configKey].trim().length>0&&(input.configKey!=='customPrompt'||node.config.promptSource==='Custom');
    if(!connected&&!configured)issues.push(issue('MISSING_REQUIRED_INPUT',`Node requires "${input.label}" input but nothing is connected.`,[node.id]));
+  }
+  if(node.kind==='i2v'){
+   const startCount=edges.filter(e=>e.target===node.id&&e.targetHandle==='image').length;
+   const refCount=edges.filter(e=>e.target===node.id&&e.targetHandle==='references').length;
+   if(startCount===0&&refCount===0)issues.push(issue('MISSING_REQUIRED_INPUT','Node requires "Start" or "Ref" input but nothing is connected.',[node.id]));
+   else if(startCount>0&&refCount>0)issues.push(issue('CONFLICTING_IMAGE_INPUTS','Image to Video accepts either "Start" frame or "Ref" images, not both at once.',[node.id]));
   }
   if(node.kind==='prompt'&&!node.config.prompt?.trim())issues.push(issue('MISSING_CONFIG','Prompt node has an empty prompt.',[node.id]));
  }
@@ -178,7 +191,9 @@ export function validateCompiledDag(nodes:CompiledDagNode[],edges:CompiledDagEdg
  const byAlias=new Map(nodes.map(n=>[n.alias,n])), external=new Map(existing.map(n=>['existing:'+n.id,n]));
  const allIds=new Set<string>(),seen=new Set<string>();
  const incoming=new Map<string,number>();
- for(const n of nodes)allIds.add(n.alias);
+ const nodesById=new Map<string,NodeLike>();
+ for(const n of nodes){allIds.add(n.alias);nodesById.set(n.alias,{id:n.alias,kind:n.kind,config:n.config});}
+ for(const [extKey,extNode] of external){nodesById.set(extKey,{id:extKey,kind:extNode.data.kind,config:extNode.data.config});}
  for(const e of edges){
   const src=byAlias.get(e.source),ext=external.get(e.source),dst=byAlias.get(e.target);
   const sourceKind=src?.kind??ext?.data.kind;
@@ -192,14 +207,23 @@ export function validateCompiledDag(nodes:CompiledDagNode[],edges:CompiledDagEdg
   }
   const out=sourceKind&&nodePortCatalog[sourceKind]?.outputs.find(p=>p.id===e.sourceHandle&&p.connectable!==false);
   const inp=dst&&nodePortCatalog[dst.kind]?.inputs.find(p=>p.id===e.targetHandle&&p.connectable!==false);
-  if(!out||!inp||!portTypesCompatible(out.type,inp.type)){issues.push(issue('INVALID_COMPILED_EDGE','Invalid compiled edge',[e.source,e.target]));continue;}
+  const effectiveOutType=out&&sourceKind?effectiveOutputPortType({kind:sourceKind,config:sourceCfg},out):undefined;
+  if(!out||!inp||!effectiveOutType||!portTypesCompatible(effectiveOutType,inp.type)){issues.push(issue('INVALID_COMPILED_EDGE','Invalid compiled edge',[e.source,e.target]));continue;}
+  if(sourceKind&&dst){
+   const sem=checkNodeConnectionSemantics({kind:sourceKind,config:sourceCfg},{kind:dst.kind,config:dst.config});
+   if(!sem.compatible){issues.push(issue(sem.code??'INCOMPATIBLE_NODE_CONNECTION',sem.reason??'Incompatible compiled connection',[e.source,e.target]));continue;}
+   if(dst.kind==='storyboardSplit'){
+    const trans=checkTransitiveStoryboardUpscale(e.source,dst.kind,nodesById,edges);
+    if(!trans.compatible){issues.push(issue(trans.code??'STORYBOARD_REQUIRES_UPSCALE',trans.reason??'Image Upscale 2K/4K required before Storyboard Split',[e.source,e.target]));continue;}
+   }
+  }
   if(ext)allIds.add(e.source);
   const key=JSON.stringify([e.source,e.sourceHandle,e.target,e.targetHandle]);
   if(seen.has(key))issues.push(issue('DUPLICATE_EDGE','Duplicate compiled edge',[e.target]));
   seen.add(key);
   const sk=JSON.stringify([e.target,e.targetHandle]);const count=(incoming.get(sk)??0)+1;incoming.set(sk,count);
   if(count>1&&!inp.multiple)issues.push(issue('MULTIPLE_SOURCE','Compiled socket accepts a single source',[e.target]));
-  if(dst?.kind==='reference'&&e.targetHandle==='references'&&count>3)issues.push(issue('REFERENCE_LIMIT_EXCEEDED','At most three reference connections are supported',[e.target]));
+  if((dst?.kind==='reference'||dst?.kind==='i2v')&&e.targetHandle==='references'&&count>3)issues.push(issue('REFERENCE_LIMIT_EXCEEDED','At most three reference connections are supported',[e.target]));
  }
  const spec=nodes.map(n=>({id:n.alias,kind:n.kind,config:n.config,inputs:nodePortCatalog[n.kind]?.inputs??[],outputs:nodePortCatalog[n.kind]?.outputs??[]}));
  issues.push(...validateNewRequiredInputs(spec,edges.map((e,i)=>({...e,id:'compiled_'+i}))));

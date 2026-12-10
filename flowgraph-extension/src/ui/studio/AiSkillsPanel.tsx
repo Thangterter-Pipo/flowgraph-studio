@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   Copy,
-  Github,
-  Loader2,
   MessageSquarePlus,
   Pencil,
   Plus,
@@ -21,7 +19,6 @@ import {
   toggleCustomSkill,
   type CustomSkill,
 } from '../../agent/skills/CustomSkillStore';
-import { inspectAndInstallGitHubSkill } from '../../agent/skills/GitHubSkillImporter';
 import { isSkillId, skillRegistry, type SkillId } from '../../agent/skills/registry';
 import { isImeComposing } from './canvasKeyboard';
 
@@ -99,10 +96,6 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
   const [editing, setEditing] = useState<SkillEditDraft | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [showGithubImport, setShowGithubImport] = useState(false);
-  const [githubUrl, setGithubUrl] = useState('');
-  const [importingGithub, setImportingGithub] = useState(false);
-  const [githubStatus, setGithubStatus] = useState<{ tone: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [copiedCommand, setCopiedCommand] = useState<string | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
@@ -255,36 +248,6 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
     }
   };
 
-  const handleImportGitHub = async () => {
-    const url = githubUrl.trim();
-    if (!url || importingGithub) return;
-    setImportingGithub(true);
-    setGithubStatus(null);
-    try {
-      const res = await inspectAndInstallGitHubSkill(url, { autoInstall: true });
-      const latest = loadCustomSkills();
-      setCustomSkills(latest);
-      if (res.installed) {
-        setGithubUrl('');
-        setGithubStatus({ tone: 'ok', text: res.summary });
-        if (res.installedSkills[0]?.skill.id) {
-          setSelectedId(res.installedSkills[0].skill.id);
-          setScopeFilter((prev) => (prev === 'core' ? 'all' : prev));
-          setEditing(null);
-        }
-      } else {
-        setGithubStatus({ tone: 'warn', text: res.summary });
-      }
-    } catch (e) {
-      setGithubStatus({
-        tone: 'err',
-        text: e instanceof Error ? e.message : 'Không thể kiểm tra repo GitHub.',
-      });
-    } finally {
-      setImportingGithub(false);
-    }
-  };
-
   const handleUseInChat = (item: SkillListItem) => {
     if (!item.enabled) return;
     window.dispatchEvent(
@@ -358,59 +321,11 @@ export function AiSkillsPanel({ onCloseModal }: AiSkillsPanelProps = {}) {
         </div>
 
         <div className="sk-toolbar-actions">
-          <button
-            type="button"
-            className="fg-btn"
-            aria-expanded={showGithubImport}
-            onClick={() => setShowGithubImport((prev) => !prev)}
-          >
-            <Github size={14} aria-hidden="true" /> Nhập GitHub
-          </button>
           <button type="button" className="fg-btn fg-btn-primary" onClick={handleOpenCreate}>
             <Plus size={14} aria-hidden="true" /> Tạo kỹ năng
           </button>
         </div>
       </div>
-
-      {/* Collapsible GitHub skill import drawer (hidden unless toggled) */}
-      {showGithubImport && (
-        <div className="sk-github-drawer">
-          <div className="sk-github-row" style={{ minWidth: 0 }}>
-            <Github size={15} aria-hidden="true" style={{ flexShrink: 0 }} />
-            <input
-              type="url"
-              className="sk-input"
-              style={{ minWidth: 0 }}
-              aria-label="Link GitHub skill"
-              placeholder="Dán link repo/file GitHub skill (tự kiểm tra domain video & an toàn trước khi cài)..."
-              value={githubUrl}
-              onChange={(e) => setGithubUrl(e.target.value)}
-              onKeyDown={(e) => {
-                if (isImeComposing(e)) return;
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleImportGitHub();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="fg-btn fg-btn-primary"
-              style={{ flexShrink: 0 }}
-              disabled={importingGithub || !githubUrl.trim()}
-              onClick={() => void handleImportGitHub()}
-            >
-              {importingGithub ? <Loader2 size={13} className="spin" aria-hidden="true" /> : <Sparkles size={13} aria-hidden="true" />}
-              Kiểm tra & cài
-            </button>
-          </div>
-          {githubStatus && (
-            <div className={`sk-status is-${githubStatus.tone}`} role="status" style={{ overflowWrap: 'anywhere' }}>
-              {githubStatus.text}
-            </div>
-          )}
-        </div>
-      )}
 
       {/* 2-Column Master-Detail Body */}
       <div className="sk-body">

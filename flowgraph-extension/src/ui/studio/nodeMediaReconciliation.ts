@@ -54,6 +54,13 @@ export function reconcileRuntimeNodeEvent(node:FlowNode,event:RuntimeNodeEvent,
  const outputMedia=mediaFromOutput(event.outputs,projectId);
  const explicit=event.result;
  if(event.state==='success'){
+  const isTextResult = Boolean(explicit && (explicit as { type?: string }).type === 'text');
+  if(isTextResult){
+   return {node:{...node,data:{...data,status:'success',errorMessage:undefined,
+    errorCode:undefined,errorRetryable:undefined,diagnosticId:undefined,
+    result:explicit,...(receipt?{runReceipt:receipt}:{}),
+    ...(event.cacheHit?{cacheHit:true}:{})}}};
+  }
   // A provider-owned output is authoritative when an older executor emits a
   // lossy UI result with no project binding (retry compatibility). Never
   // trust that unbound result to assign another clip to the current graph.

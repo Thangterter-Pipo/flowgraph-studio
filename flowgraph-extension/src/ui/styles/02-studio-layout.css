@@ -648,22 +648,22 @@
 /* Icon colors mapped to node tone */
 .palette-node.compact.modern-node-row .palette-icon.tone-purple,
 .palette-node.compact.modern-node-row .palette-icon.purple {
-  color: #c084fc;
+  color: var(--color-violet);
 }
 
 .palette-node.compact.modern-node-row .palette-icon.tone-blue,
 .palette-node.compact.modern-node-row .palette-icon.blue {
-  color: #38bdf8;
+  color: var(--edge-blue);
 }
 
 .palette-node.compact.modern-node-row .palette-icon.tone-green,
 .palette-node.compact.modern-node-row .palette-icon.green {
-  color: #34d399;
+  color: var(--color-success);
 }
 
 .palette-node.compact.modern-node-row .palette-icon.tone-orange,
 .palette-node.compact.modern-node-row .palette-icon.orange {
-  color: #fb923c;
+  color: var(--color-warning);
 }
 
 .palette-node-title {

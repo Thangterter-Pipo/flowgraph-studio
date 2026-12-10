@@ -8769,10 +8769,26 @@ chrome.runtime.onInstalled.addListener(() => {
   console.info('FlowGraph Extension installed');
 });
 
+const ONE_WAY_BROADCAST_TYPES = new Set<string>([
+  'FLOWGRAPH_EVENT',
+  'FLOWGRAPH_GENERATE_PROGRESS',
+  'FLOWGRAPH_FOCUS_TELEMETRY',
+]);
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (sender?.id && chrome.runtime?.id && sender.id !== chrome.runtime.id) {
     return false;
   }
+  let responded = false;
+  const safeSendResponse = (response: unknown): void => {
+    if (responded) return;
+    responded = true;
+    try {
+      sendResponse(response);
+    } catch {
+      // Sender tab/page closed before the async response completed.
+    }
+  };
   const untrustedTab = isUntrustedTabSender(sender, chrome.runtime?.id);
   const isTrustedFlowOrigin = (candidate?: string): boolean => {
     if (!candidate || !isFlowUrl(candidate)) return false;
@@ -8797,7 +8813,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const request = message;
     if (SYNC_WRITE_TYPES.has(request.type)) {
       if (untrustedTab) {
-        sendResponse(makeError(
+        safeSendResponse(makeError(
           request.requestId ?? 'untrusted',
           'FORBIDDEN',
           'Privileged FlowGraph sync writes are restricted to extension pages.',
@@ -8810,7 +8826,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         request.requestId,
         sender,
         () => forwardSyncWrite(request),
-      ).then(sendResponse);
+      )
+        .then(safeSendResponse)
+        .catch((err) => {
+          safeSendResponse(makeError(
+            request.requestId ?? 'sync',
+            'SYNC_FAILED',
+            err instanceof Error ? err.message : String(err),
+            true,
+          ));
+        });
       return true;
     }
     if (!SYNC_RELAY_TYPES.has(request.type)) return false;
@@ -8830,14 +8855,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
     void dismissFlowOnboardingPopup(tabId)
-      .then((dismissed) => sendResponse({ ok: true, dismissed }))
-      .catch(() => sendResponse({ ok: false }));
+      .then((dismissed) => safeSendResponse({ ok: true, dismissed }))
+      .catch(() => safeSendResponse({ ok: false }));
     return true;
   }
   const request = message as BridgeRequest;
+  if (request?.type && ONE_WAY_BROADCAST_TYPES.has(request.type)) {
+    return false;
+  }
   if (request?.type?.startsWith('FLOWGRAPH_')) {
     if (untrustedTab) {
-      sendResponse(makeError(
+      safeSendResponse(makeError(
         request.requestId ?? 'untrusted',
         'FORBIDDEN',
         'Privileged FlowGraph bridge requests are restricted to extension pages.',
@@ -8848,7 +8876,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const task = () => handleRequest(request);
     void (FOCUS_TELEMETRY_REQUEST_TYPES.has(request.type)
       ? withProviderFocusTelemetry(focusTelemetryAction(request.type), request.requestId, sender, task)
-      : task()).then(sendResponse);
+      : task())
+      .then(safeSendResponse)
+      .catch((err) => {
+        safeSendResponse(makeError(
+          request.requestId ?? 'bridge',
+          'BRIDGE_ERROR',
+          err instanceof Error ? err.message : String(err),
+          true,
+        ));
+      });
     return true;
   }
   return false;

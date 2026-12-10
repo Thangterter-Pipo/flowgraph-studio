@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   BookmarkCheck,
   BookmarkPlus,
   Compass,
   Copy,
+  Download,
+  FileUp,
   Film,
   Layers,
   LayoutTemplate,
@@ -30,12 +33,17 @@ import {
   cloneAsCustomTemplate,
   deleteCustomTemplate,
   ensureSampleCharacterOutput,
+  exportTemplateToBundleJson,
+  importTemplateFromBundleJson,
   loadAllTemplates,
   saveCustomTemplate,
+  TEMPLATE_STORAGE_KEY,
   updateCustomTemplate,
   type SampleCharacterOutputSpec,
   type WorkflowTemplate,
 } from './workflowTemplates';
+import { inferDurationFormulaFromNodes } from './customTemplateStorage';
+import { readFilmBible } from '../../agent/filmBible';
 import { isImeComposing } from './canvasKeyboard';
 import {
   applyQuickBriefToValues,
@@ -76,9 +84,10 @@ import './librarySkills.css';
 interface TemplatesModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onApplyTemplate: (template: WorkflowTemplate) => boolean;
+  onApplyTemplate: (template: WorkflowTemplate, options?: { mode?: 'replace' | 'append' }) => boolean;
   currentNodes?: FlowNode[];
   currentEdges?: FlowEdge[];
+  activeProjectId?: string;
   locked?: boolean;
 }
 
@@ -127,12 +136,21 @@ function templateBadgeMeta(tpl: WorkflowTemplate): { className: string; label: s
   return { className: 'standard', label: 'QUY TRÌNH' };
 }
 
+function foldViSearch(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
 export function TemplatesModal({
   isOpen,
   onClose,
   onApplyTemplate,
   currentNodes = [],
   currentEdges = [],
+  activeProjectId,
   locked,
 }: TemplatesModalProps) {
   const [activeTab, setActiveTab] = useState<LibraryTab>('templates');
@@ -140,6 +158,7 @@ export function TemplatesModal({
   const [selectedCategory, setSelectedCategory] = useState<TemplateFilterCategory>('all');
   const [templates, setTemplates] = useState<WorkflowTemplate[]>(() => loadAllTemplates());
   const [rawSelectedTpl, setRawSelectedTpl] = useState<WorkflowTemplate | null>(() => templates[0] || null);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [varValues, setVarValues] = useState<VideoTemplateValues>(() => ({
     ...(templates[0]?.defaultValues ?? {}),
   }));
@@ -155,6 +174,7 @@ export function TemplatesModal({
   const [deleteCandidate, setDeleteCandidate] = useState<WorkflowTemplate | null>(null);
   const [confirmSpec, setConfirmSpec] = useState<ConfirmDialogSpec | null>(null);
   const [editorDraft, setEditorDraft] = useState<TemplateEditorDraft | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
   const [uploadingPreview, setUploadingPreview] = useState(false);
   const [previewUploadError, setPreviewUploadError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -164,22 +184,26 @@ export function TemplatesModal({
   const templatesTabRef = useRef<HTMLButtonElement>(null);
   const skillsTabRef = useRef<HTMLButtonElement>(null);
   const editorPromptRef = useRef<HTMLTextAreaElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
   const tempUploadedPreviewsRef = useRef<TemplatePreviewMedia[]>([]);
   const mountedRef = useRef(true);
+  const didInitialOpenSyncRef = useRef(false);
   const editorSessionRef = useRef(0);
   const lightboxPreviewRef = useRef<TemplatePreviewMedia | null>(null);
   const deleteCandidateRef = useRef<WorkflowTemplate | null>(null);
   const confirmSpecRef = useRef<ConfirmDialogSpec | null>(null);
   const editorDraftRef = useRef<TemplateEditorDraft | null>(null);
+  const editorDirtyRef = useRef(false);
 
   useEffect(() => {
     lightboxPreviewRef.current = lightboxPreview;
     deleteCandidateRef.current = deleteCandidate;
     confirmSpecRef.current = confirmSpec;
     editorDraftRef.current = editorDraft;
-  }, [lightboxPreview, deleteCandidate, confirmSpec, editorDraft]);
+    editorDirtyRef.current = editorDirty;
+  }, [lightboxPreview, deleteCandidate, confirmSpec, editorDraft, editorDirty]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -196,17 +220,38 @@ export function TemplatesModal({
     };
   }, []);
 
-  const closeEditorDiscardUploads = () => {
+  const closeEditorDiscardUploads = useCallback(() => {
     editorSessionRef.current += 1;
     setUploadingPreview(false);
     for (const preview of tempUploadedPreviewsRef.current) {
       void cleanupTemplatePreviewMedia(preview);
     }
     tempUploadedPreviewsRef.current = [];
+    setEditorDirty(false);
     setEditorDraft(null);
+  }, []);
+
+  const requestCloseEditor = useCallback(() => {
+    if (editorDirtyRef.current) {
+      setConfirmSpec({
+        title: 'Hủy thay đổi mẫu chưa lưu?',
+        description: 'Nội dung bạn đang soạn trong biểu mẫu này sẽ bị xóa nếu đóng ngay.',
+        confirmLabel: 'Hủy thay đổi',
+        cancelLabel: 'Tiếp tục sửa',
+        tone: 'warning',
+        onConfirm: () => closeEditorDiscardUploads(),
+      });
+      return;
+    }
+    closeEditorDiscardUploads();
+  }, [closeEditorDiscardUploads]);
+
+  const patchEditorDraft = (patch: Partial<TemplateEditorDraft>) => {
+    setEditorDirty(true);
+    setEditorDraft((prev) => (prev ? { ...prev, ...patch } : prev));
   };
 
-  const selectTemplate = (tpl: WorkflowTemplate | null) => {
+  const selectTemplate = useCallback((tpl: WorkflowTemplate | null) => {
     setRawSelectedTpl(tpl);
     setVarValues({ ...(tpl?.defaultValues ?? {}) });
     setTouchedVars({});
@@ -217,7 +262,7 @@ export function TemplatesModal({
     setShowManualVars(false);
     setShowFlowSlots(false);
     setVarGroupFilter('all');
-  };
+  }, []);
 
   const toggleSlotLock = (slotKey: string) => {
     setLockedSlots((prev) => ({ ...prev, [slotKey]: !prev[slotKey] }));
@@ -241,26 +286,38 @@ export function TemplatesModal({
         if (lightboxPreviewRef.current) setLightboxPreview(null);
         else if (confirmSpecRef.current) setConfirmSpec(null);
         else if (deleteCandidateRef.current) setDeleteCandidate(null);
-        else if (editorDraftRef.current) closeEditorDiscardUploads();
+        else if (editorDraftRef.current) requestCloseEditor();
         else onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab' || !dialogRef.current) return;
       if (confirmSpecRef.current) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const externalDialog = activeEl?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]');
+      const portaledLightbox = lightboxPreviewRef.current ? document.querySelector<HTMLElement>('.tpl-lightbox-card') : null;
+      const portaledEditor = editorDraftRef.current ? document.querySelector<HTMLElement>('.tpl-editor-card') : null;
+      if (
+        externalDialog &&
+        externalDialog !== dialogRef.current &&
+        externalDialog !== portaledLightbox &&
+        externalDialog !== portaledEditor &&
+        !dialogRef.current.contains(externalDialog)
+      ) {
+        return;
+      }
       const activeContainer =
-        (lightboxPreviewRef.current && dialogRef.current.querySelector<HTMLElement>('.tpl-lightbox-card'))
+        portaledLightbox
         || (deleteCandidateRef.current && dialogRef.current.querySelector<HTMLElement>('.tpl-inline-confirm'))
-        || (editorDraftRef.current && dialogRef.current.querySelector<HTMLElement>('.tpl-editor-card'))
+        || portaledEditor
         || dialogRef.current;
       const focusable = [
         ...activeContainer.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [role="button"][tabindex="0"], [role="tab"][tabindex="0"]',
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], [role="button"][tabindex="0"], [role="tab"][tabindex="0"]',
         ),
       ].filter((element) => element.offsetParent !== null);
       if (!focusable.length) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      const activeEl = document.activeElement as HTMLElement | null;
       if (!activeEl || !activeContainer.contains(activeEl)) {
         event.preventDefault();
         (event.shiftKey ? last : first).focus();
@@ -279,16 +336,41 @@ export function TemplatesModal({
       previousFocusRef.current?.focus();
       previousFocusRef.current = null;
     };
-  }, [isOpen]);
+  }, [isOpen, requestCloseEditor]);
 
-  const reload = (selectId?: string) => {
+  const filterTemplates = useCallback(
+    (list: WorkflowTemplate[], q: string, cat: TemplateFilterCategory) => {
+      const needle = foldViSearch(q.trim());
+      return list.filter((tpl) => {
+        const matchesSearch =
+          !needle ||
+          foldViSearch(`${tpl.id} ${tpl.title} ${tpl.description} ${tpl.tags.join(' ')}`).includes(needle);
+        if (!matchesSearch) return false;
+        if (cat === 'all') return true;
+        if (cat === 'character') return tpl.templateKind === 'character';
+        if (cat === 'video') return tpl.templateKind === 'video';
+        if (cat === 'custom') return tpl.category === 'custom';
+        return tpl.templateKind === 'workflow' || (tpl.category !== 'custom' && !tpl.templateKind);
+      });
+    },
+    [],
+  );
+
+  const reload = (selectId?: string, overrideCat?: TemplateFilterCategory) => {
     const list = loadAllTemplates();
     setTemplates(list);
+    const activeCat = overrideCat ?? selectedCategory;
     if (selectId) {
       const match = list.find((t) => t.id === selectId);
       if (match) selectTemplate(match);
-    } else if (rawSelectedTpl && !list.some((t) => t.id === rawSelectedTpl.id)) {
-      selectTemplate(list[0] || null);
+      return;
+    }
+    const nextFiltered = filterTemplates(list, search, activeCat);
+    if (rawSelectedTpl && nextFiltered.some((t) => t.id === rawSelectedTpl.id)) {
+      const refreshed = nextFiltered.find((t) => t.id === rawSelectedTpl.id) ?? null;
+      setRawSelectedTpl(refreshed);
+    } else {
+      selectTemplate(nextFiltered[0] || null);
     }
   };
 
@@ -297,18 +379,38 @@ export function TemplatesModal({
       const list = loadAllTemplates();
       setTemplates(list);
       setRawSelectedTpl((prev) => {
-        if (!prev) return list[0] || null;
-        return list.find((t) => t.id === prev.id) ?? list[0] ?? null;
+        const nextFiltered = filterTemplates(list, search, selectedCategory);
+        if (prev && nextFiltered.some((t) => t.id === prev.id)) {
+          return nextFiltered.find((t) => t.id === prev.id) ?? null;
+        }
+        const next = nextFiltered[0] ?? null;
+        setVarValues({ ...(next?.defaultValues ?? {}) });
+        setTouchedVars({});
+        setExtendedValues({});
+        setLockedSlots({});
+        setQuickBrief('');
+        return next;
       });
     };
     if (isOpen) {
-      syncTemplatesFromStorage();
+      if (didInitialOpenSyncRef.current) {
+        syncTemplatesFromStorage();
+      } else {
+        didInitialOpenSyncRef.current = true;
+      }
     }
+    const onStorageEvent = (event: StorageEvent) => {
+      if (!event.key || event.key === TEMPLATE_STORAGE_KEY) {
+        syncTemplatesFromStorage();
+      }
+    };
     window.addEventListener('flowgraph:custom-templates-updated', syncTemplatesFromStorage);
+    window.addEventListener('storage', onStorageEvent);
     return () => {
       window.removeEventListener('flowgraph:custom-templates-updated', syncTemplatesFromStorage);
+      window.removeEventListener('storage', onStorageEvent);
     };
-  }, [isOpen]);
+  }, [isOpen, filterTemplates, search, selectedCategory]);
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
@@ -318,11 +420,18 @@ export function TemplatesModal({
     feedbackTimerRef.current = window.setTimeout(() => {
       feedbackTimerRef.current = null;
       setFeedback(null);
-    }, 2500);
+    }, 2800);
+  };
+
+  const switchLibraryTab = (nextTab: LibraryTab) => {
+    if (nextTab !== 'templates') {
+      setDeleteCandidate(null);
+    }
+    setActiveTab(nextTab);
   };
 
   const selectTabWithFocus = (nextTab: LibraryTab) => {
-    setActiveTab(nextTab);
+    switchLibraryTab(nextTab);
     window.setTimeout(() => {
       if (nextTab === 'templates') templatesTabRef.current?.focus();
       else skillsTabRef.current?.focus();
@@ -342,9 +451,16 @@ export function TemplatesModal({
     }
   };
 
-  const defaultKindForActiveCategory = (): TemplateEditorDraft['templateKind'] => {
+  const inferTemplateKindForDialog = (preferCanvasGraph: boolean): TemplateEditorDraft['templateKind'] => {
     if (selectedCategory === 'character') return 'character';
+    if (selectedCategory === 'video') return 'video';
     if (selectedCategory === 'workflow') return 'workflow';
+    if (preferCanvasGraph && currentNodes.length > 0) {
+      const videoCount = currentNodes.filter((n) => ['t2v', 'i2v', 'interpolation', 'reference'].includes(n.data.kind)).length;
+      const hasMulti = currentNodes.some((n) => n.data.kind === 'videoConcat' || n.data.kind === 'extend');
+      if (videoCount === 1 && !hasMulti) return 'video';
+      return 'workflow';
+    }
     return 'video';
   };
 
@@ -352,7 +468,8 @@ export function TemplatesModal({
     editorSessionRef.current += 1;
     setUploadingPreview(false);
     setPreviewUploadError(null);
-    const kind = defaultKindForActiveCategory();
+    setEditorDirty(false);
+    const kind = inferTemplateKindForDialog(preferCanvasGraph);
     setEditorDraft({
       title: '',
       description: '',
@@ -362,7 +479,7 @@ export function TemplatesModal({
         kind === 'character'
           ? 'CharacterSheet, NhânVật, Custom'
           : kind === 'workflow'
-            ? 'PhimNgắn, QuyTrình, Custom'
+            ? 'QuyTrình, Custom'
             : 'ChuẩnFlow, VideoMẫu, Custom',
       promptTemplate: '',
       useCurrentCanvasGraph: preferCanvasGraph ? currentNodes.length > 0 : false,
@@ -378,6 +495,7 @@ export function TemplatesModal({
     editorSessionRef.current += 1;
     setUploadingPreview(false);
     setPreviewUploadError(null);
+    setEditorDirty(false);
     setEditorDraft({
       id: tpl.id,
       title: tpl.title,
@@ -411,6 +529,7 @@ export function TemplatesModal({
         return;
       }
       tempUploadedPreviewsRef.current.push(savedPreview);
+      setEditorDirty(true);
       setEditorDraft((prev) => (prev ? { ...prev, preview: savedPreview } : prev));
     } catch (err) {
       if (!mountedRef.current || editorSessionRef.current !== uploadSession) return;
@@ -432,7 +551,7 @@ export function TemplatesModal({
       const start = el.selectionStart;
       const end = el.selectionEnd;
       const next = text.slice(0, start) + token + text.slice(end);
-      setEditorDraft({ ...editorDraft, promptTemplate: next });
+      patchEditorDraft({ promptTemplate: next });
       window.setTimeout(() => {
         el.focus();
         el.setSelectionRange(start + token.length, start + token.length);
@@ -440,7 +559,7 @@ export function TemplatesModal({
       return;
     }
     const separator = text && !text.endsWith(' ') && !text.endsWith('\n') ? ' ' : '';
-    setEditorDraft({ ...editorDraft, promptTemplate: `${text}${separator}${token}` });
+    patchEditorDraft({ promptTemplate: `${text}${separator}${token}` });
   };
 
   const handleSaveEditorDraft = () => {
@@ -459,6 +578,7 @@ export function TemplatesModal({
       nodesForSample: readonly FlowNode[],
       previewForSample?: TemplatePreviewMedia,
       existingSample?: SampleCharacterOutputSpec,
+      resetPreview = false,
     ): SampleCharacterOutputSpec | undefined => {
       if (editorDraft.templateKind !== 'character') return undefined;
       return ensureSampleCharacterOutput(
@@ -489,7 +609,7 @@ export function TemplatesModal({
               'Bảng Character Sheet 6 khu vực (16:9 PNG)',
             preview:
               previewForSample ??
-              existingSample?.preview ??
+              (resetPreview ? undefined : existingSample?.preview) ??
               defaultPreviewForTemplate({
                 templateKind: 'character',
                 title: editorDraft.title.trim(),
@@ -505,10 +625,12 @@ export function TemplatesModal({
 
     if (editorDraft.id) {
       const existingTpl = templates.find((t) => t.id === editorDraft.id);
+      const previewWasReset = Boolean(existingTpl?.preview && !editorDraft.preview);
       const sampleForUpdate = buildSampleCharacterDraft(
         editorDraft.useCurrentCanvasGraph && currentNodes.length > 0 ? currentNodes : (existingTpl?.nodes ?? []),
-        editorDraft.preview ?? existingTpl?.preview,
+        editorDraft.preview,
         existingTpl?.sampleCharacterOutput,
+        previewWasReset,
       );
       const updates: Partial<WorkflowTemplate> = {
         title: editorDraft.title.trim(),
@@ -577,6 +699,7 @@ export function TemplatesModal({
         editorSessionRef.current += 1;
         reload(updated.id);
         showFeedback(`Đã cập nhật template “${updated.title}”.`);
+        setEditorDirty(false);
         setEditorDraft(null);
       };
 
@@ -616,12 +739,6 @@ export function TemplatesModal({
       );
       nodesToSave = built.nodes;
       edgesToSave = built.edges;
-    } else if (
-      rawSelectedTpl?.nodes?.length &&
-      rawSelectedTpl.templateKind === editorDraft.templateKind
-    ) {
-      nodesToSave = JSON.parse(JSON.stringify(rawSelectedTpl.nodes));
-      edgesToSave = JSON.parse(JSON.stringify(rawSelectedTpl.edges ?? []));
     } else {
       const starterPrompt =
         editorDraft.templateKind === 'character'
@@ -636,6 +753,30 @@ export function TemplatesModal({
       edgesToSave = built.edges;
     }
 
+    const inferredBibleDefaults: VideoTemplateValues = {};
+    if (editorDraft.useCurrentCanvasGraph && currentNodes.length > 0 && activeProjectId) {
+      try {
+        const bible = readFilmBible(activeProjectId);
+        if (bible.characters[0]?.name) {
+          inferredBibleDefaults['nhân_vật'] = bible.characters
+            .slice(0, 2)
+            .map((c) => (c.description ? `${c.name} (${c.description.slice(0, 80)})` : c.name))
+            .join('; ');
+        }
+        if (bible.locations[0]?.name) {
+          inferredBibleDefaults['bối_cảnh'] = bible.locations[0].description
+            ? `${bible.locations[0].name} — ${bible.locations[0].description.slice(0, 100)}`
+            : bible.locations[0].name;
+        }
+        if (bible.project.logline) inferredBibleDefaults['câu_chuyện'] = bible.project.logline;
+        if (bible.style.visual) inferredBibleDefaults['phong_cách_hình_ảnh'] = bible.style.visual;
+        if (bible.project.aspectRatio) inferredBibleDefaults['tỷ_lệ'] = bible.project.aspectRatio;
+        if (bible.project.targetDuration) inferredBibleDefaults['thời_lượng'] = bible.project.targetDuration;
+      } catch {
+        // Ignore invalid/offline projectId when inferring FilmBible defaults
+      }
+    }
+
     const sampleForCreate = buildSampleCharacterDraft(nodesToSave, editorDraft.preview);
     const createdDurationSpec =
       editorDraft.templateKind === 'video'
@@ -648,15 +789,7 @@ export function TemplatesModal({
         : undefined;
     const createdDurationFormula =
       editorDraft.templateKind === 'workflow'
-        ? {
-            mode: 'hybrid' as const,
-            shotCount: Math.max(1, nodesToSave.filter((n) => ['t2v', 'i2v', 'interpolation', 'reference', 'extend'].includes(n.data.kind)).length),
-            secondsPerShot: STANDARD_FLOW_RECOMMENDED_SECONDS,
-            totalSeconds:
-              Math.max(1, nodesToSave.filter((n) => ['t2v', 'i2v', 'interpolation', 'reference', 'extend'].includes(n.data.kind)).length) *
-              STANDARD_FLOW_RECOMMENDED_SECONDS,
-            formulaLabel: 'Quy trình tùy chỉnh (có thể đổi Nhân vật, Bối cảnh, Câu chuyện & Thời lượng)',
-          }
+        ? inferDurationFormulaFromNodes(nodesToSave)
         : undefined;
 
     let created: WorkflowTemplate;
@@ -670,6 +803,7 @@ export function TemplatesModal({
         nodes: nodesToSave,
         edges: edgesToSave,
         preview: editorDraft.preview,
+        ...(Object.keys(inferredBibleDefaults).length > 0 ? { defaultValues: inferredBibleDefaults } : {}),
         ...(sampleForCreate ? { sampleCharacterOutput: sampleForCreate } : {}),
         ...(createdDurationSpec ? { durationSpec: createdDurationSpec } : {}),
         ...(createdDurationFormula ? { durationFormula: createdDurationFormula } : {}),
@@ -701,6 +835,7 @@ export function TemplatesModal({
       setSelectedCategory('custom');
     }
     showFeedback(`Đã tạo template mới “${created.title}”.`);
+    setEditorDirty(false);
     setEditorDraft(null);
   };
 
@@ -748,6 +883,48 @@ export function TemplatesModal({
     });
   };
 
+  const handleExportTemplate = (tpl: WorkflowTemplate) => {
+    try {
+      const json = exportTemplateToBundleJson(tpl);
+      const safeName = tpl.title
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || tpl.id;
+      const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${safeName}.flowtemplate.json`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showFeedback(`Đã xuất mẫu “${tpl.title}” (.flowtemplate.json).`);
+    } catch {
+      showFeedback('Không thể xuất tệp mẫu.');
+    }
+  };
+
+  const handleImportTemplateFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = importTemplateFromBundleJson(text);
+      setSelectedCategory('custom');
+      reload(imported.id, 'custom');
+      showFeedback(`Đã nhập mẫu “${imported.title}” vào mục Của tôi.`);
+    } catch (err) {
+      showFeedback(
+        err instanceof Error ? err.message : 'Tệp mẫu không hợp lệ (.flowtemplate.json).',
+      );
+    }
+  };
+
   const counts = useMemo(
     () => ({
       character: templates.filter((t) => t.templateKind === 'character').length,
@@ -760,28 +937,18 @@ export function TemplatesModal({
     [templates],
   );
 
-  const filterTemplates = (list: WorkflowTemplate[], q: string, cat: TemplateFilterCategory) =>
-    list.filter((tpl) => {
-      const matchesSearch = `${tpl.title} ${tpl.description} ${tpl.tags.join(' ')}`
-        .toLowerCase()
-        .includes(q.toLowerCase());
-      if (!matchesSearch) return false;
-      if (cat === 'all') return true;
-      if (cat === 'character') return tpl.templateKind === 'character';
-      if (cat === 'video') return tpl.templateKind === 'video';
-      if (cat === 'custom') return tpl.category === 'custom';
-      return tpl.templateKind === 'workflow' || (tpl.category !== 'custom' && !tpl.templateKind);
-    });
-
   const filtered = useMemo(
     () => filterTemplates(templates, search, selectedCategory),
-    [templates, search, selectedCategory],
+    [templates, search, selectedCategory, filterTemplates],
   );
 
   const handleSearchChange = (nextSearch: string) => {
     setSearch(nextSearch);
     const nextFiltered = filterTemplates(templates, nextSearch, selectedCategory);
-    if (nextFiltered.length > 0 && (!rawSelectedTpl || !nextFiltered.some((t) => t.id === rawSelectedTpl.id))) {
+    if (nextFiltered.length === 0) {
+      selectTemplate(null);
+      setMobileInspectorOpen(false);
+    } else if (!rawSelectedTpl || !nextFiltered.some((t) => t.id === rawSelectedTpl.id)) {
       selectTemplate(nextFiltered[0]);
     }
   };
@@ -789,7 +956,10 @@ export function TemplatesModal({
   const handleCategoryChange = (nextCategory: TemplateFilterCategory) => {
     setSelectedCategory(nextCategory);
     const nextFiltered = filterTemplates(templates, search, nextCategory);
-    if (nextFiltered.length > 0 && (!rawSelectedTpl || !nextFiltered.some((t) => t.id === rawSelectedTpl.id))) {
+    if (nextFiltered.length === 0) {
+      selectTemplate(null);
+      setMobileInspectorOpen(false);
+    } else if (!rawSelectedTpl || !nextFiltered.some((t) => t.id === rawSelectedTpl.id)) {
       selectTemplate(nextFiltered[0]);
     }
   };
@@ -828,15 +998,26 @@ export function TemplatesModal({
     [rawSelectedTpl],
   );
 
+  const deferredVarValues = useDeferredValue(varValues);
+  const deferredQuickBrief = useDeferredValue(quickBrief);
+
   const selectedBriefBinding = useMemo(
-    () => (rawSelectedTpl ? applyQuickBriefToValues(rawSelectedTpl, varValues, quickBrief) : null),
-    [rawSelectedTpl, varValues, quickBrief],
+    () => (rawSelectedTpl ? applyQuickBriefToValues(rawSelectedTpl, varValues, quickBrief, lockedSlots) : null),
+    [rawSelectedTpl, varValues, quickBrief, lockedSlots],
   );
 
   const selectedTpl = useMemo(
-    () => (rawSelectedTpl ? resolveTemplateWithVariables(rawSelectedTpl, varValues, quickBrief, extendedValues, lockedSlots) : null),
-    [rawSelectedTpl, varValues, quickBrief, extendedValues, lockedSlots],
+    () =>
+      rawSelectedTpl
+        ? resolveTemplateWithVariables(rawSelectedTpl, deferredVarValues, deferredQuickBrief, extendedValues, lockedSlots)
+        : null,
+    [rawSelectedTpl, deferredVarValues, deferredQuickBrief, extendedValues, lockedSlots],
   );
+
+  const resolveSelectedTplLive = (): WorkflowTemplate | null =>
+    rawSelectedTpl
+      ? resolveTemplateWithVariables(rawSelectedTpl, varValues, quickBrief, extendedValues, lockedSlots)
+      : null;
 
   const livePromptPreview = useMemo(
     () => (selectedTpl ? extractLivePromptPreview(selectedTpl) : ''),
@@ -847,6 +1028,14 @@ export function TemplatesModal({
   const isSelectedWorkflow =
     rawSelectedTpl?.templateKind === 'workflow' ||
     (Boolean(rawSelectedTpl) && !rawSelectedTpl?.templateKind && rawSelectedTpl?.category !== 'custom');
+  const hasVideoNodes = Boolean(
+    rawSelectedTpl?.nodes.some((n) => ['t2v', 'i2v', 'interpolation', 'reference', 'extend'].includes(n.data.kind)),
+  );
+  const hasAspectNodes = Boolean(
+    rawSelectedTpl?.nodes.some((n) =>
+      ['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend', 'storyboard9Grid'].includes(n.data.kind),
+    ),
+  );
   const rawRatioVal = varValues['tỷ_lệ'] ?? '';
   const rawDurationVal = varValues['thời_lượng'] ?? '';
   const ratioDefault = rawSelectedTpl?.defaultValues?.['tỷ_lệ'] ?? '';
@@ -860,6 +1049,7 @@ export function TemplatesModal({
         isSelectedVideoSample ? { maxSeconds: STANDARD_FLOW_MAX_DURATION_SECONDS } : undefined,
       )
     : null;
+  const hasValidationError = Boolean(ratioError || durationError);
   const validationAnnouncement = [ratioError, durationError].filter(Boolean).join(' ');
   const activeWorkflowFormulaLabel = useMemo(
     () => (rawSelectedTpl ? formatDynamicWorkflowFormula(rawSelectedTpl, rawDurationVal) : ''),
@@ -874,13 +1064,17 @@ export function TemplatesModal({
     [rawSelectedTpl],
   );
 
+  const handleOpenSelectedLightbox = useCallback(() => {
+    if (selectedPreview) setLightboxPreview(selectedPreview);
+  }, [selectedPreview]);
+
   const visibleVariables = useMemo(() => {
     if (varGroupFilter === 'all') return VIDEO_TEMPLATE_VARIABLES;
     return VIDEO_TEMPLATE_VARIABLES.filter((v) => v.group === varGroupFilter);
   }, [varGroupFilter]);
 
   const handleSendToDirector = () => {
-    if (!rawSelectedTpl) return;
+    if (!rawSelectedTpl || locked || hasValidationError) return;
     const prompt = buildDirectorPromptFromTemplate(rawSelectedTpl, varValues, quickBrief, extendedValues, lockedSlots);
     window.dispatchEvent(
       new CustomEvent('flowgraph:director-prompt', {
@@ -897,7 +1091,16 @@ export function TemplatesModal({
     (rawSelectedTpl.templateKind === 'character' || rawSelectedTpl.blueprintSections?.length),
   );
   const blueprintSections =
-    rawSelectedTpl?.blueprintSections ?? (isCharacterTpl ? CHARACTER_SHEET_BLUEPRINT_SECTIONS : []);
+    rawSelectedTpl?.blueprintSections ??
+    (rawSelectedTpl?.category === 'custom' && rawSelectedTpl.templateKind === 'character'
+      ? CHARACTER_SHEET_BLUEPRINT_SECTIONS
+      : []);
+  const showQuickRatio =
+    (!isCharacterTpl || selectedTemplateVars.includes('tỷ_lệ')) &&
+    (hasAspectNodes || selectedTemplateVars.includes('tỷ_lệ'));
+  const showQuickDuration = hasVideoNodes && !isCharacterTpl && !isSelectedWorkflow;
+  const videoDurationLabel =
+    rawSelectedTpl?.durationSpec?.label ?? `Chuẩn Flow (${STANDARD_FLOW_RECOMMENDED_SECONDS}s)`;
   const selectedBadge = rawSelectedTpl ? templateBadgeMeta(rawSelectedTpl) : null;
 
   const editorEffectivePreview = editorDraft
@@ -942,7 +1145,7 @@ export function TemplatesModal({
                 aria-selected={activeTab === 'templates'}
                 tabIndex={activeTab === 'templates' ? 0 : -1}
                 className="lib-tab"
-                onClick={() => setActiveTab('templates')}
+                onClick={() => switchLibraryTab('templates')}
               >
                 <LayoutTemplate size={14} aria-hidden="true" /> Mẫu quy trình
               </button>
@@ -954,7 +1157,7 @@ export function TemplatesModal({
                 aria-selected={activeTab === 'skills'}
                 tabIndex={activeTab === 'skills' ? 0 : -1}
                 className="lib-tab"
-                onClick={() => setActiveTab('skills')}
+                onClick={() => switchLibraryTab('skills')}
               >
                 <Sparkles size={14} aria-hidden="true" /> Kỹ năng AI
               </button>
@@ -992,36 +1195,23 @@ export function TemplatesModal({
                   ref={searchRef}
                   id="templates-search-input"
                   aria-label="Tìm kiếm mẫu workflow"
-                  placeholder="Tìm mẫu Character Sheet, Video mẫu hoặc quy trình (Bimo, Veo, Omni)..."
+                  placeholder="Tìm mẫu Nhân vật, Video mẫu hoặc Quy trình (Veo, Nano Banana, Watermark)..."
                   value={search}
-                  style={search ? { paddingRight: 32 } : undefined}
+                  style={search ? { paddingRight: 34 } : undefined}
                   onChange={(e) => handleSearchChange(e.target.value)}
                 />
                 {search && (
                   <button
                     type="button"
+                    className="tpl-search-clear-btn"
                     aria-label="Xóa tìm kiếm mẫu"
                     title="Xóa tìm kiếm"
                     onClick={() => {
                       handleSearchChange('');
                       searchRef.current?.focus();
                     }}
-                    style={{
-                      position: 'absolute',
-                      right: 6,
-                      width: 24,
-                      height: 24,
-                      border: 0,
-                      borderRadius: 6,
-                      background: 'transparent',
-                      color: 'var(--muted, #94a3b8)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                    }}
                   >
-                    <X size={13} aria-hidden="true" style={{ position: 'static', left: 'auto', color: 'currentColor' }} />
+                    <X size={13} aria-hidden="true" />
                   </button>
                 )}
               </div>
@@ -1070,6 +1260,23 @@ export function TemplatesModal({
               </div>
 
               <div className="tpl-subbar-actions">
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept=".json,.flowtemplate.json"
+                  className="tpl-sr-only"
+                  aria-label="Nhập mẫu từ tệp JSON"
+                  onChange={(e) => void handleImportTemplateFile(e)}
+                />
+                <button
+                  type="button"
+                  className="fg-btn tpl-import-btn"
+                  onClick={() => importInputRef.current?.click()}
+                  disabled={locked}
+                  title="Nhập mẫu đã chia sẻ (.flowtemplate.json)"
+                >
+                  <FileUp size={13} aria-hidden="true" /> Nhập
+                </button>
                 <button
                   type="button"
                   className="fg-btn tpl-create-btn"
@@ -1081,10 +1288,14 @@ export function TemplatesModal({
                 </button>
                 <button
                   type="button"
-                  className="fg-btn fg-btn-primary"
+                  className="fg-btn tpl-save-canvas-btn"
                   onClick={() => handleOpenCreateDialog(true)}
-                  disabled={locked}
-                  title="Lưu toàn bộ graph trên Canvas hiện tại thành template"
+                  disabled={locked || currentNodes.length === 0}
+                  title={
+                    currentNodes.length === 0
+                      ? 'Canvas đang trống — hãy dựng ít nhất 1 node để lưu thành mẫu'
+                      : 'Lưu toàn bộ graph trên Canvas hiện tại thành template'
+                  }
                 >
                   <BookmarkCheck size={14} aria-hidden="true" /> Lưu canvas thành mẫu
                 </button>
@@ -1092,7 +1303,7 @@ export function TemplatesModal({
             </div>
 
             {/* Templates Master-Detail Body */}
-            <div className="tpl-modal-body">
+            <div className={`tpl-modal-body${mobileInspectorOpen ? ' is-mobile-inspector' : ''}`}>
               <div className="tpl-cards-grid">
                 {filtered.length === 0 ? (
                   <div className="tpl-empty-showcase">
@@ -1205,17 +1416,28 @@ export function TemplatesModal({
                         <div className="tpl-card-showcase-foot">
                           <button
                             type="button"
+                            className="fg-btn tpl-card-detail-btn"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              selectTemplate(rawTpl);
+                              setMobileInspectorOpen(true);
+                            }}
+                          >
+                            Chi tiết
+                          </button>
+                          <button
+                            type="button"
                             className="fg-btn fg-btn-primary tpl-launch-btn"
                             onClick={(e) => {
                               e.stopPropagation();
-                              const resolvedForApply = isSelected && selectedTpl
-                                ? selectedTpl
+                              const resolvedForApply = isSelected
+                                ? resolveSelectedTplLive()
                                 : resolveTemplateWithVariables(rawTpl, rawTpl.defaultValues ?? {});
-                              if (onApplyTemplate(resolvedForApply)) onClose();
+                              if (resolvedForApply && onApplyTemplate(resolvedForApply)) onClose();
                             }}
-                            disabled={locked}
+                            disabled={locked || (isSelected && hasValidationError)}
                           >
-                            <Sparkles size={13} aria-hidden="true" /> Dùng mẫu
+                            <Layers size={13} aria-hidden="true" /> Dùng mẫu
                           </button>
                         </div>
                       </div>
@@ -1229,6 +1451,13 @@ export function TemplatesModal({
                 {selectedTpl && rawSelectedTpl && selectedPreview ? (
                   <div className="tpl-inspector-content">
                     <div className="tpl-preview-header">
+                      <button
+                        type="button"
+                        className="fg-btn tpl-btn-compact tpl-mobile-back-btn"
+                        onClick={() => setMobileInspectorOpen(false)}
+                      >
+                        <ArrowLeft size={13} aria-hidden="true" /> Danh sách mẫu
+                      </button>
                       <div className="tpl-inspector-head-row" style={{ flexWrap: 'wrap' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
                           {selectedBadge && (
@@ -1237,10 +1466,14 @@ export function TemplatesModal({
                             </span>
                           )}
                           {isCharacterTpl ? (
-                            <span className="tpl-var-count-badge">Bảng 6 khu vực · Có mẫu đầu ra</span>
+                            <span className="tpl-var-count-badge">
+                              {blueprintSections.length > 0 ? 'Bảng 6 khu vực · Có mẫu đầu ra' : 'Nhân vật đồng nhất · Có mẫu đầu ra'}
+                            </span>
                           ) : isSelectedVideoSample ? (
                             <span className="tpl-duration-badge">
-                              {rawSelectedTpl.durationSpec?.label ?? `Chuẩn Flow (${STANDARD_FLOW_RECOMMENDED_SECONDS}s)`} · Không extend
+                              {/không extend/i.test(videoDurationLabel)
+                                ? videoDurationLabel
+                                : `${videoDurationLabel} · Không extend`}
                             </span>
                           ) : isSelectedWorkflow ? (
                             <span className="tpl-duration-badge">
@@ -1253,12 +1486,21 @@ export function TemplatesModal({
                           ) : null}
                         </div>
                         <div className="tpl-inspector-head-actions">
+                          <button
+                            type="button"
+                            className="fg-btn tpl-btn-compact"
+                            onClick={() => handleExportTemplate(rawSelectedTpl)}
+                            title="Xuất mẫu ra tệp .flowtemplate.json để chia sẻ"
+                          >
+                            <Download size={12} aria-hidden="true" /> Xuất
+                          </button>
                           {rawSelectedTpl.category === 'custom' ? (
                             <>
                               <button
                                 type="button"
                                 className="fg-btn tpl-btn-compact"
                                 onClick={() => handleOpenEditDialog(rawSelectedTpl)}
+                                disabled={locked}
                                 title="Sửa tên, mô tả, ảnh/video mẫu, khung biến"
                               >
                                 <Pencil size={12} aria-hidden="true" /> Sửa
@@ -1267,6 +1509,7 @@ export function TemplatesModal({
                                 type="button"
                                 className="fg-btn fg-btn-danger tpl-btn-compact"
                                 onClick={() => setDeleteCandidate(rawSelectedTpl)}
+                                disabled={locked}
                                 title="Xóa template"
                               >
                                 <Trash2 size={12} aria-hidden="true" /> Xóa
@@ -1277,6 +1520,7 @@ export function TemplatesModal({
                               type="button"
                               className="fg-btn tpl-btn-compact"
                               onClick={() => handleCloneTemplate(rawSelectedTpl)}
+                              disabled={locked}
                               title="Nhân bản thành template tùy chỉnh"
                             >
                               <Copy size={12} aria-hidden="true" /> Nhân bản
@@ -1294,7 +1538,7 @@ export function TemplatesModal({
                         <TemplateMediaPreview
                           preview={selectedPreview}
                           variant="inspector"
-                          onOpenLightbox={() => setLightboxPreview(selectedPreview)}
+                          onOpenLightbox={handleOpenSelectedLightbox}
                           honestEmptyMessage={
                             rawSelectedTpl.category === 'custom'
                               ? undefined
@@ -1461,6 +1705,21 @@ export function TemplatesModal({
                                     {preset.label}
                                   </button>
                                 ))}
+                                <input
+                                  id="tpl-quick-duration"
+                                  type="text"
+                                  className={`tpl-quick-inline-input${durationError ? ' is-invalid' : ''}`}
+                                  aria-label="Nhập thời lượng video"
+                                  aria-invalid={durationError ? 'true' : 'false'}
+                                  aria-describedby={durationError ? 'tpl-quick-duration-error' : undefined}
+                                  placeholder="30s"
+                                  value={rawDurationVal}
+                                  onBlur={() => setTouchedVars((prev) => ({ ...prev, 'thời_lượng': true }))}
+                                  onChange={(e) => {
+                                    setTouchedVars((prev) => ({ ...prev, 'thời_lượng': true }));
+                                    setVarValues((prev) => ({ ...prev, 'thời_lượng': e.target.value }));
+                                  }}
+                                />
                               </div>
                             </div>
                           </div>
@@ -1479,10 +1738,10 @@ export function TemplatesModal({
                             rows={2}
                             placeholder={
                               isCharacterTpl
-                                ? 'VD: Nhân vật nam tên Bimo 27 tuổi, tóc đen xoăn rối, áo thun vàng mù tạt, quần short navy, hậu đậu nhưng tự tin...'
+                                ? 'VD: Nhân vật nữ tên Linh 24 tuổi, tóc ngắn ngang vai, áo khoác denim xanh, ánh mắt tự tin...'
                                 : rawSelectedTpl.templateKind === 'video'
-                                  ? 'VD: Clip ngắn chuẩn Flow 8s về Bimo đi siêu thị mua nhầm đồ cho Naya, phong cách 3D Pixar...'
-                                  : 'VD: Áp dụng quy trình phim ngắn này cho câu chuyện mới, bối cảnh mưa đêm neon...'
+                                  ? 'VD: Clip ngắn chuẩn Flow 8s về sản phẩm hoặc nhân vật trong bối cảnh phố đêm mưa, phong cách điện ảnh...'
+                                  : 'VD: Áp dụng quy trình này cho câu chuyện mới, nhân vật mới và bối cảnh mới...'
                             }
                             value={quickBrief}
                             onChange={(e) => setQuickBrief(e.target.value)}
@@ -1516,79 +1775,79 @@ export function TemplatesModal({
                               ))}
                             </div>
 
-                            {(!isCharacterTpl || rawSelectedTpl.id === 'tpl-character-sheet-to-video') && (
-                              <>
-                                <div className="tpl-quick-group">
-                                  <label className="tpl-quick-label" htmlFor="tpl-quick-ratio">Tỷ lệ:</label>
-                                  {(['9:16', '16:9', '1:1'] as const).map((ratio) => (
-                                    <button
-                                      key={ratio}
-                                      type="button"
-                                      className="tpl-var-preset-btn"
-                                      aria-pressed={(varValues['tỷ_lệ'] ?? '').trim() === ratio}
-                                      onClick={() => {
-                                        setTouchedVars((prev) => ({ ...prev, 'tỷ_lệ': true }));
-                                        setVarValues((prev) => ({ ...prev, 'tỷ_lệ': ratio }));
-                                      }}
-                                    >
-                                      {ratio}
-                                    </button>
-                                  ))}
-                                  <input
-                                    id="tpl-quick-ratio"
-                                    type="text"
-                                    className={`tpl-quick-inline-input${ratioError ? ' is-invalid' : ''}`}
-                                    aria-label="Nhập tỷ lệ khung hình"
-                                    aria-invalid={ratioError ? 'true' : 'false'}
-                                    aria-describedby={ratioError ? 'tpl-quick-ratio-error' : undefined}
-                                    placeholder="16:9"
-                                    value={rawRatioVal}
-                                    onBlur={() => setTouchedVars((prev) => ({ ...prev, 'tỷ_lệ': true }))}
-                                    onChange={(e) => {
+                            {showQuickRatio && (
+                              <div className="tpl-quick-group">
+                                <label className="tpl-quick-label" htmlFor="tpl-quick-ratio">Tỷ lệ:</label>
+                                {(hasVideoNodes ? (['9:16', '16:9'] as const) : (['9:16', '16:9', '1:1'] as const)).map((ratio) => (
+                                  <button
+                                    key={ratio}
+                                    type="button"
+                                    className="tpl-var-preset-btn"
+                                    aria-pressed={(varValues['tỷ_lệ'] ?? '').trim() === ratio}
+                                    onClick={() => {
                                       setTouchedVars((prev) => ({ ...prev, 'tỷ_lệ': true }));
-                                      setVarValues((prev) => ({ ...prev, 'tỷ_lệ': e.target.value }));
+                                      setVarValues((prev) => ({ ...prev, 'tỷ_lệ': ratio }));
                                     }}
-                                  />
-                                </div>
+                                  >
+                                    {ratio}
+                                  </button>
+                                ))}
+                                <input
+                                  id="tpl-quick-ratio"
+                                  type="text"
+                                  className={`tpl-quick-inline-input${ratioError ? ' is-invalid' : ''}`}
+                                  aria-label="Nhập tỷ lệ khung hình"
+                                  aria-invalid={ratioError ? 'true' : 'false'}
+                                  aria-describedby={ratioError ? 'tpl-quick-ratio-error' : undefined}
+                                  placeholder="16:9"
+                                  value={rawRatioVal}
+                                  onBlur={() => setTouchedVars((prev) => ({ ...prev, 'tỷ_lệ': true }))}
+                                  onChange={(e) => {
+                                    setTouchedVars((prev) => ({ ...prev, 'tỷ_lệ': true }));
+                                    setVarValues((prev) => ({ ...prev, 'tỷ_lệ': e.target.value }));
+                                  }}
+                                />
+                              </div>
+                            )}
 
-                                <div className="tpl-quick-group">
-                                  <label className="tpl-quick-label" htmlFor="tpl-quick-duration">
-                                    {isSelectedVideoSample ? 'Thời lượng (Chuẩn Flow):' : 'Thời lượng:'}
-                                  </label>
-                                  {(isSelectedVideoSample
-                                    ? STANDARD_FLOW_DURATION_PRESETS
-                                    : (['15s', '30s', '60s'] as const)
-                                  ).map((dur) => (
-                                    <button
-                                      key={dur}
-                                      type="button"
-                                      className="tpl-var-preset-btn"
-                                      aria-pressed={(varValues['thời_lượng'] ?? '').trim() === dur}
-                                      onClick={() => {
-                                        setTouchedVars((prev) => ({ ...prev, 'thời_lượng': true }));
-                                        setVarValues((prev) => ({ ...prev, 'thời_lượng': dur }));
-                                      }}
-                                    >
-                                      {dur}
-                                    </button>
-                                  ))}
-                                  <input
-                                    id="tpl-quick-duration"
-                                    type="text"
-                                    className={`tpl-quick-inline-input${durationError ? ' is-invalid' : ''}`}
-                                    aria-label="Nhập thời lượng video"
-                                    aria-invalid={durationError ? 'true' : 'false'}
-                                    aria-describedby={durationError ? 'tpl-quick-duration-error' : undefined}
-                                    placeholder={isSelectedVideoSample ? '8s' : '30s'}
-                                    value={rawDurationVal}
-                                    onBlur={() => setTouchedVars((prev) => ({ ...prev, 'thời_lượng': true }))}
-                                    onChange={(e) => {
+                            {showQuickDuration && (
+                              <div className="tpl-quick-group">
+                                <label className="tpl-quick-label" htmlFor="tpl-quick-duration">
+                                  {isSelectedVideoSample ? 'Thời lượng (Chuẩn Flow):' : 'Thời lượng:'}
+                                </label>
+                                {(isSelectedVideoSample
+                                  ? STANDARD_FLOW_DURATION_PRESETS
+                                  : (['15s', '30s', '60s'] as const)
+                                ).map((dur) => (
+                                  <button
+                                    key={dur}
+                                    type="button"
+                                    className="tpl-var-preset-btn"
+                                    aria-pressed={(varValues['thời_lượng'] ?? '').trim() === dur}
+                                    onClick={() => {
                                       setTouchedVars((prev) => ({ ...prev, 'thời_lượng': true }));
-                                      setVarValues((prev) => ({ ...prev, 'thời_lượng': e.target.value }));
+                                      setVarValues((prev) => ({ ...prev, 'thời_lượng': dur }));
                                     }}
-                                  />
-                                </div>
-                              </>
+                                  >
+                                    {dur}
+                                  </button>
+                                ))}
+                                <input
+                                  id="tpl-quick-duration"
+                                  type="text"
+                                  className={`tpl-quick-inline-input${durationError ? ' is-invalid' : ''}`}
+                                  aria-label="Nhập thời lượng video"
+                                  aria-invalid={durationError ? 'true' : 'false'}
+                                  aria-describedby={durationError ? 'tpl-quick-duration-error' : undefined}
+                                  placeholder={isSelectedVideoSample ? '8s' : '30s'}
+                                  value={rawDurationVal}
+                                  onBlur={() => setTouchedVars((prev) => ({ ...prev, 'thời_lượng': true }))}
+                                  onChange={(e) => {
+                                    setTouchedVars((prev) => ({ ...prev, 'thời_lượng': true }));
+                                    setVarValues((prev) => ({ ...prev, 'thời_lượng': e.target.value }));
+                                  }}
+                                />
+                              </div>
                             )}
                           </div>
 
@@ -1871,6 +2130,7 @@ export function TemplatesModal({
                                   type="button"
                                   className="fg-btn tpl-btn-compact"
                                   onClick={() => handleSyncCurrentCanvasIntoTemplate(rawSelectedTpl)}
+                                  disabled={locked}
                                   title="Ghi đè cấu trúc node bằng Canvas hiện tại"
                                 >
                                   <RefreshCw size={11} aria-hidden="true" /> Cập nhật từ Canvas ({currentNodes.length})
@@ -1909,10 +2169,14 @@ export function TemplatesModal({
                         type="button"
                         className="fg-btn fg-btn-primary tpl-primary-apply-btn"
                         onClick={handleSendToDirector}
-                        disabled={locked}
-                        title={locked
-                          ? 'Mở khóa canvas hoặc đợi workflow hoàn thành để gửi cho AI Director'
-                          : 'Gửi khuôn mẫu và mô tả ngắn cho AI Director tự điền chi tiết & dựng workflow'}
+                        disabled={locked || hasValidationError}
+                        title={
+                          hasValidationError
+                            ? 'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi gửi'
+                            : locked
+                              ? 'Mở khóa canvas hoặc đợi workflow hoàn thành để gửi cho AI Director'
+                              : 'Gửi khuôn mẫu và mô tả ngắn cho AI Director tự điền chi tiết & dựng workflow'
+                        }
                       >
                         <Wand2 size={14} aria-hidden="true" /> Tạo bằng AI (tự điền mẫu)
                       </button>
@@ -1920,12 +2184,36 @@ export function TemplatesModal({
                         type="button"
                         className="fg-btn tpl-director-apply-btn"
                         onClick={() => {
-                          if (onApplyTemplate(selectedTpl)) onClose();
+                          const liveTpl = resolveSelectedTplLive();
+                          if (liveTpl && onApplyTemplate(liveTpl, { mode: 'replace' })) onClose();
                         }}
-                        disabled={locked}
+                        disabled={locked || hasValidationError}
+                        title={
+                          hasValidationError
+                            ? 'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi nạp'
+                            : 'Nạp mẫu vào canvas'
+                        }
                       >
-                        <Sparkles size={14} aria-hidden="true" /> Nạp vào canvas
+                        <Layers size={14} aria-hidden="true" /> Nạp vào canvas
                       </button>
+                      {currentNodes.length > 0 && (
+                        <button
+                          type="button"
+                          className="fg-btn tpl-append-apply-btn"
+                          onClick={() => {
+                            const liveTpl = resolveSelectedTplLive();
+                            if (liveTpl && onApplyTemplate(liveTpl, { mode: 'append' })) onClose();
+                          }}
+                          disabled={locked || hasValidationError}
+                          title={
+                            hasValidationError
+                              ? 'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi chèn'
+                              : 'Chèn thêm mẫu này vào cạnh các node đang có trên canvas'
+                          }
+                        >
+                          <Plus size={14} aria-hidden="true" /> Chèn thêm
+                        </button>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -1979,285 +2267,271 @@ export function TemplatesModal({
           </div>
         )}
 
-        {/* MODAL TRÌNH SOẠN THẢO THÊM / SỬA TEMPLATE */}
-        {editorDraft && (
+      </div>
+
+      {/* MODAL TRÌNH SOẠN THẢO THÊM / SỬA TEMPLATE */}
+      {editorDraft && (
+        <div
+          className="tpl-editor-overlay"
+          role="presentation"
+          onClick={requestCloseEditor}
+        >
           <div
-            className="tpl-editor-overlay"
-            role="presentation"
-            onClick={closeEditorDiscardUploads}
+            className="tpl-editor-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="tpl-editor-heading"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div
-              className="tpl-editor-card"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="tpl-editor-heading"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="tpl-editor-header">
-                <h3 id="tpl-editor-heading">{editorDraft.id ? 'CHỈNH SỬA TEMPLATE' : 'TẠO TEMPLATE MỚI'}</h3>
-                <button
-                  type="button"
-                  className="sidebar-close-btn"
-                  onClick={closeEditorDiscardUploads}
-                  aria-label="Đóng"
-                >
-                  <X size={15} aria-hidden="true" />
-                </button>
-              </div>
+            <div className="tpl-editor-header">
+              <h3 id="tpl-editor-heading">{editorDraft.id ? 'CHỈNH SỬA TEMPLATE' : 'TẠO TEMPLATE MỚI'}</h3>
+              <button
+                type="button"
+                className="fg-icon-btn close-modal-btn"
+                onClick={requestCloseEditor}
+                aria-label="Đóng"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
+            </div>
 
-              <div className="tpl-editor-field">
-                <label htmlFor="tpl-editor-title">Tên Template *</label>
-                <input
-                  id="tpl-editor-title"
-                  type="text"
-                  placeholder="Ví dụ: Character Sheet Hoạt Hình 3D"
-                  value={editorDraft.title}
-                  onChange={(e) => setEditorDraft({ ...editorDraft, title: e.target.value })}
-                  autoFocus
-                />
-              </div>
+            <div className="tpl-editor-field">
+              <label htmlFor="tpl-editor-title">Tên Template *</label>
+              <input
+                id="tpl-editor-title"
+                type="text"
+                placeholder="Ví dụ: Character Sheet Hoạt Hình 3D"
+                value={editorDraft.title}
+                onChange={(e) => patchEditorDraft({ title: e.target.value })}
+                autoFocus
+              />
+            </div>
 
-              <div className="tpl-editor-field">
-                <span>Ảnh mẫu hoặc Video mẫu</span>
-                <div className="tpl-editor-preview-row">
-                  {editorEffectivePreview && (
-                    <div className="tpl-editor-preview-thumb">
-                      <TemplateMediaPreview preview={editorEffectivePreview} variant="card" />
-                    </div>
-                  )}
-                  <div className="tpl-editor-upload-actions">
-                    <input
-                      id="tpl-editor-file-upload"
-                      type="file"
-                      accept="image/*,video/*"
-                      className="tpl-sr-only"
-                      aria-label="Tải ảnh hoặc video mẫu"
-                      onChange={(e) => void handleUploadPreviewFile(e)}
-                    />
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <label htmlFor="tpl-editor-file-upload" className="fg-btn tpl-btn-compact">
-                        <Upload size={12} aria-hidden="true" /> {uploadingPreview ? 'Đang xử lý...' : 'Tải ảnh / video mẫu'}
-                      </label>
-                      {editorDraft.preview && (
-                        <button
-                          type="button"
-                          className="fg-btn tpl-btn-compact"
-                          onClick={() => setEditorDraft({ ...editorDraft, preview: undefined })}
-                        >
-                          Dùng mặc định
-                        </button>
-                      )}
-                    </div>
-                    <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-                      Hỗ trợ PNG, JPG, WebP hoặc MP4/WebM (tối đa 15 MB).
-                    </span>
-                    {previewUploadError && (
-                      <div className="sk-error" role="alert">
-                        {previewUploadError}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="tpl-editor-field">
-                <label htmlFor="tpl-editor-description">Mô tả</label>
-                <textarea
-                  id="tpl-editor-description"
-                  rows={2}
-                  placeholder="Mô tả công dụng và các bước trong quy trình..."
-                  value={editorDraft.description}
-                  onChange={(e) => setEditorDraft({ ...editorDraft, description: e.target.value })}
-                />
-              </div>
-
-              <div className="tpl-editor-field">
-                <label htmlFor="tpl-editor-prompt">Khung Prompt có biến (chọn chip bên dưới để chèn nhanh)</label>
-                <textarea
-                  id="tpl-editor-prompt"
-                  ref={editorPromptRef}
-                  rows={3}
-                  placeholder="VD: {phong_cách_hình_ảnh}, {thể_loại} về {nhân_vật} tại {bối_cảnh}, {tỷ_lệ}..."
-                  value={editorDraft.promptTemplate}
-                  onChange={(e) =>
-                    setEditorDraft({ ...editorDraft, promptTemplate: e.target.value })
-                  }
-                />
-                <div className="tpl-editor-var-chips">
-                  {VIDEO_TEMPLATE_VARIABLES.map((v) => (
-                    <button
-                      key={v.key}
-                      type="button"
-                      className="tpl-editor-var-chip"
-                      title={v.meaning}
-                      onClick={() => handleInsertVariableToken(v.token)}
-                    >
-                      {v.token}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10 }}>
-                <div className="tpl-editor-field" style={{ minWidth: 0 }}>
-                  <label htmlFor="tpl-editor-kind">Loại mẫu</label>
-                  <select
-                    id="tpl-editor-kind"
-                    value={editorDraft.templateKind}
-                    onChange={(e) =>
-                      setEditorDraft({
-                        ...editorDraft,
-                        templateKind: e.target.value as TemplateEditorDraft['templateKind'],
-                      })
-                    }
-                  >
-                    <option value="character">Nhân vật (Công thức tạo nhân vật + mẫu đầu ra)</option>
-                    <option value="video">Video mẫu (Chuẩn Google Flow, không extend)</option>
-                    <option value="workflow">Quy trình (Phim ngắn hoàn chỉnh, tái sử dụng)</option>
-                  </select>
-                </div>
-
-                <div className="tpl-editor-field" style={{ minWidth: 0 }}>
-                  <label htmlFor="tpl-editor-tags">Tags (cách nhau bằng dấu phẩy)</label>
-                  <input
-                    id="tpl-editor-tags"
-                    type="text"
-                    placeholder="CharacterSheet, Veo, 9:16"
-                    value={editorDraft.tagsText}
-                    onChange={(e) => setEditorDraft({ ...editorDraft, tagsText: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              {editorDraft.templateKind === 'video' &&
-                editorDraft.useCurrentCanvasGraph &&
-                (currentNodes.some((n) => n.data.kind === 'extend' || n.data.kind === 'videoConcat') ||
-                  currentNodes.filter((n) => ['t2v', 'i2v', 'interpolation', 'reference'].includes(n.data.kind)).length > 1) && (
-                  <div className="tpl-editor-video-guard-note" role="status">
-                    <span>
-                      Canvas hiện có node extend hoặc ghép nhiều cảnh — vượt giới hạn 1 clip chuẩn Google Flow của mục Video mẫu. Nên lưu sang mục Quy trình.
-                    </span>
-                    <button
-                      type="button"
-                      className="fg-btn tpl-btn-compact"
-                      onClick={() =>
-                        setEditorDraft({
-                          ...editorDraft,
-                          templateKind: 'workflow',
-                        })
-                      }
-                    >
-                      Chuyển sang Quy trình
-                    </button>
+            <div className="tpl-editor-field">
+              <span>Ảnh mẫu hoặc Video mẫu</span>
+              <div className="tpl-editor-preview-row">
+                {editorEffectivePreview && (
+                  <div className="tpl-editor-preview-thumb">
+                    <TemplateMediaPreview preview={editorEffectivePreview} variant="card" />
                   </div>
                 )}
+                <div className="tpl-editor-upload-actions">
+                  <input
+                    id="tpl-editor-file-upload"
+                    type="file"
+                    accept="image/*,video/*"
+                    className="tpl-sr-only"
+                    aria-label="Tải ảnh hoặc video mẫu"
+                    onChange={(e) => void handleUploadPreviewFile(e)}
+                  />
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <label htmlFor="tpl-editor-file-upload" className="fg-btn tpl-btn-compact">
+                      <Upload size={12} aria-hidden="true" /> {uploadingPreview ? 'Đang xử lý...' : 'Tải ảnh / video mẫu'}
+                    </label>
+                    {editorDraft.preview && (
+                      <button
+                        type="button"
+                        className="fg-btn tpl-btn-compact"
+                        onClick={() => patchEditorDraft({ preview: undefined })}
+                      >
+                        Dùng mặc định
+                      </button>
+                    )}
+                  </div>
+                  <span className="tpl-editor-help">
+                    Hỗ trợ PNG, JPG, WebP hoặc MP4/WebM (tối đa 15 MB).
+                  </span>
+                  {previewUploadError && (
+                    <div className="sk-error" role="alert">
+                      {previewUploadError}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
 
-              {editorDraft.templateKind === 'character' && (
-                <div className="tpl-editor-sample-box">
-                  <div className="tpl-editor-sample-title">Đầu ra nhân vật mẫu (hiển thị trong Nhân vật & khi nạp vào canvas)</div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 10 }}>
-                    <div className="tpl-editor-field" style={{ minWidth: 0 }}>
-                      <label htmlFor="tpl-editor-sample-name">Tên nhân vật mẫu đầu ra</label>
-                      <input
-                        id="tpl-editor-sample-name"
-                        type="text"
-                        placeholder="VD: Luna · Pháp sư Ánh Sao"
-                        value={editorDraft.sampleCharacterName}
-                        onChange={(e) =>
-                          setEditorDraft({ ...editorDraft, sampleCharacterName: e.target.value })
-                        }
-                      />
-                    </div>
-                    <div className="tpl-editor-field" style={{ minWidth: 0 }}>
-                      <label htmlFor="tpl-editor-sample-format">Định dạng đầu ra mẫu</label>
-                      <input
-                        id="tpl-editor-sample-format"
-                        type="text"
-                        placeholder="Bảng Character Sheet 6 khu vực (16:9 PNG)"
-                        value={editorDraft.sampleCharacterFormat}
-                        onChange={(e) =>
-                          setEditorDraft({ ...editorDraft, sampleCharacterFormat: e.target.value })
-                        }
-                      />
-                    </div>
-                  </div>
-                  <div className="tpl-editor-field">
-                    <label htmlFor="tpl-editor-sample-appearance">Ngoại hình & đặc điểm đầu ra mẫu</label>
-                    <textarea
-                      id="tpl-editor-sample-appearance"
-                      rows={2}
-                      placeholder="VD: Tóc bạch kim dài, áo choàng xanh đêm đính sao vàng, mắt xanh phát sáng..."
-                      value={editorDraft.sampleCharacterAppearance}
-                      onChange={(e) =>
-                        setEditorDraft({ ...editorDraft, sampleCharacterAppearance: e.target.value })
-                      }
-                    />
-                  </div>
+            <div className="tpl-editor-field">
+              <label htmlFor="tpl-editor-description">Mô tả</label>
+              <textarea
+                id="tpl-editor-description"
+                rows={2}
+                placeholder="Mô tả công dụng và các bước trong quy trình..."
+                value={editorDraft.description}
+                onChange={(e) => patchEditorDraft({ description: e.target.value })}
+              />
+            </div>
+
+            <div className="tpl-editor-field">
+              <label htmlFor="tpl-editor-prompt">Khung Prompt có biến (chọn chip bên dưới để chèn nhanh)</label>
+              <textarea
+                id="tpl-editor-prompt"
+                ref={editorPromptRef}
+                rows={3}
+                placeholder="VD: {phong_cách_hình_ảnh}, {thể_loại} về {nhân_vật} tại {bối_cảnh}, {tỷ_lệ}..."
+                value={editorDraft.promptTemplate}
+                onChange={(e) => patchEditorDraft({ promptTemplate: e.target.value })}
+              />
+              <div className="tpl-editor-var-chips">
+                {VIDEO_TEMPLATE_VARIABLES.map((v) => (
+                  <button
+                    key={v.key}
+                    type="button"
+                    className="tpl-editor-var-chip"
+                    title={v.meaning}
+                    onClick={() => handleInsertVariableToken(v.token)}
+                  >
+                    {v.token}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="tpl-editor-grid-2">
+              <div className="tpl-editor-field" style={{ minWidth: 0 }}>
+                <label htmlFor="tpl-editor-kind">Loại mẫu</label>
+                <select
+                  id="tpl-editor-kind"
+                  value={editorDraft.templateKind}
+                  onChange={(e) =>
+                    patchEditorDraft({
+                      templateKind: e.target.value as TemplateEditorDraft['templateKind'],
+                    })
+                  }
+                >
+                  <option value="character">Nhân vật (Công thức tạo nhân vật + mẫu đầu ra)</option>
+                  <option value="video">Video mẫu (Chuẩn Google Flow, không extend)</option>
+                  <option value="workflow">Quy trình (Phim ngắn hoàn chỉnh, tái sử dụng)</option>
+                </select>
+              </div>
+
+              <div className="tpl-editor-field" style={{ minWidth: 0 }}>
+                <label htmlFor="tpl-editor-tags">Tags (cách nhau bằng dấu phẩy)</label>
+                <input
+                  id="tpl-editor-tags"
+                  type="text"
+                  placeholder="CharacterSheet, Veo, 9:16"
+                  value={editorDraft.tagsText}
+                  onChange={(e) => patchEditorDraft({ tagsText: e.target.value })}
+                />
+              </div>
+            </div>
+
+            {editorDraft.templateKind === 'video' &&
+              editorDraft.useCurrentCanvasGraph &&
+              (currentNodes.some((n) => n.data.kind === 'extend' || n.data.kind === 'videoConcat') ||
+                currentNodes.filter((n) => ['t2v', 'i2v', 'interpolation', 'reference'].includes(n.data.kind)).length > 1) && (
+                <div className="tpl-editor-video-guard-note" role="status">
+                  <span>
+                    Canvas hiện có node extend hoặc ghép nhiều cảnh — vượt giới hạn 1 clip chuẩn Google Flow của mục Video mẫu. Nên lưu sang mục Quy trình.
+                  </span>
+                  <button
+                    type="button"
+                    className="fg-btn tpl-btn-compact"
+                    onClick={() => patchEditorDraft({ templateKind: 'workflow' })}
+                  >
+                    Chuyển sang Quy trình
+                  </button>
                 </div>
               )}
 
-              <label className="tpl-editor-checkbox">
-                <input
-                  type="checkbox"
-                  checked={editorDraft.useCurrentCanvasGraph}
-                  onChange={(e) =>
-                    setEditorDraft({ ...editorDraft, useCurrentCanvasGraph: e.target.checked })
-                  }
-                />
-                <span style={{ fontVariantNumeric: 'tabular-nums' }}>
-                  {editorDraft.id
-                    ? `Cập nhật cấu trúc node bằng Canvas hiện tại (${currentNodes.length} Nodes)`
-                    : `Sử dụng cấu trúc graph trên Canvas hiện tại (${currentNodes.length} Nodes)`}
-                </span>
-              </label>
-
-              <div className="tpl-editor-actions">
-                <button type="button" className="fg-btn" onClick={closeEditorDiscardUploads}>
-                  Hủy
-                </button>
-                <button
-                  type="button"
-                  className="fg-btn fg-btn-primary"
-                  disabled={!editorDraft.title.trim() || uploadingPreview}
-                  onClick={handleSaveEditorDraft}
-                >
-                  <Save size={13} aria-hidden="true" /> {editorDraft.id ? 'Lưu Thay Đổi' : 'Tạo Mẫu'}
-                </button>
+            {editorDraft.templateKind === 'character' && (
+              <div className="tpl-editor-sample-box">
+                <div className="tpl-editor-sample-title">Đầu ra nhân vật mẫu (hiển thị trong Nhân vật & khi nạp vào canvas)</div>
+                <div className="tpl-editor-grid-2">
+                  <div className="tpl-editor-field" style={{ minWidth: 0 }}>
+                    <label htmlFor="tpl-editor-sample-name">Tên nhân vật mẫu đầu ra</label>
+                    <input
+                      id="tpl-editor-sample-name"
+                      type="text"
+                      placeholder="VD: Luna · Pháp sư Ánh Sao"
+                      value={editorDraft.sampleCharacterName}
+                      onChange={(e) => patchEditorDraft({ sampleCharacterName: e.target.value })}
+                    />
+                  </div>
+                  <div className="tpl-editor-field" style={{ minWidth: 0 }}>
+                    <label htmlFor="tpl-editor-sample-format">Định dạng đầu ra mẫu</label>
+                    <input
+                      id="tpl-editor-sample-format"
+                      type="text"
+                      placeholder="Bảng Character Sheet 6 khu vực (16:9 PNG)"
+                      value={editorDraft.sampleCharacterFormat}
+                      onChange={(e) => patchEditorDraft({ sampleCharacterFormat: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <div className="tpl-editor-field">
+                  <label htmlFor="tpl-editor-sample-appearance">Ngoại hình & đặc điểm đầu ra mẫu</label>
+                  <textarea
+                    id="tpl-editor-sample-appearance"
+                    rows={2}
+                    placeholder="VD: Tóc bạch kim dài, áo choàng xanh đêm đính sao vàng, mắt xanh phát sáng..."
+                    value={editorDraft.sampleCharacterAppearance}
+                    onChange={(e) => patchEditorDraft({ sampleCharacterAppearance: e.target.value })}
+                  />
+                </div>
               </div>
+            )}
+
+            <label className={`tpl-editor-checkbox${currentNodes.length === 0 ? ' is-disabled' : ''}`}>
+              <input
+                type="checkbox"
+                disabled={currentNodes.length === 0}
+                checked={editorDraft.useCurrentCanvasGraph}
+                onChange={(e) => patchEditorDraft({ useCurrentCanvasGraph: e.target.checked })}
+              />
+              <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                {editorDraft.id
+                  ? `Cập nhật cấu trúc node bằng Canvas hiện tại (${currentNodes.length} Nodes)`
+                  : `Sử dụng cấu trúc graph trên Canvas hiện tại (${currentNodes.length} Nodes)`}
+              </span>
+            </label>
+
+            <div className="tpl-editor-actions">
+              <button type="button" className="fg-btn" onClick={requestCloseEditor}>
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="fg-btn fg-btn-primary"
+                disabled={!editorDraft.title.trim() || uploadingPreview}
+                onClick={handleSaveEditorDraft}
+              >
+                <Save size={13} aria-hidden="true" /> {editorDraft.id ? 'Lưu Thay Đổi' : 'Tạo Mẫu'}
+              </button>
             </div>
           </div>
-        )}
+        </div>
+      )}
 
-        {/* LIGHTBOX XEM MẪU KÍCH THƯỚC LỚN */}
-        {lightboxPreview && (
+      {/* LIGHTBOX XEM MẪU KÍCH THƯỚC LỚN */}
+      {lightboxPreview && (
+        <div
+          className="tpl-lightbox-backdrop"
+          role="presentation"
+          onClick={() => setLightboxPreview(null)}
+        >
           <div
-            className="tpl-lightbox-backdrop"
-            role="presentation"
-            onClick={() => setLightboxPreview(null)}
+            className="tpl-lightbox-card"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Xem mẫu kích thước lớn"
+            onClick={(e) => e.stopPropagation()}
           >
-            <div
-              className="tpl-lightbox-card"
-              role="dialog"
-              aria-modal="true"
-              aria-label="Xem mẫu kích thước lớn"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="tpl-lightbox-head">
-                <strong title={lightboxPreview.alt}>{lightboxPreview.alt}</strong>
-                <button
-                  type="button"
-                  className="fg-icon-btn close-modal-btn"
-                  onClick={() => setLightboxPreview(null)}
-                  aria-label="Đóng xem lớn"
-                >
-                  <X size={15} aria-hidden="true" />
-                </button>
-              </div>
-              <TemplateMediaPreview preview={lightboxPreview} variant="lightbox" />
+            <div className="tpl-lightbox-head">
+              <strong title={lightboxPreview.alt}>{lightboxPreview.alt}</strong>
+              <button
+                type="button"
+                className="fg-icon-btn close-modal-btn"
+                onClick={() => setLightboxPreview(null)}
+                aria-label="Đóng xem lớn"
+              >
+                <X size={15} aria-hidden="true" />
+              </button>
             </div>
+            <TemplateMediaPreview preview={lightboxPreview} variant="lightbox" />
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <ConfirmDialog spec={confirmSpec} onCancel={() => setConfirmSpec(null)} />
     </div>
   );

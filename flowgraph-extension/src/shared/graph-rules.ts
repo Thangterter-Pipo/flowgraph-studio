@@ -12,9 +12,10 @@ export const NODE_PORTS: Record<NodeKind, { accepts: readonly EdgeKind[]; emits:
   prompt: { accepts: [], emits: 'PROMPT' },
   gemini: { accepts: ['PROMPT'], emits: 'PROMPT' },
   t2i: { accepts: ['PROMPT', 'IMAGE'], emits: 'IMAGE' },
-  imageSelect: { accepts: ['IMAGE'], emits: 'IMAGE' },
+  imageSelect: { accepts: ['IMAGE_LIST'], emits: 'IMAGE' },
   uploadImage: { accepts: [], emits: 'IMAGE' },
   imageTransform: { accepts: ['IMAGE'], emits: 'IMAGE' },
+  imageWatermarkRemove: { accepts: ['IMAGE'], emits: 'IMAGE' },
   imageUpscale: { accepts: ['IMAGE'], emits: 'IMAGE' },
   storyboardSplit: { accepts: ['IMAGE'], emits: 'IMAGE' },
   t2v: { accepts: ['PROMPT'], emits: 'VIDEO' },
@@ -22,16 +23,17 @@ export const NODE_PORTS: Record<NodeKind, { accepts: readonly EdgeKind[]; emits:
   extend: { accepts: ['VIDEO', 'PROMPT'], emits: 'VIDEO' },
   interpolation: { accepts: ['IMAGE', 'PROMPT'], emits: 'VIDEO' },
   reference: { accepts: ['IMAGE', 'PROMPT'], emits: 'VIDEO' },
+  videoWatermarkRemove: { accepts: ['VIDEO'], emits: 'VIDEO' },
   videoUpscale: { accepts: ['VIDEO'], emits: 'VIDEO' },
   videoLastFrame: { accepts: ['VIDEO'], emits: 'IMAGE' },
-  videoConcat: { accepts: ['VIDEO', 'PROMPT'], emits: 'VIDEO' },
+  videoConcat: { accepts: ['VIDEO'], emits: 'VIDEO' },
   cancelGeneration: { accepts: ['VIDEO', 'IMAGE'], emits: null },
   likenessCheck: { accepts: [], emits: null },
   likenessList: { accepts: [], emits: null },
   characterAssign: { accepts: ['IMAGE'], emits: null },
   creationAgent: { accepts: ['PROMPT'], emits: null },
-  download: { accepts: ['VIDEO', 'IMAGE'], emits: null },
-  mediaInput: { accepts: [], emits: 'VIDEO' },
+  download: { accepts: ['VIDEO', 'IMAGE', 'MEDIA'], emits: null },
+  mediaInput: { accepts: [], emits: 'MEDIA' },
   imageInput: { accepts: [], emits: 'IMAGE' },
   videoInput: { accepts: [], emits: 'VIDEO' },
   audioInput: { accepts: [], emits: null },
@@ -62,7 +64,7 @@ export function checkNodeParams(kind: NodeKind, params: NodeParams): ApiError | 
     return violation(`Prompt dài ${params.prompt.length} ký tự, vượt ${MAX_PROMPT_CHARS}.`);
   }
   if (params.imageArtifactId !== undefined && looksLikeUrl(params.imageArtifactId)) {
-    return violation('Không lưu URL CDN tạm (sẽ hết hạn). Dùng artifactId dạng "stitch-idb:...".');
+    return violation('Không lưu URL CDN tạm (sẽ hết hạn). Dùng artifactId dạng "image-idb:...".');
   }
   return null;
 }
@@ -83,7 +85,7 @@ export function checkPlanInvariants(plan: RenderPlan): ApiError | null {
       return violation(`Cảnh ${s.sceneId}: prompt dài ${s.prompt.length} ký tự, vượt ${MAX_PROMPT_CHARS}.`);
     }
     if (s.imageArtifactId && looksLikeUrl(s.imageArtifactId)) {
-      return violation(`Cảnh ${s.sceneId}: imageArtifactId là URL. Dùng artifactId "stitch-idb:...".`);
+      return violation(`Cảnh ${s.sceneId}: imageArtifactId là URL. Dùng artifactId "image-idb:...".`);
     }
   }
   return null;

@@ -1,6 +1,6 @@
 import { palette } from '../../ui/studio/model';
 import { runtimeCapabilityMatrix } from '../../ui/studio/capabilities';
-import { nodePortCatalog, portTypesCompatible } from '../../ui/studio/ports';
+import { checkNodeConnectionSemantics, nodePortCatalog, portTypesCompatible } from '../../ui/studio/ports';
 import type { FlowNode, FlowEdge } from '../../ui/studio/model';
 import { buildRunModePlan, type RunReceipt } from '../../ui/studio/workflowRunMode';
 import { parseVideoIntent, requireOk, type AnchorMode, type Entity, type Intent, type Shot } from './workflowIntentParser';
@@ -482,9 +482,14 @@ export function compileVideoIntent(
   const a=nodes.find(n=>n.alias===source),b=nodes.find(n=>n.alias===target);
   const existingSource=source.startsWith('existing:')?existing.find(n=>n.id===source.slice(9)):undefined;
   const sourceKind=a?.kind??existingSource?.data.kind;
+  const sourceCfg=a?.config??existingSource?.data.config;
   const o=sourceKind&&nodePortCatalog[sourceKind]?.outputs.find(p=>p.id===sourceHandle&&p.connectable!==false);
   const i=b&&nodePortCatalog[b.kind]?.inputs.find(p=>p.id===targetHandle&&p.connectable!==false);
   requireOk(o&&i&&portTypesCompatible(o.type,i.type),'INVALID_PORT:'+source+'>'+target);
+  if(sourceKind&&b){
+   const sem=checkNodeConnectionSemantics({kind:sourceKind,config:sourceCfg},{kind:b.kind,config:b.config});
+   requireOk(sem.compatible,(sem.code??'INCOMPATIBLE_NODE_CONNECTION')+':'+source+'>'+target);
+  }
   edges.push({source,sourceHandle,target,targetHandle});
  };
  const prompt=(alias:string,text:string,x:number,y:number)=>add(alias,'prompt','Prompt · '+alias,{prompt:canonical([text])},x,y);
@@ -500,6 +505,12 @@ export function compileVideoIntent(
   const reference=e.referenceNodeId?existing.find(n=>n.id===e.referenceNodeId):undefined;
   // An explicit existing idle T2I can be a dependency, not a verified media receipt.
   // Require a connected real prompt or a nonempty Custom prompt and single-image output.
+  // An explicit staged uploadImage node (created by import_chat_image / upload_media_to_canvas /
+  // generate_reference_image) is a valid pending image reference dependency on canvas.
+  if(reference?.data.kind==='uploadImage'&&reference.data.status==='idle'&&String(reference.data.config?.mediaId??'').trim().length>0){
+   refs.set(e.id,'existing:'+reference.id);
+   continue;
+  }
   if(options.allowPendingReferenceSource&&reference?.data.kind==='t2i'&&reference.data.status==='idle'&&!reference.data.result&&!reference.data.runReceipt){
    const cfg=reference.data.config;
    const promptEdges=existingEdges.filter(x=>x.target===reference.id&&x.targetHandle==='prompt');
@@ -736,6 +747,7 @@ export function compileVideoIntent(
    requireOk(entities.filter(e=>e.consistency==='strict').every(e=>prev.entityIds.includes(e.id)),`EXTEND_NEW_STRICT_ENTITY_UNSUPPORTED — ${s.id} introduces a strict entity not in ${prev.id}.entityIds; use boundary="hard_cut" or strategy="keyframe_i2v".`);
   }else if(s.boundary==='continuous'){
    method='i2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'CONTINUATION_UNSUPPORTED');
+   c={...c!,mode:'Khung hình'};
    requireOk(clips.length>0,'PREVIOUS_CLIP_REQUIRED');
    const prev=intent.shots[index-1];
    requireOk(generationDurations[index-1]===prev.durationSeconds,`CONTINUATION_AFTER_TRIM_UNSUPPORTED — ${s.id} cannot chain boundary="continuous" after ${prev.id} because ${prev.id} is trimmed (${prev.durationSeconds}s < generated ${generationDurations[index-1]}s); set ${prev.id}.durationSeconds=${generationDurations[index-1]} or use boundary="hard_cut".`);
@@ -746,6 +758,7 @@ export function compileVideoIntent(
    method='t2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'T2V_DURATION_UNSUPPORTED');
   }else if(s.strategy==='keyframe_i2v'){
    method='i2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'KEYFRAME_I2V_UNSUPPORTED');
+   c={...c!,mode:'Khung hình'};
    const startSlots=buildStartKeyframeSlots(s,intent,visual?.visualStart);
    const keyPrompt=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({
     camera:s.camera,
@@ -774,6 +787,7 @@ export function compileVideoIntent(
    method='reference';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);
    if(!c){
     method='i2v';c=chooseConfig(method,effectiveAspect,tier,s.durationSeconds,qualityTarget);requireOk(c,'STRICT_IDENTITY_UNSUPPORTED');
+    c={...c!,mode:'Khung hình'};
     const startSlots=buildStartKeyframeSlots(s,intent,visual?.visualStart);
     const keyPrompt=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({
      camera:s.camera,

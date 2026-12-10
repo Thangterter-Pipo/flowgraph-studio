@@ -217,6 +217,12 @@ const TOOL_LABELS: Record<string, string> = {
   clear_canvas: 'làm trống canvas',
   auto_layout: 'sắp xếp lại canvas',
   validate_graph: 'kiểm tra workflow',
+  list_workflow_templates: 'đọc danh sách mẫu quy trình',
+  inspect_workflow_template: 'xem chi tiết mẫu quy trình',
+  apply_workflow_template: 'áp dụng mẫu quy trình lên canvas',
+  save_workflow_template: 'lưu mẫu quy trình',
+  update_workflow_template: 'cập nhật mẫu quy trình',
+  delete_workflow_template: 'xóa mẫu quy trình',
   request_render_approval: 'chuẩn bị đề xuất render',
   analyze_youtube_video: 'phân tích video YouTube & đánh giá khả năng dựng',
   trigger_render: 'khởi chạy render',
@@ -2584,6 +2590,22 @@ function FloatingCopilotDockImpl({
             </div>
           )}
 
+          {!isCanvasLocked && isMcpMode && (
+            <div className="copilot-mcp-locked-banner" role="status">
+              <span className="copilot-mcp-info-dot" aria-hidden="true" />
+              <span className="copilot-mcp-banner-text">
+                MCP đang điều khiển Studio — Chat AI tạm khóa để tránh xung đột.
+              </span>
+              <button
+                type="button"
+                className="copilot-mcp-switch-btn"
+                onClick={() => setControlMode('chat')}
+              >
+                Về Chat AI
+              </button>
+            </div>
+          )}
+
           {/* Ô nhập kịch bản (vẫn mở khóa khi workflow đang render) */}
           <div className="copilot-textarea-wrapper">
             <textarea
@@ -2652,7 +2674,7 @@ function FloatingCopilotDockImpl({
               }}
               placeholder={
                 isMcpMode
-                  ? 'Đang ở chế độ MCP — Chat AI tạm khóa để tránh xung đột. Chuyển lại Chat AI ở thanh trên để nhắn tin.'
+                  ? 'Chat AI đang tạm khóa ở chế độ MCP…'
                   : runStatus === 'running'
                     ? 'Hỏi AI Director (workflow đang chạy — vẫn chat và kiểm tra tiến độ được)...'
                     : 'Hỏi AI Director... (gõ / chọn skill, @ chọn mẫu quy trình)'

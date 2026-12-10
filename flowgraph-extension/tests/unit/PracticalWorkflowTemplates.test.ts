@@ -31,15 +31,20 @@ describe('Practical template production contracts', () => {
     expect(validateWorkflowGraph(applied.nodes, applied.edges, 'project-test').valid).toBe(true);
   });
 
-  it('stitches only the terminal Extend lineage, with the actual base + extension duration', () => {
+  it('continues two-shot dialogue via LastFrame + 2-clip Stitch so preflight never fails on Lite Extend', () => {
     const t = get('tpl-pro-dialogue-two-shot-16s');
-    expect(t.edges.filter(e => e.target === 'dlg-stitch').map(e => e.source)).toEqual(['dlg-extend']);
+    expect(t.nodes.some((n) => n.data.kind === 'extend')).toBe(false);
+    expect(t.edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: 'dlg-i2v', sourceHandle: 'video', target: 'dlg-last-frame', targetHandle: 'video' }),
+      expect.objectContaining({ source: 'dlg-last-frame', sourceHandle: 'image', target: 'dlg-i2v-2', targetHandle: 'image' }),
+    ]));
+    expect(t.edges.filter(e => e.target === 'dlg-stitch').map(e => e.source)).toEqual(['dlg-i2v', 'dlg-i2v-2']);
     expect(t.edges.find(e => e.target === 'dlg-download')?.source).toBe('dlg-stitch');
-    for (const seconds of [9, 12]) {
+    for (const seconds of [12, 16]) {
       const applied = resolveTemplateWithVariables(t, {'thời_lượng':seconds+'s'});
       const cfg = applied.nodes.find(n => n.id === 'dlg-stitch')?.data.config;
       expect(cfg?.expectedDurationSeconds).toBe(String(seconds));
-      expect(cfg?.expectedClipCount).toBe('1');
+      expect(cfg?.expectedClipCount).toBe('2');
       expect(validateWorkflowGraph(applied.nodes, applied.edges, 'project-test').valid).toBe(true);
     }
   });

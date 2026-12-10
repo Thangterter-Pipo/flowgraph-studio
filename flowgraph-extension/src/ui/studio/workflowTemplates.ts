@@ -7,13 +7,17 @@ import {
 import { defaultPreviewForTemplate, isLegacyStockPreviewSrc } from './templatePreviewMedia';
 import {
   TEMPLATE_STORAGE_KEY,
+  TEMPLATE_BUNDLE_FORMAT,
   attachSampleCharacterOutputToNodes,
   deleteCustomTemplate,
   ensureSampleCharacterOutput,
+  exportTemplateToBundleJson,
+  importTemplateFromBundleJson,
   inferDurationFormulaFromNodes,
   sanitizeTemplateNodes,
   saveCustomTemplate,
   updateCustomTemplate,
+  type ExportedTemplateBundle,
   type SampleCharacterOutputSpec,
   type StandardFlowDurationSpec,
   type TemplatePreviewMedia,
@@ -34,12 +38,16 @@ import { attachBuiltinSampleMedia } from './builtinTemplates/templateSampleMedia
 
 export {
   TEMPLATE_STORAGE_KEY,
+  TEMPLATE_BUNDLE_FORMAT,
   attachSampleCharacterOutputToNodes,
   deleteCustomTemplate,
   ensureSampleCharacterOutput,
+  exportTemplateToBundleJson,
+  importTemplateFromBundleJson,
   sanitizeTemplateNodes,
   saveCustomTemplate,
   updateCustomTemplate,
+  type ExportedTemplateBundle,
   type SampleCharacterOutputSpec,
   type StandardFlowDurationSpec,
   type TemplatePreviewMedia,
@@ -91,9 +99,9 @@ export function buildTemplateNodesFromPromptTemplate(
         config: { prompt: promptTemplate.trim() },
       }),
       node('ctpl-char-img', 't2i', 460, 160, {
-        title: '02 · Tạo Nhân vật mẫu (Nano Banana Pro)',
+        title: '02 · Tạo Nhân vật mẫu (Nano Banana 2)',
         config: {
-          model: 'Nano Banana Pro',
+          model: '🍌 Nano Banana 2',
           aspectRatio: aspectMatch,
           batchCount: '1',
           promptSource: 'Input',
@@ -166,10 +174,21 @@ export function loadAllTemplates(storage?: Pick<Storage, 'getItem'>): WorkflowTe
     const s = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
     if (!s) return BUILTIN_TEMPLATES;
     const raw = s.getItem(TEMPLATE_STORAGE_KEY);
-    const parsed: WorkflowTemplate[] = raw ? JSON.parse(raw) : [];
-    const custom = Array.isArray(parsed)
-      ? parsed.map((tpl) => {
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    const custom: WorkflowTemplate[] = [];
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object') continue;
+        const tpl = item as Partial<WorkflowTemplate>;
+        if (typeof tpl.id !== 'string' || !tpl.id.trim() || typeof tpl.title !== 'string' || !tpl.title.trim()) {
+          continue;
+        }
+        try {
           const sanitizedNodes = Array.isArray(tpl.nodes) ? sanitizeTemplateNodes(tpl.nodes) : [];
+          const validNodeIds = new Set(sanitizedNodes.map((n) => n.id));
+          const safeEdges = Array.isArray(tpl.edges)
+            ? tpl.edges.filter((e) => e && validNodeIds.has(e.source) && validNodeIds.has(e.target))
+            : [];
           const hasLegacyStockPreview = Boolean(
             isLegacyStockPreviewSrc(tpl.preview?.src) || isLegacyStockPreviewSrc(tpl.preview?.poster),
           );
@@ -181,18 +200,27 @@ export function loadAllTemplates(storage?: Pick<Storage, 'getItem'>): WorkflowTe
             { ...tpl, nodes: sanitizedNodes, preview },
             preview,
           );
-          return {
+          custom.push({
             ...tpl,
+            id: tpl.id,
+            title: tpl.title,
+            description: typeof tpl.description === 'string' ? tpl.description : '',
+            category: 'custom',
+            tags: Array.isArray(tpl.tags) ? tpl.tags.filter((t): t is string => typeof t === 'string') : [],
             nodes:
               tpl.templateKind === 'character' && sampleCharacterOutput
                 ? attachSampleCharacterOutputToNodes(sanitizedNodes, sampleCharacterOutput)
                 : sanitizedNodes,
+            edges: safeEdges,
             preview,
             ...(durationFormula ? { durationFormula } : {}),
             ...(sampleCharacterOutput ? { sampleCharacterOutput } : {}),
-          };
-        })
-      : [];
+          });
+        } catch {
+          // Skip malformed custom item instead of hiding all valid custom templates
+        }
+      }
+    }
     return [...BUILTIN_TEMPLATES, ...custom];
   } catch {
     return BUILTIN_TEMPLATES;

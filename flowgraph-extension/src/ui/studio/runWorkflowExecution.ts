@@ -577,7 +577,7 @@ export async function executeRunWorkflow(
     const preflight = await runPreflightCheck({ nodes: preflightSpecs, edges: preflightEdges }, {
       projectId: connection.activeProject?.projectId ?? '',
       provider: { accountState: connection.account.state, flowState: connection.flow.state, projectId: connection.flow.projectId, credits: connection.credits?.credits, serviceTier: connection.credits?.serviceTier },
-      probeProvider: ctx.preflightProbe, completedNodeIds: runPlan.initialCompleted,
+      probeProvider: ctx.preflightProbe, completedNodeIds: runPlan.initialCompleted, requireConfiguredInputs: true,
     });
     if (runEpochRef.current !== startEpoch) return;
     const current = ctx.currentGraph?.();

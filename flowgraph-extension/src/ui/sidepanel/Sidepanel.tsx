@@ -1,5 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpRight, Check, ChevronDown, CloudDownload, Coins, Copy, Eraser, ExternalLink, FolderOpen, Image, LoaderCircle, Moon, Plus, RefreshCcw, Search, ArrowDownWideNarrow, Sun, Video, Workflow, X } from 'lucide-react';
+import {
+  ArrowDownWideNarrow,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  CircleAlert,
+  CloudDownload,
+  Coins,
+  Copy,
+  ExternalLink,
+  FolderOpen,
+  Image,
+  LoaderCircle,
+  Moon,
+  Plus,
+  RefreshCcw,
+  Search,
+  Sun,
+  UserRoundCheck,
+  Video,
+  Workflow,
+  X,
+} from 'lucide-react';
 import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import { formatProjectDisplayName, formatProjectCreationDate } from '../projectNameFormat';
 import {
@@ -12,7 +34,7 @@ import {
 } from '../themeSystem';
 import { createSidepanelController } from './controller';
 import { bindSidepanel } from './lifecycle';
-import { openFlow, openStudio, openWatermarkTool, studioIsOpen } from './navigation';
+import { openFlow, openStudio, studioIsOpen } from './navigation';
 import { formatCreditsResetLabel } from '../../background/flowCreditsRpc';
 import { FlowGraphLogo } from '../FlowGraphLogo';
 
@@ -461,6 +483,18 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
       setCreating(false);
     }
   }
+  const welcomeIsRefreshing = state.refreshing;
+  const welcomeConnectionError = state.account.error || state.flow.error;
+  const welcomeIsExpectedDisconnect = Boolean(welcomeConnectionError)
+    && state.account.state === 'DISCONNECTED'
+    && state.flow.state === 'DISCONNECTED';
+  const welcomeHasAlerts = Boolean(welcomeConnectionError || actionError || latestError);
+  const handleWelcomeRefresh = () => {
+    if (welcomeIsRefreshing || opening) return;
+    setActionError(undefined);
+    controller.clearRuntimeError();
+    void controller.refresh();
+  };
   return <main className="sp-app" data-screen={checking ? 'connecting' : connected ? 'projects' : 'welcome'}>
     <header className={`sp-header${hasAmbientHeader ? ' has-ambient' : ''}`}>
       {hasAmbientHeader && ambientBlobUrl && <>
@@ -472,12 +506,6 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
       <div className="sp-header-top">
         <h1><span className="sp-logo" aria-label="FlowGraph logo"><FlowGraphLogo /></span><span>Flow<span className="sp-brand-accent">Graph</span></span></h1>
         <div className="sp-header-actions">
-          <button type="button" className="sp-icon-button"
-            aria-label="Mở công cụ xóa watermark ảnh và video"
-            title="Xóa watermark ảnh & video (cục bộ)"
-            onClick={() => void openWatermarkTool('image')}>
-            <Eraser size={15} aria-hidden="true" />
-          </button>
           <button type="button" className="sp-icon-button sp-theme-toggle"
             aria-label={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
             title={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
@@ -518,23 +546,46 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
       {checking ? <section className="sp-hero" role="status" aria-live="polite">
         <div className="sp-radar" aria-hidden="true"><span /><Workflow size={30} /></div>
         <h2>Đang kết nối Google Flow...</h2><p>Đang phát hiện tab Google Flow và phiên làm việc...</p>
-      </section> : !connected ? <section className="sp-hero sp-welcome sp-welcome-poster">
+      </section> : !connected ? <section className="sp-hero sp-welcome sp-welcome-poster" aria-label="Bắt đầu với FlowGraph Studio">
+        <div className="sp-welcome-statusbar">
+          <div
+            className={`sp-welcome-status${welcomeIsRefreshing || opening ? ' is-pending' : ' is-idle'}`}
+            role="status"
+            aria-live="polite"
+          >
+            {welcomeIsRefreshing || opening ? (
+              <LoaderCircle size={13} className="sp-welcome-spinner" aria-hidden="true" />
+            ) : (
+              <span className="sp-welcome-status-dot" aria-hidden="true" />
+            )}
+            <span>
+              {opening
+                ? 'Đang mở Google Flow…'
+                : welcomeIsRefreshing
+                  ? 'Đang kiểm tra kết nối…'
+                  : 'Chờ kết nối Google Flow'}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="sp-welcome-refresh"
+            disabled={welcomeIsRefreshing || opening}
+            onClick={handleWelcomeRefresh}
+            aria-label="Kiểm tra lại kết nối"
+            title="Kiểm tra lại kết nối"
+          >
+            <RefreshCcw
+              size={13}
+              className={welcomeIsRefreshing ? 'sp-welcome-spinner' : undefined}
+              aria-hidden="true"
+            />
+            <span>Kiểm tra lại</span>
+          </button>
+        </div>
+
         <div className="sp-poster-stage">
           <img src={lightTheme ? './sidepanel-hero-light.jpg' : './sidepanel-hero.jpg'} alt="" className="sp-poster-img" decoding="async" />
           <div className="sp-poster-fade" aria-hidden="true" />
-          {(state.account.error || state.flow.error || actionError || latestError) && (
-            <div className="sp-poster-alerts">
-              {(state.account.error || state.flow.error) && (
-                <p className="sp-error" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" />{state.account.error || state.flow.error}</p>
-              )}
-              {actionError && (
-                <p className="sp-error sp-error-dismissible" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" /><span className="sp-error-text">{actionError}</span><button type="button" className="sp-error-dismiss" aria-label="Đóng thông báo lỗi" title="Đóng thông báo lỗi" onClick={() => setActionError(undefined)}><X size={13} aria-hidden="true" /></button></p>
-              )}
-              {latestError && (
-                <p className="sp-error sp-error-dismissible" role="alert"><span className="sp-poster-alert-dot" aria-hidden="true" /><span className="sp-error-text">{latestError.text}</span><button type="button" className="sp-error-dismiss" aria-label="Đóng thông báo lỗi lượt chạy" title="Đóng thông báo lỗi" onClick={() => controller.clearRuntimeError()}><X size={13} aria-hidden="true" /></button></p>
-              )}
-            </div>
-          )}
           <div className="sp-poster-pipeline" aria-hidden="true">
             <span className="sp-pipe-chip"><Image size={13} />Keyframe</span>
             <span className="sp-pipe-wire" />
@@ -543,13 +594,114 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
             <span className="sp-pipe-chip"><Video size={13} />Master</span>
           </div>
         </div>
+
+        {welcomeHasAlerts && (
+          <div className="sp-poster-alerts">
+            {welcomeConnectionError && (
+              <p
+                className={`sp-error${welcomeIsExpectedDisconnect ? ' sp-error-neutral' : ''}`}
+                role="alert"
+              >
+                {welcomeIsExpectedDisconnect ? (
+                  <span className="sp-poster-alert-dot" aria-hidden="true" />
+                ) : (
+                  <CircleAlert size={15} className="sp-error-symbol" aria-hidden="true" />
+                )}
+                <span className="sp-error-text">{welcomeConnectionError}</span>
+              </p>
+            )}
+            {actionError && (
+              <p className="sp-error sp-error-dismissible" role="alert">
+                <CircleAlert size={15} className="sp-error-symbol" aria-hidden="true" />
+                <span className="sp-error-text">{actionError}</span>
+                <button
+                  type="button"
+                  className="sp-error-dismiss"
+                  aria-label="Đóng thông báo lỗi"
+                  title="Đóng thông báo lỗi"
+                  onClick={() => setActionError(undefined)}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </p>
+            )}
+            {latestError && (
+              <p className="sp-error sp-error-dismissible" role="alert">
+                <CircleAlert size={15} className="sp-error-symbol" aria-hidden="true" />
+                <span className="sp-error-text">{latestError.text}</span>
+                <button
+                  type="button"
+                  className="sp-error-dismiss"
+                  aria-label="Đóng thông báo lỗi lượt chạy"
+                  title="Đóng thông báo lỗi"
+                  onClick={() => controller.clearRuntimeError()}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="sp-welcome-body">
-          <h2>Workflow AI trực quan cho Google Flow</h2>
-          <p>Kết nối Google Flow để biến ý tưởng thành ảnh và video với quy trình trực quan.</p>
-          <div className="sp-pills"><span><Image size={13} aria-hidden="true" />Tạo ảnh AI</span><span><Video size={13} aria-hidden="true" />Tạo video</span><span><Workflow size={13} aria-hidden="true" />Workflow trực quan</span></div>
-          <button type="button" className="sp-primary sp-wide sp-welcome-cta" disabled={opening} onClick={() => void action(openFlow)}>Mở Google Flow<ArrowUpRight size={17} aria-hidden="true" /></button>
-          <p className="sp-hint">Mở Flow và đăng nhập tài khoản Google để bắt đầu.</p>
+          <div className="sp-welcome-copy">
+            <h2>Workflow AI trực quan cho Google Flow</h2>
+            <p className="sp-welcome-description">
+              Biến ý tưởng thành ảnh và video với quy trình sáng tạo liền mạch.
+            </p>
+          </div>
+          <div className="sp-welcome-actions">
+            <button
+              type="button"
+              className="sp-primary sp-wide sp-welcome-cta"
+              disabled={opening || welcomeIsRefreshing}
+              aria-label="Mở Google Flow"
+              aria-busy={opening}
+              onClick={() => void action(openFlow)}
+            >
+              <span>{opening ? 'Đang mở Google Flow…' : 'Mở Google Flow'}</span>
+              {opening ? (
+                <LoaderCircle size={16} className="sp-welcome-spinner" aria-hidden="true" />
+              ) : (
+                <ArrowUpRight size={16} aria-hidden="true" />
+              )}
+            </button>
+            <p className="sp-hint sp-welcome-hint">Đăng nhập Google để kết nối không gian làm việc.</p>
+          </div>
         </div>
+
+        <section className="sp-welcome-section sp-quickstart" aria-label="Hướng dẫn bắt đầu">
+          <div className="sp-welcome-section-header">
+            <h3>Bắt đầu trong 3 bước</h3>
+            <span className="sp-welcome-section-meta" aria-hidden="true">01 — 03</span>
+          </div>
+          <ol className="sp-quickstart-list">
+            <li className="sp-quickstart-step">
+              <span className="sp-quickstart-icon"><ExternalLink size={14} aria-hidden="true" /></span>
+              <span className="sp-quickstart-number" aria-hidden="true">01</span>
+              <div className="sp-quickstart-content">
+                <span className="sp-quickstart-title">Mở Google Flow</span>
+                <p>Mở trang tạo ảnh &amp; video.</p>
+              </div>
+            </li>
+            <li className="sp-quickstart-step">
+              <span className="sp-quickstart-icon"><UserRoundCheck size={14} aria-hidden="true" /></span>
+              <span className="sp-quickstart-number" aria-hidden="true">02</span>
+              <div className="sp-quickstart-content">
+                <span className="sp-quickstart-title">Đăng nhập</span>
+                <p>Kết nối tài khoản Google.</p>
+              </div>
+            </li>
+            <li className="sp-quickstart-step">
+              <span className="sp-quickstart-icon"><Workflow size={14} aria-hidden="true" /></span>
+              <span className="sp-quickstart-number" aria-hidden="true">03</span>
+              <div className="sp-quickstart-content">
+                <span className="sp-quickstart-title">Tạo workflow</span>
+                <p>Sáng tạo cùng FlowGraph.</p>
+              </div>
+            </li>
+          </ol>
+        </section>
       </section> : <>
         <div className="sp-section-heading">
           <div className="sp-section-title-group">
@@ -636,7 +788,12 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
           if (typeof chrome === 'undefined' || !chrome.downloads?.showDefaultFolder) throw new Error('Không mở được thư mục tải xuống.');
           await chrome.downloads.showDefaultFolder();
         })}><CloudDownload size={15} aria-hidden="true" />Tệp đã tải</button></div>
-    </footer> : <footer className="sp-brand-footer">FLOWGRAPH STUDIO <span>Không gian sáng tạo của bạn</span></footer>}
+    </footer> : <footer className="sp-brand-footer">
+      <Workflow size={13} strokeWidth={1.7} aria-hidden="true" />
+      <span className="sp-brand-footer-name">FlowGraph Studio</span>
+      <span className="sp-brand-footer-divider" aria-hidden="true" />
+      <span className="sp-brand-footer-caption">Không gian sáng tạo của bạn</span>
+    </footer>}
   </main>;
 }
 

@@ -27,7 +27,7 @@ import {
   aspectRatioOptions,
   videoResolutionOptions,
 } from './flowModelRegistry';
-import { portsForKind, portTypeClass } from './ports';
+import { parseBatchCount, portsForKind, portTypeClass } from './ports';
 import { CompatibleNodesMenu } from './nodes/base/CompatibleNodesMenu';
 import { CustomCombobox } from './nodes/base/CustomCombobox';
 import { SafeImage } from './media/SafeImage';
@@ -206,7 +206,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       .map((row) => `${row.label}: ${row.value}`)
       .join(' · ');
   }, [data.kind, data.status, data.config, result]);
-  const expectedBatchCount = data.kind === 't2i' ? Number(data.config.batchCount ?? '1') : 1;
+  const expectedBatchCount = data.kind === 't2i' ? parseBatchCount(data.config.batchCount) : 1;
   const rawBatchImages = (data.runReceipt as { outputs?: { images?: unknown } } | undefined)?.outputs?.images;
   const batchImages = data.kind === 't2i' && data.status === 'success' && expectedBatchCount > 1
     && Array.isArray(rawBatchImages) && rawBatchImages.length === expectedBatchCount
@@ -220,7 +220,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     && batchProjectIds.size === 1 && batchMediaIds.size === expectedBatchCount;
   const spec = getPresentationSpec(data.kind);
   const archetype = spec.archetype;
-  const isVideoNode = isVideoPresentationNode(data.kind);
+  const isVideoNode = isVideoPresentationNode(data.kind, data.config);
   const isPrompt = archetype === 'prompt';
   const isGemini = archetype === 'gemini';
   const isCharacter = archetype === 'character-card';
@@ -1653,7 +1653,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       </div>
 
       {/* 3. Footer: Tuyệt đối chỉ hiển thị controls phù hợp theo spec của archetype hoặc node Download */}
-      {(isDownload || spec.controls.length > 0) && !isPrompt && !isCharacter && (
+      {(isDownload || spec.controls.length > 0) && !isPrompt && !isCharacter && data.kind !== 'delay' && (
         <div className="flow-card-footer">
           {isDownload ? (
             <div className="download-actions-toolbar">
@@ -1761,7 +1761,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 title="Độ phân giải mục tiêu"
                 label="Độ phân giải"
                 icon={<Maximize2 size={10} aria-hidden="true" />}
-                value={data.config.targetResolution || (data.kind === 'videoUpscale' ? '1080p' : '4K')}
+                value={data.config.targetResolution || (data.kind === 'videoUpscale' ? '1080p' : '2K')}
                 options={data.kind === 'videoUpscale' ? VIDEO_UPSCALE_OPTIONS : IMAGE_UPSCALE_OPTIONS}
                 onChange={(val) => dispatchUpdate('targetResolution', val)}
               />
