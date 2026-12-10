@@ -165,6 +165,43 @@ describe('Smart client-side image watermark removal engine', () => {
     expect(afterMae).toBeLessThan(4.5);
   });
 
+  it('detects and cleanly restores a 50px Banana 2 star intersecting a sharp diagonal white road lane marking', async () => {
+    const W = 1376;
+    const H = 768;
+    const road = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = (y * W + x) * 4;
+        // Sharp diagonal painted white road lane + bright cyan wet-street specular reflection
+        const laneDist = Math.abs(y - (635 + (x - 1220) * 0.24));
+        const lane = laneDist < 12 ? 125 * (1 - laneDist / 14) : 0;
+        const cyanSpec =
+          110 * Math.exp(-(((y - 624) ** 2) / 18) - (((x - 1261) ** 2) / 260));
+        const grain = Math.sin(y * 0.45 + x * 0.03) * 18;
+        road[idx] = Math.max(0, Math.min(255, Math.round(48 + grain + lane + cyanSpec * 0.3)));
+        road[idx + 1] = Math.max(0, Math.min(255, Math.round(52 + grain + lane + cyanSpec * 0.9)));
+        road[idx + 2] = Math.max(0, Math.min(255, Math.round(58 + grain + lane + cyanSpec)));
+        road[idx + 3] = 255;
+      }
+    }
+
+    // Negative control: sharp lane + specular reflection without watermark must fail closed
+    const cleanRes = await removeGeminiImageWatermark({ width: W, height: H, data: road });
+    expect(cleanRes.meta.applied).toBe(false);
+
+    // Positive: 50px legacy-shaped Banana 2 star at exact live margin (104x104, alpha=0.33)
+    const engine = await createWatermarkEngine();
+    const alpha96 = await engine.getAlphaMap(96);
+    const marked = compositeStarWatermark(road, W, H, alpha96, 96, 50, 104, 104, 0.33);
+
+    const res = await removeGeminiImageWatermark({ width: W, height: H, data: marked });
+    expect(res.meta.applied).toBe(true);
+    expect(res.meta.detection).toBeDefined();
+    expect(res.meta.detection!.gradientNcc).toBeGreaterThan(0.70);
+    const afterMae = regionMae(res.imageData.data, road, W, W - 160, H - 160, 62, 62);
+    expect(afterMae).toBeLessThan(4.5);
+  });
+
   it('fails closed and leaves clean or colored non-watermark corners completely untouched', async () => {
     const W = 320;
     const H = 240;

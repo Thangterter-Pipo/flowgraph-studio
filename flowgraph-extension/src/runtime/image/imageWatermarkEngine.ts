@@ -111,7 +111,7 @@ interface RefinedFit {
 
 const COARSE_GRID = 12;
 const COARSE_SIZES = [16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64, 72, 84, 96, 112] as const;
-const PSF_SIGMAS = [0, 0.3, 0.5, 0.7] as const;
+const PSF_SIGMAS = [0, 0.3, 0.5, 0.7, 1.0] as const;
 const EPS = 1e-8;
 
 let cachedEnginePromise: Promise<WatermarkEngine> | null = null;
@@ -516,6 +516,13 @@ function fitBackgroundPlane(
   return out;
 }
 
+interface FixedEvalBox {
+  bx0: number;
+  by0: number;
+  bx1: number;
+  by1: number;
+}
+
 function evaluateCandidateBox(
   roiRgb: Float32Array,
   roiW: number,
@@ -527,13 +534,15 @@ function evaluateCandidateBox(
   sy: number,
   psfSigma: number,
   computeFullMetrics: boolean,
+  fixedBox?: FixedEvalBox,
 ): RefinedFit | null {
-  // Tight star box: avoids pulling in unrelated neon reflections / scene edges outside the star.
+  // Use caller's fixed box during refinement/template comparison so varying (sx, sy)
+  // never dilutes contourEnergy by pulling extra flat background pixels into the denominator.
   const halfW = Math.ceil(Math.max(sx, sy) * 0.60) + 2;
-  const bx0 = Math.max(0, Math.floor(cx) - halfW);
-  const by0 = Math.max(0, Math.floor(cy) - halfW);
-  const bx1 = Math.min(roiW, Math.ceil(cx) + halfW + 1);
-  const by1 = Math.min(roiH, Math.ceil(cy) + halfW + 1);
+  const bx0 = fixedBox ? fixedBox.bx0 : Math.max(0, Math.floor(cx) - halfW);
+  const by0 = fixedBox ? fixedBox.by0 : Math.max(0, Math.floor(cy) - halfW);
+  const bx1 = fixedBox ? fixedBox.bx1 : Math.min(roiW, Math.ceil(cx) + halfW + 1);
+  const by1 = fixedBox ? fixedBox.by1 : Math.min(roiH, Math.ceil(cy) + halfW + 1);
   const bw = bx1 - bx0;
   const bh = by1 - by0;
   if (bw < 10 || bh < 10) return null;
@@ -541,10 +550,28 @@ function evaluateCandidateBox(
   const rawMask = new Float32Array(bw * bh);
   sampleTemplateIntoBox(tmpl, cx, cy, sx, sy, bx0, by0, bw, bh, rawMask);
   const mask = psfSigma > 0.01 ? gaussianBlur2D(rawMask, bw, bh, psfSigma) : rawMask;
-  // Scale-matched finite-difference step so 48px..112px stars aren't sensitive to 1px sensor/bicubic noise
-  const gStep = Math.max(1, Math.min(3, Math.round(Math.min(sx, sy) / 28)));
+  // Keep 1px crisp finite-difference step for <=83px stars (1K/crops) and 2px for 2K+ stars
+  // so real 1-2px watermark edges separate cleanly from soft natural background gradients.
+  const gStep = Math.max(1, Math.min(2, Math.round(Math.min(sx, sy) / 56)));
   const inv2Step = 0.5 / gStep;
   const { gx: tx, gy: ty } = computeCentralGradients(mask, bw, bh, gStep);
+
+  let maxTMag = 0;
+  let maxTx = 0;
+  let maxTy = 0;
+  if (computeFullMetrics) {
+    for (let i = 0; i < tx.length; i++) {
+      const ax = Math.abs(tx[i]);
+      const ay = Math.abs(ty[i]);
+      const mg = Math.hypot(ax, ay);
+      if (mg > maxTMag) maxTMag = mg;
+      if (ax > maxTx) maxTx = ax;
+      if (ay > maxTy) maxTy = ay;
+    }
+  }
+  const contourMagFloor = maxTMag * 0.12;
+  const contourTxFloor = maxTx * 0.12;
+  const contourTyFloor = maxTy * 0.12;
 
   // Fast border mean during coordinate descent; linear plane detrending on final verification.
   let bgPlane: Float32Array | null = null;
@@ -594,9 +621,9 @@ function evaluateCandidateBox(
   let vecDenIY = 0;
   let vecDenTY = 0;
 
-  // Fast subsampled pixel loop during Pass 1-3 coordinate descent (~4x-9x faster on 48..112px stars),
-  // full 1x resolution during Pass 4 verification!
-  const pxStep = computeFullMetrics ? 1 : Math.max(1, Math.min(3, Math.floor(Math.min(sx, sy) / 28)));
+  // Keep pixel sampling stride constant across the fixed evaluation box (never tied to
+  // candidate sx/sy, which would shift odd/even grid sampling across size steps!).
+  const pxStep = computeFullMetrics ? 1 : Math.max(1, Math.min(2, Math.floor(Math.min(bw, bh) / 88)));
 
   for (let row = gStep; row < bh - gStep; row += pxStep) {
     const ry = by0 + row;
@@ -630,15 +657,24 @@ function evaluateCandidateBox(
         if (computeFullMetrics) {
           const nIx = iGx / wBg;
           const nIy = iGy / wBg;
-          vecNum += nIx * tGx + nIy * tGy;
-          vecDenI += nIx * nIx + nIy * nIy;
-          vecDenT += tGx * tGx + tGy * tGy;
-          vecNumX += nIx * tGx;
-          vecDenIX += nIx * nIx;
-          vecDenTX += tGx * tGx;
-          vecNumY += nIy * tGy;
-          vecDenIY += nIy * nIy;
-          vecDenTY += tGy * tGy;
+          // Evaluate directional gradient correlation strictly on the template contour band
+          // so strong scene edges crossing the flat interior of the star (e.g. lane markings,
+          // specular glare) never inflate the denominator vecDenI with zero-template pixels.
+          if (tMag >= contourMagFloor) {
+            vecNum += nIx * tGx + nIy * tGy;
+            vecDenI += nIx * nIx + nIy * nIy;
+            vecDenT += tGx * tGx + tGy * tGy;
+          }
+          if (Math.abs(tGx) >= contourTxFloor) {
+            vecNumX += nIx * tGx;
+            vecDenIX += nIx * nIx;
+            vecDenTX += tGx * tGx;
+          }
+          if (Math.abs(tGy) >= contourTyFloor) {
+            vecNumY += nIy * tGy;
+            vecDenIY += nIy * nIy;
+            vecDenTY += tGy * tGy;
+          }
         }
       }
     }
@@ -953,10 +989,19 @@ function refinePeak(
   let curSy = peak.size;
   let best: RefinedFit | null = null;
   const maxSz = Math.min(roiW, roiH) - 10;
+  // Lock one fixed evaluation box around this peak so every (cx, cy, sx, sy, sigma)
+  // is judged on the exact same pixel support (zero box-dilution bias).
+  const fixedHalf = Math.ceil(peak.size * 0.78) + 8;
+  const fixedBox: FixedEvalBox = {
+    bx0: Math.max(0, Math.floor(peak.cx) - fixedHalf),
+    by0: Math.max(0, Math.floor(peak.cy) - fixedHalf),
+    bx1: Math.min(roiW, Math.ceil(peak.cx) + fixedHalf + 1),
+    by1: Math.min(roiH, Math.ceil(peak.cy) + fixedHalf + 1),
+  };
 
   const tryFit = (cx: number, cy: number, sx: number, sy: number) => {
     if (sx < 13 || sy < 13 || sx > maxSz || sy > maxSz) return;
-    const fit = evaluateCandidateBox(roiRgb, roiW, roiH, tmpl, cx, cy, sx, sy, 0, false);
+    const fit = evaluateCandidateBox(roiRgb, roiW, roiH, tmpl, cx, cy, sx, sy, 0, false, fixedBox);
     if (fit && (!best || fit.contourEnergy < best.contourEnergy)) {
       best = fit;
       curCx = fit.cx;
@@ -966,8 +1011,14 @@ function refinePeak(
     }
   };
 
-  // Pass 1: coarse center (step scales with star size), then isotropic size
+  // Pass 1: coarse isotropic size first (in case coarse grid snapped 1 step off),
+  // then coarse center, then re-polish isotropic size on the locked center.
   const p1Step = Math.max(1, Math.round(peak.size * 0.04));
+  const szRad = p1Step * 4;
+  const s0 = curSx;
+  for (let dsz = -szRad; dsz <= szRad; dsz += p1Step) {
+    tryFit(curCx, curCy, s0 + dsz, s0 + dsz);
+  }
   const posRad = p1Step * 3;
   const c1x = curCx;
   const c1y = curCy;
@@ -976,7 +1027,6 @@ function refinePeak(
       tryFit(c1x + dcx, c1y + dcy, curSx, curSy);
     }
   }
-  const szRad = p1Step * 4;
   const s1 = curSx;
   for (let dsz = -szRad; dsz <= szRad; dsz += p1Step) {
     tryFit(curCx, curCy, s1 + dsz, s1 + dsz);
@@ -1014,6 +1064,14 @@ function refinePeak(
   if (!best) return null;
 
   // Pass 4: JPEG PSF sigma sweep + full fail-closed directional & plane verification
+  // Use tight star box for final spatialNcc & cross-template comparison (fixed to final sx, sy).
+  const finalHalf = Math.ceil(Math.max(curSx, curSy) * 0.60) + 2;
+  const finalBox: FixedEvalBox = {
+    bx0: Math.max(0, Math.floor(curCx) - finalHalf),
+    by0: Math.max(0, Math.floor(curCy) - finalHalf),
+    bx1: Math.min(roiW, Math.ceil(curCx) + finalHalf + 1),
+    by1: Math.min(roiH, Math.ceil(curCy) + finalHalf + 1),
+  };
   let bestFinal: RefinedFit | null = null;
   for (const sigma of PSF_SIGMAS) {
     const fit = evaluateCandidateBox(
@@ -1027,6 +1085,7 @@ function refinePeak(
       curSy,
       sigma,
       true,
+      finalBox,
     );
     if (fit && (!bestFinal || fit.contourEnergy < bestFinal.contourEnergy)) {
       bestFinal = fit;
@@ -1044,24 +1103,26 @@ function isVerifiedSparkleFit(
   hasRoiHint: boolean,
 ): fit is RefinedFit {
   if (!fit) return false;
-  if (fit.achromaticError > 0.35 || fit.dirCancelRatio < 0.60) {
+  if (fit.achromaticError > 0.32 || fit.dirCancelRatio < 0.70) {
     return false;
   }
   const combined = fit.vecGradNcc * 0.55 + fit.spatialNcc * 0.45;
-  const passesStandard =
-    fit.vecGradNcc >= 0.50 &&
-    fit.spatialNcc >= 0.44 &&
-    combined >= 0.54;
-  // Resilient path when strong horizontal/vertical scene stripes or glare (neon road, blinds, pillars)
-  // depress raw spatialNcc while the orthogonal axis locks cleanly onto the 4-pointed star.
   const maxAxis = Math.max(fit.xVecNcc, fit.yVecNcc);
   const minAxis = Math.min(fit.xVecNcc, fit.yVecNcc);
+  const passesStandard =
+    fit.vecGradNcc >= 0.62 &&
+    minAxis >= 0.42 &&
+    fit.spatialNcc >= 0.36 &&
+    combined >= 0.56;
+  // Resilient path when extreme horizontal/vertical scene stripes or glare (neon road, blinds, pillars)
+  // partially depress one axis or raw spatialNcc while the orthogonal axis locks cleanly onto the star.
   const passesDirectionalStripe =
-    fit.vecGradNcc >= 0.46 &&
-    maxAxis >= 0.74 &&
-    minAxis >= 0.22 &&
+    fit.vecGradNcc >= 0.58 &&
+    maxAxis >= 0.78 &&
+    minAxis >= 0.28 &&
     fit.spatialNcc >= 0.12 &&
-    fit.dirCancelRatio >= 0.70;
+    fit.dirCancelRatio >= 0.78 &&
+    fit.achromaticError <= 0.22;
   if (!passesStandard && !passesDirectionalStripe) {
     return false;
   }
@@ -1092,10 +1153,12 @@ function isHighConfidenceSparkleFit(
   hasRoiHint: boolean,
 ): fit is RefinedFit {
   if (!isVerifiedSparkleFit(fit, fullWidth, fullHeight, roiX, roiY, hasRoiHint)) return false;
+  const minAxis = Math.min(fit.xVecNcc, fit.yVecNcc);
   return (
-    fit.vecGradNcc >= 0.56 &&
-    fit.spatialNcc >= 0.52 &&
-    fit.dirCancelRatio >= 0.72
+    fit.vecGradNcc >= 0.70 &&
+    minAxis >= 0.50 &&
+    fit.spatialNcc >= 0.44 &&
+    fit.dirCancelRatio >= 0.80
   );
 }
 
@@ -1104,14 +1167,14 @@ function applyEdgeHarmonicClean(
   width: number,
   height: number,
   edgeMask: Float32Array,
-  iterations = 12,
+  iterations = 6,
 ): void {
   const next = new Float32Array(rgb);
   for (let iter = 0; iter < iterations; iter++) {
     for (let y = 1; y < height - 1; y++) {
       const row = y * width;
       for (let x = 1; x < width - 1; x++) {
-        const w = edgeMask[row + x] * 0.6;
+        const w = edgeMask[row + x] * 0.48;
         if (w <= 0.01) continue;
         const invW = 1 - w;
         const i = (row + x) * 3;
@@ -1132,7 +1195,6 @@ function buildContourEdgeMask(
   rawTemplate: Float32Array,
   width: number,
   height: number,
-  starScale = 24,
 ): Float32Array {
   const grad = sobelMagnitude2D(rawTemplate, width, height);
   let maxGrad = 0;
@@ -1142,18 +1204,34 @@ function buildContourEdgeMask(
   const scaled = new Float32Array(grad.length);
   const invMax = maxGrad > EPS ? 1 / maxGrad : 0;
   for (let i = 0; i < grad.length; i++) {
-    scaled[i] = clamp(grad[i] * invMax * 2.1, 0, 1);
+    scaled[i] = clamp(grad[i] * invMax * 1.9, 0, 1);
   }
-  const blurSigma = clamp(0.7 * (starScale / 24), 0.7, 1.4);
-  const blurred = gaussianBlur2D(scaled, width, height, blurSigma);
+  // Keep contour mask tightly locked to ~1.5px physical ringing band regardless of star scale
+  // so sharp scene details (road markings, specular highlights) stay crisp after removal.
+  const blurred = gaussianBlur2D(scaled, width, height, 0.55);
   for (let i = 0; i < blurred.length; i++) {
-    blurred[i] = clamp(blurred[i] * 1.3, 0, 1);
+    const v = clamp(blurred[i] * 1.15, 0, 1);
+    blurred[i] = v > 0.25 ? Math.pow((v - 0.25) / 0.75, 1.35) : 0;
   }
   return blurred;
 }
 
+function hasPilioConfirmedPresence(meta: WatermarkMeta | undefined): boolean {
+  if (!meta?.applied) return false;
+  const ext = meta as WatermarkMeta & {
+    presenceConfirmed?: boolean;
+    decisionPath?: { riskFlags?: string[] };
+  };
+  if (ext.presenceConfirmed === false) return false;
+  if (ext.decisionPath?.riskFlags?.includes('unconfirmed-watermark-presence')) return false;
+  const origGrad = meta.detection?.originalGradientScore ?? 0;
+  const procGrad = meta.detection?.processedGradientScore ?? 1;
+  if (origGrad < 0.18 || procGrad >= origGrad) return false;
+  return true;
+}
+
 function isPilioResultClean(meta: WatermarkMeta): boolean {
-  if (!meta.applied) return false;
+  if (!hasPilioConfirmedPresence(meta)) return false;
   if (meta.detection?.residualVisibility?.visible) return false;
   if (meta.selectionDebug?.tooDark) return false;
   if (meta.selectionDebug?.hardReject) return false;
@@ -1164,8 +1242,8 @@ function isPilioResultClean(meta: WatermarkMeta): boolean {
 
 function computeDefaultCornerRoi(width: number, height: number): WatermarkRoiRect {
   const minDim = Math.min(width, height);
-  const roiW = Math.min(width, Math.max(160, Math.min(460, Math.round(minDim * 0.34))));
-  const roiH = Math.min(height, Math.max(160, Math.min(460, Math.round(minDim * 0.34))));
+  const roiW = Math.min(width, Math.max(160, Math.min(560, Math.round(minDim * 0.34))));
+  const roiH = Math.min(height, Math.max(160, Math.min(560, Math.round(minDim * 0.34))));
   return {
     x: Math.max(0, width - roiW),
     y: Math.max(0, height - roiH),
@@ -1324,8 +1402,7 @@ export async function removeGeminiImageWatermark(
       restoredRgb[p + 2] = clamp((roiRgb[p + 2] - a * 255) * inv, 0, 255);
     }
 
-    const starScale = Math.max(bestFit.sx, bestFit.sy);
-    const edgeMask = buildContourEdgeMask(rawMask, rw, rh, starScale);
+    const edgeMask = buildContourEdgeMask(rawMask, rw, rh);
     let usedExternalRefine = false;
     if (options.edgeRefineHook) {
       try {
@@ -1347,8 +1424,7 @@ export async function removeGeminiImageWatermark(
     }
 
     if (!usedExternalRefine && options.edgePolish !== false) {
-      const edgeIters = Math.round(clamp(12 * (starScale / 24), 10, 20));
-      applyEdgeHarmonicClean(restoredRgb, rw, rh, edgeMask, edgeIters);
+      applyEdgeHarmonicClean(restoredRgb, rw, rh, edgeMask, 6);
     }
 
     const outData = new Uint8ClampedArray(original.data);
@@ -1397,16 +1473,16 @@ export async function removeGeminiImageWatermark(
 
   if (
     pilioImageData &&
-    pilioMeta?.applied &&
-    !pilioMeta.selectionDebug?.tooDark &&
-    !pilioMeta.selectionDebug?.hardReject
+    hasPilioConfirmedPresence(pilioMeta) &&
+    !pilioMeta?.selectionDebug?.tooDark &&
+    !pilioMeta?.selectionDebug?.hardReject
   ) {
     return {
       imageData: pilioImageData,
       meta: {
         applied: true,
         engine: 'pilio',
-        decisionTier: String(pilioMeta.decisionTier || 'pilio-fallback'),
+        decisionTier: String(pilioMeta?.decisionTier || 'pilio-fallback'),
         durationMs: elapsed(),
         pilioMeta,
       },

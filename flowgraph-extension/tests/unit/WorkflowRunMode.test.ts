@@ -195,5 +195,57 @@ describe('workflow run modes', () => {
     expect(plan.run).toEqual([]);
     expect(plan.reuse).toEqual(['22', '23', '25']);
   });
+
+  it('re-runs local imageWatermarkRemove when previous receipt was unchanged while reusing paid T2I (0 credits)', () => {
+    const t2i = node('gen', 't2i');
+    const wm = node('wm', 'imageWatermarkRemove');
+    const dl = node('dl', 'download');
+    const links: FlowEdge[] = [
+      { id: 'e1', source: 'gen', sourceHandle: 'image', target: 'wm', targetHandle: 'image' },
+      { id: 'e2', source: 'wm', sourceHandle: 'image', target: 'dl', targetHandle: 'media' },
+    ];
+    const sigs = runNodeSignatures([t2i, wm, dl], links, 'p');
+    t2i.data.runReceipt = createRunReceipt(sigs.get('gen')!, {
+      image: { type: 'image', value: { provider: 'GOOGLE_FLOW', type: 'IMAGE', mediaId: 'flow-img-1', projectId: 'p' } },
+    });
+    wm.data.runReceipt = createRunReceipt(sigs.get('wm')!, {
+      image: {
+        type: 'image',
+        value: {
+          provider: 'GOOGLE_FLOW',
+          type: 'IMAGE',
+          mediaId: 'flow-img-1',
+          projectId: 'p',
+          watermarkStatus: 'unchanged',
+        },
+      },
+    });
+    dl.data.runReceipt = createRunReceipt(sigs.get('dl')!, {
+      file: { type: 'file', value: 'original-unchanged.webp' },
+    });
+
+    const planUnchanged = buildRunModePlan('continue', [t2i, wm, dl], links, 'p');
+    expect(planUnchanged.reuse).toEqual(['gen']);
+    expect(planUnchanged.run).toEqual(['wm', 'dl']);
+
+    // Once cleaned with a verified local IDB artifact, continue mode reuses all three nodes.
+    wm.data.runReceipt = createRunReceipt(sigs.get('wm')!, {
+      image: {
+        type: 'image',
+        value: {
+          provider: 'GOOGLE_FLOW',
+          type: 'IMAGE',
+          mediaId: 'image-idb:clean-1',
+          projectId: 'p',
+          watermarkStatus: 'cleaned',
+        },
+      },
+    });
+    const planCleaned = buildRunModePlan('continue', [t2i, wm, dl], links, 'p', {
+      verifiedLocalArtifactIds: new Set(['image-idb:clean-1']),
+    });
+    expect(planCleaned.reuse).toEqual(['gen', 'wm', 'dl']);
+    expect(planCleaned.run).toEqual([]);
+  });
 });
 
