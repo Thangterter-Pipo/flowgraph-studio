@@ -29,6 +29,7 @@ import {
 import { CHARACTER_AND_SHORT_TEMPLATES } from './builtinTemplates/characterAndShortTemplates';
 import { PRODUCTION_WORKFLOW_TEMPLATES } from './builtinTemplates/productionWorkflowTemplates';
 import { PRACTICAL_WORKFLOW_TEMPLATES } from './builtinTemplates/practicalWorkflowTemplates';
+import { DRAMA_SERIES_WORKFLOW_TEMPLATES } from './builtinTemplates/dramaSeriesWorkflowTemplates';
 import { attachBuiltinSampleMedia } from './builtinTemplates/templateSampleMedia';
 
 export {
@@ -156,6 +157,7 @@ export function buildTemplateNodesFromPromptTemplate(
 export const BUILTIN_TEMPLATES: WorkflowTemplate[] = [
   ...CHARACTER_AND_SHORT_TEMPLATES,
   ...PRODUCTION_WORKFLOW_TEMPLATES,
+  ...DRAMA_SERIES_WORKFLOW_TEMPLATES,
   ...PRACTICAL_WORKFLOW_TEMPLATES,
 ].map(attachBuiltinSampleMedia);
 

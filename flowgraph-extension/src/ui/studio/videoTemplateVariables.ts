@@ -1,4 +1,15 @@
-import { deriveRegistryConfig } from './flowModelRegistry';
+import {
+  deriveRegistryConfig,
+  durationOptions,
+  modeForNode,
+  modelFamilyOptions,
+  resolveVariant,
+} from './flowModelRegistry';
+import {
+  checkDocumentedNodeCapability,
+  DOCUMENTED_VIDEO_MODELS,
+  isRetiredFlowModel,
+} from '../../agent/knowledge/flowCapabilitySnapshot';
 import {
   attachSampleCharacterOutputToNodes,
   ensureSampleCharacterOutput,
@@ -628,6 +639,34 @@ function buildGoogleFlowExtendedBlock(
   return parts.length ? `\n[Google Flow] ${parts.join(' | ')}` : '';
 }
 
+function isDocumentedDefaultDurationSupported(
+  kind: string,
+  family: string,
+  seconds: number,
+): boolean {
+  const mode = modeForNode(kind);
+  if (!mode) return true;
+  const norm = family
+    .replace(/[🍌]/gu, '')
+    .replace(/[–—]/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/\s*\[low(?:er)?[-\s]?priority\]$/i, '')
+    .trim()
+    .toLowerCase();
+  const doc = DOCUMENTED_VIDEO_MODELS.find(
+    (m) => m.label.replace(/[–—]/g, '-').replace(/\s+/g, ' ').trim().toLowerCase() === norm,
+  );
+  if (!doc) return true;
+  const modeEntry = doc.modes.find((m) => m.mode === mode);
+  if (!modeEntry) return true;
+  if (modeEntry.support === 'unsupported') return false;
+  // Never silently auto-upgrade into plan-gated durations (e.g. Omni 11-15s requiring Plus/Pro/Ultra).
+  if (modeEntry.documentedDurationsSeconds.length > 0) {
+    return modeEntry.documentedDurationsSeconds.includes(seconds);
+  }
+  return true;
+}
+
 export function resolveTemplateWithVariables(
   template: WorkflowTemplate,
   userValues: VideoTemplateValues = {},
@@ -758,7 +797,27 @@ export function resolveTemplateWithVariables(
       touchedMediaConfig = true;
     }
     if (shouldApplyDuration && perClipSec && VIDEO_GEN_KINDS.has(kind)) {
-      nextConfig.duration = `${perClipSec} seconds`;
+      const targetDurationLabel = `${perClipSec} seconds`;
+      nextConfig.duration = targetDurationLabel;
+      const currentModel = nextConfig.model ?? '';
+      const currentSupported =
+        !isRetiredFlowModel(currentModel) &&
+        durationOptions(kind, nextConfig).includes(targetDurationLabel) &&
+        isDocumentedDefaultDurationSupported(kind, currentModel, perClipSec) &&
+        checkDocumentedNodeCapability({ kind, config: nextConfig }) === null;
+      if (!currentSupported) {
+        const compatibleModel = modelFamilyOptions(kind, nextConfig).find((family) => {
+          if (isRetiredFlowModel(family)) return false;
+          const candidateConfig = { ...nextConfig, model: family };
+          if (!durationOptions(kind, candidateConfig).includes(targetDurationLabel)) return false;
+          if (!isDocumentedDefaultDurationSupported(kind, family, perClipSec)) return false;
+          if (checkDocumentedNodeCapability({ kind, config: candidateConfig }) !== null) return false;
+          return Boolean(resolveVariant(kind, candidateConfig));
+        });
+        if (compatibleModel) {
+          nextConfig.model = compatibleModel;
+        }
+      }
       touchedMediaConfig = true;
     }
 
@@ -770,27 +829,6 @@ export function resolveTemplateWithVariables(
           })()
         : nextConfig;
 
-    if (kind === 'videoConcat' && shouldApplyDuration && perClipSec && videoNodeCount > 0) {
-      // Extend Forward emits a tail with source lineage (+4s per extend on Flow). A terminal Stitch
-      // expands that lineage into the deduplicated merged clip.
-      const expectedTotal = perClipSec * videoNodeCount + extendNodeCount * 4;
-      finalConfig.expectedDurationSeconds = String(expectedTotal);
-      if (finalConfig.clipDurationsSeconds) {
-        try {
-          const arr = JSON.parse(finalConfig.clipDurationsSeconds);
-          if (Array.isArray(arr)) {
-            const sum = arr.reduce((acc, item) => acc + Number(item || 0), 0);
-            const exceedsSource = arr.some((item) => Number(item || 0) > perClipSec);
-            if (Math.abs(sum - expectedTotal) > 0.01 || exceedsSource) {
-              delete finalConfig.clipDurationsSeconds;
-            }
-          }
-        } catch {
-          delete finalConfig.clipDurationsSeconds;
-        }
-      }
-    }
-
     return {
       ...node,
       data: {
@@ -800,11 +838,77 @@ export function resolveTemplateWithVariables(
     };
   });
 
-  if (cloned.durationFormula && shouldApplyDuration) {
+  if (shouldApplyDuration && perClipSec && videoNodeCount > 0) {
+    const resolvedVideoDurations = cloned.nodes
+      .filter((n) => VIDEO_GEN_KINDS.has(n.data.kind))
+      .map((n) => parseDurationSecondsOverride(n.data.config?.duration))
+      .filter((sec): sec is number => typeof sec === 'number' && sec > 0);
+    const actualVideoSum =
+      resolvedVideoDurations.length === videoNodeCount
+        ? resolvedVideoDurations.reduce((acc, sec) => acc + sec, 0)
+        : perClipSec * videoNodeCount;
+    // Extend Forward emits a tail with source lineage (+4s per extend on Flow). A terminal Stitch
+    // expands that lineage into the deduplicated merged clip. Never let expectedDurationSeconds
+    // disagree with the actual resolved clip durations.
+    const expectedTotal = actualVideoSum + extendNodeCount * 4;
+    const maxResolvedPerClip = resolvedVideoDurations.length ? Math.max(...resolvedVideoDurations) : perClipSec;
+
+    cloned.nodes = cloned.nodes.map((node) => {
+      if (node.data.kind !== 'videoConcat') return node;
+      const finalConfig: Record<string, string> = {
+        ...node.data.config,
+        expectedDurationSeconds: String(expectedTotal),
+      };
+      if (finalConfig.clipDurationsSeconds) {
+        try {
+          const arr = JSON.parse(finalConfig.clipDurationsSeconds);
+          const expectedClips = Number.parseInt(finalConfig.expectedClipCount ?? '', 10);
+          const validArray =
+            Array.isArray(arr) &&
+            arr.length > 0 &&
+            (!Number.isFinite(expectedClips) || expectedClips <= 0 || arr.length === expectedClips) &&
+            arr.every((item) => {
+              const sec =
+                typeof item === 'number'
+                  ? item
+                  : typeof item === 'string' && item.trim() !== ''
+                    ? Number(item)
+                    : Number.NaN;
+              return Number.isFinite(sec) && sec >= 0.5 && sec <= maxResolvedPerClip;
+            });
+          const sum = validArray ? arr.reduce((acc: number, item: unknown) => acc + Number(item), 0) : Number.NaN;
+          if (!validArray || Math.abs(sum - expectedTotal) > 0.01) {
+            delete finalConfig.clipDurationsSeconds;
+          }
+        } catch {
+          delete finalConfig.clipDurationsSeconds;
+        }
+      }
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          config: finalConfig,
+        },
+      };
+    });
+
+    if (cloned.durationFormula) {
+      const uniformPerShot =
+        resolvedVideoDurations.length === videoNodeCount &&
+        resolvedVideoDurations.every((sec) => sec === resolvedVideoDurations[0])
+          ? resolvedVideoDurations[0]
+          : perClipSec;
+      cloned.durationFormula = {
+        ...cloned.durationFormula,
+        secondsPerShot: uniformPerShot,
+        totalSeconds: expectedTotal,
+        formulaLabel: formatDynamicWorkflowFormula(cloned, `${expectedTotal}s`),
+      };
+    }
+  } else if (cloned.durationFormula && shouldApplyDuration) {
     cloned.durationFormula = {
       ...cloned.durationFormula,
-      ...(perClipSec ? { secondsPerShot: perClipSec } : {}),
-      ...(perClipSec ? { totalSeconds: perClipSec * videoNodeCount + extendNodeCount * 4 } : {}),
       formulaLabel: formatDynamicWorkflowFormula(cloned, effective['thời_lượng']),
     };
   }

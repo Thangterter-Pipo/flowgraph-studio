@@ -83,6 +83,177 @@ function findUnnegatedBorderTrigger(text: string): string | null {
   return null;
 }
 
+// Unmasked real commercial trademarks that risk policy blocks, visible brand logos,
+// or copyright/Zero-Trademark violations in generated frames.
+const UNCONDITIONAL_TRADEMARK_RE =
+  /(?<![\p{L}\p{M}\p{N}_])(?:Chanel|Herm[eè]s|Gucci|Louis[ \t]+Vuitton|Dior|Prada|Rolex|iPhone|MacBook|iPad|AirPods|Apple[ \t]+(?:Watch|Store|Pay|CarPlay|logo|branding)|Mercedes(?:-Benz)?|Porsche|Lamborghini|Ferrari|Petrolimex|Starbucks|Nike|Adidas|Coca[- ]?Cola|Pepsi|Grab(?:Bike|Car|Food|Express|Mart)|Shopee|TikTok|Facebook|YouTube|Zalo|Honda|Yamaha|Toyota|VinFast|Samsung)(?![\p{L}\p{M}\p{N}_])/giu;
+
+// "Grab" as a ride-hailing brand:
+// 1. Contextual cues before or after "grab" (case-insensitive, EN & VN).
+// 2. Mid-clause capitalized "Grab" (proper noun), excluding sentence-initial English imperative verbs
+//    ("Grab scissors", "Grab food quickly", "Grab firmly", "Grab the bowl").
+const CONTEXTUAL_GRAB_BEFORE_RE =
+  /(?<![\p{L}\p{M}\p{N}_])(?:tài[ \t]+xế|xe[ \t]+ôm|áo(?:[ \t]+khoác)?|mũ(?:[ \t]+bảo[ \t]+hiểm)?|nón|đồng[ \t]+phục|app|ứng[ \t]+dụng|đặt|gọi|logo|hãng|xe|driver|jacket|helmet|uniform|delivery|shipper)[ \t]+(grab)(?![\p{L}\p{M}\p{N}_])/giu;
+const CONTEXTUAL_GRAB_AFTER_RE =
+  /(?<![\p{L}\p{M}\p{N}_])(grab)[ \t]+(?:driver|rider|delivery|food[ \t]+delivery|jacket|helmet|uniform|logo|app|taxi|shipper|màu[ \t]+xanh|xanh[ \t]+lá|giao[ \t]+hàng|dừng[ \t]+xe)(?![\p{L}\p{M}\p{N}_])/giu;
+const STANDALONE_GRAB_BRAND_RE = /(?<![\p{L}\p{M}\p{N}_])Grab(?![\p{L}\p{M}\p{N}_])/gu;
+const GRAB_ENGLISH_VERB_OBJECT_RE =
+  /^[ \t]+(?:the|a|an|his|her|their|my|your|its|this|that|these|those|some|both|onto|hold|it|him|them|one|two|fresh|hot|cold)\b/i;
+
+// Doubled 2-4 word compound phrases on the same line outside quoted dialogue (typical regex
+// brand-scrub artifacts such as "xe máy xe máy", "đồng hồ đồng hồ", "xe tay ga xe tay ga").
+const QUOTED_DIALOGUE_MASK_RE = /"(?:\\.|[^"\\\n])*"|“[^”\n]*”|‘[^’\n]*’/g;
+const SCRUB_DUPLICATE_PHRASE_RE =
+  /(?<![\p{L}\p{M}\p{N}_])([\p{L}\p{M}]+(?:[ \t]+[\p{L}\p{M}]+){1,3})[ \t]+\1(?![\p{L}\p{M}\p{N}_])/giu;
+
+const TRADEMARK_NEGATION_RE =
+  /(?<![\p{L}\p{M}\p{N}_])(?:no|not|never|without|avoid|forbid(?:den)?|prohibit(?:ed)?|exclude|excluding|zero|neither|nor|không(?:[ \t]+có)?|tránh|cấm)(?![\p{L}\p{M}\p{N}_])/giu;
+const TRADEMARK_CONTRAST_PIVOT_RE =
+  /(?<![\p{L}\p{M}\p{N}_])(?:but|however|except|instead|while|whereas|yet|nhưng|tuy[ \t]+nhiên|ngoại[ \t]+trừ|trong[ \t]+khi)(?![\p{L}\p{M}\p{N}_])/iu;
+// A second clause or positive attribute attached after an already-negated item
+// (e.g., "No subtitles and she wears Gucci", "Without music she carries Chanel",
+// "No logos with a Gucci handbag", "Không có phụ đề và cô ấy mặc Nike").
+const TRADEMARK_NEW_POSITIVE_CLAUSE_RE =
+  /[\p{L}\p{M}\p{N}][ \t]+(?:(?:and|và)[ \t]+(?:a|an|the|his|her|their|my|our|one|he|she|they|someone|anh|chị|cô|ông|bà|họ|người|chiếc|cái|một)|with|wearing|wears|holding|holds|carrying|carries|driving|drives|using|uses|featuring|showing|shows|he|she|they|cô[ \t]+ấy|anh[ \t]+ấy|ông[ \t]+ấy|bà[ \t]+ấy|họ|cầm|đeo|mặc|xách|đi|lái|giơ|rút)(?![\p{L}\p{M}\p{N}_])/iu;
+const TRADEMARK_COORDINATED_TAIL_RE =
+  /^[ \t]*(?:(?:or|nor|and|as[ \t]+well[ \t]+as|hay|hoặc|và|kể[ \t]+cả|cũng[ \t]+như)[ \t]+)?(?:(?:any|all|real|visible|branded|brand|logo|logos|thương[ \t]+hiệu|nhãn[ \t]+hiệu|đồ[ \t]+hiệu|biển[ \t]+hiệu|hãng|các)[ \t]+){0,2}$/iu;
+
+interface ClauseNegation {
+  tokenLower: string;
+  end: number;
+}
+
+function collectClauseNegations(clause: string): ClauseNegation[] {
+  const negations: ClauseNegation[] = [];
+  const re = new RegExp(TRADEMARK_NEGATION_RE.source, TRADEMARK_NEGATION_RE.flags);
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(clause)) !== null) {
+    const tokenLower = m[0].toLowerCase();
+    const end = m.index + m[0].length;
+    // "Not only X ..." affirms X rather than negating it.
+    if (tokenLower === 'not' && /^[ \t]+only(?![\p{L}\p{M}\p{N}_])/iu.test(clause.slice(end))) {
+      continue;
+    }
+    negations.push({ tokenLower, end });
+  }
+  return negations;
+}
+
+function isTrademarkNegatedInClause(
+  clause: string,
+  indexInClause: number,
+  length: number,
+  clauseNegations: readonly ClauseNegation[],
+): boolean {
+  const immediatePrefix = clause.slice(Math.max(0, indexInClause - 6), indexInClause);
+  if (/(?:^|[\s(,.;:])non-$/i.test(immediatePrefix)) return true;
+
+  const immediateSuffix = clause.slice(indexInClause + length, indexInClause + length + 10);
+  if (/^(?:-free|less)(?![\p{L}\p{M}\p{N}_])/iu.test(immediateSuffix)) return true;
+
+  let lastNegEnd = -1;
+  for (const neg of clauseNegations) {
+    if (neg.end <= indexInClause) {
+      lastNegEnd = neg.end;
+    } else {
+      break;
+    }
+  }
+  if (lastNegEnd < 0) return false;
+
+  const afterNeg = clause.slice(lastNegEnd, indexInClause);
+  if (TRADEMARK_CONTRAST_PIVOT_RE.test(afterNeg)) return false;
+  if (TRADEMARK_NEW_POSITIVE_CLAUSE_RE.test(afterNeg)) return false;
+
+  const lastComma = afterNeg.lastIndexOf(',');
+  if (lastComma >= 0) {
+    const afterComma = afterNeg.slice(lastComma + 1);
+    return TRADEMARK_COORDINATED_TAIL_RE.test(afterComma);
+  }
+
+  // Without a comma, a direct negation modifier stays concise (<= 8 words before the brand).
+  const wordCount = afterNeg.trim().split(/[ \t]+/).filter(Boolean).length;
+  return wordCount <= 8;
+}
+
+function findUnnegatedTrademarkLeaks(text: string): string[] {
+  const leaks: string[] = [];
+  const seen = new Set<string>();
+  const clauses = text.split(/[.;!?\n]+/);
+
+  for (const clause of clauses) {
+    if (!clause.trim()) continue;
+    let cachedNegations: ClauseNegation[] | null = null;
+    const getNegations = () => {
+      if (cachedNegations === null) {
+        cachedNegations = collectClauseNegations(clause);
+      }
+      return cachedNegations;
+    };
+
+    const record = (matchText: string, indexInClause: number) => {
+      const key = matchText.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      if (seen.has(key)) return;
+      if (isTrademarkNegatedInClause(clause, indexInClause, matchText.length, getNegations())) return;
+      seen.add(key);
+      leaks.push(matchText);
+    };
+
+    const re = new RegExp(UNCONDITIONAL_TRADEMARK_RE.source, UNCONDITIONAL_TRADEMARK_RE.flags);
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(clause)) !== null) {
+      record(m[0], m.index);
+    }
+
+    const ctxBeforeRe = new RegExp(CONTEXTUAL_GRAB_BEFORE_RE.source, CONTEXTUAL_GRAB_BEFORE_RE.flags);
+    while ((m = ctxBeforeRe.exec(clause)) !== null) {
+      const brand = m[1];
+      const brandIndex = m.index + m[0].lastIndexOf(brand);
+      record(brand, brandIndex);
+    }
+
+    const ctxAfterRe = new RegExp(CONTEXTUAL_GRAB_AFTER_RE.source, CONTEXTUAL_GRAB_AFTER_RE.flags);
+    while ((m = ctxAfterRe.exec(clause)) !== null) {
+      record(m[1], m.index);
+    }
+
+    const grabRe = new RegExp(STANDALONE_GRAB_BRAND_RE.source, STANDALONE_GRAB_BRAND_RE.flags);
+    while ((m = grabRe.exec(clause)) !== null) {
+      const before = clause.slice(0, m.index).trim();
+      const after = clause.slice(m.index + m[0].length);
+      // Skip sentence/clause-initial imperative English verb ("Grab scissors", "Grab firmly", "Grab the bowl").
+      // Brand uses at clause start ("Grab driver...", "Grab logo...") are already caught by CONTEXTUAL_GRAB_AFTER_RE.
+      if (!before) continue;
+      if (GRAB_ENGLISH_VERB_OBJECT_RE.test(after)) continue;
+      record(m[0], m.index);
+    }
+  }
+
+  return leaks;
+}
+
+function findScrubDuplicatePhrases(text: string): string[] {
+  // Replace quoted dialogue with a non-whitespace separator so phrases on opposite sides
+  // of a quote ("xe máy \"Tôi không đồng ý\" xe máy") never merge into a fake duplicate.
+  const masked = text.replace(QUOTED_DIALOGUE_MASK_RE, ' | ');
+  const re = new RegExp(SCRUB_DUPLICATE_PHRASE_RE.source, SCRUB_DUPLICATE_PHRASE_RE.flags);
+  const found: string[] = [];
+  const seen = new Set<string>();
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(masked)) !== null) {
+    const unitWords = m[1].toLowerCase().split(/[ \t]+/).filter(Boolean);
+    // Ignore 4x repetition of a single word ("đỏ đỏ đỏ đỏ", "từ từ từ từ") — not a compound noun scrub artifact.
+    if (new Set(unitWords).size <= 1) continue;
+    const raw = m[0].trim();
+    const key = raw.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      found.push(raw);
+    }
+  }
+  return found;
+}
+
 // The first semantic line of an image/video prompt should declare a text policy.
 const TEXT_POLICY_RE = /^(?:NO TEXT IN THE IMAGE\b|INTENTIONAL TEXT(?: IN THE IMAGE)?\s*:)/i;
 
@@ -165,7 +336,7 @@ export interface AuditPromptOptions {
  * advisory issues. Pure and side-effect free.
  */
 export function auditPrompt(prompt: string, opts: AuditPromptOptions = {}): PromptIssue[] {
-  const text = (prompt ?? '').trim();
+  const text = (typeof prompt === 'string' ? prompt : '').normalize('NFC').trim();
   if (!text) return [];
   const issues: PromptIssue[] = [];
 
@@ -243,6 +414,24 @@ export function auditPrompt(prompt: string, opts: AuditPromptOptions = {}): Prom
       severity: 'WARNING',
       message: `Tên tham chiếu "${spaced[0]}" bị tách bởi dấu cách; gộp lại thành @PascalCase (vd @CafeLadies).`,
       match: spaced[0],
+    });
+  }
+
+  for (const brand of findUnnegatedTrademarkLeaks(text)) {
+    issues.push({
+      code: 'TRADEMARK_LEAK',
+      severity: 'WARNING',
+      message: `Phát hiện tên thương hiệu "${brand}" trong prompt; hãy thay bằng mô tả chung không thương hiệu (Zero-Trademark) để tránh lỗi chính sách hoặc dính logo ngoài ý muốn.`,
+      match: brand,
+    });
+  }
+
+  for (const dup of findScrubDuplicatePhrases(text)) {
+    issues.push({
+      code: 'SCRUB_DUPLICATE_PHRASE',
+      severity: 'WARNING',
+      message: `Cụm từ "${dup}" bị lặp liên tiếp (thường do thay thế thương hiệu tự động); hãy rút gọn lại cho tự nhiên.`,
+      match: dup,
     });
   }
 

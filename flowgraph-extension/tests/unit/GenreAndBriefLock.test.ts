@@ -54,8 +54,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Section 6 — 23-Genre Intelligence System', () => {
-  const REQUIRED_23_GENRES: GenreId[] = [
+describe('Section 6 — 24-Genre Intelligence System', () => {
+  const REQUIRED_24_GENRES: GenreId[] = [
     'tutorial_howto',
     'cooking',
     'process_manufacturing',
@@ -77,20 +77,21 @@ describe('Section 6 — 23-Genre Intelligence System', () => {
     'music_video',
     'short_form_social',
     'episodic_series',
+    'reality_drama',
     'loop_animation',
     'abstract_experimental',
   ];
 
-  it('registers all 23 required genres with valid qualityWeights summing to 100 and leaves 18 core skills untouched', () => {
+  it('registers all 24 required genres with valid qualityWeights summing to 100 and leaves 18 core skills untouched', () => {
     expect(Object.keys(skillRegistry)).toHaveLength(18);
     expect(loadDirectorSkills(Object.keys(skillRegistry)).chars).toBeLessThanOrEqual(MAX_SKILL_CHARS);
 
     const profiles = listGenreProfiles();
-    expect(profiles).toHaveLength(23);
-    expect(ALL_GENRE_IDS).toEqual(REQUIRED_23_GENRES);
+    expect(profiles).toHaveLength(24);
+    expect(ALL_GENRE_IDS).toEqual(REQUIRED_24_GENRES);
 
     for (const profile of profiles) {
-      expect(REQUIRED_23_GENRES).toContain(profile.id);
+      expect(REQUIRED_24_GENRES).toContain(profile.id);
       expect(profile.label.length).toBeGreaterThan(2);
       expect(profile.aliases.length).toBeGreaterThanOrEqual(4);
       expect(profile.pacingPolicy.minShotSec).toBeLessThanOrEqual(profile.pacingPolicy.typicalShotSec);
@@ -103,8 +104,8 @@ describe('Section 6 — 23-Genre Intelligence System', () => {
     }
   });
 
-  it('resolves all 23 genres by direct ID and bilingual EN/VN prompts', () => {
-    for (const id of REQUIRED_23_GENRES) {
+  it('resolves all 24 genres by direct ID and bilingual EN/VN prompts', () => {
+    for (const id of REQUIRED_24_GENRES) {
       expect(resolveGenreProfile({ genre: id }).id).toBe(id);
     }
 
@@ -129,6 +130,7 @@ describe('Section 6 — 23-Genre Intelligence System', () => {
     expect(resolveGenreProfile({ prompt: 'MV ca nhạc concert performance beat-synced' }).id).toBe('music_video');
     expect(resolveGenreProfile({ prompt: 'Video ngắn TikTok viral hook 9:16' }).id).toBe('short_form_social');
     expect(resolveGenreProfile({ prompt: 'Chuỗi tập phim dài tập episodic web series season 1' }).id).toBe('episodic_series');
+    expect(resolveGenreProfile({ prompt: 'Làm kịch bản 12 cảnh drama đời thường nhân quả 9:16 namdrama' }).id).toBe('reality_drama');
     expect(resolveGenreProfile({ prompt: 'Seamless loop lofi animation vòng lặp vô tận' }).id).toBe('loop_animation');
     expect(resolveGenreProfile({ prompt: 'Abstract experimental avant-garde fluid simulation' }).id).toBe('abstract_experimental');
   });

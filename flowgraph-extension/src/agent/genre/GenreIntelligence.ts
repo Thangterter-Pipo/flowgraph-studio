@@ -22,6 +22,7 @@ export const ALL_GENRE_IDS = [
   'music_video',
   'short_form_social',
   'episodic_series',
+  'reality_drama',
   'loop_animation',
   'abstract_experimental',
 ] as const;
@@ -1652,6 +1653,109 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     selectiveRepairStrategy: 'Re-bind Film Bible reference anchors and enforce CreativeBriefLock canon across episode nodes',
   },
 
+  reality_drama: {
+    id: 'reality_drama',
+    label: 'Vietnamese Reality Drama & Karma Shorts (12-Scene 9:16)',
+    aliases: [
+      'reality_drama',
+      'reality drama',
+      'namdrama',
+      'nam drama',
+      'karma drama',
+      'moral drama',
+      'dramatic reality drama',
+      'drama 12 canh',
+      'drama doi thuong',
+      'drama nhan qua',
+      'drama dao ly',
+      'phim drama 9:16',
+      'lat keo dao ly',
+      'phim dao ly',
+    ],
+    defaultStoryStructure: 'twist',
+    narrativeStructure:
+      '3-Act 12-Scene Karma Arc (9:16 vertical): Act 1 Mồi Lửa (S01 calm anchor -> S02 true inciting hook -> S03 entitlement friction -> S04 dignified boundary) -> Act 2 Leo Thang (S05 smug defiance -> S06 confrontation -> S07 shameless denial -> S08 peak provocation) -> Act 3 Lật Kèo & Đạo Lý (S09 3rd-party pivot -> S10 decisive proof/status/empathy reversal -> S11 collapse or awakening -> S12 direct-to-camera two-clause comma-antithesis moral maxim)',
+    requiredContent: [
+      'fixed 3-character cast (P protagonist / A antagonist / C witness-catalyst-enforcer, <=3 Flow reference anchors)',
+      'Film Bible entityId-locked face, accurate age, hair, and Zero-Trademark wardrobe DNA per character (never fallback to Protagonist costume; never default children/elders to age 30)',
+      'authentic 1st-person Vietnamese spoken dialogue (1 speaker/shot, 12-16 words, zero digits spelled out in Vietnamese words, closed-mouth silent listeners)',
+      '3-act 12-scene karma reversal payoff ending with a direct-to-camera two-clause comma-antithesis moral maxim in S12',
+    ],
+    optionalContent: [
+      'single concrete proof prop (smartphone CCTV clip, printed bank statement, or paper deed — never slash/hoặc choices)',
+      'hidden-status authority reveal (chairman/boss/officer)',
+      'bystander social jury reaction beat',
+    ],
+    pacingPolicy: {
+      minShotSec: 6,
+      typicalShotSec: 8,
+      maxShotSec: 10,
+      allowsEllipsis: true,
+      allowsMontage: false,
+      allowsSurrealTransition: false,
+    },
+    actionComplexityPolicy: 'standard_narrative',
+    typicalShotTypes: [
+      '9:16 vertical eye-level medium setup (50mm)',
+      'over-the-shoulder medium close-up confrontation (85mm)',
+      'three-person wide-medium pivot (35mm)',
+      'intimate emotional close-up reaction & direct-to-camera S12 maxim (50mm/85mm)',
+    ],
+    modelPreferences: {
+      anchorModel: '🍌 Nano Banana 2',
+      draftVideoModel: 'Omni 1.2 Flash',
+      masterVideoModel: 'Veo 3.1 - Lite',
+      preferredStrategies: ['keyframe_i2v', 'reference', 'continuous'],
+    },
+    continuityRequirements: [
+      'Lock all 3 recurring characters (P/A/C) in Film Bible by entityId with explicit age, face, hair, regional voice accent, and Zero-Trademark wardrobe DNA so speakers never fall back to Protagonist costume or default age 30',
+      'Respect Google Flow <=3 reference cap per shot and i2v Start XOR Ref rule; use keyframe_i2v for 3-character blocking/unbranded sets, reference (1-2 Hero Refs) for dialogue close-ups, and videoLastFrame -> i2v (continuous) for same-space reactions',
+      'Match setting and lighting accurately to scene time-of-day (interior/night/dusk practical light; never hardcode natural daylight on night or indoor scenes)',
+      'Maintain 180-degree eyeline axis and locked character identity across all 12 scenes (Veo 3.1 - Lite 12x8s=96s without extend, or Omni 1.2 Flash 12x10s=120s)',
+    ],
+    cameraAndLightingConventions: [
+      'Vertical 9:16 live-action Vietnamese cinema framing with real optical lenses (35mm, 50mm, 85mm) and at most one smooth camera move per clip',
+      'Scene-accurate natural or motivated practical interior/night lighting matching exact time-of-day and location',
+      'Match shot framing and acting beat to actual speaker role and emotional tone rather than rigid villain pose templates',
+    ],
+    audioPolicy: {
+      mode: 'dialogue_plus_room_tone',
+      primaryFoley:
+        'Clean close-mic first-person Vietnamese spoken dialogue (1 speaker/shot, 12-16 words, consistent Northern/Southern accent per character) plus subtle diegetic room tone and street ambience only',
+      allowsBackgroundMusic: false,
+      allowsVoiceover: false,
+      forbiddenAudio: [
+        'per-clip background music or bass-drop stingers during multi-shot stitch',
+        '3rd-person narrator voiceover inside character lip-sync',
+        'overlapping simultaneous speakers',
+      ],
+    },
+    promptRequirements: [
+      'Enforce 1 speaker per shot with 12-16 words of 100% first-person Vietnamese dialogue (spell out all numbers in Vietnamese words, zero digits, never put 3rd-person stage directions inside quotes) and explicitly keep visible listeners closed-mouth',
+      'Use Zero-Trademark generic visual descriptions (unbranded leather handbag, unmarked sedan, blank storefront signage) and choose ONE concrete prop/action per shot with zero "hoặc" or "/" ambiguous choices',
+      'Plan Veo 3.1 - Lite 8s (cheapest 720p, 12x8s=96s, 0-2s setup / 2-6.5s speech / 6.5-8s silent reaction; never extend or 10s) OR Omni 1.2 Flash 10s (native 12x10s=120s), using Nano Banana 2 for Stage 1 Hero Refs and keeping every prompt <=1150 chars',
+      'Include clean-frame hygiene on every shot: no subtitles, no captions, no on-screen text, no logos, no watermarks, no background music',
+    ],
+    negativeConstraints: [
+      'Zero real commercial brand names, trademarks, or recognizable logos (no Chanel, Hermes, Gucci, iPhone, Mercedes, Petrolimex, Grab, etc.)',
+      'No 3rd-person stage directions or character-name narrator prefixes inside spoken lip-sync quotes',
+      'No ambiguous "hoặc" or "/" prop/action alternatives inside a single shot prompt',
+      'No baked-in subtitles, watermarks, digits in dialogue, per-clip BGM, or wrong-character costume fallback',
+    ],
+    qualityWeights: {
+      contentFidelity: 28,
+      configurationValidity: 16,
+      continuity: 25,
+      modelSuitability: 14,
+      executionReliability: 10,
+      costEfficiency: 7,
+    },
+    blockingDefects: ['identity_drift', 'actor_duplication', 'audio_mismatch', 'unexpected_text'],
+    repairableDefects: ['camera_discontinuity', 'duration_insufficient', 'incomplete_action'],
+    selectiveRepairStrategy:
+      'Lock P/A/C Character DNA + voice via Nano Banana 2 Hero Refs, rewrite any 3rd-person/brand-leaking/ambiguous dialogue shot cleanly within 12-16 Vietnamese words, and repair single failed clips in continue mode before Stitch',
+  },
+
   loop_animation: {
     id: 'loop_animation',
     label: 'Seamless Loop & Cyclic Animation',
@@ -1837,6 +1941,18 @@ const GENRE_SCORING_RULES: readonly GenreRule[] = [
   { id: 'documentary', pattern: /\b(?:documentary|docuseries|wildlife\s+doc|nature\s+documentary|reportage|observational\s+film|phim\s+tai\s+lieu|phong\s+su|kham\s+pha\s+thien\s+nhien|the\s+gioi\s+dong\s+vat)\b/, weight: 12 },
   { id: 'music_video', pattern: /\b(?:music\s+video|\bmv\b|lyric\s+video|beat[- ]sync(?:ed)?|concert\s+performance|mv\s+ca\s+nhac|video\s+ca\s+nhac)\b/, weight: 12 },
   { id: 'episodic_series', pattern: /\b(?:episodic|multi[- ]episode|web\s+series|episode\s+\d+|season\s+\d+|tap\s+phim|phim\s+dai\s+tap|chuoi\s+tap|bo\s+phim\s+nhieu\s+tap)\b/, weight: 11 },
+  {
+    id: 'reality_drama',
+    pattern:
+      /(?:^|[^a-z0-9])(?:nam[- _]?drama|reality[- _]?drama|karma[- _]?drama|moral[- _]?drama|drama\s+12\s+(?:phan\s+)?canh|12\s+(?:phan\s+)?canh\s+(?:drama|nhan\s+qua|dao\s+ly|doi\s+thuong)|drama\s+doi\s+thuong|drama\s+nhan\s+qua|drama\s+dao\s+ly|drama\s+lat\s+keo|lat\s+keo\s+dao\s+ly|phim\s+drama\s+(?:9:16|doc|doi\s+thuong|nhan\s+qua|12\s+(?:phan\s+)?canh)|tieu\s+pham\s+(?:nhan\s+qua|dao\s+ly)|chu\s+tich\s+gia\s+ngheo)(?=$|[^a-z0-9])/,
+    weight: 14,
+  },
+  {
+    id: 'reality_drama',
+    pattern:
+      /\b(?:drama\s+gia\s+dinh|phim\s+ngan\s+drama|phim\s+dao\s+ly|tieu\s+pham\s+(?:drama|doi\s+thuong)|bai\s+hoc\s+dao\s+duc)\b/,
+    weight: 10,
+  },
   { id: 'short_form_social', pattern: /\b(?:tiktok|instagram\s+reels|\breels\b|youtube\s+shorts|viral\s+short|video\s+ngan\s+tiktok|clip\s+xu\s+huong)\b/, weight: 10 },
   { id: 'abstract_experimental', pattern: /\b(?:abstract|experimental\s+film|avant[- ]garde|surreal(?:ist)?\s+art|fluid\s+simulation|generative\s+art|truu\s+tuong|thu\s+nghiem|sieu\s+thuc)\b/, weight: 12 },
   { id: 'cinematic_story', pattern: /\b(?:cinematic|short\s+film|narrative\s+film|noir|drama|phim\s+ngan|dien\s+anh|phim\s+truyen|chinh\s+kich)\b/, weight: 8 },
@@ -1855,7 +1971,7 @@ export function resolveGenreProfile(input: {
   prompt?: string;
   structure?: string;
 }): GenreProfile {
-  const rawGenre = (input?.genre || '').trim();
+  const rawGenre = (typeof input?.genre === 'string' ? input.genre : '').trim();
   const normalizedGenreId = rawGenre.toLowerCase().replace(/[\s-]+/g, '_');
 
   // Direct exact GenreId match
@@ -1864,8 +1980,8 @@ export function resolveGenreProfile(input: {
   }
 
   const foldedGenre = foldGenreText(rawGenre);
-  const foldedPrompt = foldGenreText(input?.prompt || '');
-  const foldedStructure = foldGenreText(input?.structure || '');
+  const foldedPrompt = foldGenreText(typeof input?.prompt === 'string' ? input.prompt : '');
+  const foldedStructure = foldGenreText(typeof input?.structure === 'string' ? input.structure : '');
   const combined = `${foldedGenre} ${foldedPrompt}`.trim();
 
   // Check alias exact match on input.genre when provided (excluding overloaded 'process_asmr')
@@ -1904,7 +2020,7 @@ export function resolveGenreProfile(input: {
     return GENRE_PROFILES.asmr;
   }
 
-  // Score across all 23 genres using genre hint (weighted 2x) + prompt text
+  // Score across all 24 genres using genre hint (weighted 2x) + prompt text
   const scores = new Map<GenreId, number>();
   for (const rule of GENRE_SCORING_RULES) {
     let score = 0;
