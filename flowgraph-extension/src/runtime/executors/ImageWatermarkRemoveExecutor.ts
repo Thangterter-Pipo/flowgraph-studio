@@ -75,6 +75,17 @@ export class ImageWatermarkRemoveExecutor implements NodeExecutor {
       const original = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
       const cleaned = await removeGeminiImageWatermark(original);
       abort();
+      if (typeof console !== 'undefined' && typeof console.info === 'function') {
+        console.info('[FlowGraph][ImageWatermark]', {
+          width: bitmap.width,
+          height: bitmap.height,
+          applied: cleaned.meta.applied,
+          engine: cleaned.meta.engine,
+          durationMs: cleaned.meta.durationMs,
+          detection: cleaned.meta.detection ?? null,
+          skipReason: cleaned.meta.skipReason ?? null,
+        });
+      }
       if (!cleaned.meta.applied) {
         // A valid source without a compatible Gemini overlay is not a processing
         // failure. Pass through the ORIGINAL media identity (no fake clean asset)

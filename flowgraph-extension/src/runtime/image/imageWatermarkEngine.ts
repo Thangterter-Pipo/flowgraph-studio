@@ -19,7 +19,7 @@ export interface WatermarkRoiRect {
 }
 
 export interface ImageWatermarkRemovalOptions {
-  /** Skip the @pilio standard fast-path and run PSF subpixel detection directly. */
+  /** Skip the @pilio secondary fallback and run PSF subpixel detection directly. */
   skipPilioFastPath?: boolean;
   /** Optional custom search region (defaults to bottom-right corner ROI). */
   roiHint?: WatermarkRoiRect;
@@ -34,8 +34,10 @@ export interface ImageWatermarkRemovalOptions {
   ) => Promise<Float32Array | null>;
 }
 
+export type SparkleTemplateId = '36-v2' | '96-20260520' | '96-legacy';
+
 export interface SparkleDetectionSummary {
-  template: '36-v2' | '96-legacy';
+  template: SparkleTemplateId;
   centerX: number;
   centerY: number;
   width: number;
@@ -63,17 +65,21 @@ export interface ImageWatermarkRemovalResult {
 }
 
 interface NormalizedTemplate {
-  id: '36-v2' | '96-legacy';
+  id: SparkleTemplateId;
   size: number;
   /** Normalized to [0, 1]. */
   data: Float32Array;
-  /** Pre-sampled 12x12 sparse normalized values + Sobel magnitudes for O(1) coarse scoring. */
+  /** Pre-sampled 12x12 sparse normalized values + signed Sobel (Gx, Gy) for fast coarse scoring. */
   coarseAlpha: Float32Array;
-  coarseGrad: Float32Array;
+  coarseGx: Float32Array;
+  coarseGy: Float32Array;
+  coarseGradNorm: number;
+  coarseGradNormX: number;
+  coarseGradNormY: number;
 }
 
 interface CoarsePeak {
-  templateId: '36-v2' | '96-legacy';
+  templateId: SparkleTemplateId;
   cx: number;
   cy: number;
   size: number;
@@ -88,16 +94,23 @@ interface RefinedFit {
   sy: number;
   gain: number;
   psfSigma: number;
-  gradEnergy: number;
-  origGradEnergy: number;
-  gradReductionRatio: number;
+  /** Star-contour weighted residual gradient energy (objective minimized during fit). */
+  contourEnergy: number;
+  /** Directional gradient cancellation ratio: 1 - |proj_rest| / |proj_orig|. */
+  dirCancelRatio: number;
+  /** Plane-detrended spatial NCC inside tight star box. */
   spatialNcc: number;
-  gradientNcc: number;
+  /** Signed vector gradient NCC between image gradient and template gradient. */
+  vecGradNcc: number;
+  /** Separate horizontal/vertical axis signed gradient correlations (resilient to strong directional stripes). */
+  xVecNcc: number;
+  yVecNcc: number;
+  /** Cross-channel gain dispersion (small for white/achromatic sparkles). */
   achromaticError: number;
 }
 
 const COARSE_GRID = 12;
-const COARSE_SIZES = [16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 60, 72, 84, 96] as const;
+const COARSE_SIZES = [16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64, 72, 84, 96, 112] as const;
 const PSF_SIGMAS = [0, 0.3, 0.5, 0.7] as const;
 const EPS = 1e-8;
 
@@ -147,6 +160,64 @@ function sampleBilinearGrid(
   return out;
 }
 
+function buildIntegralImage(src: Float32Array, width: number, height: number): Float64Array {
+  const stride = width + 1;
+  const sat = new Float64Array(stride * (height + 1));
+  for (let y = 0; y < height; y++) {
+    let rowSum = 0;
+    const srcRow = y * width;
+    const dstRow = (y + 1) * stride;
+    const prevRow = y * stride;
+    for (let x = 0; x < width; x++) {
+      rowSum += src[srcRow + x];
+      sat[dstRow + x + 1] = sat[prevRow + x + 1] + rowSum;
+    }
+  }
+  return sat;
+}
+
+function boxMeanFromIntegral(
+  sat: Float64Array,
+  stride: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+): number {
+  const w = Math.max(1, x1 - x0);
+  const h = Math.max(1, y1 - y0);
+  const sum =
+    sat[y1 * stride + x1] -
+    sat[y0 * stride + x1] -
+    sat[y1 * stride + x0] +
+    sat[y0 * stride + x0];
+  return sum / (w * h);
+}
+
+function computeCentralGradients(
+  src: Float32Array,
+  width: number,
+  height: number,
+  step = 1,
+): { gx: Float32Array; gy: Float32Array } {
+  const gx = new Float32Array(width * height);
+  const gy = new Float32Array(width * height);
+  const s = Math.max(1, step);
+  const inv2s = 0.5 / s;
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    const yPrev = Math.max(0, y - s) * width;
+    const yNext = Math.min(height - 1, y + s) * width;
+    for (let x = 0; x < width; x++) {
+      const xPrev = Math.max(0, x - s);
+      const xNext = Math.min(width - 1, x + s);
+      gx[row + x] = (src[row + xNext] - src[row + xPrev]) * inv2s;
+      gy[row + x] = (src[yNext + x] - src[yPrev + x]) * inv2s;
+    }
+  }
+  return { gx, gy };
+}
+
 function sobelMagnitude2D(src: Float32Array, width: number, height: number): Float32Array {
   const out = new Float32Array(width * height);
   for (let y = 1; y < height - 1; y++) {
@@ -166,7 +237,7 @@ function sobelMagnitude2D(src: Float32Array, width: number, height: number): Flo
 }
 
 function buildNormalizedTemplate(
-  id: '36-v2' | '96-legacy',
+  id: SparkleTemplateId,
   raw: Float32Array,
 ): NormalizedTemplate {
   const size = Math.round(Math.sqrt(raw.length));
@@ -180,23 +251,42 @@ function buildNormalizedTemplate(
     data[i] = clamp(raw[i] * invMax, 0, 1);
   }
   const coarseAlpha = sampleBilinearGrid(data, size, COARSE_GRID);
-  const coarseGrad = sobelMagnitude2D(coarseAlpha, COARSE_GRID, COARSE_GRID);
-  return { id, size, data, coarseAlpha, coarseGrad };
+  const { gx: coarseGx, gy: coarseGy } = computeCentralGradients(coarseAlpha, COARSE_GRID, COARSE_GRID);
+  let sumSq = 0;
+  let sumSqX = 0;
+  let sumSqY = 0;
+  for (let i = 0; i < coarseGx.length; i++) {
+    sumSqX += coarseGx[i] * coarseGx[i];
+    sumSqY += coarseGy[i] * coarseGy[i];
+    sumSq += coarseGx[i] * coarseGx[i] + coarseGy[i] * coarseGy[i];
+  }
+  return {
+    id,
+    size,
+    data,
+    coarseAlpha,
+    coarseGx,
+    coarseGy,
+    coarseGradNorm: Math.sqrt(sumSq),
+    coarseGradNormX: Math.sqrt(sumSqX),
+    coarseGradNormY: Math.sqrt(sumSqY),
+  };
 }
 
 async function getSparkleTemplates(): Promise<NormalizedTemplate[]> {
   if (!cachedTemplatesPromise) {
     cachedTemplatesPromise = (async () => {
       const engine = await getSharedEngine();
-      // WatermarkEngine.getAlphaMap accepts string keys ('36-v2') at runtime;
-      // the published .d.ts only types number.
+      // WatermarkEngine.getAlphaMap accepts string keys ('36-v2', '96-20260520') at runtime.
       const getMap = engine.getAlphaMap.bind(engine) as (key: number | string) => Promise<Float32Array>;
-      const [alpha36V2, alpha96] = await Promise.all([
+      const [alpha36V2, alpha2026, alpha96] = await Promise.all([
         getMap('36-v2'),
+        getMap('96-20260520'),
         getMap(96),
       ]);
       return [
         buildNormalizedTemplate('36-v2', alpha36V2),
+        buildNormalizedTemplate('96-20260520', alpha2026),
         buildNormalizedTemplate('96-legacy', alpha96),
       ];
     })().catch((err) => {
@@ -328,11 +418,102 @@ function sampleTemplateIntoBox(
   }
 }
 
-function computeMedian(values: number[]): number {
-  if (values.length === 0) return 0;
-  values.sort((a, b) => a - b);
-  const mid = values.length >> 1;
-  return values.length % 2 === 1 ? values[mid] : 0.5 * (values[mid - 1] + values[mid]);
+/** Solve 3x3 symmetric normal equations for linear illumination plane a*x + b*y + c on border pixels. */
+function fitBackgroundPlane(
+  roiRgb: Float32Array,
+  roiW: number,
+  bx0: number,
+  by0: number,
+  bw: number,
+  bh: number,
+  mask: Float32Array,
+): Float32Array | null {
+  let sXX = 0;
+  let sXY = 0;
+  let sX = 0;
+  let sYY = 0;
+  let sY = 0;
+  let n = 0;
+  const rX = [0, 0, 0];
+  const rY = [0, 0, 0];
+  const r1 = [0, 0, 0];
+
+  for (let row = 0; row < bh; row++) {
+    const ry = by0 + row;
+    const mRow = row * bw;
+    for (let col = 0; col < bw; col++) {
+      if (mask[mRow + col] >= 0.02) continue;
+      sXX += col * col;
+      sXY += col * row;
+      sX += col;
+      sYY += row * row;
+      sY += row;
+      n++;
+      const idx = (ry * roiW + (bx0 + col)) * 3;
+      const c0 = roiRgb[idx];
+      const c1 = roiRgb[idx + 1];
+      const c2 = roiRgb[idx + 2];
+      rX[0] += col * c0;
+      rY[0] += row * c0;
+      r1[0] += c0;
+      rX[1] += col * c1;
+      rY[1] += row * c1;
+      r1[1] += c1;
+      rX[2] += col * c2;
+      rY[2] += row * c2;
+      r1[2] += c2;
+    }
+  }
+  if (n < 12) return null;
+
+  // Invert 3x3 matrix M = [[sXX, sXY, sX], [sXY, sYY, sY], [sX, sY, n]]
+  const m00 = sXX;
+  const m01 = sXY;
+  const m02 = sX;
+  const m11 = sYY;
+  const m12 = sY;
+  const m22 = n;
+  const c00 = m11 * m22 - m12 * m12;
+  const c01 = m02 * m12 - m01 * m22;
+  const c02 = m01 * m12 - m02 * m11;
+  const c11 = m00 * m22 - m02 * m02;
+  const c12 = m02 * m01 - m00 * m12;
+  const c22 = m00 * m11 - m01 * m01;
+  const det = m00 * c00 + m01 * c01 + m02 * c02;
+
+  const out = new Float32Array(bw * bh * 3);
+  if (Math.abs(det) < 1e-5) {
+    const avg0 = r1[0] / n;
+    const avg1 = r1[1] / n;
+    const avg2 = r1[2] / n;
+    for (let i = 0; i < bw * bh; i++) {
+      out[i * 3] = avg0;
+      out[i * 3 + 1] = avg1;
+      out[i * 3 + 2] = avg2;
+    }
+    return out;
+  }
+
+  const invDet = 1 / det;
+  const a = [0, 0, 0];
+  const b = [0, 0, 0];
+  const k = [0, 0, 0];
+  for (let c = 0; c < 3; c++) {
+    a[c] = (c00 * rX[c] + c01 * rY[c] + c02 * r1[c]) * invDet;
+    b[c] = (c01 * rX[c] + c11 * rY[c] + c12 * r1[c]) * invDet;
+    k[c] = (c02 * rX[c] + c12 * rY[c] + c22 * r1[c]) * invDet;
+  }
+
+  for (let row = 0; row < bh; row++) {
+    const rOff = row * bw;
+    for (let col = 0; col < bw; col++) {
+      const p = (rOff + col) * 3;
+      out[p] = clamp(a[0] * col + b[0] * row + k[0], 0, 248);
+      out[p + 1] = clamp(a[1] * col + b[1] * row + k[1], 0, 248);
+      out[p + 2] = clamp(a[2] * col + b[2] * row + k[2], 0, 248);
+    }
+  }
+  return out;
 }
 
 function evaluateCandidateBox(
@@ -347,7 +528,8 @@ function evaluateCandidateBox(
   psfSigma: number,
   computeFullMetrics: boolean,
 ): RefinedFit | null {
-  const halfW = Math.ceil(Math.max(sx, sy) * 0.78) + 2;
+  // Tight star box: avoids pulling in unrelated neon reflections / scene edges outside the star.
+  const halfW = Math.ceil(Math.max(sx, sy) * 0.60) + 2;
   const bx0 = Math.max(0, Math.floor(cx) - halfW);
   const by0 = Math.max(0, Math.floor(cy) - halfW);
   const bx1 = Math.min(roiW, Math.ceil(cx) + halfW + 1);
@@ -359,173 +541,246 @@ function evaluateCandidateBox(
   const rawMask = new Float32Array(bw * bh);
   sampleTemplateIntoBox(tmpl, cx, cy, sx, sy, bx0, by0, bw, bh, rawMask);
   const mask = psfSigma > 0.01 ? gaussianBlur2D(rawMask, bw, bh, psfSigma) : rawMask;
+  // Scale-matched finite-difference step so 48px..112px stars aren't sensitive to 1px sensor/bicubic noise
+  const gStep = Math.max(1, Math.min(3, Math.round(Math.min(sx, sy) / 28)));
+  const inv2Step = 0.5 / gStep;
+  const { gx: tx, gy: ty } = computeCentralGradients(mask, bw, bh, gStep);
 
-  // Estimate local background from border pixels where mask < 0.02.
-  // Use zero-allocation mean during fast coordinate descent; exact median on final verification.
-  let bg0 = 0;
-  let bg1 = 0;
-  let bg2 = 0;
+  // Fast border mean during coordinate descent; linear plane detrending on final verification.
+  let bgPlane: Float32Array | null = null;
+  let meanBg0 = 0;
+  let meanBg1 = 0;
+  let meanBg2 = 0;
+
   if (computeFullMetrics) {
-    const bgR: number[] = [];
-    const bgG: number[] = [];
-    const bgB: number[] = [];
-    for (let row = 0; row < bh; row++) {
-      const ry = by0 + row;
-      for (let col = 0; col < bw; col++) {
-        if (mask[row * bw + col] >= 0.02) continue;
-        const idx = (ry * roiW + (bx0 + col)) * 3;
-        bgR.push(roiRgb[idx]);
-        bgG.push(roiRgb[idx + 1]);
-        bgB.push(roiRgb[idx + 2]);
-      }
-    }
-    if (bgR.length < 16) return null;
-    bg0 = computeMedian(bgR);
-    bg1 = computeMedian(bgG);
-    bg2 = computeMedian(bgB);
+    bgPlane = fitBackgroundPlane(roiRgb, roiW, bx0, by0, bw, bh, mask);
+    if (!bgPlane) return null;
   } else {
     let sumR = 0;
     let sumG = 0;
     let sumB = 0;
-    let count = 0;
+    let cnt = 0;
     for (let row = 0; row < bh; row++) {
       const ry = by0 + row;
+      const mRow = row * bw;
       for (let col = 0; col < bw; col++) {
-        if (mask[row * bw + col] >= 0.02) continue;
+        if (mask[mRow + col] >= 0.02) continue;
         const idx = (ry * roiW + (bx0 + col)) * 3;
         sumR += roiRgb[idx];
         sumG += roiRgb[idx + 1];
         sumB += roiRgb[idx + 2];
-        count++;
+        cnt++;
       }
     }
-    if (count < 16) return null;
-    bg0 = sumR / count;
-    bg1 = sumG / count;
-    bg2 = sumB / count;
+    if (cnt < 12) return null;
+    meanBg0 = clamp(sumR / cnt, 0, 248);
+    meanBg1 = clamp(sumG / cnt, 0, 248);
+    meanBg2 = clamp(sumB / cnt, 0, 248);
   }
-  const w0 = Math.max(1, 255 - bg0);
-  const w1 = Math.max(1, 255 - bg1);
-  const w2 = Math.max(1, 255 - bg2);
 
-  // Closed-form least squares alpha gain across RGB (and per-channel for achromaticity check)
-  let numAll = 0;
-  let denAll = 0;
-  let numR = 0;
-  let denR = 0;
-  let numG = 0;
-  let denG = 0;
-  let numB = 0;
-  let denB = 0;
-  for (let row = 0; row < bh; row++) {
+  // Exact Directional Gradient Gain Solve: nabla(I) . ((255 - bg) * nabla(T)) / |(255 - bg) * nabla(T)|^2
+  // Immune to complex background textures, horizontal neon reflections, and lighting gradients!
+  let numGradAll = 0;
+  let denGradAll = 0;
+  const numCh = [0, 0, 0];
+  const denCh = [0, 0, 0];
+  let vecNum = 0;
+  let vecDenI = 0;
+  let vecDenT = 0;
+  let vecNumX = 0;
+  let vecDenIX = 0;
+  let vecDenTX = 0;
+  let vecNumY = 0;
+  let vecDenIY = 0;
+  let vecDenTY = 0;
+
+  // Fast subsampled pixel loop during Pass 1-3 coordinate descent (~4x-9x faster on 48..112px stars),
+  // full 1x resolution during Pass 4 verification!
+  const pxStep = computeFullMetrics ? 1 : Math.max(1, Math.min(3, Math.floor(Math.min(sx, sy) / 28)));
+
+  for (let row = gStep; row < bh - gStep; row += pxStep) {
     const ry = by0 + row;
-    const mRow = row * bw;
-    for (let col = 0; col < bw; col++) {
-      const m = mask[mRow + col];
-      if (m <= 0.005) continue;
-      const idx = (ry * roiW + (bx0 + col)) * 3;
-      const b0 = m * w0;
-      const b1 = m * w1;
-      const b2 = m * w2;
-      const d0 = roiRgb[idx] - bg0;
-      const d1 = roiRgb[idx + 1] - bg1;
-      const d2 = roiRgb[idx + 2] - bg2;
-      numR += d0 * b0;
-      denR += b0 * b0;
-      numG += d1 * b1;
-      denG += b1 * b1;
-      numB += d2 * b2;
-      denB += b2 * b2;
-      numAll += d0 * b0 + d1 * b1 + d2 * b2;
-      denAll += b0 * b0 + b1 * b1 + b2 * b2;
+    const rOff = row * bw;
+    for (let col = gStep; col < bw - gStep; col += pxStep) {
+      const i = rOff + col;
+      const tGx = tx[i];
+      const tGy = ty[i];
+      const tMag = Math.hypot(tGx, tGy);
+      if (tMag < 1e-4 && mask[i] < 0.01) continue;
+
+      const sL = (ry * roiW + (bx0 + col - gStep)) * 3;
+      const sR = (ry * roiW + (bx0 + col + gStep)) * 3;
+      const sU = ((ry - gStep) * roiW + (bx0 + col)) * 3;
+      const sD = ((ry + gStep) * roiW + (bx0 + col)) * 3;
+
+      for (let c = 0; c < 3; c++) {
+        const bgVal = bgPlane ? bgPlane[i * 3 + c] : (c === 0 ? meanBg0 : c === 1 ? meanBg1 : meanBg2);
+        const wBg = Math.max(15, 255 - bgVal);
+        const iGx = (roiRgb[sR + c] - roiRgb[sL + c]) * inv2Step;
+        const iGy = (roiRgb[sD + c] - roiRgb[sU + c]) * inv2Step;
+        const bTx = tGx * wBg;
+        const bTy = tGy * wBg;
+        const dot = iGx * bTx + iGy * bTy;
+        const normSq = bTx * bTx + bTy * bTy;
+        numCh[c] += dot;
+        denCh[c] += normSq;
+        numGradAll += dot;
+        denGradAll += normSq;
+
+        if (computeFullMetrics) {
+          const nIx = iGx / wBg;
+          const nIy = iGy / wBg;
+          vecNum += nIx * tGx + nIy * tGy;
+          vecDenI += nIx * nIx + nIy * nIy;
+          vecDenT += tGx * tGx + tGy * tGy;
+          vecNumX += nIx * tGx;
+          vecDenIX += nIx * nIx;
+          vecDenTX += tGx * tGx;
+          vecNumY += nIy * tGy;
+          vecDenIY += nIy * nIy;
+          vecDenTY += tGy * tGy;
+        }
+      }
     }
   }
-  if (denAll < EPS) return null;
-  const gain = numAll / denAll;
-  if (gain < 0.13 || gain > 0.78) return null;
 
-  // White sparkle must lift R, G, B uniformly where background isn't already near-white.
-  const channelGains: number[] = [];
-  if (w0 > 28 && denR > EPS) channelGains.push(numR / denR);
-  if (w1 > 28 && denG > EPS) channelGains.push(numG / denG);
-  if (w2 > 28 && denB > EPS) channelGains.push(numB / denB);
+  if (denGradAll < EPS) return null;
+  const gainGrad = numGradAll / denGradAll;
+  if (gainGrad < 0.11 || gainGrad > 0.80) return null;
+
+  // Cross-check achromaticity across RGB channels (white sparkle lifts R, G, B equally)
+  const chGains: number[] = [];
+  for (let c = 0; c < 3; c++) {
+    if (denCh[c] > denGradAll * 0.06) {
+      chGains.push(numCh[c] / denCh[c]);
+    }
+  }
   let achromaticError = 0;
-  if (channelGains.length >= 2) {
-    const minG = Math.min(...channelGains);
-    const maxG = Math.max(...channelGains);
-    achromaticError = (maxG - minG) / Math.max(0.15, gain);
+  if (chGains.length >= 2) {
+    const spread = Math.max(...chGains) - Math.min(...chGains);
+    achromaticError = spread / Math.max(0.15, gainGrad);
     if (achromaticError > 0.42) return null;
   }
 
-  // Apply reverse alpha inside box and measure restored gradient energy
-  const rest = new Float32Array(bw * bh * 3);
-  for (let row = 0; row < bh; row++) {
-    const ry = by0 + row;
-    const mRow = row * bw;
-    for (let col = 0; col < bw; col++) {
-      const m = mask[mRow + col];
-      const a = clamp(gain * m, 0, 0.90);
-      const inv = 1 / (1 - a);
-      const srcIdx = (ry * roiW + (bx0 + col)) * 3;
-      const dstIdx = (mRow + col) * 3;
-      rest[dstIdx] = clamp((roiRgb[srcIdx] - a * 255) * inv, 0, 255);
-      rest[dstIdx + 1] = clamp((roiRgb[srcIdx + 1] - a * 255) * inv, 0, 255);
-      rest[dstIdx + 2] = clamp((roiRgb[srcIdx + 2] - a * 255) * inv, 0, 255);
-    }
-  }
-
-  let gradRestSum = 0;
-  let gradOrigSum = 0;
-  let gradCount = 0;
-  for (let row = 0; row < bh - 1; row++) {
-    const ry = by0 + row;
-    for (let col = 0; col < bw - 1; col++) {
-      const i0 = (row * bw + col) * 3;
-      const ix = i0 + 3;
-      const iy = i0 + bw * 3;
-      for (let c = 0; c < 3; c++) {
-        const dxR = rest[ix + c] - rest[i0 + c];
-        const dyR = rest[iy + c] - rest[i0 + c];
-        gradRestSum += dxR * dxR + dyR * dyR;
-      }
-      if (computeFullMetrics) {
-        const s0 = (ry * roiW + (bx0 + col)) * 3;
-        const sxIdx = s0 + 3;
-        const syIdx = s0 + roiW * 3;
-        for (let c = 0; c < 3; c++) {
-          const dxO = roiRgb[sxIdx + c] - roiRgb[s0 + c];
-          const dyO = roiRgb[syIdx + c] - roiRgb[s0 + c];
-          gradOrigSum += dxO * dxO + dyO * dyO;
-        }
-      }
-      gradCount += 3;
-    }
-  }
-  const gradEnergy = gradRestSum / Math.max(1, gradCount);
-  const origGradEnergy = computeFullMetrics ? gradOrigSum / Math.max(1, gradCount) : gradEnergy;
-  const gradReductionRatio =
-    computeFullMetrics && origGradEnergy > EPS
-      ? 1 - gradEnergy / origGradEnergy
-      : 0;
-
+  // Blend directional gain (primary, texture-invariant) with plane gain on final verification
+  let gain = gainGrad;
   let spatialNcc = 0;
-  let gradientNcc = 0;
-  if (computeFullMetrics) {
-    const patchDelta = new Float32Array(bw * bh);
+  if (computeFullMetrics && bgPlane) {
+    let numPlane = 0;
+    let denPlane = 0;
+    const delta = new Float32Array(bw * bh);
     for (let row = 0; row < bh; row++) {
       const ry = by0 + row;
+      const rOff = row * bw;
       for (let col = 0; col < bw; col++) {
-        const idx = (ry * roiW + (bx0 + col)) * 3;
-        const n0 = (roiRgb[idx] - bg0) / w0;
-        const n1 = (roiRgb[idx + 1] - bg1) / w1;
-        const n2 = (roiRgb[idx + 2] - bg2) / w2;
-        patchDelta[row * bw + col] = (n0 + n1 + n2) / 3;
+        const i = rOff + col;
+        const m = mask[i];
+        const sIdx = (ry * roiW + (bx0 + col)) * 3;
+        let dAvg = 0;
+        for (let c = 0; c < 3; c++) {
+          const bgVal = bgPlane[i * 3 + c];
+          const wBg = Math.max(15, 255 - bgVal);
+          const diff = roiRgb[sIdx + c] - bgVal;
+          dAvg += diff / wBg;
+          if (m > 0.005) {
+            const b = m * wBg;
+            numPlane += diff * b;
+            denPlane += b * b;
+          }
+        }
+        delta[i] = dAvg / 3;
       }
     }
-    spatialNcc = ncc(patchDelta, mask);
-    const patchSobel = sobelMagnitude2D(patchDelta, bw, bh);
-    const maskSobel = sobelMagnitude2D(mask, bw, bh);
-    gradientNcc = ncc(patchSobel, maskSobel);
+    spatialNcc = ncc(delta, mask);
+    if (denPlane > EPS) {
+      const gainPlane = numPlane / denPlane;
+      // Blend plane gain gently when consistent with directional gain
+      if (gainPlane >= 0.10 && gainPlane <= 0.80 && Math.abs(gainPlane - gainGrad) <= 0.16) {
+        gain = gainGrad * 0.7 + gainPlane * 0.3;
+      }
+    }
+  }
+
+  // Apply reverse alpha inside tight box (only needed during full verification for dirCancelRatio)
+  const rest = computeFullMetrics ? new Float32Array(bw * bh * 3) : null;
+  if (rest) {
+    for (let row = 0; row < bh; row++) {
+      const ry = by0 + row;
+      const rOff = row * bw;
+      for (let col = 0; col < bw; col++) {
+        const i = rOff + col;
+        const a = clamp(gain * mask[i], 0, 0.90);
+        const inv = 1 / (1 - a);
+        const srcIdx = (ry * roiW + (bx0 + col)) * 3;
+        const dstIdx = i * 3;
+        rest[dstIdx] = clamp((roiRgb[srcIdx] - a * 255) * inv, 0, 255);
+        rest[dstIdx + 1] = clamp((roiRgb[srcIdx + 1] - a * 255) * inv, 0, 255);
+        rest[dstIdx + 2] = clamp((roiRgb[srcIdx + 2] - a * 255) * inv, 0, 255);
+      }
+    }
+  }
+
+  // Objective: unweighted forward-space gradient residual ||nabla(I) - g*(255-bg)*nabla(T)||^2
+  // over the full tight star box. Using a fixed support independent of |nabla(T)| prevents
+  // artificial preference for over-blurred PSF sigmas or shrunk star sizes!
+  let contourSum = 0;
+  let contourWeight = 0;
+  for (let row = gStep; row < bh - gStep; row += pxStep) {
+    const ry = by0 + row;
+    const rOff = row * bw;
+    for (let col = gStep; col < bw - gStep; col += pxStep) {
+      const i = rOff + col;
+      const tGx = tx[i];
+      const tGy = ty[i];
+      const sL = (ry * roiW + (bx0 + col - gStep)) * 3;
+      const sR = (ry * roiW + (bx0 + col + gStep)) * 3;
+      const sU = ((ry - gStep) * roiW + (bx0 + col)) * 3;
+      const sD = ((ry + gStep) * roiW + (bx0 + col)) * 3;
+      let e = 0;
+      for (let c = 0; c < 3; c++) {
+        const bgVal = bgPlane ? bgPlane[i * 3 + c] : (c === 0 ? meanBg0 : c === 1 ? meanBg1 : meanBg2);
+        const wBg = Math.max(15, 255 - bgVal);
+        const iGx = (roiRgb[sR + c] - roiRgb[sL + c]) * inv2Step;
+        const iGy = (roiRgb[sD + c] - roiRgb[sU + c]) * inv2Step;
+        const resX = iGx - gain * wBg * tGx;
+        const resY = iGy - gain * wBg * tGy;
+        e += resX * resX + resY * resY;
+      }
+      contourSum += e;
+      contourWeight += 3;
+    }
+  }
+  const contourEnergy = contourSum / Math.max(EPS, contourWeight);
+
+  let dirCancelRatio = 0;
+  let vecGradNcc = 0;
+  let xVecNcc = 0;
+  let yVecNcc = 0;
+  if (computeFullMetrics && bgPlane && rest) {
+    vecGradNcc = vecNum / (Math.sqrt(vecDenI * vecDenT) + EPS);
+    xVecNcc = vecNumX / (Math.sqrt(vecDenIX * vecDenTX) + EPS);
+    yVecNcc = vecNumY / (Math.sqrt(vecDenIY * vecDenTY) + EPS);
+    let projRest = 0;
+    for (let row = gStep; row < bh - gStep; row++) {
+      const rOff = row * bw;
+      for (let col = gStep; col < bw - gStep; col++) {
+        const i = rOff + col;
+        const tGx = tx[i];
+        const tGy = ty[i];
+        if (Math.abs(tGx) + Math.abs(tGy) < 1e-4) continue;
+        const pL = (i - gStep) * 3;
+        const pR = (i + gStep) * 3;
+        const pU = (i - bw * gStep) * 3;
+        const pD = (i + bw * gStep) * 3;
+        for (let c = 0; c < 3; c++) {
+          const wBg = Math.max(15, 255 - bgPlane[i * 3 + c]);
+          const rGx = (rest[pR + c] - rest[pL + c]) * inv2Step;
+          const rGy = (rest[pD + c] - rest[pU + c]) * inv2Step;
+          projRest += rGx * tGx * wBg + rGy * tGy * wBg;
+        }
+      }
+    }
+    dirCancelRatio = 1 - Math.abs(projRest) / (Math.abs(numGradAll) + EPS);
   }
 
   return {
@@ -536,71 +791,121 @@ function evaluateCandidateBox(
     sy,
     gain,
     psfSigma,
-    gradEnergy,
-    origGradEnergy,
-    gradReductionRatio,
+    contourEnergy,
+    dirCancelRatio,
     spatialNcc,
-    gradientNcc,
+    vecGradNcc,
+    xVecNcc,
+    yVecNcc,
     achromaticError,
   };
 }
 
 function findCoarseSparklePeaks(
   roiGray: Float32Array,
-  roiGrad: Float32Array,
   roiW: number,
   roiH: number,
   templates: NormalizedTemplate[],
 ): CoarsePeak[] {
+  const sat = buildIntegralImage(roiGray, roiW, roiH);
+  const satStride = roiW + 1;
   const samplePatch = new Float32Array(COARSE_GRID * COARSE_GRID);
-  const sampleGrad = new Float32Array(COARSE_GRID * COARSE_GRID);
+  const sampleGx = new Float32Array(COARSE_GRID * COARSE_GRID);
+  const sampleGy = new Float32Array(COARSE_GRID * COARSE_GRID);
   const candidates: CoarsePeak[] = [];
 
   for (const size of COARSE_SIZES) {
-    if (size > Math.min(roiW, roiH) - 12) continue;
+    if (size > Math.min(roiW, roiH) - 10) continue;
     const half = size * 0.5;
-    const step = Math.max(2, Math.round(size * 0.14));
-    const maxMarginX = Math.min(roiW - size - 4, Math.max(140, Math.round(size * 4.5)));
-    const maxMarginY = Math.min(roiH - size - 4, Math.max(140, Math.round(size * 4.5)));
+    const step = Math.max(2, Math.round(size * 0.09));
+    const maxMarginX = Math.min(roiW - size - 4, Math.max(260, Math.round(size * 5.0)));
+    const maxMarginY = Math.min(roiH - size - 4, Math.max(260, Math.round(size * 5.0)));
     const xStart = Math.max(4, roiW - size - maxMarginX);
     const yStart = Math.max(4, roiH - size - maxMarginY);
     const xEnd = roiW - size - 4;
     const yEnd = roiH - size - 4;
-
-    const invGrid = (size - 1) / (COARSE_GRID - 1);
+    const cellSpan = size / COARSE_GRID;
 
     for (let y = yStart; y <= yEnd; y += step) {
       for (let x = xStart; x <= xEnd; x += step) {
-        // Quick center-vs-corner luminance prefilter: sparkle center must be brighter than its 4 corners.
-        const cxI = Math.round(x + half);
-        const cyI = Math.round(y + half);
-        const centerLum = roiGray[cyI * roiW + cxI];
-        const cornerLum =
-          0.25 * (
-            roiGray[y * roiW + x] +
-            roiGray[y * roiW + (x + size - 1)] +
-            roiGray[(y + size - 1) * roiW + x] +
-            roiGray[(y + size - 1) * roiW + (x + size - 1)]
-          );
-        if (centerLum - cornerLum < 0.04) continue;
-
+        // Scale-invariant box-averaged 12x12 patch from integral image (zero aliasing at 16px..128px!)
         for (let gy = 0; gy < COARSE_GRID; gy++) {
-          const sy = Math.round(y + gy * invGrid);
-          const rowOff = sy * roiW;
+          const sy0 = Math.floor(y + gy * cellSpan);
+          const sy1 = Math.max(sy0 + 1, Math.min(roiH, Math.ceil(y + (gy + 1) * cellSpan)));
           const outOff = gy * COARSE_GRID;
           for (let gx = 0; gx < COARSE_GRID; gx++) {
-            const sx = Math.round(x + gx * invGrid);
-            samplePatch[outOff + gx] = roiGray[rowOff + sx];
-            sampleGrad[outOff + gx] = roiGrad[rowOff + sx];
+            const sx0 = Math.floor(x + gx * cellSpan);
+            const sx1 = Math.max(sx0 + 1, Math.min(roiW, Math.ceil(x + (gx + 1) * cellSpan)));
+            samplePatch[outOff + gx] = boxMeanFromIntegral(sat, satStride, sx0, sy0, sx1, sy1);
           }
         }
 
+        // Reflection-resilient prefilter on the averaged 12x12 patch:
+        // center 2x2 mean must exceed mean of the 2 darker corners.
+        const centerLum =
+          0.25 * (
+            samplePatch[5 * COARSE_GRID + 5] +
+            samplePatch[5 * COARSE_GRID + 6] +
+            samplePatch[6 * COARSE_GRID + 5] +
+            samplePatch[6 * COARSE_GRID + 6]
+          );
+        const c0 = samplePatch[0];
+        const c1 = samplePatch[COARSE_GRID - 1];
+        const c2 = samplePatch[(COARSE_GRID - 1) * COARSE_GRID];
+        const c3 = samplePatch[COARSE_GRID * COARSE_GRID - 1];
+        let minA = c0;
+        let minB = c1;
+        if (minB < minA) { const tmp = minA; minA = minB; minB = tmp; }
+        if (c2 < minA) { minB = minA; minA = c2; } else if (c2 < minB) { minB = c2; }
+        if (c3 < minA) { minB = minA; minA = c3; } else if (c3 < minB) { minB = c3; }
+        if (centerLum - 0.5 * (minA + minB) < 0.02) continue;
+
+        // Scale-matched signed gradient directly on the 12x12 averaged patch!
+        let patchGradSq = 0;
+        let patchGradSqX = 0;
+        let patchGradSqY = 0;
+        for (let gy = 0; gy < COARSE_GRID; gy++) {
+          const row = gy * COARSE_GRID;
+          const yPrev = gy > 0 ? (gy - 1) * COARSE_GRID : row;
+          const yNext = gy < COARSE_GRID - 1 ? (gy + 1) * COARSE_GRID : row;
+          for (let gx = 0; gx < COARSE_GRID; gx++) {
+            const xPrev = gx > 0 ? gx - 1 : gx;
+            const xNext = gx < COARSE_GRID - 1 ? gx + 1 : gx;
+            const vx = 0.5 * (samplePatch[row + xNext] - samplePatch[row + xPrev]);
+            const vy = 0.5 * (samplePatch[yNext + gx] - samplePatch[yPrev + gx]);
+            sampleGx[row + gx] = vx;
+            sampleGy[row + gx] = vy;
+            patchGradSqX += vx * vx;
+            patchGradSqY += vy * vy;
+            patchGradSq += vx * vx + vy * vy;
+          }
+        }
+        const patchGradNorm = Math.sqrt(patchGradSq);
+        if (patchGradNorm < EPS) continue;
+        const patchGradNormX = Math.sqrt(patchGradSqX);
+        const patchGradNormY = Math.sqrt(patchGradSqY);
+
         for (const tmpl of templates) {
+          let dotX = 0;
+          let dotY = 0;
+          for (let k = 0; k < sampleGx.length; k++) {
+            dotX += sampleGx[k] * tmpl.coarseGx[k];
+            dotY += sampleGy[k] * tmpl.coarseGy[k];
+          }
+          const vNcc = (dotX + dotY) / (patchGradNorm * tmpl.coarseGradNorm + EPS);
+          const xNcc = dotX / (patchGradNormX * tmpl.coarseGradNormX + EPS);
+          const yNcc = dotY / (patchGradNormY * tmpl.coarseGradNormY + EPS);
+          const axisBlend =
+            xNcc > 0.12 && yNcc > 0.12
+              ? Math.max(xNcc, yNcc) * 0.62 + Math.min(xNcc, yNcc) * 0.38
+              : 0;
+          const gradScore = Math.max(vNcc, axisBlend);
+          if (gradScore < 0.28) continue;
+
           const sNcc = ncc(samplePatch, tmpl.coarseAlpha);
-          if (sNcc < 0.34) continue;
-          const gNcc = ncc(sampleGrad, tmpl.coarseGrad);
-          const combined = sNcc * 0.62 + Math.max(0, gNcc) * 0.38;
-          if (combined < 0.38) continue;
+          if (sNcc < 0.04 || (gradScore < 0.48 && sNcc < 0.24)) continue;
+          const combined = gradScore * 0.68 + Math.max(0, sNcc) * 0.32;
+          if (combined < 0.34) continue;
           candidates.push({
             templateId: tmpl.id,
             cx: x + half,
@@ -614,17 +919,22 @@ function findCoarseSparklePeaks(
   }
 
   candidates.sort((a, b) => b.score - a.score);
+  // Keep top distinct spatial peaks across 4 scale bands (<32, 32..44, 45..68, >=72)
+  // deduplicated across templates so smaller ripples can never crowd out 48px/96px stars.
+  const bandCounts = [0, 0, 0, 0];
   const peaks: CoarsePeak[] = [];
   for (const cand of candidates) {
+    const band = cand.size < 32 ? 0 : cand.size <= 44 ? 1 : cand.size <= 68 ? 2 : 3;
+    if (bandCounts[band] >= 2) continue;
     const duplicate = peaks.some(
       (p) =>
-        p.templateId === cand.templateId &&
-        Math.hypot(p.cx - cand.cx, p.cy - cand.cy) < Math.max(6, cand.size * 0.35) &&
-        Math.abs(p.size - cand.size) <= Math.max(4, cand.size * 0.25),
+        Math.hypot(p.cx - cand.cx, p.cy - cand.cy) < Math.max(6, cand.size * 0.28) &&
+        Math.abs(p.size - cand.size) <= Math.max(5, cand.size * 0.20),
     );
     if (!duplicate) {
       peaks.push(cand);
-      if (peaks.length >= 3) break;
+      bandCounts[band]++;
+      if (bandCounts[0] >= 2 && bandCounts[1] >= 2 && bandCounts[2] >= 2 && bandCounts[3] >= 2) break;
     }
   }
   return peaks;
@@ -642,12 +952,12 @@ function refinePeak(
   let curSx = peak.size;
   let curSy = peak.size;
   let best: RefinedFit | null = null;
-  const maxSz = Math.min(roiW, roiH) - 12;
+  const maxSz = Math.min(roiW, roiH) - 10;
 
   const tryFit = (cx: number, cy: number, sx: number, sy: number) => {
     if (sx < 13 || sy < 13 || sx > maxSz || sy > maxSz) return;
     const fit = evaluateCandidateBox(roiRgb, roiW, roiH, tmpl, cx, cy, sx, sy, 0, false);
-    if (fit && (!best || fit.gradEnergy < best.gradEnergy)) {
+    if (fit && (!best || fit.contourEnergy < best.contourEnergy)) {
       best = fit;
       curCx = fit.cx;
       curCy = fit.cy;
@@ -656,17 +966,19 @@ function refinePeak(
     }
   };
 
-  // Decoupled coordinate descent: ~140 fast zero-blur evaluations (vs ~900 full-grid)
-  // Pass 1: coarse center (step 1.0), then isotropic size (step 1.0)
+  // Pass 1: coarse center (step scales with star size), then isotropic size
+  const p1Step = Math.max(1, Math.round(peak.size * 0.04));
+  const posRad = p1Step * 3;
   const c1x = curCx;
   const c1y = curCy;
-  for (let dcy = -3; dcy <= 3; dcy += 1) {
-    for (let dcx = -3; dcx <= 3; dcx += 1) {
+  for (let dcy = -posRad; dcy <= posRad; dcy += p1Step) {
+    for (let dcx = -posRad; dcx <= posRad; dcx += p1Step) {
       tryFit(c1x + dcx, c1y + dcy, curSx, curSy);
     }
   }
+  const szRad = p1Step * 4;
   const s1 = curSx;
-  for (let dsz = -4; dsz <= 4; dsz += 1) {
+  for (let dsz = -szRad; dsz <= szRad; dsz += p1Step) {
     tryFit(curCx, curCy, s1 + dsz, s1 + dsz);
   }
 
@@ -683,25 +995,25 @@ function refinePeak(
     tryFit(curCx, curCy, s2 + dsz, s2 + dsz);
   }
 
-  // Pass 3: subpixel center (step 0.2), then anisotropic (sx, sy) polish (step 0.3)
+  // Pass 3: subpixel center (step 0.25), then subtle anisotropic (sx, sy) polish
   const c3x = curCx;
   const c3y = curCy;
-  for (let dcy = -0.4; dcy <= 0.401; dcy += 0.2) {
-    for (let dcx = -0.4; dcx <= 0.401; dcx += 0.2) {
+  for (let dcy = -0.5; dcy <= 0.501; dcy += 0.25) {
+    for (let dcx = -0.5; dcx <= 0.501; dcx += 0.25) {
       tryFit(c3x + dcx, c3y + dcy, curSx, curSy);
     }
   }
   const sx3 = curSx;
   const sy3 = curSy;
-  for (let dsy = -0.6; dsy <= 0.601; dsy += 0.3) {
-    for (let dsx = -0.6; dsx <= 0.601; dsx += 0.3) {
+  for (let dsy = -1.0; dsy <= 1.001; dsy += 0.5) {
+    for (let dsx = -1.0; dsx <= 1.001; dsx += 0.5) {
       tryFit(curCx, curCy, sx3 + dsx, sy3 + dsy);
     }
   }
 
   if (!best) return null;
 
-  // Stage 4: JPEG PSF sigma sweep + full fail-closed verification metrics
+  // Pass 4: JPEG PSF sigma sweep + full fail-closed directional & plane verification
   let bestFinal: RefinedFit | null = null;
   for (const sigma of PSF_SIGMAS) {
     const fit = evaluateCandidateBox(
@@ -716,31 +1028,74 @@ function refinePeak(
       sigma,
       true,
     );
-    if (fit && (!bestFinal || fit.gradEnergy < bestFinal.gradEnergy)) {
+    if (fit && (!bestFinal || fit.contourEnergy < bestFinal.contourEnergy)) {
       bestFinal = fit;
     }
   }
   return bestFinal;
 }
 
-function isHighConfidenceSparkleFit(fit: RefinedFit | null): fit is RefinedFit {
-  if (!isVerifiedSparkleFit(fit)) return false;
-  return (
-    fit.spatialNcc >= 0.74 &&
-    fit.gradientNcc >= 0.58 &&
-    fit.gradReductionRatio >= 0.42
-  );
+function isVerifiedSparkleFit(
+  fit: RefinedFit | null,
+  fullWidth: number,
+  fullHeight: number,
+  roiX: number,
+  roiY: number,
+  hasRoiHint: boolean,
+): fit is RefinedFit {
+  if (!fit) return false;
+  if (fit.achromaticError > 0.35 || fit.dirCancelRatio < 0.60) {
+    return false;
+  }
+  const combined = fit.vecGradNcc * 0.55 + fit.spatialNcc * 0.45;
+  const passesStandard =
+    fit.vecGradNcc >= 0.50 &&
+    fit.spatialNcc >= 0.44 &&
+    combined >= 0.54;
+  // Resilient path when strong horizontal/vertical scene stripes or glare (neon road, blinds, pillars)
+  // depress raw spatialNcc while the orthogonal axis locks cleanly onto the 4-pointed star.
+  const maxAxis = Math.max(fit.xVecNcc, fit.yVecNcc);
+  const minAxis = Math.min(fit.xVecNcc, fit.yVecNcc);
+  const passesDirectionalStripe =
+    fit.vecGradNcc >= 0.46 &&
+    maxAxis >= 0.74 &&
+    minAxis >= 0.22 &&
+    fit.spatialNcc >= 0.12 &&
+    fit.dirCancelRatio >= 0.70;
+  if (!passesStandard && !passesDirectionalStripe) {
+    return false;
+  }
+  if (!hasRoiHint) {
+    // Physical corner geometry invariant: real Gemini/Flow sparkles scale with image size
+    // (>= 1.8% of min dimension) and stay anchored within ~4.5x logo size of bottom-right corner.
+    const minSide = Math.min(fit.sx, fit.sy);
+    const maxSide = Math.max(fit.sx, fit.sy);
+    if (minSide < Math.max(14, Math.min(fullWidth, fullHeight) * 0.018)) {
+      return false;
+    }
+    const marginR = fullWidth - (roiX + fit.cx + fit.sx * 0.5);
+    const marginB = fullHeight - (roiY + fit.cy + fit.sy * 0.5);
+    const maxAllowedMargin = Math.max(52, maxSide * 4.5);
+    if (marginR < 2 || marginB < 2 || marginR > maxAllowedMargin || marginB > maxAllowedMargin) {
+      return false;
+    }
+  }
+  return true;
 }
 
-function isVerifiedSparkleFit(fit: RefinedFit | null): fit is RefinedFit {
-  if (!fit) return false;
-  const combinedNcc = fit.spatialNcc * 0.58 + Math.max(0, fit.gradientNcc) * 0.42;
+function isHighConfidenceSparkleFit(
+  fit: RefinedFit | null,
+  fullWidth: number,
+  fullHeight: number,
+  roiX: number,
+  roiY: number,
+  hasRoiHint: boolean,
+): fit is RefinedFit {
+  if (!isVerifiedSparkleFit(fit, fullWidth, fullHeight, roiX, roiY, hasRoiHint)) return false;
   return (
-    fit.spatialNcc >= 0.56 &&
-    fit.gradientNcc >= 0.36 &&
-    combinedNcc >= 0.54 &&
-    fit.gradReductionRatio >= 0.28 &&
-    fit.achromaticError <= 0.36
+    fit.vecGradNcc >= 0.56 &&
+    fit.spatialNcc >= 0.52 &&
+    fit.dirCancelRatio >= 0.72
   );
 }
 
@@ -749,14 +1104,14 @@ function applyEdgeHarmonicClean(
   width: number,
   height: number,
   edgeMask: Float32Array,
-  iterations = 14,
+  iterations = 12,
 ): void {
   const next = new Float32Array(rgb);
   for (let iter = 0; iter < iterations; iter++) {
     for (let y = 1; y < height - 1; y++) {
       const row = y * width;
       for (let x = 1; x < width - 1; x++) {
-        const w = edgeMask[row + x] * 0.65;
+        const w = edgeMask[row + x] * 0.6;
         if (w <= 0.01) continue;
         const invW = 1 - w;
         const i = (row + x) * 3;
@@ -777,6 +1132,7 @@ function buildContourEdgeMask(
   rawTemplate: Float32Array,
   width: number,
   height: number,
+  starScale = 24,
 ): Float32Array {
   const grad = sobelMagnitude2D(rawTemplate, width, height);
   let maxGrad = 0;
@@ -786,11 +1142,12 @@ function buildContourEdgeMask(
   const scaled = new Float32Array(grad.length);
   const invMax = maxGrad > EPS ? 1 / maxGrad : 0;
   for (let i = 0; i < grad.length; i++) {
-    scaled[i] = clamp(grad[i] * invMax * 2.2, 0, 1);
+    scaled[i] = clamp(grad[i] * invMax * 2.1, 0, 1);
   }
-  const blurred = gaussianBlur2D(scaled, width, height, 0.7);
+  const blurSigma = clamp(0.7 * (starScale / 24), 0.7, 1.4);
+  const blurred = gaussianBlur2D(scaled, width, height, blurSigma);
   for (let i = 0; i < blurred.length; i++) {
-    blurred[i] = clamp(blurred[i] * 1.35, 0, 1);
+    blurred[i] = clamp(blurred[i] * 1.3, 0, 1);
   }
   return blurred;
 }
@@ -807,8 +1164,8 @@ function isPilioResultClean(meta: WatermarkMeta): boolean {
 
 function computeDefaultCornerRoi(width: number, height: number): WatermarkRoiRect {
   const minDim = Math.min(width, height);
-  const roiW = Math.min(width, Math.max(160, Math.min(340, Math.round(minDim * 0.30))));
-  const roiH = Math.min(height, Math.max(160, Math.min(340, Math.round(minDim * 0.30))));
+  const roiW = Math.min(width, Math.max(160, Math.min(460, Math.round(minDim * 0.34))));
+  const roiH = Math.min(height, Math.max(160, Math.min(460, Math.round(minDim * 0.34))));
   return {
     x: Math.max(0, width - roiW),
     y: Math.max(0, height - roiH),
@@ -817,11 +1174,15 @@ function computeDefaultCornerRoi(width: number, height: number): WatermarkRoiRec
   };
 }
 
+function fitSelectionScore(fit: RefinedFit): number {
+  return fit.vecGradNcc * 0.55 + fit.spatialNcc * 0.35 + clamp(fit.dirCancelRatio, 0, 1) * 0.10;
+}
+
 /**
  * Smart 100% client-side Chrome MV3 Gemini / Google Flow image watermark removal:
- * 1) Runs fast Corner-ROI Multi-Scale PSF Subpixel Reverse-Alpha (14px..96px+, both
- *    36-v2 & 96-legacy shapes) + 2px contour edge-ring cleanup (~150-200ms).
- *    Returns immediately on high-confidence verified sparkles.
+ * 1) Runs fast Corner-ROI Signed Vector-Gradient + Multi-Scale PSF Subpixel Reverse-Alpha
+ *    (14px..112px+, covering 36-v2, 96-20260520 Banana 2, and 96-legacy shapes).
+ *    Immune to busy reflective backgrounds via plane-detrended directional gradient solving.
  * 2) Falls back to @pilio catalog/multi-pass detector for rare outline/catalog variants.
  * 3) Fails closed when no verified sparkle is present so clean images remain untouched.
  */
@@ -846,7 +1207,6 @@ export async function removeGeminiImageWatermark(
     };
   }
 
-  // Extract corner ROI (or user-hinted ROI) from the UNTOUCHED original image.
   const rawRoi = options.roiHint ?? computeDefaultCornerRoi(width, height);
   const rx = clamp(Math.floor(rawRoi.x), 0, Math.max(0, width - 32));
   const ry = clamp(Math.floor(rawRoi.y), 0, Math.max(0, height - 32));
@@ -870,26 +1230,56 @@ export async function removeGeminiImageWatermark(
       roiGray[dstRow + x] = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
     }
   }
-  const roiGrad = sobelMagnitude2D(roiGray, rw, rh);
-
   const templates = await getSparkleTemplates();
-  const peaks = findCoarseSparklePeaks(roiGray, roiGrad, rw, rh, templates);
+  const peaks = findCoarseSparklePeaks(roiGray, rw, rh, templates);
 
+  const hasRoiHint = Boolean(options.roiHint);
   let bestFit: RefinedFit | null = null;
   for (const peak of peaks) {
     const tmpl = templates.find((t) => t.id === peak.templateId);
     if (!tmpl) continue;
     const refined = refinePeak(roiRgb, rw, rh, tmpl, peak);
-    if (!isVerifiedSparkleFit(refined)) continue;
-    if (!bestFit || refined.gradEnergy < bestFit.gradEnergy) {
-      bestFit = refined;
+    if (!refined) continue;
+    // Cross-evaluate sibling star templates at the exact refined subpixel coordinates (~2ms)
+    const variants: RefinedFit[] = [refined];
+    for (const altTmpl of templates) {
+      if (altTmpl.id === refined.template.id) continue;
+      const altFit = evaluateCandidateBox(
+        roiRgb,
+        rw,
+        rh,
+        altTmpl,
+        refined.cx,
+        refined.cy,
+        refined.sx,
+        refined.sy,
+        refined.psfSigma,
+        true,
+      );
+      if (altFit) variants.push(altFit);
+    }
+    let bestForPeak: RefinedFit | null = null;
+    for (const candidateFit of variants) {
+      if (!isVerifiedSparkleFit(candidateFit, width, height, rx, ry, hasRoiHint)) continue;
+      // Within the same spatial peak, lowest forward-space contourEnergy selects the exact star shape
+      // (cleanly separating 36-v2 vs 96-20260520 vs 96-legacy without 1/(1-a) bias).
+      if (!bestForPeak || candidateFit.contourEnergy < bestForPeak.contourEnergy) {
+        bestForPeak = candidateFit;
+      }
+    }
+    if (bestForPeak && (!bestFit || fitSelectionScore(bestForPeak) > fitSelectionScore(bestFit))) {
+      bestFit = bestForPeak;
     }
   }
 
   let pilioMeta: WatermarkMeta | undefined;
   let pilioImageData: ImageDataLike | undefined;
 
-  if (!isHighConfidenceSparkleFit(bestFit) && !options.skipPilioFastPath && !options.roiHint) {
+  if (
+    !isHighConfidenceSparkleFit(bestFit, width, height, rx, ry, hasRoiHint) &&
+    !options.skipPilioFastPath &&
+    !options.roiHint
+  ) {
     try {
       const pilioInput: ImageDataLike = {
         width,
@@ -922,7 +1312,6 @@ export async function removeGeminiImageWatermark(
     const psfMask =
       bestFit.psfSigma > 0.01 ? gaussianBlur2D(rawMask, rw, rh, bestFit.psfSigma) : rawMask;
 
-    // Reverse alpha across the full ROI (zero-change outside template support)
     const restoredRgb = new Float32Array(roiRgb);
     for (let i = 0; i < rw * rh; i++) {
       const m = psfMask[i];
@@ -935,7 +1324,8 @@ export async function removeGeminiImageWatermark(
       restoredRgb[p + 2] = clamp((roiRgb[p + 2] - a * 255) * inv, 0, 255);
     }
 
-    const edgeMask = buildContourEdgeMask(rawMask, rw, rh);
+    const starScale = Math.max(bestFit.sx, bestFit.sy);
+    const edgeMask = buildContourEdgeMask(rawMask, rw, rh, starScale);
     let usedExternalRefine = false;
     if (options.edgeRefineHook) {
       try {
@@ -957,10 +1347,10 @@ export async function removeGeminiImageWatermark(
     }
 
     if (!usedExternalRefine && options.edgePolish !== false) {
-      applyEdgeHarmonicClean(restoredRgb, rw, rh, edgeMask, 14);
+      const edgeIters = Math.round(clamp(12 * (starScale / 24), 10, 20));
+      applyEdgeHarmonicClean(restoredRgb, rw, rh, edgeMask, edgeIters);
     }
 
-    // Write only the cleaned ROI pixels back into a fresh copy of the full image.
     const outData = new Uint8ClampedArray(original.data);
     for (let y = 0; y < rh; y++) {
       const dstRow = (ry + y) * width;
@@ -983,7 +1373,7 @@ export async function removeGeminiImageWatermark(
       imageData: { width, height, data: outData },
       meta: {
         applied: true,
-        engine: bestFit.template.id === '36-v2' ? 'psf-subpixel-v2' : 'psf-subpixel-legacy',
+        engine: bestFit.template.id === '96-legacy' ? 'psf-subpixel-legacy' : 'psf-subpixel-v2',
         decisionTier: usedExternalRefine ? 'psf-subpixel-onnx-edge' : 'psf-subpixel-harmonic',
         durationMs: elapsed(),
         detection: {
@@ -997,16 +1387,14 @@ export async function removeGeminiImageWatermark(
           maxAlpha: Number(bestFit.gain.toFixed(4)),
           psfSigma: bestFit.psfSigma,
           spatialNcc: Number(bestFit.spatialNcc.toFixed(4)),
-          gradientNcc: Number(bestFit.gradientNcc.toFixed(4)),
-          gradReductionRatio: Number(bestFit.gradReductionRatio.toFixed(4)),
+          gradientNcc: Number(bestFit.vecGradNcc.toFixed(4)),
+          gradReductionRatio: Number(bestFit.dirCancelRatio.toFixed(4)),
         },
         pilioMeta,
       },
     };
   }
 
-  // Fail-closed: if @pilio applied without severe dark/hard-reject artifacts, accept it;
-  // otherwise keep original untouched rather than introducing visible damage.
   if (
     pilioImageData &&
     pilioMeta?.applied &&

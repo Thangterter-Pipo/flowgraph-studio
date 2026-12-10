@@ -131,6 +131,40 @@ describe('Smart client-side image watermark removal engine', () => {
     expect(afterMae).toBeLessThan(3.5);
   });
 
+  it('detects and restores Banana 2 16:9 (1376x768) large-margin sparkles over busy neon street reflections', async () => {
+    const W = 1376;
+    const H = 768;
+    // High-contrast reflective neon road streaks (bright cyan/gold horizontal & diagonal glare)
+    const busyRoad = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = (y * W + x) * 4;
+        const stripe = Math.sin(y * 0.22 + x * 0.04) * 22 + Math.cos(y * 0.11 - x * 0.02) * 14;
+        const glare = y > 580 && y < 650 && x > 1220 ? 52 * Math.exp(-((y - 615) ** 2) / 180) : 0;
+        busyRoad[idx] = Math.max(0, Math.min(255, Math.round(78 + stripe + glare * 0.9)));
+        busyRoad[idx + 1] = Math.max(0, Math.min(255, Math.round(64 + stripe * 0.85 + glare)));
+        busyRoad[idx + 2] = Math.max(0, Math.min(255, Math.round(52 + stripe * 0.7 + glare * 1.1)));
+        busyRoad[idx + 3] = 255;
+      }
+    }
+
+    // Negative control: busy neon road WITHOUT any sparkle must fail closed!
+    const cleanRes = await removeGeminiImageWatermark({ width: W, height: H, data: busyRoad });
+    expect(cleanRes.meta.applied).toBe(false);
+
+    // Positive: 48px v2 sparkle at Banana 2 large margin (102x100, alpha=0.30) right on top of the neon glare
+    const engine = await createWatermarkEngine();
+    const getMap = engine.getAlphaMap.bind(engine) as (k: number | string) => Promise<Float32Array>;
+    const alpha36V2 = await getMap('36-v2');
+    const marked = compositeStarWatermark(busyRoad, W, H, alpha36V2, 36, 48, 102, 100, 0.30);
+
+    const res = await removeGeminiImageWatermark({ width: W, height: H, data: marked });
+    expect(res.meta.applied).toBe(true);
+    expect(res.meta.engine).toBe('psf-subpixel-v2');
+    const afterMae = regionMae(res.imageData.data, busyRoad, W, W - 156, H - 154, 60, 60);
+    expect(afterMae).toBeLessThan(4.5);
+  });
+
   it('fails closed and leaves clean or colored non-watermark corners completely untouched', async () => {
     const W = 320;
     const H = 240;
