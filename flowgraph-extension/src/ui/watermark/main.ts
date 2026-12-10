@@ -1,5 +1,12 @@
 import { removeGeminiImageWatermark, type ImageWatermarkRemovalResult } from '../../runtime/image/imageWatermarkEngine';
 import { inpaintMaskedRegionPatchMatch } from '../../runtime/image/patchMatchInpaint';
+import {
+  removeVideoWatermarkFromBlob,
+  type VideoDenoiseMode,
+  type VideoRoiRect,
+  type VideoWatermarkMode,
+  type VideoWatermarkRemovalResult,
+} from '../../runtime/video/videoWatermarkEngine';
 import { applyStoredTheme, THEME_SETTINGS_STORAGE_KEY } from '../themeSystem';
 import './watermark.css';
 
@@ -554,6 +561,393 @@ window.addEventListener('pagehide', () => {
   afterUrl = revokeUrl(afterUrl);
   beforeZoomUrl = revokeUrl(beforeZoomUrl);
   afterZoomUrl = revokeUrl(afterZoomUrl);
+  videoBeforeUrl = revokeUrl(videoBeforeUrl);
+  videoAfterUrl = revokeUrl(videoAfterUrl);
+  videoAbortController?.abort();
 });
 
 syncControls();
+
+// ---------------------------------------------------------------------------
+// Native Video Watermark Removal Controller (WebCodecs + Mediabunny + FDnCNN GPU)
+// ---------------------------------------------------------------------------
+const videoModeAutoBtn = byId<HTMLButtonElement>('videoModeAuto');
+const videoModeManualBtn = byId<HTMLButtonElement>('videoModeManual');
+const videoAiDenoiseToggle = byId<HTMLButtonElement>('videoAiDenoiseToggle');
+const videoFileInput = byId<HTMLInputElement>('videoFileInput');
+const processVideoBtn = byId<HTMLButtonElement>('processVideo');
+const cancelVideoBtn = byId<HTMLButtonElement>('cancelVideo');
+const toggleVideoSyncPlayBtn = byId<HTMLButtonElement>('toggleVideoSyncPlay');
+const saveVideoBtn = byId<HTMLButtonElement>('saveVideo');
+const videoManualBar = byId<HTMLElement>('videoManualBar');
+const clearVideoRoiBtn = byId<HTMLButtonElement>('clearVideoRoi');
+const videoRoiLabel = byId<HTMLElement>('videoRoiLabel');
+const videoProgressWrap = byId<HTMLElement>('videoProgressWrap');
+const videoProgressRole = byId<HTMLElement>('videoProgressRole');
+const videoProgressFill = byId<HTMLElement>('videoProgressFill');
+const videoProgressText = byId<HTMLElement>('videoProgressText');
+const videoDropZone = byId<HTMLElement>('videoDropZone');
+const videoBeforeFigure = byId<HTMLElement>('videoBeforeFigure');
+const videoAfterFigure = byId<HTMLElement>('videoAfterFigure');
+const videoBeforeEl = byId<HTMLVideoElement>('videoBefore');
+const videoAfterEl = byId<HTMLVideoElement>('videoAfter');
+const videoBeforeCaption = byId<HTMLElement>('videoBeforeCaption');
+const videoAfterCaption = byId<HTMLElement>('videoAfterCaption');
+const videoRoiCanvas = byId<HTMLCanvasElement>('videoRoiCanvas');
+const videoMetricsBar = byId<HTMLElement>('videoMetricsBar');
+const videoStatusEl = byId<HTMLParagraphElement>('videoStatus');
+
+let videoMode: VideoWatermarkMode = 'auto';
+let videoDenoiseMode: VideoDenoiseMode = 'fast';
+let videoSourceBlob: Blob | null = null;
+let videoSourceName = 'video';
+let videoNaturalW = 0;
+let videoNaturalH = 0;
+let videoBeforeUrl = '';
+let videoAfterUrl = '';
+let videoManualRoi: VideoRoiRect | null = null;
+let videoDragStart: { x: number; y: number } | null = null;
+let videoBusy = false;
+let videoAbortController: AbortController | null = null;
+
+function setVideoMetrics(pills: string[]): void {
+  videoMetricsBar.replaceChildren();
+  if (pills.length === 0) {
+    videoMetricsBar.hidden = true;
+    return;
+  }
+  for (const text of pills) {
+    const span = document.createElement('span');
+    span.className = 'wm-metric-pill';
+    span.textContent = text;
+    videoMetricsBar.appendChild(span);
+  }
+  videoMetricsBar.hidden = false;
+}
+
+function setVideoProgress(fraction: number | null, message?: string): void {
+  if (fraction === null) {
+    videoProgressWrap.hidden = true;
+    return;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
+  videoProgressWrap.hidden = false;
+  videoProgressFill.style.width = `${pct}%`;
+  videoProgressText.textContent = `${pct}%`;
+  videoProgressRole.setAttribute('aria-valuenow', String(pct));
+  if (message) videoStatusEl.textContent = message;
+}
+
+function redrawVideoRoiOverlay(): void {
+  if (!videoNaturalW || !videoNaturalH) return;
+  videoRoiCanvas.width = videoNaturalW;
+  videoRoiCanvas.height = videoNaturalH;
+  const ctx = videoRoiCanvas.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, videoNaturalW, videoNaturalH);
+  if (!videoManualRoi) return;
+  const { x, y, width, height } = videoManualRoi;
+  ctx.fillStyle = 'rgba(239, 68, 68, 0.28)';
+  ctx.fillRect(x, y, width, height);
+  ctx.strokeStyle = '#ef4444';
+  ctx.lineWidth = Math.max(2, Math.round(Math.max(videoNaturalW, videoNaturalH) / 480));
+  ctx.strokeRect(x, y, width, height);
+}
+
+function syncVideoControls(): void {
+  const hasSource = videoSourceBlob !== null && videoNaturalW > 0;
+  const hasResult = Boolean(videoAfterUrl);
+
+  videoModeAutoBtn.classList.toggle('active', videoMode === 'auto');
+  videoModeManualBtn.classList.toggle('active', videoMode === 'manual');
+  videoModeAutoBtn.setAttribute('aria-pressed', String(videoMode === 'auto'));
+  videoModeManualBtn.setAttribute('aria-pressed', String(videoMode === 'manual'));
+
+  const aiEnabled = videoDenoiseMode === 'ai-denoise';
+  videoAiDenoiseToggle.setAttribute('aria-pressed', String(aiEnabled));
+  videoAiDenoiseToggle.textContent = aiEnabled
+    ? 'Siêu sạch AI (FDnCNN GPU): Bật'
+    : 'Siêu sạch AI (FDnCNN GPU): Tắt';
+  videoAiDenoiseToggle.disabled = videoBusy || videoMode === 'manual';
+
+  videoManualBar.hidden = videoMode !== 'manual';
+  videoRoiCanvas.hidden = !hasSource || videoMode !== 'manual';
+  clearVideoRoiBtn.disabled = videoBusy || !videoManualRoi;
+  videoRoiLabel.textContent = videoManualRoi
+    ? `Vùng đã chọn: (${Math.round(videoManualRoi.x)}, ${Math.round(videoManualRoi.y)}) · ${Math.round(videoManualRoi.width)}×${Math.round(videoManualRoi.height)} px`
+    : 'Kéo chuột trên khung video gốc để khoanh vùng watermark cần xóa (chữ đục, TikTok, Sora…).';
+
+  processVideoBtn.textContent =
+    videoMode === 'auto' ? 'Xóa watermark video' : 'Xóa vùng đã khoanh';
+  processVideoBtn.disabled =
+    videoBusy || !hasSource || (videoMode === 'manual' && !videoManualRoi);
+  cancelVideoBtn.hidden = !videoBusy;
+  cancelVideoBtn.disabled = !videoBusy;
+  toggleVideoSyncPlayBtn.disabled = videoBusy || !hasSource || !hasResult;
+  saveVideoBtn.disabled = videoBusy || !hasResult;
+}
+
+videoModeAutoBtn.addEventListener('click', () => {
+  if (videoBusy) return;
+  videoMode = 'auto';
+  syncVideoControls();
+});
+
+videoModeManualBtn.addEventListener('click', () => {
+  if (videoBusy) return;
+  videoMode = 'manual';
+  redrawVideoRoiOverlay();
+  syncVideoControls();
+});
+
+videoAiDenoiseToggle.addEventListener('click', () => {
+  if (videoBusy) return;
+  videoDenoiseMode = videoDenoiseMode === 'fast' ? 'ai-denoise' : 'fast';
+  syncVideoControls();
+});
+
+clearVideoRoiBtn.addEventListener('click', () => {
+  videoManualRoi = null;
+  redrawVideoRoiOverlay();
+  syncVideoControls();
+});
+
+function videoPointerToCoords(event: PointerEvent): { x: number; y: number } {
+  const rect = videoRoiCanvas.getBoundingClientRect();
+  const scaleX = videoNaturalW / Math.max(1, rect.width);
+  const scaleY = videoNaturalH / Math.max(1, rect.height);
+  return {
+    x: Math.max(0, Math.min(videoNaturalW, (event.clientX - rect.left) * scaleX)),
+    y: Math.max(0, Math.min(videoNaturalH, (event.clientY - rect.top) * scaleY)),
+  };
+}
+
+videoRoiCanvas.addEventListener('pointerdown', (event) => {
+  if (videoBusy || videoMode !== 'manual' || !videoNaturalW) return;
+  event.preventDefault();
+  videoBeforeEl.pause();
+  videoRoiCanvas.setPointerCapture(event.pointerId);
+  videoDragStart = videoPointerToCoords(event);
+  videoManualRoi = { x: videoDragStart.x, y: videoDragStart.y, width: 1, height: 1 };
+  redrawVideoRoiOverlay();
+});
+
+videoRoiCanvas.addEventListener('pointermove', (event) => {
+  if (!videoDragStart) return;
+  const cur = videoPointerToCoords(event);
+  const x = Math.min(videoDragStart.x, cur.x);
+  const y = Math.min(videoDragStart.y, cur.y);
+  const width = Math.max(1, Math.abs(cur.x - videoDragStart.x));
+  const height = Math.max(1, Math.abs(cur.y - videoDragStart.y));
+  videoManualRoi = { x, y, width, height };
+  redrawVideoRoiOverlay();
+});
+
+function finishVideoRoiDrag(): void {
+  if (!videoDragStart) return;
+  videoDragStart = null;
+  if (videoManualRoi && (videoManualRoi.width < 8 || videoManualRoi.height < 8)) {
+    videoManualRoi = null;
+  }
+  redrawVideoRoiOverlay();
+  syncVideoControls();
+}
+
+videoRoiCanvas.addEventListener('pointerup', finishVideoRoiDrag);
+videoRoiCanvas.addEventListener('pointercancel', finishVideoRoiDrag);
+
+async function loadVideoFromBlob(blob: Blob, fileName = 'video.mp4'): Promise<void> {
+  if (blob.size > 250 * 1024 * 1024) {
+    videoStatusEl.textContent = 'Video vượt quá giới hạn 250 MB.';
+    return;
+  }
+  videoSourceBlob = blob;
+  videoSourceName = fileName.replace(/\.[^.]+$/, '') || 'video';
+  videoManualRoi = null;
+  videoNaturalW = 0;
+  videoNaturalH = 0;
+
+  videoBeforeUrl = revokeUrl(videoBeforeUrl);
+  videoAfterUrl = revokeUrl(videoAfterUrl);
+  videoBeforeUrl = URL.createObjectURL(blob);
+
+  videoAfterEl.hidden = true;
+  videoAfterEl.removeAttribute('src');
+  videoAfterEl.load();
+  videoAfterFigure.classList.add('is-empty');
+  videoAfterCaption.textContent = 'Kết quả sạch';
+  setVideoMetrics([]);
+  setVideoProgress(null);
+
+  videoBeforeEl.src = videoBeforeUrl;
+  videoBeforeEl.hidden = false;
+  videoBeforeFigure.classList.remove('is-empty');
+
+  await new Promise<void>((resolve, reject) => {
+    const onMeta = () => {
+      cleanup();
+      resolve();
+    };
+    const onErr = () => {
+      cleanup();
+      reject(new Error('Trình duyệt không giải mã được tệp video này.'));
+    };
+    const cleanup = () => {
+      videoBeforeEl.removeEventListener('loadedmetadata', onMeta);
+      videoBeforeEl.removeEventListener('error', onErr);
+    };
+    videoBeforeEl.addEventListener('loadedmetadata', onMeta, { once: true });
+    videoBeforeEl.addEventListener('error', onErr, { once: true });
+  });
+
+  videoNaturalW = videoBeforeEl.videoWidth;
+  videoNaturalH = videoBeforeEl.videoHeight;
+  const durStr = Number.isFinite(videoBeforeEl.duration)
+    ? `${videoBeforeEl.duration.toFixed(1)}s`
+    : '—';
+  videoBeforeCaption.textContent = `Video gốc (${videoNaturalW}×${videoNaturalH} · ${durStr})`;
+  redrawVideoRoiOverlay();
+  videoStatusEl.textContent =
+    `Đã tải "${fileName}" (${videoNaturalW}×${videoNaturalH}, ${durStr}). Bấm "Xóa watermark video" để xử lý cục bộ.`;
+  syncVideoControls();
+}
+
+videoFileInput.addEventListener('change', () => {
+  const file = videoFileInput.files?.[0];
+  if (!file) return;
+  void loadVideoFromBlob(file, file.name).catch((error) => {
+    videoStatusEl.textContent = 'Không thể mở video: ' + (error instanceof Error ? error.message : String(error));
+  });
+});
+
+videoDropZone.addEventListener('dragover', (event) => {
+  event.preventDefault();
+  videoDropZone.classList.add('is-dragover');
+});
+
+videoDropZone.addEventListener('dragleave', () => {
+  videoDropZone.classList.remove('is-dragover');
+});
+
+videoDropZone.addEventListener('drop', (event) => {
+  event.preventDefault();
+  videoDropZone.classList.remove('is-dragover');
+  const dropped = event.dataTransfer?.files?.[0];
+  if (!dropped) return;
+  void loadVideoFromBlob(dropped, dropped.name).catch((error) => {
+    videoStatusEl.textContent = 'Không thể đọc video thả vào: ' + (error instanceof Error ? error.message : String(error));
+  });
+});
+
+function formatVideoMetrics(res: VideoWatermarkRemovalResult): string[] {
+  const { meta } = res;
+  const backendLabel =
+    meta.backend === 'webgpu-fdncnn'
+      ? 'WebGPU FDnCNN AI'
+      : meta.backend === 'webgl2-fdncnn'
+        ? 'WebGL2 FDnCNN AI'
+        : meta.backend === 'fast-bilateral'
+          ? 'Y/CbCr 4:2:0 + Bilateral'
+          : meta.backend === 'static-image-psf'
+            ? 'PSF Subpixel (cảnh tĩnh)'
+            : meta.backend === 'manual-patchmatch'
+              ? 'PatchMatch thủ công'
+              : 'Không đổi';
+  const kindLabel =
+    meta.watermarkKind === 'veo-text'
+      ? 'Chữ Veo'
+      : meta.watermarkKind === 'gemini-sparkle'
+        ? 'Sao Gemini'
+        : meta.watermarkKind === 'static-alpha'
+          ? 'Watermark tĩnh bán trong suốt'
+          : meta.watermarkKind === 'manual-opaque'
+            ? 'Vùng khoanh thủ công'
+            : 'Không phát hiện';
+  const pills = [
+    `Bộ xử lý: ${backendLabel}`,
+    `Loại: ${kindLabel}`,
+  ];
+  if (typeof meta.maxAlpha === 'number') {
+    pills.push(`Độ mờ α: ${meta.maxAlpha.toFixed(2)}`);
+  }
+  if (typeof meta.cancelRatio === 'number') {
+    pills.push(`Khử biên tĩnh: ${Math.round(meta.cancelRatio * 100)}%`);
+  }
+  pills.push(meta.audioPassthrough ? 'Âm thanh: Giữ nguyên gốc' : 'Âm thanh: Mã hóa lại AAC');
+  pills.push(`Khung hình: ${meta.frameCount}`);
+  pills.push(`Thời gian: ${(meta.durationMs / 1000).toFixed(1)}s`);
+  return pills;
+}
+
+processVideoBtn.addEventListener('click', async () => {
+  if (!videoSourceBlob || videoBusy) return;
+  videoBusy = true;
+  videoAbortController = new AbortController();
+  setVideoProgress(0.02, 'Đang khởi tạo pipeline WebCodecs + Mediabunny...');
+  syncVideoControls();
+
+  try {
+    const res = await removeVideoWatermarkFromBlob(videoSourceBlob, {
+      mode: videoMode,
+      denoiseMode: videoDenoiseMode,
+      manualRoi: videoMode === 'manual' ? videoManualRoi ?? undefined : undefined,
+      signal: videoAbortController.signal,
+      onProgress: (p) => setVideoProgress(p.progress, p.message),
+    });
+
+    setVideoMetrics(formatVideoMetrics(res));
+    if (!res.meta.applied) {
+      setVideoProgress(null);
+      videoStatusEl.textContent =
+        (res.meta.skipReason || 'Không phát hiện watermark Veo/Gemini tự động.') +
+        ' Bạn có thể chuyển sang "Khoanh vùng thủ công" để xóa logo đục bất kỳ.';
+      return;
+    }
+
+    videoAfterUrl = revokeUrl(videoAfterUrl);
+    videoAfterUrl = URL.createObjectURL(res.blob);
+    videoAfterEl.src = videoAfterUrl;
+    videoAfterEl.hidden = false;
+    videoAfterFigure.classList.remove('is-empty');
+    videoAfterCaption.textContent = `Kết quả sạch (${res.meta.width}×${res.meta.height} · MP4)`;
+    setVideoProgress(1, `Hoàn tất xóa watermark video trong ${(res.meta.durationMs / 1000).toFixed(1)}s. Bấm "Phát đồng bộ" hoặc "Tải video MP4".`);
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    setVideoProgress(null);
+    videoStatusEl.textContent =
+      msg === 'Cancelled' ? 'Đã hủy xử lý video.' : 'Không thể xử lý video: ' + msg;
+  } finally {
+    videoBusy = false;
+    videoAbortController = null;
+    syncVideoControls();
+  }
+});
+
+cancelVideoBtn.addEventListener('click', () => {
+  videoAbortController?.abort();
+});
+
+toggleVideoSyncPlayBtn.addEventListener('click', () => {
+  if (!videoAfterUrl) return;
+  if (videoBeforeEl.paused || videoAfterEl.paused) {
+    videoBeforeEl.currentTime = Math.min(videoBeforeEl.currentTime, videoAfterEl.duration || videoBeforeEl.currentTime);
+    videoAfterEl.currentTime = videoBeforeEl.currentTime;
+    void videoBeforeEl.play();
+    void videoAfterEl.play();
+    toggleVideoSyncPlayBtn.textContent = 'Tạm dừng đồng bộ';
+  } else {
+    videoBeforeEl.pause();
+    videoAfterEl.pause();
+    toggleVideoSyncPlayBtn.textContent = 'Phát đồng bộ';
+  }
+});
+
+saveVideoBtn.addEventListener('click', () => {
+  if (!videoAfterUrl) return;
+  const link = document.createElement('a');
+  link.href = videoAfterUrl;
+  link.download = `${videoSourceName}-watermark-clean.mp4`;
+  link.click();
+});
+
+syncVideoControls();

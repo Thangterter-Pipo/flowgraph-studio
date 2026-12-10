@@ -224,11 +224,11 @@ const allPaletteSpecs: PaletteSpec[] = [
   {
     kind: 'videoWatermarkRemove',
     title: 'Xóa watermark video',
-    subtitle: 'AI FDnCNN · xuất MP4 cục bộ',
+    subtitle: 'Tự động xóa Veo/Gemini · cục bộ 0 cr',
     tone: 'green',
     group: 'Video',
     preview: 'video',
-    config: { processing: 'Local', preserveOriginal: 'true' },
+    config: { processing: 'Local', denoiseMode: 'fast', preserveOriginal: 'true' },
   },
   {
     kind: 'videoUpscale',

@@ -129,12 +129,14 @@ function validOutputs(
   projectId: string,
   verifiedLocalArtifactIds?: ReadonlySet<string>,
 ): boolean {
-  if (node.data.kind === 'imageWatermarkRemove') {
-    const img = outputs.image;
-    if (!img || Array.isArray(img) || img.type !== 'image') return false;
-    const media = img.value as Record<string, unknown> | null;
+  if (node.data.kind === 'imageWatermarkRemove' || node.data.kind === 'videoWatermarkRemove') {
+    const key = node.data.kind === 'imageWatermarkRemove' ? 'image' : 'video';
+    const expectedType = key;
+    const outVal = outputs[key];
+    if (!outVal || Array.isArray(outVal) || outVal.type !== expectedType) return false;
+    const media = outVal.value as Record<string, unknown> | null;
     // Never cache a previous "unchanged" pass-through: re-running local watermark removal
-    // costs 0 provider credits and lets upgraded/retried runs clean existing T2I outputs.
+    // costs 0 provider credits and lets upgraded/retried runs clean existing upstream media.
     if (!media || media.watermarkStatus === 'unchanged') return false;
   }
   if (node.data.kind === 't2i') {

@@ -1040,8 +1040,13 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               </strong>
             );
           })()}
-          {data.kind === 'imageWatermarkRemove' && result?.watermarkStatus === 'unchanged' ? (
-            <span className="node-experimental-badge" title={result.watermarkReason || 'Ảnh gốc không thay đổi'}>Giữ ảnh gốc</span>
+          {(data.kind === 'imageWatermarkRemove' || data.kind === 'videoWatermarkRemove') && result?.watermarkStatus === 'unchanged' ? (
+            <span
+              className="node-experimental-badge"
+              title={result.watermarkReason || (data.kind === 'videoWatermarkRemove' ? 'Video gốc không thay đổi' : 'Ảnh gốc không thay đổi')}
+            >
+              {data.kind === 'videoWatermarkRemove' ? 'Giữ video gốc' : 'Giữ ảnh gốc'}
+            </span>
           ) : null}
           {capabilityFor(data.kind).experimental ? (
             <span className="node-experimental-badge" title="Chưa xác minh hoàn chỉnh trên runtime thực tế">Thử nghiệm</span>

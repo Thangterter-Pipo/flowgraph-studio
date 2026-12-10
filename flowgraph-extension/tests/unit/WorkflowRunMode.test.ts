@@ -247,5 +247,38 @@ describe('workflow run modes', () => {
     expect(planCleaned.reuse).toEqual(['gen', 'wm', 'dl']);
     expect(planCleaned.run).toEqual([]);
   });
+
+  it('re-runs local videoWatermarkRemove when previous receipt was unchanged while reusing paid T2V (0 credits)', () => {
+    const t2v = node('gen', 't2v');
+    const wm = node('vwm', 'videoWatermarkRemove');
+    const dl = node('dl', 'download');
+    const links: FlowEdge[] = [
+      { id: 'e1', source: 'gen', sourceHandle: 'video', target: 'vwm', targetHandle: 'video' },
+      { id: 'e2', source: 'vwm', sourceHandle: 'video', target: 'dl', targetHandle: 'media' },
+    ];
+    const sigs = runNodeSignatures([t2v, wm, dl], links, 'p');
+    t2v.data.runReceipt = createRunReceipt(sigs.get('gen')!, {
+      video: { type: 'video', value: { provider: 'GOOGLE_FLOW', type: 'VIDEO', mediaId: 'flow-vid-1', projectId: 'p' } },
+    });
+    wm.data.runReceipt = createRunReceipt(sigs.get('vwm')!, {
+      video: {
+        type: 'video',
+        value: {
+          provider: 'GOOGLE_FLOW',
+          type: 'VIDEO',
+          mediaId: 'flow-vid-1',
+          projectId: 'p',
+          watermarkStatus: 'unchanged',
+        },
+      },
+    });
+    dl.data.runReceipt = createRunReceipt(sigs.get('dl')!, {
+      file: { type: 'file', value: 'original-unchanged.mp4' },
+    });
+
+    const planUnchanged = buildRunModePlan('continue', [t2v, wm, dl], links, 'p');
+    expect(planUnchanged.reuse).toEqual(['gen']);
+    expect(planUnchanged.run).toEqual(['vwm', 'dl']);
+  });
 });
 

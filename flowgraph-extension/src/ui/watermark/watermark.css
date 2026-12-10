@@ -186,6 +186,13 @@ input:focus-visible {
   gap: 12px;
 }
 
+.wm-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .wm-mode-group {
   display: inline-flex;
   flex-wrap: wrap;
@@ -283,6 +290,10 @@ button.wm-secondary[aria-pressed="true"] {
   cursor: pointer;
 }
 
+button[hidden] {
+  display: none;
+}
+
 button:disabled {
   background: var(--wm-disabled-bg);
   border-color: var(--wm-disabled-border);
@@ -371,17 +382,53 @@ button:disabled {
   max-height: 500px;
 }
 
-.wm-compare img {
+.wm-compare img,
+.wm-compare video {
   display: block;
   max-width: 100%;
   max-height: 480px;
   object-fit: contain;
   user-select: none;
+  border-radius: 6px;
 }
 
 .wm-compare img[hidden],
-.wm-brush-canvas[hidden] {
+.wm-compare video[hidden],
+.wm-brush-canvas[hidden],
+.wm-progress-wrap[hidden] {
   display: none;
+}
+
+.wm-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.wm-progress-track {
+  flex: 1;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--wm-panel-2);
+  border: 1px solid var(--wm-line);
+  overflow: hidden;
+}
+
+.wm-progress-fill {
+  width: 0%;
+  height: 100%;
+  background: var(--wm-text);
+  transition: width 0.16s ease;
+}
+
+.wm-progress-text {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--wm-text-secondary);
+  min-width: 38px;
+  text-align: right;
 }
 
 .wm-brush-canvas {
@@ -435,7 +482,8 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 
-#status {
+#status,
+#videoStatus {
   margin: 0;
   font-size: 13px;
   color: var(--wm-text-secondary);

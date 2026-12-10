@@ -84,20 +84,82 @@
       </section>
 
       <section id="videoSection" class="wm-section" hidden>
-        <h2>Xử lý watermark video cục bộ (FDnCNN ONNX)</h2>
-        <p class="wm-video-desc">
-          Hỗ trợ MP4 và WebM, xử lý từng khung hình ngay trên máy và giữ nguyên âm thanh khi codec tương thích.
-        </p>
-        <a id="videoEditor" class="wm-primary" href="./watermark-engine/video-preview.html" target="_blank" rel="noopener">
-          Mở trình xử lý video cục bộ
-        </a>
-        <p class="wm-video-desc">
-          Trong cửa sổ xử lý video, chọn tệp MP4 đã tải từ Studio, bấm xử lý và lưu bản sạch mà không cần tải lên máy chủ ngoài.
+        <div class="wm-toolbar">
+          <div class="wm-toolbar-row">
+            <div class="wm-mode-group" role="group" aria-label="Chế độ xóa watermark video">
+              <button id="videoModeAuto" type="button" class="wm-mode-btn active" aria-pressed="true">
+                Tự động (Veo / Sao Gemini)
+              </button>
+              <button id="videoModeManual" type="button" class="wm-mode-btn" aria-pressed="false">
+                Khoanh vùng thủ công (Logo đục)
+              </button>
+            </div>
+
+            <button
+              id="videoAiDenoiseToggle"
+              type="button"
+              class="wm-secondary"
+              aria-pressed="false"
+              title="Bật mạng thần kinh FDnCNN trên GPU (WebGPU/WebGL2, 1.28 MB) để lau sạch hạt nhiễu nén H.264 bitrate thấp"
+            >
+              Siêu sạch AI (FDnCNN GPU): Tắt
+            </button>
+          </div>
+
+          <div class="wm-actions">
+            <label class="wm-file" for="videoFileInput">
+              <span>Chọn video MP4 / WebM (hoặc kéo thả)</span>
+              <input id="videoFileInput" type="file" accept="video/mp4,video/webm,.mp4,.webm" />
+            </label>
+            <button id="processVideo" type="button" disabled>Xóa watermark video</button>
+            <button id="cancelVideo" type="button" class="wm-secondary" hidden>Hủy xử lý</button>
+            <button id="toggleVideoSyncPlay" type="button" class="wm-secondary" disabled>
+              Phát đồng bộ
+            </button>
+            <button id="saveVideo" type="button" class="wm-secondary" disabled>Tải video MP4</button>
+          </div>
+        </div>
+
+        <div id="videoManualBar" class="wm-brush-bar" hidden>
+          <button id="clearVideoRoi" type="button" class="wm-secondary" disabled>Xóa khung chọn</button>
+          <span id="videoRoiLabel" class="wm-brush-hint">
+            Kéo chuột trên khung video gốc để khoanh vùng watermark cần xóa (chữ đục, TikTok, Sora…).
+          </span>
+        </div>
+
+        <div id="videoProgressWrap" class="wm-progress-wrap" hidden>
+          <div class="wm-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="videoProgressRole">
+            <div id="videoProgressFill" class="wm-progress-fill"></div>
+          </div>
+          <span id="videoProgressText" class="wm-progress-text">0%</span>
+        </div>
+
+        <div id="videoDropZone" class="wm-compare">
+          <figure id="videoBeforeFigure" class="is-empty">
+            <div class="wm-stage">
+              <video id="videoBefore" controls playsinline muted hidden></video>
+              <canvas id="videoRoiCanvas" class="wm-brush-canvas" aria-label="Vùng khoanh watermark video" hidden></canvas>
+            </div>
+            <span class="wm-placeholder">Chưa chọn video gốc — nhấn "Chọn video MP4 / WebM" hoặc kéo thả vào đây</span>
+            <figcaption id="videoBeforeCaption">Video gốc</figcaption>
+          </figure>
+          <figure id="videoAfterFigure" class="is-empty">
+            <div class="wm-stage">
+              <video id="videoAfter" controls playsinline muted hidden></video>
+            </div>
+            <span class="wm-placeholder">Video đã xử lý sẽ hiển thị tại đây (giữ nguyên âm thanh gốc)</span>
+            <figcaption id="videoAfterCaption">Kết quả sạch</figcaption>
+          </figure>
+        </div>
+
+        <div id="videoMetricsBar" class="wm-metrics" hidden></div>
+        <p id="videoStatus" role="status">
+          Chọn video MP4/WebM để bắt đầu — chạy 100% cục bộ bằng WebCodecs + Mediabunny, giữ nguyên âm thanh gốc.
         </p>
       </section>
 
       <footer>
-        Xử lý hoàn toàn trên thiết bị · Reverse Alpha đa tỉ lệ PSF + PatchMatch ngoại tuyến (Chrome MV3). Chỉ áp dụng cho media bạn có quyền chỉnh sửa.
+        Xử lý hoàn toàn trên thiết bị · Ảnh: Reverse Alpha PSF + PatchMatch · Video: Multi-Frame Temporal Alpha + Decoupled Y/CbCr 4:2:0 + FDnCNN GPU (Chrome MV3). Chỉ áp dụng cho media bạn có quyền chỉnh sửa.
       </footer>
     </main>
     <script type="module" src="/src/ui/watermark/main.ts"></script>
