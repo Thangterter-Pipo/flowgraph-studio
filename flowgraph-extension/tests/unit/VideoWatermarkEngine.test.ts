@@ -3,15 +3,25 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   blendFdncnnWithAlphaGuard,
+  buildFdncnnInputBatchF16,
+  buildFdncnnInputBatchF32,
   buildFdncnnInputChw,
+  buildTiledFdncnnWgsl,
+  convertFdncnnOutputBatchF16ToRgba,
+  convertFdncnnOutputBatchF32ToRgba,
   convertFdncnnOutputChwToRgba,
+  float16ToFloat32,
+  float32ToFloat16,
+  packFdncnnLayerWeightsTiled,
   parseFdncnnWeights,
   runFdncnnCpuReference,
 } from '../../src/runtime/video/fdncnnGpuDenoiser';
 import {
+  buildVideoWatermarkCleanCache,
   cleanVideoManualRoi,
   cleanVideoWatermarkRoi,
   computeDefaultVideoCornerRoi,
+  computeSafeFdncnnBatchSize,
   estimateVideoWatermarkAlpha,
 } from '../../src/runtime/video/videoWatermarkEngine';
 
@@ -271,5 +281,165 @@ describe('Compact FP16 FDnCNN GPU Denoiser Weights & Guard', () => {
     expect(blended[2]).toBe(90);
     // Center pixel must incorporate denoised value
     expect(blended[(12 * W + 12) * 4]).toBeGreaterThan(120);
+  });
+
+  it('encodes/decodes IEEE-754 FP16 accurately and clamps overflows without Inf/NaN', () => {
+    const samples = [0, -0, 0.5, -0.5, 1, -1, 2.239, 12.75, 0.0001220703125, -0.03125];
+    for (const v of samples) {
+      const roundTrip = float16ToFloat32(float32ToFloat16(v));
+      expect(Math.abs(roundTrip - v)).toBeLessThanOrEqual(Math.max(1e-4, Math.abs(v) * 1e-3));
+    }
+    expect(float16ToFloat32(float32ToFloat16(1e9))).toBe(65504);
+    expect(float16ToFloat32(float32ToFloat16(-Infinity))).toBe(-65504);
+    expect(Number.isNaN(float16ToFloat32(float32ToFloat16(NaN)))).toBe(true);
+  });
+
+  it('packs weights and batch tensors so the tiled NC4HW4 shader math matches CPU reference bit-accurately', async () => {
+    const binPath = resolve('public/watermark-engine/fdncnn-color-fp16.bin');
+    const raw = await readFile(binPath);
+    const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    const layers = parseFdncnnWeights(ab);
+
+    const W = 5;
+    const H = 5;
+    const plane = W * H;
+    const makePatch = (seed: number) => {
+      const p = new Uint8ClampedArray(plane * 4);
+      for (let i = 0; i < plane; i++) {
+        p[i * 4] = (i * 37 + seed) % 255;
+        p[i * 4 + 1] = (i * 53 + seed * 3) % 255;
+        p[i * 4 + 2] = (i * 19 + seed * 7) % 255;
+        p[i * 4 + 3] = 255;
+      }
+      return p;
+    };
+    const batch = [makePatch(11), makePatch(97)];
+    const ref0 = convertFdncnnOutputChwToRgba(
+      runFdncnnCpuReference(layers, buildFdncnnInputChw(batch[0], W, H, 24), W, H),
+      W,
+      H,
+    );
+    const ref1 = convertFdncnnOutputChwToRgba(
+      runFdncnnCpuReference(layers, buildFdncnnInputChw(batch[1], W, H, 24), W, H),
+      W,
+      H,
+    );
+
+    // Simulate exact V2 double-tiled column-major NC4HW4 [outChunks, inGroups, 8, 9, 4, 4] kernel
+    const packedLayers = layers.map((l) => packFdncnnLayerWeightsTiled(l, 'both'));
+    const runTiledSim = (useF16: boolean): Uint8ClampedArray[] => {
+      let cur = useF16
+        ? Float32Array.from(buildFdncnnInputBatchF16(batch, W, H, 24), float16ToFloat32)
+        : buildFdncnnInputBatchF32(batch, W, H, 24);
+
+      for (const pl of packedLayers) {
+        const wSrc = useF16
+          ? Float32Array.from(pl.weightsF16!, float16ToFloat32)
+          : pl.weightsF32!;
+        const nxt = new Float32Array(batch.length * pl.outGroups * plane * 4);
+        for (let b = 0; b < batch.length; b++) {
+          for (let ogChunk = 0; ogChunk < pl.outChunks; ogChunk++) {
+            for (let lz = 0; lz < 8; lz++) {
+              const og = ogChunk * 8 + lz;
+              if (og >= pl.outGroups) continue;
+              for (let y = 0; y < H; y++) {
+                for (let x = 0; x < W; x++) {
+                  const acc = new Float32Array(4);
+                  for (let c = 0; c < 4; c++) acc[c] = pl.biasVec4[og * 4 + c];
+                  for (let ig = 0; ig < pl.inGroups; ig++) {
+                    const wOgBase = ((ogChunk * pl.inGroups + ig) * 288 + lz * 36) * 4;
+                    for (let ky = 0; ky < 3; ky++) {
+                      const gy = y + ky - 1;
+                      if (gy < 0 || gy >= H) continue;
+                      const kyAcc = new Float32Array(4);
+                      for (let kx = 0; kx < 3; kx++) {
+                        const gx = x + kx - 1;
+                        if (gx < 0 || gx >= W) continue;
+                        const inIdx = (((b * pl.inGroups + ig) * H + gy) * W + gx) * 4;
+                        const wOff = wOgBase + ((ky * 3 + kx) * 4) * 4;
+                        for (let s = 0; s < 4; s++) {
+                          const vComp = cur[inIdx + s];
+                          for (let c = 0; c < 4; c++) {
+                            const prod = vComp * wSrc[wOff + s * 4 + c];
+                            if (useF16) {
+                              kyAcc[c] = float16ToFloat32(
+                                float32ToFloat16(kyAcc[c] + float16ToFloat32(float32ToFloat16(prod))),
+                              );
+                            } else {
+                              acc[c] += prod;
+                            }
+                          }
+                        }
+                      }
+                      if (useF16) {
+                        for (let c = 0; c < 4; c++) acc[c] += kyAcc[c];
+                      }
+                    }
+                  }
+                  const outIdx = (((b * pl.outGroups + og) * H + y) * W + x) * 4;
+                  for (let c = 0; c < 4; c++) {
+                    const v = pl.relu ? Math.max(0, acc[c]) : acc[c];
+                    nxt[outIdx + c] = useF16 ? float16ToFloat32(float32ToFloat16(v)) : v;
+                  }
+                }
+              }
+            }
+          }
+        }
+        cur = nxt;
+      }
+
+      if (useF16) {
+        const asU16 = Uint16Array.from(cur, float32ToFloat16);
+        return convertFdncnnOutputBatchF16ToRgba(asU16, batch.length, W, H);
+      }
+      return convertFdncnnOutputBatchF32ToRgba(cur, batch.length, W, H);
+    };
+
+    const outF32 = runTiledSim(false);
+    const outF16 = runTiledSim(true);
+
+    const maxDiff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+      let m = 0;
+      for (let i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i]));
+      return m;
+    };
+    expect(maxDiff(outF32[0], ref0)).toBe(0);
+    expect(maxDiff(outF32[1], ref1)).toBe(0);
+    expect(maxDiff(outF16[0], ref0)).toBeLessThanOrEqual(2);
+    expect(maxDiff(outF16[1], ref1)).toBeLessThanOrEqual(2);
+
+    // Check V2 double-tiled WGSL shader variants emit valid SLM declarations and pure vec4 FMA
+    const wgslF16 = buildTiledFdncnnWgsl(true);
+    const wgslF32 = buildTiledFdncnnWgsl(false);
+    expect(wgslF16).toContain('enable f16;');
+    expect(wgslF16).toContain('var<workgroup> inShared: array<vec4<f16>, 360>;');
+    expect(wgslF16).toContain('var<workgroup> wShared: array<vec4<f16>, 576>;');
+    expect(wgslF16).toContain('@workgroup_size(4, 4, 8)');
+    expect(wgslF16).toContain('fma(vec4<f16>');
+    expect(wgslF16).toContain('workgroupBarrier();');
+    expect(wgslF32).not.toContain('enable f16;');
+    expect(wgslF32).toContain('var<workgroup> inShared: array<vec4<f32>, 360>;');
+    expect(wgslF32).toContain('var<workgroup> wShared: array<vec4<f32>, 576>;');
+    expect(wgslF32).toContain('fma(vec4<f32>');
+  });
+
+  it('produces bit-identical results with static alpha mask cache and computes TDR-safe GPU batch sizes', async () => {
+    const W = 120;
+    const H = 80;
+    const frame = makeMovingSceneFrames(1, W, H)[0];
+    const alpha = buildVeoLikeTextAlpha(W, H, 28, 24, 0.48);
+    const marked = blendFrames([frame], alpha)[0];
+
+    const uncached = await cleanVideoWatermarkRoi(marked, W, H, alpha, { denoiseMode: 'fast' });
+    const cache = buildVideoWatermarkCleanCache(alpha, W, H);
+    const cached = await cleanVideoWatermarkRoi(marked, W, H, alpha, { denoiseMode: 'fast', cache });
+    expect(cached).toEqual(uncached);
+
+    // 720p Veo tight ROI (~92x54) -> batch 8; 1080p -> capped <= 4; 4K -> capped <= 2
+    expect(computeSafeFdncnnBatchSize(92, 54, 1280, 720)).toBe(8);
+    expect(computeSafeFdncnnBatchSize(120, 70, 1920, 1080)).toBeLessThanOrEqual(4);
+    expect(computeSafeFdncnnBatchSize(200, 120, 3840, 2160)).toBeLessThanOrEqual(2);
+    expect(computeSafeFdncnnBatchSize(400, 300, 3840, 2160)).toBe(1);
   });
 });

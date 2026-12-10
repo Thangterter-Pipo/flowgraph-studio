@@ -843,7 +843,9 @@ function formatVideoMetrics(res: VideoWatermarkRemovalResult): string[] {
   const { meta } = res;
   const backendLabel =
     meta.backend === 'webgpu-fdncnn'
-      ? 'WebGPU FDnCNN AI'
+      ? meta.gpuPrecision === 'f16'
+        ? 'WebGPU FDnCNN AI (FP16)'
+        : 'WebGPU FDnCNN AI (FP32)'
       : meta.backend === 'webgl2-fdncnn'
         ? 'WebGL2 FDnCNN AI'
         : meta.backend === 'fast-bilateral'

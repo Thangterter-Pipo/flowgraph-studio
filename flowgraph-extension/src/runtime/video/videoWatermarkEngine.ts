@@ -20,6 +20,7 @@ import { inpaintMaskedRegionPatchMatch } from '../image/patchMatchInpaint';
 import {
   blendFdncnnWithAlphaGuard,
   createFdncnnGpuSession,
+  precomputeFdncnnBlendMask,
   type FdncnnBackendId,
   type FdncnnGpuSession,
 } from './fdncnnGpuDenoiser';
@@ -86,6 +87,7 @@ export interface VideoWatermarkRemovalResult {
     mode: VideoWatermarkMode;
     denoiseMode: VideoDenoiseMode;
     backend: VideoRemovalBackend;
+    gpuPrecision?: 'f16' | 'f32';
     watermarkKind: VideoWatermarkKind;
     width: number;
     height: number;
@@ -708,30 +710,79 @@ export function estimateVideoWatermarkAlpha(
   };
 }
 
+export interface VideoWatermarkCleanCache {
+  readonly width: number;
+  readonly height: number;
+  readonly chromaMask: Uint8Array;
+  readonly edgeW: Float32Array;
+  readonly fdncnnBlendMask: Float32Array;
+}
+
 /**
- * Decoupled BT.709 Y/CbCr (4:2:0-aware) Reverse-Alpha + Edge Cleanup:
- * - Restores full-resolution luma Y cleanly: Y_clean = (Y - 255*a) / (1 - a).
- * - Harmonically fills 2px-dilated chroma (Cb, Cr) to eliminate H.264 4:2:0 color bleeding
- *   without blurring a single pixel of luma detail.
- * - Applies either fast edge-preserving Bilateral + 1.5px contour polish OR optional GPU FDnCNN.
+ * Precomputes static per-video masks derived solely from alphaMap
+ * (2px-dilated chroma mask, 1.5px contour-polish edge weights, and FDnCNN soft blend mask)
+ * so per-frame ROI cleaning skips redundant mask recomputation across hundreds of frames.
  */
-export async function cleanVideoWatermarkRoi(
+export function buildVideoWatermarkCleanCache(
+  alphaMap: Float32Array,
+  width: number,
+  height: number,
+  fdncnnStrength = 0.85,
+): VideoWatermarkCleanCache {
+  const plane = width * height;
+  const baseMask = new Uint8Array(plane);
+  for (let i = 0; i < plane; i++) {
+    if (alphaMap[i] > 0.03) baseMask[i] = 1;
+  }
+
+  const chromaMask = dilateMask(baseMask, width, height, 2);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (y < 2 || y >= height - 2 || x < 2 || x >= width - 2) {
+        chromaMask[y * width + x] = 0;
+      }
+    }
+  }
+
+  const gmag = new Float32Array(plane);
+  let gmax = 0;
+  for (let y = 1; y < height - 1; y++) {
+    const row = y * width;
+    for (let x = 1; x < width - 1; x++) {
+      const i = row + x;
+      const gx = 0.5 * (alphaMap[i + 1] - alphaMap[i - 1]);
+      const gy = 0.5 * (alphaMap[i + width] - alphaMap[i - width]);
+      const m = Math.hypot(gx, gy);
+      gmag[i] = m;
+      if (m > gmax) gmax = m;
+    }
+  }
+  const edgeW = new Float32Array(plane);
+  const invMax = gmax > EPS ? 1 / gmax : 0;
+  for (let i = 0; i < plane; i++) {
+    const e = clamp(gmag[i] * invMax * 1.8, 0, 1);
+    edgeW[i] = e > 0.25 ? Math.pow((e - 0.25) / 0.75, 1.35) * 0.40 : 0;
+  }
+
+  const fdncnnBlendMask = precomputeFdncnnBlendMask(alphaMap, width, height, fdncnnStrength);
+  return { width, height, chromaMask, edgeW, fdncnnBlendMask };
+}
+
+function cleanVideoWatermarkRoiBase(
   roiRgba: Uint8ClampedArray,
   width: number,
   height: number,
   alphaMap: Float32Array,
-  options?: {
-    denoiseMode?: VideoDenoiseMode;
-    fdncnnSession?: FdncnnGpuSession | null;
-    fdncnnSigma?: number;
-    contourPolishIters?: number;
-  },
-): Promise<Uint8ClampedArray> {
+  useAi: boolean,
+  contourPolishIters?: number,
+  cache?: VideoWatermarkCleanCache | null,
+): Uint8ClampedArray {
   const plane = width * height;
   const yPlane = new Float32Array(plane);
   const cbPlane = new Float32Array(plane);
   const crPlane = new Float32Array(plane);
-  const baseMask = new Uint8Array(plane);
+  const hasCache = Boolean(cache && cache.width === width && cache.height === height);
+  const baseMask = hasCache ? null : new Uint8Array(plane);
 
   for (let i = 0; i < plane; i++) {
     const p = i * 4;
@@ -745,23 +796,27 @@ export async function cleanVideoWatermarkRoi(
     yPlane[i] = a > 0.002 ? clamp((y - 255 * a) / Math.max(0.10, 1 - a), 0, 255) : y;
     cbPlane[i] = cb;
     crPlane[i] = cr;
-    if (a > 0.03) baseMask[i] = 1;
+    if (baseMask && a > 0.03) baseMask[i] = 1;
   }
 
-  // Dilate chroma mask by 2px so 2x2 H.264 chroma subsampling halo vanishes cleanly
-  const chromaMask = dilateMask(baseMask, width, height, 2);
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (y < 2 || y >= height - 2 || x < 2 || x >= width - 2) {
-        chromaMask[y * width + x] = 0;
+  let chromaMask: Uint8Array;
+  if (hasCache) {
+    chromaMask = cache!.chromaMask;
+  } else {
+    // Dilate chroma mask by 2px so 2x2 H.264 chroma subsampling halo vanishes cleanly
+    chromaMask = dilateMask(baseMask!, width, height, 2);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (y < 2 || y >= height - 2 || x < 2 || x >= width - 2) {
+          chromaMask[y * width + x] = 0;
+        }
       }
     }
   }
   const cbClean = harmonicFillSingleChannel(cbPlane, width, height, chromaMask, 32);
   const crClean = harmonicFillSingleChannel(crPlane, width, height, chromaMask, 32);
 
-  const useAi = options?.denoiseMode === 'ai-denoise' && Boolean(options.fdncnnSession);
-  const polishIters = options?.contourPolishIters ?? (useAi ? 2 : 4);
+  const polishIters = contourPolishIters ?? (useAi ? 2 : 4);
 
   // Fast mode: edge-preserving 3x3 Bilateral luma denoise scaled by alpha
   if (!useAi) {
@@ -796,24 +851,29 @@ export async function cleanVideoWatermarkRoi(
 
   // Ultra-thin 1.5px luma contour polish along sharp alpha boundary
   if (polishIters > 0) {
-    const gmag = new Float32Array(plane);
-    let gmax = 0;
-    for (let y = 1; y < height - 1; y++) {
-      const row = y * width;
-      for (let x = 1; x < width - 1; x++) {
-        const i = row + x;
-        const gx = 0.5 * (alphaMap[i + 1] - alphaMap[i - 1]);
-        const gy = 0.5 * (alphaMap[i + width] - alphaMap[i - width]);
-        const m = Math.hypot(gx, gy);
-        gmag[i] = m;
-        if (m > gmax) gmax = m;
+    let edgeW: Float32Array;
+    if (hasCache) {
+      edgeW = cache!.edgeW;
+    } else {
+      const gmag = new Float32Array(plane);
+      let gmax = 0;
+      for (let y = 1; y < height - 1; y++) {
+        const row = y * width;
+        for (let x = 1; x < width - 1; x++) {
+          const i = row + x;
+          const gx = 0.5 * (alphaMap[i + 1] - alphaMap[i - 1]);
+          const gy = 0.5 * (alphaMap[i + width] - alphaMap[i - width]);
+          const m = Math.hypot(gx, gy);
+          gmag[i] = m;
+          if (m > gmax) gmax = m;
+        }
       }
-    }
-    const edgeW = new Float32Array(plane);
-    const invMax = gmax > EPS ? 1 / gmax : 0;
-    for (let i = 0; i < plane; i++) {
-      const e = clamp(gmag[i] * invMax * 1.8, 0, 1);
-      edgeW[i] = e > 0.25 ? Math.pow((e - 0.25) / 0.75, 1.35) * 0.40 : 0;
+      edgeW = new Float32Array(plane);
+      const invMax = gmax > EPS ? 1 / gmax : 0;
+      for (let i = 0; i < plane; i++) {
+        const e = clamp(gmag[i] * invMax * 1.8, 0, 1);
+        edgeW[i] = e > 0.25 ? Math.pow((e - 0.25) / 0.75, 1.35) * 0.40 : 0;
+      }
     }
     const nextY = new Float32Array(yPlane);
     for (let iter = 0; iter < polishIters; iter++) {
@@ -845,6 +905,39 @@ export async function cleanVideoWatermarkRoi(
     out[p + 2] = Math.round(clamp(y + 1.8556 * c, 0, 255));
     out[p + 3] = roiRgba[p + 3];
   }
+  return out;
+}
+
+/**
+ * Decoupled BT.709 Y/CbCr (4:2:0-aware) Reverse-Alpha + Edge Cleanup:
+ * - Restores full-resolution luma Y cleanly: Y_clean = (Y - 255*a) / (1 - a).
+ * - Harmonically fills 2px-dilated chroma (Cb, Cr) to eliminate H.264 4:2:0 color bleeding
+ *   without blurring a single pixel of luma detail.
+ * - Applies either fast edge-preserving Bilateral + 1.5px contour polish OR optional GPU FDnCNN.
+ */
+export async function cleanVideoWatermarkRoi(
+  roiRgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  alphaMap: Float32Array,
+  options?: {
+    denoiseMode?: VideoDenoiseMode;
+    fdncnnSession?: FdncnnGpuSession | null;
+    fdncnnSigma?: number;
+    contourPolishIters?: number;
+    cache?: VideoWatermarkCleanCache | null;
+  },
+): Promise<Uint8ClampedArray> {
+  const useAi = options?.denoiseMode === 'ai-denoise' && Boolean(options.fdncnnSession);
+  const out = cleanVideoWatermarkRoiBase(
+    roiRgba,
+    width,
+    height,
+    alphaMap,
+    useAi,
+    options?.contourPolishIters,
+    options?.cache,
+  );
 
   // Optional Pro AI Denoise pass via native GPU FDnCNN (WebGPU / WebGL2)
   if (useAi && options?.fdncnnSession) {
@@ -855,7 +948,15 @@ export async function cleanVideoWatermarkRoi(
         height,
         options.fdncnnSigma ?? 24,
       );
-      return blendFdncnnWithAlphaGuard(out, denoised, alphaMap, width, height, 0.85);
+      return blendFdncnnWithAlphaGuard(
+        out,
+        denoised,
+        alphaMap,
+        width,
+        height,
+        0.85,
+        options.cache?.fdncnnBlendMask,
+      );
     } catch {
       // Never fail frame export if GPU context drops; keep clean Decoupled Y/CbCr output.
       return out;
@@ -937,6 +1038,24 @@ function clampRect(rect: VideoRoiRect, maxW: number, maxH: number): VideoRoiRect
   const width = clamp(Math.ceil(rect.width), 8, maxW - x);
   const height = clamp(Math.ceil(rect.height), 8, maxH - y);
   return { x, y, width, height };
+}
+
+export function computeSafeFdncnnBatchSize(
+  roiW: number,
+  roiH: number,
+  frameW: number,
+  frameH: number,
+): number {
+  const roiPixels = Math.max(1, roiW * roiH);
+  // Keep each WebGPU submission under ~42k ROI pixels (~150-250ms on iGPU, safely under 2s TDR)
+  let batch = clamp(Math.floor(42_000 / roiPixels), 1, 8);
+  const framePixels = frameW * frameH;
+  if (framePixels > 2_500_000) {
+    batch = Math.min(batch, 2);
+  } else if (framePixels > 1_200_000) {
+    batch = Math.min(batch, 4);
+  }
+  return Math.max(1, batch);
 }
 
 /**
@@ -1207,70 +1326,234 @@ export async function removeVideoWatermarkFromBlob(
       reencodeAudioSource.close();
     }
 
-    // Process video frames sequentially (99% of frame stays on GPU; only activeBox is edited)
+    // Process video frames (99% of frame stays on GPU; only activeBox is edited).
+    // Precompute static alpha-derived masks once for the entire clip.
+    const cleanCache = alphaBox
+      ? buildVideoWatermarkCleanCache(alphaBox, activeBox.width, activeBox.height)
+      : null;
+    const roiImageData = frameCtx.createImageData(activeBox.width, activeBox.height);
+
+    const useBatchedAi =
+      mode === 'auto' &&
+      denoiseMode === 'ai-denoise' &&
+      !staticImageFallback &&
+      Boolean(alphaBox) &&
+      Boolean(activeFdncnn?.denoiseRoiBatch);
+
     const videoSink = new VideoSampleSink(videoTrack);
     let processedFrames = 0;
     let prevManualCleaned: Uint8ClampedArray | null = null;
 
-    for await (const sample of videoSink.samples()) {
-      checkAbort(signal);
-      try {
-        sample.draw(frameCtx, 0, 0, width, height);
-        const roiImg = frameCtx.getImageData(
-          activeBox.x,
-          activeBox.y,
+    if (useBatchedAi && alphaBox && activeFdncnn?.denoiseRoiBatch) {
+      const gpuBatchSize = computeSafeFdncnnBatchSize(
+        activeBox.width,
+        activeBox.height,
+        width,
+        height,
+      );
+
+      interface PendingBatchFrame {
+        slot: number;
+        baseRoi: Uint8ClampedArray;
+        timestamp: number;
+        duration: number;
+      }
+
+      // Double-buffered banks so CPU decode+YCbCr and encode overlap with WebGPU execution
+      const banks = [0, 1].map(() => {
+        const canvases: Array<OffscreenCanvas | HTMLCanvasElement> = [];
+        const ctxs: Array<OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D> = [];
+        for (let i = 0; i < gpuBatchSize; i++) {
+          const c = makeCanvas(width, height);
+          canvases.push(c);
+          ctxs.push(get2dContext(c));
+        }
+        return { canvases, ctxs, frames: [] as PendingBatchFrame[] };
+      });
+
+      interface InFlightGpuBatch {
+        bankIdx: number;
+        promise: Promise<Uint8ClampedArray[] | null>;
+      }
+      let inFlight: InFlightGpuBatch | null = null;
+      let fillBankIdx = 0;
+
+      const launchGpuForBank = (bankIdx: number): InFlightGpuBatch => {
+        const rois = banks[bankIdx].frames.map((item) => item.baseRoi);
+        const promise = activeFdncnn.denoiseRoiBatch!(
+          rois,
           activeBox.width,
           activeBox.height,
-        );
-        let cleanedData: Uint8ClampedArray;
-        if (mode === 'manual' && manualMask) {
-          cleanedData = cleanVideoManualRoi(
-            roiImg.data,
-            activeBox.width,
-            activeBox.height,
-            manualMask,
-            prevManualCleaned,
-          );
-          prevManualCleaned = cleanedData;
-        } else if (staticImageFallback) {
-          const singleRes = await removeGeminiImageWatermark(
-            { width: activeBox.width, height: activeBox.height, data: roiImg.data },
-            { skipPilioFastPath: true, roiHint: { x: 0, y: 0, width: activeBox.width, height: activeBox.height } },
-          );
-          cleanedData = singleRes.imageData.data;
-        } else if (alphaBox) {
-          cleanedData = await cleanVideoWatermarkRoi(
-            roiImg.data,
-            activeBox.width,
-            activeBox.height,
-            alphaBox,
-            {
-              denoiseMode,
-              fdncnnSession: activeFdncnn,
-            },
-          );
+          24,
+        ).catch(() => null);
+        return { bankIdx, promise };
+      };
+
+      const finishInFlightAndEncode = async (
+        completed: InFlightGpuBatch,
+        nextBankToLaunch: number | null,
+      ) => {
+        const denoisedBatch = await completed.promise;
+        // Start next GPU batch immediately before CPU blends/blits/encodes the finished batch
+        if (nextBankToLaunch !== null && banks[nextBankToLaunch].frames.length > 0) {
+          inFlight = launchGpuForBank(nextBankToLaunch);
         } else {
-          cleanedData = roiImg.data;
+          inFlight = null;
         }
-        frameCtx.putImageData(
-          new ImageData(new Uint8ClampedArray(cleanedData), activeBox.width, activeBox.height),
-          activeBox.x,
-          activeBox.y,
-        );
-        await videoSource.add(sample.timestamp, Math.max(1 / 120, sample.duration || 1 / 24));
-        processedFrames++;
-        if (processedFrames === 1 || processedFrames % 6 === 0) {
-          const frac = clamp(processedFrames / Math.max(processedFrames, estFrameCount), 0, 0.99);
-          report({
-            stage: 'processing',
-            progress: 0.20 + frac * 0.72,
-            frame: processedFrames,
-            totalFrames: Math.max(processedFrames, estFrameCount),
-            message: `Đang xử lý khung hình ${processedFrames}/${Math.max(processedFrames, estFrameCount)}...`,
-          });
+        checkAbort(signal);
+
+        const bank = banks[completed.bankIdx];
+        for (let i = 0; i < bank.frames.length; i++) {
+          const item = bank.frames[i];
+          const finalRoi = denoisedBatch
+            ? blendFdncnnWithAlphaGuard(
+                item.baseRoi,
+                denoisedBatch[i],
+                alphaBox,
+                activeBox.width,
+                activeBox.height,
+                0.85,
+                cleanCache?.fdncnnBlendMask,
+              )
+            : item.baseRoi;
+          roiImageData.data.set(finalRoi);
+          bank.ctxs[item.slot].putImageData(roiImageData, activeBox.x, activeBox.y);
+          frameCtx.drawImage(bank.canvases[item.slot], 0, 0);
+          await videoSource.add(item.timestamp, item.duration);
+          processedFrames++;
+        }
+        bank.frames.length = 0;
+
+        const frac = clamp(processedFrames / Math.max(processedFrames, estFrameCount), 0, 0.99);
+        report({
+          stage: 'processing',
+          progress: 0.20 + frac * 0.72,
+          frame: processedFrames,
+          totalFrames: Math.max(processedFrames, estFrameCount),
+          message: `Đang xử lý AI GPU khung hình ${processedFrames}/${Math.max(processedFrames, estFrameCount)}...`,
+        });
+      };
+
+      try {
+        for await (const sample of videoSink.samples()) {
+          checkAbort(signal);
+          const bank = banks[fillBankIdx];
+          const slot = bank.frames.length;
+          try {
+            sample.draw(bank.ctxs[slot], 0, 0, width, height);
+            const roiImg = bank.ctxs[slot].getImageData(
+              activeBox.x,
+              activeBox.y,
+              activeBox.width,
+              activeBox.height,
+            );
+            const baseRoi = cleanVideoWatermarkRoiBase(
+              roiImg.data,
+              activeBox.width,
+              activeBox.height,
+              alphaBox,
+              true,
+              undefined,
+              cleanCache,
+            );
+            bank.frames.push({
+              slot,
+              baseRoi,
+              timestamp: sample.timestamp,
+              duration: Math.max(1 / 120, sample.duration || 1 / 24),
+            });
+          } finally {
+            // Release hardware VideoDecoder buffer immediately before queueing GPU batch
+            sample.close();
+          }
+
+          if (bank.frames.length >= gpuBatchSize) {
+            if (!inFlight) {
+              inFlight = launchGpuForBank(fillBankIdx);
+              fillBankIdx = 1 - fillBankIdx;
+            } else {
+              const readyBank = fillBankIdx;
+              await finishInFlightAndEncode(inFlight, readyBank);
+              fillBankIdx = 1 - readyBank;
+            }
+          }
+        }
+
+        // Drain any remaining in-flight GPU batch and partial tail frames in exact frame order
+        const tailBank = fillBankIdx;
+        const hasTail = banks[tailBank].frames.length > 0;
+        if (inFlight) {
+          await finishInFlightAndEncode(inFlight, hasTail ? tailBank : null);
+        } else if (hasTail) {
+          inFlight = launchGpuForBank(tailBank);
+        }
+        if (inFlight) {
+          await finishInFlightAndEncode(inFlight, null);
         }
       } finally {
-        sample.close();
+        if (inFlight) {
+          void inFlight.promise.catch(() => null);
+        }
+      }
+    } else {
+      for await (const sample of videoSink.samples()) {
+        checkAbort(signal);
+        try {
+          sample.draw(frameCtx, 0, 0, width, height);
+          const roiImg = frameCtx.getImageData(
+            activeBox.x,
+            activeBox.y,
+            activeBox.width,
+            activeBox.height,
+          );
+          let cleanedData: Uint8ClampedArray;
+          if (mode === 'manual' && manualMask) {
+            cleanedData = cleanVideoManualRoi(
+              roiImg.data,
+              activeBox.width,
+              activeBox.height,
+              manualMask,
+              prevManualCleaned,
+            );
+            prevManualCleaned = cleanedData;
+          } else if (staticImageFallback) {
+            const singleRes = await removeGeminiImageWatermark(
+              { width: activeBox.width, height: activeBox.height, data: roiImg.data },
+              { skipPilioFastPath: true, roiHint: { x: 0, y: 0, width: activeBox.width, height: activeBox.height } },
+            );
+            cleanedData = singleRes.imageData.data;
+          } else if (alphaBox) {
+            cleanedData = await cleanVideoWatermarkRoi(
+              roiImg.data,
+              activeBox.width,
+              activeBox.height,
+              alphaBox,
+              {
+                denoiseMode,
+                fdncnnSession: activeFdncnn,
+                cache: cleanCache,
+              },
+            );
+          } else {
+            cleanedData = roiImg.data;
+          }
+          roiImageData.data.set(cleanedData);
+          frameCtx.putImageData(roiImageData, activeBox.x, activeBox.y);
+          await videoSource.add(sample.timestamp, Math.max(1 / 120, sample.duration || 1 / 24));
+          processedFrames++;
+          if (processedFrames === 1 || processedFrames % 6 === 0) {
+            const frac = clamp(processedFrames / Math.max(processedFrames, estFrameCount), 0, 0.99);
+            report({
+              stage: 'processing',
+              progress: 0.20 + frac * 0.72,
+              frame: processedFrames,
+              totalFrames: Math.max(processedFrames, estFrameCount),
+              message: `Đang xử lý khung hình ${processedFrames}/${Math.max(processedFrames, estFrameCount)}...`,
+            });
+          }
+        } finally {
+          sample.close();
+        }
       }
     }
 
@@ -1291,6 +1574,7 @@ export async function removeVideoWatermarkFromBlob(
         mode,
         denoiseMode,
         backend: resolvedBackend,
+        gpuPrecision: activeFdncnn?.precision,
         watermarkKind,
         width,
         height,
