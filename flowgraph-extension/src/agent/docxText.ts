@@ -7,8 +7,11 @@ const LOCAL_FILE_SIGNATURE = 0x04034b50;
 
 const XML_ENTITY_RE = /&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi;
 const DOCX_TOKEN_RE =
-  /<\/w:p>|<w:p(?:\s[^>]*)?\/>|<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab(?:\s[^>]*)?\/>|<w:(?:br|cr)(?:\s[^>]*)?\/>/g;
+  /<\/w:p>|<w:p(?:\s[^>]*)?\/>|<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab(?:\s[^>]*)?\/>|<w:(?:br|cr)(?:\s[^>]*)?\/>|<a:blip\b[^>]*\br:embed="([^"]+)"[^>]*\/?>|<v:imagedata\b[^>]*\br:id="([^"]+)"[^>]*\/?>/gi;
 const MC_FALLBACK_RE = /<mc:Fallback\b[^>]*>[\s\S]*?<\/mc:Fallback>/gi;
+const RELATIONSHIP_TAG_RE = /<Relationship\b[^>]*>/gi;
+const ATTR_ID_RE = /\bId="([^"]+)"/i;
+const ATTR_TARGET_RE = /\bTarget="([^"]+)"/i;
 
 function decodeXmlEntities(text: string): string {
   return text.replace(XML_ENTITY_RE, (full, rawEntity: string) => {
@@ -34,10 +37,48 @@ function decodeXmlEntities(text: string): string {
   });
 }
 
+function normalizeDocxTarget(target: string): string {
+  const cleaned = target.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^(?:\.\.\/)+/, '');
+  const lower = cleaned.toLowerCase();
+  const wordIdx = lower.indexOf('word/');
+  return wordIdx >= 0 ? lower.slice(wordIdx + 5) : lower;
+}
+
+function parseDocumentRels(relsXml: string): Map<string, string> {
+  const map = new Map<string, string>();
+  RELATIONSHIP_TAG_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = RELATIONSHIP_TAG_RE.exec(relsXml)) !== null) {
+    const tag = match[0];
+    const id = ATTR_ID_RE.exec(tag)?.[1];
+    const target = ATTR_TARGET_RE.exec(tag)?.[1];
+    if (id && target) {
+      map.set(id, normalizeDocxTarget(target));
+    }
+  }
+  return map;
+}
+
+/**
+ * Detects whether extracted document text is a multi-scene video script / prompt sheet
+ * so dropping a `.docx` script without extra typing can immediately build the workflow.
+ */
+export function looksLikeVideoScriptDocument(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < 40) return false;
+  const sceneHeaders = trimmed.match(/(?:^|\n)\s*(?:[-*•]\s*)?(?:phân\s*cảnh|cảnh|scene|shot|sc)\s*#?\s*\d+\b/gim) ?? [];
+  if (sceneHeaders.length >= 2) return true;
+  const hasPromptHeading = /(?:^|\n)\s*(?:[-*•]\s*)?promp?t\s*:/im.test(trimmed);
+  const hasVideoCues = /\b(?:video|16:9|9:16|1:1|\d+\s*(?:giây|s|sec|seconds)|nhân\s*vật\s*:)/i.test(trimmed);
+  return hasPromptHeading && hasVideoCues && (sceneHeaders.length >= 1 || trimmed.length >= 120);
+}
+
 /**
  * Extracts readable plain text from Word `word/document.xml` markup.
+ * When `rIdToImageName` is provided, inserts inline `[Ảnh: <name>]` markers at the exact
+ * paragraph locations where embedded pictures appear so the AI maps each image to its scene.
  */
-export function docxXmlToText(xml: string): string {
+export function docxXmlToText(xml: string, rIdToImageName?: ReadonlyMap<string, string>): string {
   const cleanedXml = xml.replace(MC_FALLBACK_RE, '');
   const paragraphs: string[] = [];
   let current = '';
@@ -48,6 +89,13 @@ export function docxXmlToText(xml: string): string {
     const token = match[0];
     if (match[1] !== undefined) {
       current += decodeXmlEntities(match[1]);
+    } else if (match[2] !== undefined || match[3] !== undefined) {
+      const rId = match[2] ?? match[3];
+      const imageName = rId ? rIdToImageName?.get(rId) : undefined;
+      if (imageName) {
+        const sep = current.length > 0 && !/[\s\n]$/.test(current) ? ' ' : '';
+        current += `${sep}[Ảnh: ${imageName}]`;
+      }
     } else if (token.startsWith('<w:tab')) {
       current += '\t';
     } else if (token.startsWith('<w:br') || token.startsWith('<w:cr')) {
@@ -241,10 +289,10 @@ export async function extractDocxContent(
 
   const xmlBytes = await readZipEntryBytes(bytes, view, docEntry, MAX_DOCX_XML_BYTES);
   const xml = new TextDecoder('utf-8').decode(xmlBytes);
-  const text = docxXmlToText(xml);
 
   const images: ExtractedDocxImage[] = [];
-  const seenImageSigs = new Set<string>();
+  const sigToCanonicalName = new Map<string, string>();
+  const targetToCanonicalName = new Map<string, string>();
   const quickBytesSig = (b: Uint8Array): string => {
     let hash = 2166136261;
     const step = Math.max(1, Math.floor(b.byteLength / 2048));
@@ -259,7 +307,6 @@ export async function extractDocxContent(
       .filter((e) => e.name.toLowerCase().startsWith('word/media/'))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     for (const entry of mediaEntries) {
-      if (images.length >= maxImages) break;
       const baseName = entry.name.split('/').pop() || '';
       const ext = baseName.split('.').pop()?.toLowerCase() || '';
       const mimeType = DOCX_IMAGE_MIME[ext];
@@ -269,8 +316,14 @@ export async function extractDocxContent(
         const imgBytes = await readZipEntryBytes(bytes, view, entry, maxImageBytes);
         if (imgBytes.byteLength > 0) {
           const sig = quickBytesSig(imgBytes);
-          if (seenImageSigs.has(sig)) continue;
-          seenImageSigs.add(sig);
+          const existingCanonical = sigToCanonicalName.get(sig);
+          if (existingCanonical) {
+            targetToCanonicalName.set(normalizeDocxTarget(entry.name), existingCanonical);
+            continue;
+          }
+          if (images.length >= maxImages) continue;
+          sigToCanonicalName.set(sig, baseName);
+          targetToCanonicalName.set(normalizeDocxTarget(entry.name), baseName);
           images.push({ name: baseName, mimeType, bytes: imgBytes });
         }
       } catch {
@@ -278,6 +331,28 @@ export async function extractDocxContent(
       }
     }
   }
+
+  let rIdToImageName: Map<string, string> | undefined;
+  if (targetToCanonicalName.size > 0) {
+    const relsEntry = entries.find((e) => e.name.toLowerCase() === 'word/_rels/document.xml.rels');
+    if (relsEntry) {
+      try {
+        const relsBytes = await readZipEntryBytes(bytes, view, relsEntry, MAX_DOCX_XML_BYTES);
+        const relsXml = new TextDecoder('utf-8').decode(relsBytes);
+        const relTargets = parseDocumentRels(relsXml);
+        const resolved = new Map<string, string>();
+        for (const [rId, target] of relTargets.entries()) {
+          const canonical = targetToCanonicalName.get(target);
+          if (canonical) resolved.set(rId, canonical);
+        }
+        if (resolved.size > 0) rIdToImageName = resolved;
+      } catch {
+        // Best-effort rels resolution; fall back to plain text extraction.
+      }
+    }
+  }
+
+  const text = docxXmlToText(xml, rIdToImageName);
 
   if (!text && images.length === 0) {
     throw new Error('DOCX không có nội dung văn bản.');

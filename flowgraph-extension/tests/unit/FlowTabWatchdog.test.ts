@@ -82,4 +82,29 @@ describe('Flow tab crash / unload / discard during generation', () => {
     clearGenerationTabLost('req-1');
     expect(() => throwIfGenerationAborted('req-1')).not.toThrow();
   });
+
+  it('invokes onSuspect wake hook on transient failed ping and recovers when tab responds again', async () => {
+    vi.useFakeTimers();
+    const onSuspect = vi.fn();
+    let pingCount = 0;
+    const w = watchFlowTab(9, {
+      getTab: async () => ({ status: 'complete', discarded: false }),
+      ping: async () => {
+        pingCount += 1;
+        return pingCount !== 1;
+      },
+      onSuspect,
+      intervalMs: 1000,
+    });
+    let rejected: unknown;
+    w.lost.catch((e) => { rejected = e; });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(onSuspect).toHaveBeenCalledWith(9, 1);
+    expect(rejected).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(rejected).toBeUndefined();
+    expect(onSuspect).toHaveBeenCalledTimes(1);
+    w.stop();
+    vi.useRealTimers();
+  });
 });

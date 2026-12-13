@@ -1,6 +1,6 @@
 import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { docxXmlToText, extractDocxText } from '../../src/agent/docxText';
+import { docxXmlToText, extractDocxContent, extractDocxText, looksLikeVideoScriptDocument } from '../../src/agent/docxText';
 
 interface MockZipEntry {
   name: string;
@@ -149,5 +149,98 @@ describe('extractDocxText', () => {
 
   it('docxXmlToText handles double-encoded amp safely without double decoding', () => {
     expect(docxXmlToText('<w:p><w:r><w:t>&amp;lt;tag&amp;gt;</w:t></w:r></w:p>')).toBe('&lt;tag&gt;');
+  });
+
+  it('extractDocxContent maps document.xml.rels image embeds inline and canonicalizes duplicate image files', async () => {
+    const imgA = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    const imgB = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 5, 6, 7, 8, 9]);
+    const relsXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>',
+      '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image2.png"/>',
+      '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image3.png"/>',
+      '</Relationships>',
+    ].join('');
+    const docXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">',
+      '<w:body>',
+      '<w:p><w:r><w:t>Phân cảnh 1: Võ Tòng và Chủ quán</w:t></w:r></w:p>',
+      '<w:p><w:r><w:drawing><a:blip r:embed="rId1"/></w:drawing><w:drawing><a:blip r:embed="rId2"/></w:drawing></w:r></w:p>',
+      '<w:p><w:r><w:t>Phân cảnh 2: Lặp lại ảnh Võ Tòng</w:t></w:r></w:p>',
+      '<w:p><w:r><w:drawing><a:blip r:embed="rId3"/></w:drawing></w:r></w:p>',
+      '</w:body></w:document>',
+    ].join('');
+
+    const enc = new TextEncoder();
+    const rawEntries = [
+      { name: 'word/document.xml', data: enc.encode(docXml) },
+      { name: 'word/_rels/document.xml.rels', data: enc.encode(relsXml) },
+      { name: 'word/media/image1.png', data: imgA },
+      { name: 'word/media/image2.png', data: imgB },
+      // Duplicate of imgA under a different media filename should canonicalize back to image1.png
+      { name: 'word/media/image3.png', data: imgA },
+    ];
+    const localParts: Uint8Array[] = [];
+    const centralParts: Uint8Array[] = [];
+    let offset = 0;
+    for (const entry of rawEntries) {
+      const nameBytes = enc.encode(entry.name);
+      const local = new Uint8Array(30 + nameBytes.length + entry.data.length);
+      const lv = new DataView(local.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(8, 0, true);
+      lv.setUint32(18, entry.data.length, true);
+      lv.setUint32(22, entry.data.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      local.set(nameBytes, 30);
+      local.set(entry.data, 30 + nameBytes.length);
+      localParts.push(local);
+      const central = new Uint8Array(46 + nameBytes.length);
+      const cv = new DataView(central.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint32(20, entry.data.length, true);
+      cv.setUint32(24, entry.data.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint32(42, offset, true);
+      central.set(nameBytes, 46);
+      centralParts.push(central);
+      offset += local.length;
+    }
+    const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, rawEntries.length, true);
+    ev.setUint16(10, rawEntries.length, true);
+    ev.setUint32(12, centralSize, true);
+    ev.setUint32(16, offset, true);
+    const zip = new Uint8Array(offset + centralSize + eocd.length);
+    let pos = 0;
+    for (const part of [...localParts, ...centralParts, eocd]) {
+      zip.set(part, pos);
+      pos += part.length;
+    }
+
+    const res = await extractDocxContent(zip, 16);
+    expect(res.images.map((i) => i.name)).toEqual(['image1.png', 'image2.png']);
+    expect(res.text).toContain('Phân cảnh 1: Võ Tòng và Chủ quán\n[Ảnh: image1.png] [Ảnh: image2.png]');
+    expect(res.text).toContain('Phân cảnh 2: Lặp lại ảnh Võ Tòng\n[Ảnh: image1.png]');
+  });
+
+  it('looksLikeVideoScriptDocument distinguishes multi-scene prompt scripts from ordinary notes', () => {
+    expect(looksLikeVideoScriptDocument('Nội dung kịch bản')).toBe(false);
+    expect(looksLikeVideoScriptDocument('Chương 1: Giới thiệu công ty.\nChương 2: Báo cáo doanh thu quý 4.')).toBe(false);
+    expect(looksLikeVideoScriptDocument(
+      'Phân cảnh 1: Ba bát không qua đồi\n- Nhân vật: Võ Tòng; Chủ quán\nPromt:\nVideo ngang 16:9 dài 8 giây\nPhân cảnh 2: Rời quán tiến lên chân núi',
+    )).toBe(true);
+    expect(looksLikeVideoScriptDocument(
+      'Scene 1: Opening\nPrompt: 16:9 8s cinematic video of a cat cooking fish in a cozy kitchen with warm sunlight and natural foley audio.',
+    )).toBe(true);
   });
 });

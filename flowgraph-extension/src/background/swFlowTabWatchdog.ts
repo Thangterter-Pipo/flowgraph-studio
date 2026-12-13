@@ -12,7 +12,7 @@ export type FlowTabHealth = 'OK' | 'SUSPECT' | 'REMOVED' | 'DISCARDED' | 'CRASHE
 export type FlowTabLostKind = Exclude<FlowTabHealth, 'OK' | 'SUSPECT'>;
 
 export const FLOW_TAB_WATCH_INTERVAL_MS = 5_000;
-export const FLOW_TAB_PING_TIMEOUT_MS = 15_000;
+export const FLOW_TAB_PING_TIMEOUT_MS = 20_000;
 /** Consecutive bad samples (unloaded / failed ping) before the tab counts as lost. */
 export const FLOW_TAB_MAX_BAD_SAMPLES = 5;
 
@@ -51,6 +51,8 @@ export interface FlowTabWatchDeps {
   ping: (tabId: number) => Promise<boolean>;
   addRemovedListener?: (fn: (tabId: number) => void) => void;
   removeRemovedListener?: (fn: (tabId: number) => void) => void;
+  /** Optional non-intrusive wake hook invoked on transient failed pings before giving up. */
+  onSuspect?: (tabId: number, badSamples: number) => void;
   intervalMs?: number;
   pingTimeoutMs?: number;
 }
@@ -103,6 +105,9 @@ export function watchFlowTab(tabId: number, deps: FlowTabWatchDeps): FlowTabWatc
     if (health !== 'OK' && health !== 'SUSPECT') {
       fail(health);
       return;
+    }
+    if (health === 'SUSPECT') {
+      try { deps.onSuspect?.(tabId, bad); } catch { /* ignore wake hook errors */ }
     }
     timer = setTimeout(() => { void tick(); }, intervalMs);
   };

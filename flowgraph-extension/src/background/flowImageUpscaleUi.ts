@@ -272,11 +272,22 @@ export async function decodeImageFile(file: Blob): Promise<ImageRaster & { base6
 
 export function uploadedImageIdentity(fileName: string, oldIds: string[]): string {
   const old = new Set(oldIds);
-  const images = [...document.querySelectorAll<HTMLImageElement>('img[src*="/image/"], img[data-media-id]')].filter((img) => {
-    if (img.alt === fileName || img.closest('button')?.getAttribute('aria-label') === fileName) return true;
+  const uploadTokenMatch = /^flowgraph-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.exec(fileName);
+  const uploadToken = uploadTokenMatch ? uploadTokenMatch[0].toLowerCase() : '';
+  const matchesLabel = (value: string | null | undefined): boolean => {
+    if (!value) return false;
+    if (value === fileName) return true;
+    return Boolean(uploadToken && value.toLowerCase().includes(uploadToken));
+  };
+  const images = [...document.querySelectorAll<HTMLImageElement>('img[src*="/image/"], img[data-media-id], flow-image-tile img')].filter((img) => {
+    if (img.alt === fileName || matchesLabel(img.alt) || matchesLabel(img.closest('button,[role="button"],a')?.getAttribute('aria-label'))) return true;
     const tile = img.closest('flow-image-tile, div');
-    return Boolean(tile?.querySelector(`button[aria-label=${JSON.stringify(fileName)}]`));
+    if (!tile) return false;
+    if (tile.querySelector(`button[aria-label=${JSON.stringify(fileName)}]`)) return true;
+    if (!uploadToken) return false;
+    return [...tile.querySelectorAll<HTMLElement>('button,[role="button"],a,[aria-label]')].some((el) => matchesLabel(el.getAttribute('aria-label')));
   });
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const ids = new Set(images.map((img) => {
     try {
       const url = new URL(img.currentSrc || img.src);
@@ -286,8 +297,15 @@ export function uploadedImageIdentity(fileName: string, oldIds: string[]): strin
   if (ids.size === 0) {
     for (const img of images) {
       const attrId = img.getAttribute('data-media-id') || img.closest('[data-media-id]')?.getAttribute('data-media-id') || '';
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(attrId)) {
+      if (uuidRe.test(attrId)) {
         ids.add(attrId);
+        continue;
+      }
+      const tile = img.closest('flow-image-tile, div');
+      const href = tile?.querySelector<HTMLAnchorElement>('a[href*="/edit/"]')?.getAttribute('href') || '';
+      const editMatch = /\/edit\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(href);
+      if (editMatch?.[1]) {
+        ids.add(editMatch[1]);
       }
     }
   }

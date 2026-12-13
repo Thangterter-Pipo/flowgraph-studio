@@ -41,6 +41,7 @@ vi.mock('../../src/agent/docxText', async importOriginal => {
   };
 });
 import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';
+import { extractDocxContent } from '../../src/agent/docxText';
 import { prepareDirectorMedia } from '../../src/agent/directorMedia';
 
 const props = { activeProject: { projectId: 'multimodal-ui-smoke-project' } };
@@ -316,5 +317,41 @@ describe('Director media picker and actual send path', () => {
     fireEvent.click(screen.getByTitle('Gửi'));
     await waitFor(() => expect(calls.requests).toHaveLength(2));
     expect(calls.requests[1].text).not.toContain('Nội dung kịch bản');
+  });
+  it('auto-triggers build-only workflow intent when user drops a multi-scene script .docx with embedded images without typing', async () => {
+    vi.mocked(extractDocxContent).mockResolvedValueOnce({
+      text: [
+        'Phân cảnh 1: Ba bát không qua đồi',
+        '- Nhân vật: Võ Tòng; Chủ quán',
+        '[Ảnh: image1.jpeg] [Ảnh: image2.jpeg]',
+        'Promt: Video ngang 16:9 dài 8 giây.',
+        'Phân cảnh 2: Rời quán tiến lên chân núi',
+        '- Nhân vật: Võ Tòng; Chủ quán',
+        '[Ảnh: image1.jpeg] [Ảnh: image2.jpeg]',
+        'Promt: Video ngang 16:9 dài 8 giây.',
+      ].join('\n'),
+      images: [
+        { name: 'image1.jpeg', mimeType: 'image/jpeg', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) },
+        { name: 'image2.jpeg', mimeType: 'image/jpeg', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe1]) },
+      ],
+    });
+    const { container } = render(React.createElement(FloatingCopilotDock, props));
+    const file = new File(
+      [new Uint8Array(64)],
+      'Promt Vo TOng.docx',
+      { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' },
+    );
+    fireEvent.change(container.querySelector('input[type=file]')!, { target: { files: [file] } });
+    await waitFor(() => expect(screen.getByText('image1.jpeg')).toBeTruthy());
+    await waitFor(() => expect((screen.getByTitle('Gửi') as HTMLButtonElement).disabled).toBe(false));
+
+    // Send with empty textarea (user just dropped the Word file!)
+    fireEvent.click(screen.getByTitle('Gửi'));
+    await waitFor(() => expect(calls.requests).toHaveLength(1));
+    expect(calls.requests[0].text).toContain('Tạo và dựng workflow video hoàn chỉnh trên canvas');
+    expect(calls.requests[0].text).toContain('không render');
+    expect(calls.requests[0].text).toContain('import_chat_image');
+    expect(calls.requests[0].text).toContain('[Ảnh: image1.jpeg] [Ảnh: image2.jpeg]');
+    expect(calls.requests[0].text).toContain('image1.jpeg');
   });
 });

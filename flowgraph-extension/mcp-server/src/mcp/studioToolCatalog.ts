@@ -456,6 +456,10 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
           type: 'boolean',
           description: 'Set true ONLY when the user explicitly overrides a previously locked CreativeBriefLock constraint.',
         },
+        ignoreChatImages: {
+          type: 'boolean',
+          description: 'Set true ONLY when the user explicitly asked to ignore their attached chat/DOCX reference images and generate brand-new characters instead.',
+        },
         screenplay: {type:'object',additionalProperties:false,required:['version','brief','audience','message','initialState','finalState','shots'],properties:{
           version:{type:'integer',enum:[1]},brief:{type:'string',minLength:1,maxLength:2000},audience:{type:'string',minLength:1,maxLength:600},message:{type:'string',minLength:1,maxLength:600},
           initialState:SCRIPT_FACTS_SCHEMA,finalState:SCRIPT_FACTS_SCHEMA,

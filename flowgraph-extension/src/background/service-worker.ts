@@ -2319,6 +2319,57 @@ const dispatchT2iBatch = createT2iBatchDispatch(generationAdmissionMutex, {
   },
 });
 
+/**
+ * Non-intrusive liveness probe for the Google Flow tab while a generation is in flight.
+ * Races `chrome.scripting.executeScript` with a content-script `FLOWGRAPH_PING_FLOW`
+ * message so background-tab throttling or transient script-injection stalls never
+ * trigger a false `FLOW_TAB_LOST[UNRESPONSIVE]` while the renderer is still alive.
+ */
+async function pingFlowTabAlive(tabId: number): Promise<boolean> {
+  const probes: Array<Promise<boolean>> = [
+    chrome.scripting.executeScript({ target: { tabId }, func: () => true })
+      .then((results) => results?.[0]?.result === true)
+      .catch(() => false),
+    new Promise<boolean>((resolve) => {
+      try {
+        chrome.tabs.sendMessage(tabId, { type: 'FLOWGRAPH_PING_FLOW' }, (resp: unknown) => {
+          if (chrome.runtime?.lastError) {
+            resolve(false);
+            return;
+          }
+          resolve(Boolean(resp && typeof resp === 'object'));
+        });
+      } catch {
+        resolve(false);
+      }
+    }),
+  ];
+  return new Promise<boolean>((resolve) => {
+    let remaining = probes.length;
+    let settled = false;
+    for (const probe of probes) {
+      void probe.then((ok) => {
+        if (settled) return;
+        if (ok) {
+          settled = true;
+          resolve(true);
+          return;
+        }
+        remaining -= 1;
+        if (remaining === 0) {
+          settled = true;
+          resolve(false);
+        }
+      });
+    }
+  });
+}
+
+function wakeSuspectFlowTab(tabId: number): void {
+  void Promise.resolve(chrome.tabs.update?.(tabId, { autoDiscardable: false })).catch(() => undefined);
+  void debuggerSendCommand({ tabId }, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => undefined);
+}
+
 async function handleGenerate(payload: GeneratePayload, requestId?: string): Promise<NormalizedMediaRef> {
   if (payload.kind === 't2i' && payload.batchCount !== undefined && payload.batchCount !== 1) {
     throw bridgeError(
@@ -2354,10 +2405,8 @@ async function handleGenerate(payload: GeneratePayload, requestId?: string): Pro
     const watchedTabId = watchedTab.id;
     watch = watchFlowTab(watchedTabId, {
       getTab: (id) => chrome.tabs.get(id).catch(() => undefined),
-      ping: async (id) => {
-        const results = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => true });
-        return results?.[0]?.result === true;
-      },
+      ping: (id) => pingFlowTabAlive(id),
+      onSuspect: (id) => wakeSuspectFlowTab(id),
       addRemovedListener: (fn) => chrome.tabs.onRemoved.addListener(fn),
       removeRemovedListener: (fn) => chrome.tabs.onRemoved.removeListener(fn),
     });
@@ -2420,10 +2469,8 @@ async function generateT2iCollectionViaFlowUi(payload: GeneratePayload, requestI
     } else {
       watch = watchFlowTab(watchedTab.id, {
         getTab: (id) => chrome.tabs.get(id).catch(() => undefined),
-        ping: async (id) => {
-          const results = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => true });
-          return results?.[0]?.result === true;
-        },
+        ping: (id) => pingFlowTabAlive(id),
+        onSuspect: (id) => wakeSuspectFlowTab(id),
         addRemovedListener: (fn) => chrome.tabs.onRemoved.addListener(fn),
         removeRemovedListener: (fn) => chrome.tabs.onRemoved.removeListener(fn),
       });
@@ -5424,7 +5471,7 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
       return undefined;
     };
 
-    const beforeIds = await evaluate<string[]>(`[...document.querySelectorAll('img[src*="/image/"], img[data-media-id]')].map((img)=>((img.currentSrc||img.src||'').match(/\\/image\\/([0-9a-f-]{36})/i)||[])[1]||img.getAttribute('data-media-id')||'').filter((id)=>/^[0-9a-f-]{36}$/i.test(id))`);
+    const beforeIds = await evaluate<string[]>(`[...new Set([...document.querySelectorAll('img[src*="/image/"], img[data-media-id], [data-media-id], a[href*="/edit/"]')].map((el)=>((el.getAttribute('src')||el.getAttribute('href')||'').match(/\\/(?:image|edit)\\/([0-9a-f-]{36})/i)||[])[1]||el.getAttribute('data-media-id')||'').filter((id)=>/^[0-9a-f-]{36}$/i.test(id)))]`);
     const opened = await waitForUpload(() => evaluate<boolean>(`(()=>{const ready=(x)=>x.getBoundingClientRect().width>0&&!x.disabled&&x.getAttribute('aria-disabled')!=='true';const all=[...document.querySelectorAll('button')];const mediaMenus=all.filter((x)=>/add media|trình đơn thêm nội dung nghe nhìn/i.test(x.getAttribute('aria-label')||'')&&ready(x));const buttons=mediaMenus.length>0?mediaMenus:all.filter((x)=>x.matches('.add-menu-trigger')&&ready(x));if(buttons.length!==1)return false;buttons[0].click();return true})()`), Boolean, 45_000);
     if (!opened) throw bridgeError('UI_NOT_READY', 'Could not open Flow add-media menu.', true);
 
@@ -5574,16 +5621,68 @@ async function uploadImageViaFlowTabDom(payload: MediaUploadPayload, ownedTarget
     }) as { result?: { value?: boolean } } | undefined;
     if (!injected?.result?.value) throw bridgeError('MEDIA_FAILED', 'Flow file input rejected the uploaded image bytes.', false);
 
+    const oldIds = JSON.stringify(beforeIds ?? []);
+    const uploadToken = fileName.slice(0, 46).toLowerCase();
+    const uuidPattern = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
+    let directMediaId = '';
+    let galleryPollAttempt = 0;
     const tileReady = await waitForUpload(
-      () => evaluate<boolean>(`(()=>{const buttons=[...document.querySelectorAll('button')].filter((b)=>(b.getAttribute('aria-label')||'')===${JSON.stringify(fileName)}&&b.getBoundingClientRect().width>0&&!b.disabled&&b.getAttribute('aria-disabled')!=='true');if(buttons.length!==1)return false;buttons[0].click();return true})()`),
+      async () => {
+        galleryPollAttempt += 1;
+        // 1. Check whether the newly uploaded image already exposes its unique provider mediaId
+        //    directly on the gallery DOM (e.g. flow-image-tile img[data-media-id] with a hover-only
+        //    footer button whose bounding box is 0x0 until hovered).
+        const immediateId = await evaluate<string>(`(${uploadedImageIdentity.toString()})(${JSON.stringify(fileName)},${oldIds})`);
+        if (typeof immediateId === 'string' && uuidPattern.test(immediateId)) {
+          directMediaId = immediateId;
+          return true;
+        }
+        // 2. Periodically reset gallery virtual scroll to top & ensure All media / Images view is active
+        //    so newly uploaded tiles at index 0 are rendered into the DOM even after long workflows.
+        if (galleryPollAttempt === 1 || galleryPollAttempt % 6 === 0) {
+          await evaluate<boolean>(`(()=>{
+            const norm=(s)=>(s||'').toLowerCase().normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').replace(/đ/g,'d').replace(/\\s+/g,' ').trim();
+            const navButtons=[...document.querySelectorAll('nav button, aside button, [role="navigation"] button, button')].filter((b)=>b.getBoundingClientRect().width>0&&b.getBoundingClientRect().left<280&&!b.disabled);
+            const activeFiltered=navButtons.some((b)=>(b.getAttribute('aria-current')==='page'||b.getAttribute('aria-pressed')==='true'||b.classList.contains('active')||b.classList.contains('selected'))&&/^(?:videos?|characters?|scenes?|nhan vat|canh)$/.test(norm(b.innerText||b.getAttribute('aria-label'))));
+            if(activeFiltered){
+              const allMedia=navButtons.find((b)=>/^(?:all media|tat ca noi dung nghe nhin|tat ca)$/.test(norm(b.innerText||b.getAttribute('aria-label'))));
+              allMedia?.click();
+            }
+            for(const sc of document.querySelectorAll('cdk-virtual-scroll-viewport, main, [class*="scroll"], [class*="gallery"]')){
+              if(sc instanceof HTMLElement&&sc.scrollTop>0&&sc.scrollHeight>sc.clientHeight){sc.scrollTop=0;}
+            }
+            if(window.scrollY>0)window.scrollTo(0,0);
+            return true;
+          })()`).catch(() => false);
+        }
+        // 3. Click the unique newly uploaded tile button (exact aria-label first, then unique flowgraph-<uuid> token fallback).
+        return await evaluate<boolean>(`(()=>{
+          const exact=[...document.querySelectorAll('button')].filter((b)=>(b.getAttribute('aria-label')||'')===${JSON.stringify(fileName)}&&b.getBoundingClientRect().width>0&&!b.disabled&&b.getAttribute('aria-disabled')!=='true');
+          if(exact.length===1){exact[0].click();return true;}
+          const tok=${JSON.stringify(uploadToken)};
+          const fallback=[...document.querySelectorAll('button,[role="button"],a')].filter((el)=>{
+            if(el.hasAttribute('disabled')||el.getAttribute('aria-disabled')==='true')return false;
+            const aria=(el.getAttribute('aria-label')||'').toLowerCase();
+            if(aria.includes(tok))return true;
+            const img=el.querySelector('img[alt]');
+            return Boolean(img&&(img.getAttribute('alt')||'').toLowerCase().includes(tok));
+          });
+          if(fallback.length===1){
+            const targetEl=fallback[0];
+            if(targetEl.getBoundingClientRect().width>0){targetEl.click();return true;}
+            const tile=targetEl.closest('flow-image-tile');
+            if(tile instanceof HTMLElement&&tile.getBoundingClientRect().width>0){tile.click();return true;}
+          }
+          return false;
+        })()`);
+      },
       Boolean,
-      20_000,
+      40_000,
     );
     if (!tileReady) throw bridgeError('MEDIA_FAILED', 'Uploaded image did not appear in the Flow gallery.', true);
-    const oldIds = JSON.stringify(beforeIds ?? []);
-    const mediaId = await waitForUpload(
+    const mediaId = directMediaId || await waitForUpload(
       () => evaluate<string>(`(${uploadedImageIdentity.toString()})(${JSON.stringify(fileName)},${oldIds})`),
-      (value) => /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value || ''),
+      (value) => uuidPattern.test(value || ''),
       15_000,
     );
     if (!mediaId) throw bridgeError('MEDIA_FAILED', 'Uploaded image appeared, but its provider media id could not be resolved.', true);

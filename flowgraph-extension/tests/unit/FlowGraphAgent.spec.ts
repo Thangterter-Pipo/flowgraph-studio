@@ -500,7 +500,7 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   let hostNodeId = '';
   let tigerNodeId = '';
   const chat = vi.spyOn((agent as unknown as { client: { chat: (...args: unknown[]) => unknown } }).client, 'chat')
-   .mockResolvedValueOnce(tool('plan_video_workflow', { autoBuild: true, buildMode: 'replace', intent: overLimitIntent }, 'plan-fail'))
+   .mockResolvedValueOnce(tool('plan_video_workflow', { autoBuild: true, buildMode: 'replace', ignoreChatImages: true, intent: overLimitIntent }, 'plan-fail'))
    // Same-turn recovery: direct add_node stays blocked, while staging all 3 chat images succeeds!
    .mockResolvedValueOnce({
     message: {
@@ -561,6 +561,107 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   expect(edges.some((e) => e.source === heroNodeId)).toBe(true);
   expect(edges.some((e) => e.source === hostNodeId)).toBe(true);
   expect(edges.some((e) => e.source === tigerNodeId)).toBe(true);
+  expect(render).not.toHaveBeenCalled();
+ });
+
+ it('enforces CHAT_IMAGES_NOT_IMPORTED_YET and STAGED_CHAT_IMAGES_UNBOUND so user Word character images are wired directly with zero duplicate DNA Sheet or Hero Ref nodes', async () => {
+  let nodes: FlowNode[] = [];
+  let edges: FlowEdge[] = [];
+  const onStep = vi.fn();
+  const mutate = vi.fn();
+  const render = vi.fn();
+  const pngBytes = new Uint8Array([
+   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+   0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0,
+   13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0, 3, 1, 1, 0,
+   24, 221, 141, 176, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+  const attachments = [
+   { id: 'att-vt', name: 'image1.jpeg', mimeType: 'image/png', file: new File([pngBytes], 'image1.jpeg', { type: 'image/png' }) },
+   { id: 'att-cq', name: 'image2.jpeg', mimeType: 'image/png', file: new File([pngBytes], 'image2.jpeg', { type: 'image/png' }) },
+   { id: 'att-ho', name: 'image3.jpeg', mimeType: 'image/png', file: new File([pngBytes], 'image3.jpeg', { type: 'image/png' }) },
+  ];
+  const ctx: ToolExecutionContext = {
+   getNodes: () => nodes,
+   setNodes: (f) => { nodes = f(nodes); },
+   getEdges: () => edges,
+   setEdges: (f) => { edges = f(edges); },
+   getActiveProject: () => ({ projectId: 'fixture-project' }),
+   getImageAttachments: () => attachments,
+   onBeforeGraphMutation: mutate,
+   onRequestApproval: vi.fn().mockResolvedValue(false),
+   onRunWorkflow: render,
+  };
+  const agent = new FlowGraphAgent(ctx, { onStep, maxTurns: 10 });
+  const baseIntent = {
+   genre: 'martial arts comedy',
+   durationSeconds: 16,
+   aspectRatio: '16:9',
+   entities: [
+    { id: 'vo_tong', description: 'Muscular warrior with brown headband', consistency: 'strict', dna: { face: 'Cheerful', wardrobe: 'Brown pants', proportions: 'Muscular' } },
+    { id: 'chu_quan', description: 'Tavern keeper holding wine jar', consistency: 'strict', dna: { face: 'Worried', wardrobe: 'Brown apron', proportions: 'Stocky' } },
+    { id: 'ho', description: 'Orange striped tiger with headband', consistency: 'strict', dna: { face: 'Smug', wardrobe: 'Fur shoulder', proportions: 'Large tiger' } },
+   ],
+   shots: [
+    { id: 'shot_01', action: 'Chu quan can ngan Vo Tong trong tuu quan.', durationSeconds: 8, entityIds: ['vo_tong', 'chu_quan'], boundary: 'initial', strategy: 'reference' },
+    { id: 'shot_02', action: 'Vo Tong doi mat Ho tren duong rung tre.', durationSeconds: 8, entityIds: ['vo_tong', 'ho'], boundary: 'hard_cut', strategy: 'reference' },
+   ],
+  };
+
+  let vtId = '';
+  let cqId = '';
+  let hoId = '';
+  const chat = vi.spyOn((agent as unknown as { client: { chat: (...args: unknown[]) => unknown } }).client, 'chat')
+   // Round 1: AI forgets to import images -> blocked immediately with CHAT_IMAGES_NOT_IMPORTED_YET
+   .mockResolvedValueOnce(tool('plan_video_workflow', { autoBuild: true, buildMode: 'replace', intent: baseIntent }, 'p-miss-import'))
+   // Round 2: AI imports all 3 chat images in the same turn
+   .mockResolvedValueOnce({
+    message: {
+     role: 'assistant' as const,
+     tool_calls: [
+      { type: 'function' as const, id: 'i1', function: { name: 'import_chat_image', arguments: JSON.stringify({ index: 1, title: 'Ref · Võ Tòng' }) } },
+      { type: 'function' as const, id: 'i2', function: { name: 'import_chat_image', arguments: JSON.stringify({ index: 2, title: 'Ref · Chủ quán' }) } },
+      { type: 'function' as const, id: 'i3', function: { name: 'import_chat_image', arguments: JSON.stringify({ index: 3, title: 'Ref · Hổ' }) } },
+     ],
+    },
+   })
+   // Round 3: AI still forgets to wire referenceNodeId -> blocked immediately with STAGED_CHAT_IMAGES_UNBOUND
+   .mockResolvedValueOnce(tool('plan_video_workflow', { autoBuild: true, buildMode: 'replace', intent: baseIntent }, 'p-miss-bind'))
+   // Round 4: AI binds all 3 staged uploadImage nodeIds -> autoBuild succeeds with zero t2i/DNA Sheet nodes!
+   .mockImplementationOnce(async () => {
+    const uploaded = nodes.filter((n) => n.data.kind === 'uploadImage');
+    vtId = uploaded[0]?.id ?? '';
+    cqId = uploaded[1]?.id ?? '';
+    hoId = uploaded[2]?.id ?? '';
+    return tool('plan_video_workflow', {
+     autoBuild: true,
+     buildMode: 'replace',
+     intent: {
+      ...baseIntent,
+      entities: [
+       { ...baseIntent.entities[0], referenceNodeId: vtId },
+       { ...baseIntent.entities[1], referenceNodeId: cqId },
+       { ...baseIntent.entities[2], referenceNodeId: hoId },
+      ],
+     },
+    }, 'p-bound');
+   })
+   .mockResolvedValueOnce(done);
+
+  const res = await agent.runPrompt('Tạo và dựng workflow video hoàn chỉnh trên canvas từ tài liệu kịch bản và ảnh tham chiếu đính kèm (chỉ dựng workflow và validate_graph, không render).');
+  expect(res.success, res.error).toBe(true);
+  expect(chat).toHaveBeenCalledTimes(5);
+
+  const toolResults = onStep.mock.calls.filter(([x]) => x.type === 'tool_result').map(([x]) => x);
+  const planErrors = toolResults.filter((x) => x.toolName === 'plan_video_workflow' && x.toolResult?.success === false).map((x) => x.toolResult?.error);
+  expect(planErrors).toEqual(['CHAT_IMAGES_NOT_IMPORTED_YET', 'STAGED_CHAT_IMAGES_UNBOUND']);
+
+  expect(nodes.filter((n) => n.data.kind === 't2i')).toHaveLength(0);
+  expect(nodes.some((n) => /DNA Sheet|Hero Ref/i.test(n.data.title))).toBe(false);
+  expect(nodes.filter((n) => n.data.kind === 'uploadImage').map((n) => n.id)).toEqual([vtId, cqId, hoId]);
+  expect(edges.some((e) => e.source === vtId && e.targetHandle === 'references')).toBe(true);
+  expect(edges.some((e) => e.source === cqId && e.targetHandle === 'references')).toBe(true);
+  expect(edges.some((e) => e.source === hoId && e.targetHandle === 'references')).toBe(true);
   expect(render).not.toHaveBeenCalled();
  });
 });

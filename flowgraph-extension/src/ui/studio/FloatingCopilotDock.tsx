@@ -26,7 +26,7 @@ import {
   type TemplateMentionOption,
 } from '../../agent/templates/templateMentions';
 import { classifyDirectorMedia, prepareDirectorMedia, DIRECTOR_MEDIA_LIMITS } from '../../agent/directorMedia';
-import { extractDocxContent, MAX_DOCX_FILE_BYTES } from '../../agent/docxText';
+import { extractDocxContent, looksLikeVideoScriptDocument, MAX_DOCX_FILE_BYTES } from '../../agent/docxText';
 import { extractClipboardImages } from '../../agent/clipboardImages';
 import {
   AGENT_TOOLS,
@@ -1506,13 +1506,29 @@ function FloatingCopilotDockImpl({
       recentImageAttachmentsRef.current = [...turnImageAttachments, ...priorKept].slice(0, DIRECTOR_MEDIA_LIMITS.maxImages);
     }
     const availableImageAttachments = recentImageAttachmentsRef.current;
+    const rawDocContent = attachedFiles
+      .filter((f) => f.supported && f.textContent)
+      .map((f) => f.textContent as string)
+      .join('\n\n');
+    const isScriptDocAttached = Boolean(rawDocContent) && looksLikeVideoScriptDocument(rawDocContent);
     const docTexts = attachedFiles
       .filter((f) => f.supported && f.textContent)
       .map((f) => `--- Tài liệu đính kèm: ${f.name} ---\n${f.textContent}`)
       .join('\n\n');
+    const autoScriptRequest = !currentTurnRequest && isScriptDocAttached
+      ? (turnImageAttachments.length > 0
+        ? 'Tạo và dựng workflow video hoàn chỉnh trên canvas từ tài liệu kịch bản và ảnh tham chiếu đính kèm (chỉ dựng workflow và validate_graph, không render). Bắt buộc gọi import_chat_image để nhập các ảnh đính kèm thành node uploadImage trước rồi gắn trực tiếp nodeId vào entities[].referenceNodeId (đối chiếu đúng thẻ [Ảnh: <tên_file>] trong từng phân cảnh), không tạo mới DNA Sheet/Hero Ref hay entity bối cảnh; giữ nguyên văn nội dung prompt và lời thoại từng phân cảnh trong tài liệu; tối đa 3 strict entityIds mỗi cảnh; dùng strategy="reference" và boundary="hard_cut" (không crossfade nếu cảnh có lời thoại).'
+        : 'Tạo và dựng workflow video hoàn chỉnh trên canvas từ tài liệu kịch bản đính kèm (chỉ dựng workflow và validate_graph, không render); giữ nguyên văn nội dung prompt và lời thoại từng phân cảnh trong tài liệu.')
+      : '';
+    if (autoScriptRequest) {
+      currentTurnRequest = autoScriptRequest;
+    }
     if (docTexts) {
+      const scriptDocGuidance = isScriptDocAttached
+        ? ' — Đây là tài liệu kịch bản/prompt phân cảnh: giữ NGUYÊN VĂN mô tả và lời thoại từng cảnh, đối chiếu chính xác thẻ [Ảnh: <tên_file>] với ảnh đính kèm, nhập ảnh bằng import_chat_image trước plan_video_workflow và gắn entities[].referenceNodeId (không tạo DNA Sheet/Hero Ref mới hay entity bối cảnh).'
+        : '';
       const prefixedDocTexts =
-        '[Nội dung gốc đầy đủ của tài liệu đính kèm — khi được yêu cầu trình bày hoặc dùng prompt, trích NGUYÊN VĂN, không tóm tắt/viết lại trừ khi người dùng yêu cầu]\n'
+        `[Nội dung gốc đầy đủ của tài liệu đính kèm — khi được yêu cầu trình bày hoặc dùng prompt, trích NGUYÊN VĂN, không tóm tắt/viết lại trừ khi người dùng yêu cầu${scriptDocGuidance}]\n`
         + docTexts;
       currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${prefixedDocTexts}` : prefixedDocTexts;
     }
@@ -1523,10 +1539,10 @@ function FloatingCopilotDockImpl({
       const imageManifest = turnImageAttachments
         .map((img, idx) => `${idx + 1}. id="${img.id}" name="${img.name.replace(/"/g, "'")}"`)
         .join(', ');
-      const imageNote = `[Ảnh người dùng đính kèm trong chat: ${imageManifest}. Khi người dùng muốn đưa ảnh này vào workflow, hãy gọi công cụ import_chat_image (với attachmentId hoặc index) TRƯỚC plan_video_workflow để tạo node uploadImage cục bộ hợp lệ rồi truyền nodeId trả về vào entities[].referenceNodeId.]`;
+      const imageNote = `[Ảnh người dùng đính kèm trong chat: ${imageManifest}. Khi dựng workflow dùng ảnh này, BẮT BUỘC gọi công cụ import_chat_image (với attachmentId hoặc index) TRƯỚC plan_video_workflow để tạo node uploadImage cục bộ hợp lệ rồi truyền nodeId trả về vào entities[].referenceNodeId (đối chiếu theo thẻ [Ảnh: <tên_file>] nếu có trong tài liệu; không tạo mới DNA Sheet/Hero Ref cho nhân vật đã có ảnh).]`;
       currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${imageNote}` : imageNote;
     }
-    const routingUserRequest = rawPrompt.trim() || (mediaParts.length ? currentTurnRequest : '');
+    const routingUserRequest = rawPrompt.trim() || autoScriptRequest || (mediaParts.length ? currentTurnRequest : '');
     if (!owns()) return;
     const hasContent = Boolean(currentTurnRequest || mediaParts.length);
     if (!hasContent || isCanvasLocked) {

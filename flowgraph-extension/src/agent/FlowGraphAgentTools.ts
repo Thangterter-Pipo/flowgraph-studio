@@ -893,6 +893,37 @@ export class FlowGraphAgentToolRunner {
           // overlap, but never override a user-locked total duration.
           const timeline = reconcileTimelineDuration(planIntent, lockedTotalDurationSeconds(activeLock));
           const parsedIntent = parseVideoIntent(timeline.intent);
+          const chatImages = this.ctx.getImageAttachments?.() ?? [];
+          const strictEntities = parsedIntent.entities.filter((e) => e.consistency === 'strict');
+          const stagedChatUploadNodes = this.ctx.getNodes().filter(
+            (n) => n.data.kind === 'uploadImage' && String(n.data.config?.mediaId ?? '').trim().length > 0,
+          );
+          const anyStrictUsesRef = strictEntities.some((e) => Boolean(e.referenceNodeId?.trim()));
+          if (chatImages.length > 0 && strictEntities.length > 0 && !anyStrictUsesRef && args.ignoreChatImages !== true) {
+            if (stagedChatUploadNodes.length === 0) {
+              this.planFailure = 'CHAT_IMAGES_NOT_IMPORTED_YET';
+              return {
+                success: false,
+                error: 'CHAT_IMAGES_NOT_IMPORTED_YET',
+                availableImages: chatImages.map((img, idx) => ({ index: idx + 1, id: img.id, name: img.name })),
+                message: `User attached ${chatImages.length} reference image(s) (${chatImages.map((i) => i.name).join(', ')}), but none were imported onto the canvas yet and no strict entity sets referenceNodeId. Call import_chat_image for each character/reference image FIRST to get its nodeId, then re-call plan_video_workflow with entities[].referenceNodeId set to those nodeIds (do NOT generate duplicate DNA Sheet/Hero Ref for user-provided images). Set ignoreChatImages=true ONLY if the user explicitly asked to ignore their attached images.`,
+              };
+            }
+            const localChatUploads = stagedChatUploadNodes.filter((n) => String(n.data.config?.mediaId ?? '').startsWith('local-chat-'));
+            if (localChatUploads.length > 0) {
+              this.planFailure = 'STAGED_CHAT_IMAGES_UNBOUND';
+              return {
+                success: false,
+                error: 'STAGED_CHAT_IMAGES_UNBOUND',
+                stagedUploadNodes: localChatUploads.map((n) => ({
+                  nodeId: n.id,
+                  title: n.data.title,
+                  fileName: n.data.config?.fileName ?? n.data.config?.source ?? '',
+                })),
+                message: `${localChatUploads.length} user reference image node(s) are already staged on canvas (${localChatUploads.map((n) => `${n.id}:${n.data.title}`).join(', ')}), but no strict entity sets entities[].referenceNodeId. Bind those nodeIds via entities[].referenceNodeId so shots wire directly to the user's real images without generating duplicate DNA Sheet/Hero Ref nodes, then re-call plan_video_workflow.`,
+              };
+            }
+          }
           if (activeLock) {
             const lockCheck = validateCanonAgainstIntentLock(activeLock, {
               entities: parsedIntent.entities,

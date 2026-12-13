@@ -407,6 +407,14 @@ describe('upload identity', () => {
     expect(uploadedImageIdentity('op.jpg', [id])).toBe('');
     expect(uploadedImageIdentity('other.jpg', [])).toBe('');
   });
+  it('matches unique flowgraph-<uuid> token and /edit/<uuid> href when hover footer hides the button or strips extension', () => {
+    const id = '9c51a082-7f12-4c9a-9a4e-5588b37f0011';
+    const fileName = 'flowgraph-12345678-1234-4123-8123-123456789abc-last-frame-abc.jpg';
+    document.body.innerHTML = `<flow-image-tile><div class="container"><a href="/project/p1/edit/${id}" aria-label="Open flowgraph-12345678-1234-4123-8123-123456789abc-last-frame-abc"><img alt="Uploaded" src="https://lh3.googleusercontent.com/asb/test123"></a></div></flow-image-tile>`;
+    expect(uploadedImageIdentity(fileName, [])).toBe(id);
+    expect(uploadedImageIdentity(fileName, [id])).toBe('');
+    expect(uploadedImageIdentity('flowgraph-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee-last-frame-abc.jpg', [])).toBe('');
+  });
   it('selects only a uniquely new detached file input', () => {
     const old = document.createElement('input'); old.type = 'file';
     const fresh = document.createElement('input'); fresh.type = 'file';
