@@ -77,7 +77,7 @@ function recordSettledQcExperiences(
       const model =
         node?.data.config?.model ||
         review.model ||
-        (review.mediaType === 'image' ? 'Nano Banana Pro' : 'Omni 1.2 Flash');
+        (review.mediaType === 'image' ? 'Nano Banana 2' : 'Omni 1.2 Flash');
       const shotDurationSec =
         review.mediaType === 'image' ? 1 : parseDurationSec(node?.data.config?.duration, 6);
 

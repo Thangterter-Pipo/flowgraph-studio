@@ -31,16 +31,12 @@ export async function installStitchBlobCaptureHook(
         blobs: Blob[];
         pending: Promise<void>[];
         urls: Set<string>;
+        restore: () => void;
+        timer?: number;
       };
       const host = window as unknown as Record<string, CaptureState | undefined>;
-      const prior = host[slot];
-      if (prior) {
-        URL.createObjectURL = prior.original;
-        URL.revokeObjectURL = prior.originalRevoke;
-        HTMLAnchorElement.prototype.click = prior.originalAnchorClick;
-        document.removeEventListener('click', prior.onAnchorClick, true);
-        delete host[slot];
-      }
+      // Only one capture may own page globals at a time, including upscale.
+      if (host.__fgGalleryStitchCapture || host.__fgStitchCapture || host.__fgImageUpscaleCapture) return false;
       const state: CaptureState = {
         ...(captureMode === 'gallery' ? { pid: id } : { id }),
         original: URL.createObjectURL,
@@ -50,6 +46,7 @@ export async function installStitchBlobCaptureHook(
         blobs: [],
         pending: [],
         urls: new Set(),
+        restore: () => undefined,
       };
       const capture = (blob: Blob) => {
         if (blob.size >= 1_000 && blob.size <= 128 * 1024 * 1024 && !state.blobs.includes(blob)) {
@@ -74,29 +71,44 @@ export async function installStitchBlobCaptureHook(
         }
       };
       state.onAnchorClick = onAnchorClick;
-      URL.createObjectURL = function(object: Blob | MediaSource): string {
-        const url = state.original.call(URL, object);
-        if (object instanceof Blob) {
-          capture(object);
-          state.urls.add(url);
-        }
-        return url;
+      state.restore = () => {
+        if (host[slot] !== state) return;
+        window.clearTimeout(state.timer);
+        URL.createObjectURL = state.original;
+        URL.revokeObjectURL = state.originalRevoke;
+        HTMLAnchorElement.prototype.click = state.originalAnchorClick;
+        document.removeEventListener('click', state.onAnchorClick, true);
+        delete host[slot];
       };
-      URL.revokeObjectURL = function(url: string): void {
-        captureUrl(url);
-        return state.originalRevoke.call(URL, url);
-      };
-      HTMLAnchorElement.prototype.click = function(): void {
-        if (this.download && this.href.startsWith('blob:')) {
-          captureUrl(this.href);
-          // Internal byte capture only (captureForStitch=true): never write duplicate MP4s to Downloads.
-          return;
-        }
-        return state.originalAnchorClick.call(this);
-      };
-      document.addEventListener('click', onAnchorClick, true);
       host[slot] = state;
-      return true;
+      try {
+        state.timer = window.setTimeout(state.restore, 180_000);
+        URL.createObjectURL = function(object: Blob | MediaSource): string {
+          const url = state.original.call(URL, object);
+          if (object instanceof Blob) {
+            capture(object);
+            state.urls.add(url);
+          }
+          return url;
+        };
+        URL.revokeObjectURL = function(url: string): void {
+          captureUrl(url);
+          return state.originalRevoke.call(URL, url);
+        };
+        HTMLAnchorElement.prototype.click = function(): void {
+          if (this.download && this.href.startsWith('blob:')) {
+            captureUrl(this.href);
+            // Internal byte capture only (captureForStitch=true): never write duplicate MP4s to Downloads.
+            return;
+          }
+          return state.originalAnchorClick.call(this);
+        };
+        document.addEventListener('click', onAnchorClick, true);
+        return true;
+      } catch {
+        state.restore();
+        return false;
+      }
     },
   }).catch(() => undefined);
 
@@ -112,23 +124,73 @@ export async function cleanupStitchBlobCaptureHook(
     world: 'MAIN',
     args: [slotName],
     func: (slot: string) => {
-      type CaptureState = {
+      const host = window as unknown as Record<string, { restore: () => void } | undefined>;
+      host[slot]?.restore();
+      return true;
+    },
+  }).catch(() => undefined);
+}
+
+
+/** Install the source-scoped image capture without stacking on a stitch hook. */
+export async function installImageUpscaleCaptureHook(
+  tabId: number,
+  mediaId: string,
+  projectPathname: string,
+): Promise<boolean> {
+  const installed = await chrome.scripting.executeScript({
+    target: { tabId }, world: 'MAIN', args: [mediaId, projectPathname],
+    func: (id: string, projPath: string) => {
+      if (!location.pathname.endsWith('/edit/' + id) && !(location.pathname.startsWith(projPath + '/edit/') && Boolean(document.querySelector('[data-media-id="' + id + '"]')))) return false;
+      type Capture = {
+        id: string;
         original: typeof URL.createObjectURL;
-        originalRevoke: typeof URL.revokeObjectURL;
-        originalAnchorClick: typeof HTMLAnchorElement.prototype.click;
-        onAnchorClick?: (ev: MouseEvent) => void;
+        blobs: Blob[];
+        restore: () => void;
+        timer?: number;
       };
-      const host = window as unknown as Record<string, CaptureState | undefined>;
-      const active = host[slot];
-      if (active) {
-        URL.createObjectURL = active.original;
-        URL.revokeObjectURL = active.originalRevoke;
-        HTMLAnchorElement.prototype.click = active.originalAnchorClick;
-        if (active.onAnchorClick) {
-          document.removeEventListener('click', active.onAnchorClick, true);
-        }
-        delete host[slot];
+      const host = window as typeof window & {
+        __fgImageUpscaleCapture?: Capture;
+        __fgGalleryStitchCapture?: unknown;
+        __fgStitchCapture?: unknown;
+      };
+      if (host.__fgImageUpscaleCapture || host.__fgGalleryStitchCapture || host.__fgStitchCapture) return false;
+      const state: Capture = {
+        id, original: URL.createObjectURL, blobs: [],
+        restore: () => undefined,
+      };
+      state.restore = () => {
+        if (host.__fgImageUpscaleCapture !== state) return;
+        window.clearTimeout(state.timer);
+        URL.createObjectURL = state.original;
+        delete host.__fgImageUpscaleCapture;
+      };
+      host.__fgImageUpscaleCapture = state;
+      try {
+        state.timer = window.setTimeout(state.restore, 180_000);
+        URL.createObjectURL = function(value: Blob | MediaSource): string {
+          if (value instanceof Blob && /^image\/(?:jpeg|png|webp)(?:;|$)/i.test(value.type)
+            && value.size > 1024 && value.size < 64 * 1024 * 1024) {
+            state.blobs.push(value);
+          }
+          return state.original.call(URL, value);
+        };
+        return true;
+      } catch {
+        state.restore();
+        return false;
       }
+    },
+  }).catch(() => undefined);
+  return installed?.[0]?.result === true;
+}
+
+export async function cleanupImageUpscaleCaptureHook(tabId: number): Promise<void> {
+  await chrome.scripting.executeScript({
+    target: { tabId }, world: 'MAIN',
+    func: () => {
+      const host = window as typeof window & { __fgImageUpscaleCapture?: { restore: () => void } };
+      host.__fgImageUpscaleCapture?.restore();
       return true;
     },
   }).catch(() => undefined);

@@ -41,6 +41,14 @@ import {
   runFlowBatchPageRpc,
 } from './FlowBatchPageTransport';
 
+export interface FlowBatchPacer {
+  waitTurn: (checkAborted?: () => void) => Promise<number>;
+  recordSubmit: () => Promise<void>;
+  recordComplete?: () => Promise<void>;
+  observeError: (error: unknown) => Promise<void>;
+  admissionCheck: () => () => void;
+}
+
 export interface SwBatchGenerateDeps {
   findFlowTab: (expectedProjectId?: string) => Promise<chrome.tabs.Tab | null>;
   recaptchaToken: (projectId: string, action?: string) => Promise<string>;
@@ -54,6 +62,8 @@ export interface SwBatchGenerateDeps {
   cancelMedia?: (projectId: string, mediaId: string) => Promise<unknown>;
   /** Receives an already-sanitized per-variant record after every dispatched T2I batch. */
   recordT2iBatchDiagnostic?: (record: T2iBatchDiagnostic) => void;
+  /** Optional shared self-pacing coordinator (wired in production service worker). */
+  pacer?: FlowBatchPacer;
 }
 
 const FLOW_BATCH_IMAGE_SUBMIT_OFFSETS_MS = [0, 500, 1_500, 2_500] as const;
@@ -243,12 +253,15 @@ export function toFlowBatchBridgeError(error: unknown): Error & { code?: string;
     // An RPC envelope proves the request reached the provider. Even an opaque
     // refusal such as [5] or PUBLIC_ERROR_UNUSUAL_ACTIVITY is not enough proof
     // that no work was accepted; never submit the same operation via Flow UI.
-    const err = bridgeError('PROVIDER_ERROR', 'BATCH_RPC_ERROR: Google Flow returned an RPC error; inspect Flow before retrying.', false) as Error & {
+    const unusual = String(JSON.stringify(error.detail)).includes('PUBLIC_ERROR_UNUSUAL_ACTIVITY');
+    const err = bridgeError('PROVIDER_ERROR', unusual
+      ? 'PUBLIC_ERROR_UNUSUAL_ACTIVITY: Google Flow refused the batch request; inspect Flow before retrying.'
+      : 'BATCH_RPC_ERROR: Google Flow returned an RPC error; inspect Flow before retrying.', false) as Error & {
       code?: string;
       retryable?: boolean;
       reason?: string;
     };
-    err.reason = 'BATCH_RPC_ERROR';
+    err.reason = unusual ? 'PUBLIC_ERROR_UNUSUAL_ACTIVITY' : 'BATCH_RPC_ERROR';
     return err;
   }
   if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -438,7 +451,15 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     // `trace.stage` is the step in progress; on rejection it names where the variant stopped.
     const mark = (stage: T2iBatchVariantStage) => { if (trace) trace.stage = stage; };
     mark('offset');
-    await waitForBatchOffset(launchOffsetMs, requestId);
+    if (deps.pacer) {
+      if (variantIndex > 0) {
+        await deps.pacer.waitTurn(() => throwIfGenerationAborted(requestId));
+      } else {
+        deps.pacer.admissionCheck()();
+      }
+    } else {
+      await waitForBatchOffset(launchOffsetMs, requestId);
+    }
     throwIfGenerationAborted(requestId);
 
     mark('captcha');
@@ -456,40 +477,48 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       referenceMediaIds: (payload.imageRefs ?? []).map((reference) => reference.mediaId),
     }).split(FLOW_BATCH_CAPTCHA_SLOT).join(captchaToken);
 
-    const result = await timeoutable(
-      runFlowBatchPageRpc({
-        tabId,
-        rpcId: FLOW_BATCH_RPC.GENERATE_IMAGE,
-        fReq,
-      }),
-      120_000,
-    );
-    mark('response');
-    const providerPayload = firstFlowBatchPayload(result.text, FLOW_BATCH_RPC.GENERATE_IMAGE);
-    const generated = readFlowGeneratedImages(providerPayload);
-    if (generated.length !== 1) {
-      throw new FlowBatchProtocolError(
-        generated.length === 0
-          ? 'Image generation returned no flow-content.google image URL.'
-          : `Image generation returned ambiguous multiple media identities for one variant (${generated.length}).`,
+    let result: { status: number; text: string };
+    try {
+      deps.pacer?.admissionCheck()();
+      if (deps.pacer) await deps.pacer.recordSubmit();
+      result = await timeoutable(
+        runFlowBatchPageRpc({
+          tabId,
+          rpcId: FLOW_BATCH_RPC.GENERATE_IMAGE,
+          fReq,
+        }),
+        120_000,
       );
-    }
-    if (trace) trace.mediaId = generated[0].mediaId;
-    deps.emitGenerateProgress(requestId, generated[0].mediaId);
-    if (requestId && deps.cancelMedia) {
-      try {
-        throwIfGenerationAborted(requestId);
-      } catch (error) {
-        if (claimGenerationMediaCancellation(requestId, generated[0].mediaId)) {
-          await deps.cancelMedia(payload.projectId, generated[0].mediaId).catch(() => undefined);
-        }
-        throw error;
+      mark('response');
+      const providerPayload = firstFlowBatchPayload(result.text, FLOW_BATCH_RPC.GENERATE_IMAGE);
+      const generated = readFlowGeneratedImages(providerPayload);
+      if (generated.length !== 1) {
+        throw new FlowBatchProtocolError(
+          generated.length === 0
+            ? 'Image generation returned no flow-content.google image URL.'
+            : `Image generation returned ambiguous multiple media identities for one variant (${generated.length}).`,
+        );
       }
-    } else {
-      throwIfGenerationAborted(requestId);
+      if (trace) trace.mediaId = generated[0].mediaId;
+      deps.emitGenerateProgress(requestId, generated[0].mediaId);
+      if (requestId && deps.cancelMedia) {
+        try {
+          throwIfGenerationAborted(requestId);
+        } catch (error) {
+          if (claimGenerationMediaCancellation(requestId, generated[0].mediaId)) {
+            await deps.cancelMedia(payload.projectId, generated[0].mediaId).catch(() => undefined);
+          }
+          throw error;
+        }
+      } else {
+        throwIfGenerationAborted(requestId);
+      }
+      mark('returned');
+      return generated[0];
+    } catch (error) {
+      if (deps.pacer) await deps.pacer.observeError(toFlowBatchBridgeError(error));
+      throw error;
     }
-    mark('returned');
-    return generated[0];
   }
 
   async function waitForFlowBatchOperationMedia(
@@ -704,6 +733,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     }
 
     throwIfGenerationAborted(requestId);
+    deps.pacer?.admissionCheck()();
     const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
     throwIfGenerationAborted(requestId);
 
@@ -714,31 +744,38 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       aspect: payload.aspectRatio ?? '16:9',
     }).split(FLOW_BATCH_CAPTCHA_SLOT).join(captchaToken);
 
-    const result = await timeoutable(
-      runFlowBatchPageRpc({
-        tabId: tab.id,
-        rpcId: FLOW_BATCH_RPC.GENERATE_VIDEO_TEXT,
-        fReq,
-      }),
-      120_000,
-    );
+    let result: { status: number; text: string };
+    try {
+      deps.pacer?.admissionCheck()();
+      if (deps.pacer) await deps.pacer.recordSubmit();
+      result = await timeoutable(
+        runFlowBatchPageRpc({
+          tabId: tab.id,
+          rpcId: FLOW_BATCH_RPC.GENERATE_VIDEO_TEXT,
+          fReq,
+        }),
+        120_000,
+      );
+      const submitted = readFlowTextVideoSubmit(
+        firstFlowBatchPayload(result.text, FLOW_BATCH_RPC.GENERATE_VIDEO_TEXT),
+      );
+      const effectiveProjectId = submitted.projectId ?? payload.projectId;
+      deps.emitGenerateProgress(requestId, submitted.mediaId);
+      await abortWithRecordedBatchDetails(requestId, effectiveProjectId, {
+        mediaId: submitted.mediaId,
+        operationId: submitted.workflowId,
+      });
 
-    const submitted = readFlowTextVideoSubmit(
-      firstFlowBatchPayload(result.text, FLOW_BATCH_RPC.GENERATE_VIDEO_TEXT),
-    );
-    const effectiveProjectId = submitted.projectId ?? payload.projectId;
-    deps.emitGenerateProgress(requestId, submitted.mediaId);
-    await abortWithRecordedBatchDetails(requestId, effectiveProjectId, {
-      mediaId: submitted.mediaId,
-      operationId: submitted.workflowId,
-    });
-
-    return deps.completeGenerate(requestId, {
-      mediaId: submitted.mediaId,
-      type: 'VIDEO',
-      projectId: effectiveProjectId,
-      workflowId: submitted.workflowId,
-    }, payload.projectId);
+      return deps.completeGenerate(requestId, {
+        mediaId: submitted.mediaId,
+        type: 'VIDEO',
+        projectId: effectiveProjectId,
+        workflowId: submitted.workflowId,
+      }, payload.projectId);
+    } catch (error) {
+      if (deps.pacer) await deps.pacer.observeError(toFlowBatchBridgeError(error));
+      throw error;
+    }
   }
 
   async function generateI2vViaBatch(
@@ -764,6 +801,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     }
 
     throwIfGenerationAborted(requestId);
+    deps.pacer?.admissionCheck()();
     const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
     throwIfGenerationAborted(requestId);
     const fReq = buildFlowFirstFrameVideoRequest({
@@ -774,21 +812,28 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       aspect: payload.aspectRatio ?? '16:9',
     }).split(FLOW_BATCH_CAPTCHA_SLOT).join(captchaToken);
 
-    const result = await timeoutable(
-      runFlowBatchPageRpc({
-        tabId: tab.id,
-        rpcId: FLOW_BATCH_RPC.GENERATE_VIDEO,
-        fReq,
-      }),
-      120_000,
-    );
-    return completeOperationBackedBatchVideo(
-      tab.id,
-      payload,
-      FLOW_BATCH_RPC.GENERATE_VIDEO,
-      result.text,
-      requestId,
-    );
+    try {
+      deps.pacer?.admissionCheck()();
+      if (deps.pacer) await deps.pacer.recordSubmit();
+      const result = await timeoutable(
+        runFlowBatchPageRpc({
+          tabId: tab.id,
+          rpcId: FLOW_BATCH_RPC.GENERATE_VIDEO,
+          fReq,
+        }),
+        120_000,
+      );
+      return await completeOperationBackedBatchVideo(
+        tab.id,
+        payload,
+        FLOW_BATCH_RPC.GENERATE_VIDEO,
+        result.text,
+        requestId,
+      );
+    } catch (error) {
+      if (deps.pacer) await deps.pacer.observeError(toFlowBatchBridgeError(error));
+      throw error;
+    }
   }
 
   async function generateInterpolationViaBatch(
@@ -814,6 +859,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     }
 
     throwIfGenerationAborted(requestId);
+    deps.pacer?.admissionCheck()();
     const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
     throwIfGenerationAborted(requestId);
     const fReq = buildFlowFirstLastVideoRequest({
@@ -825,21 +871,28 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       aspect: payload.aspectRatio ?? '16:9',
     }).split(FLOW_BATCH_CAPTCHA_SLOT).join(captchaToken);
 
-    const result = await timeoutable(
-      runFlowBatchPageRpc({
-        tabId: tab.id,
-        rpcId: FLOW_BATCH_RPC.GENERATE_VIDEO_FIRST_LAST,
-        fReq,
-      }),
-      120_000,
-    );
-    return completeOperationBackedBatchVideo(
-      tab.id,
-      payload,
-      FLOW_BATCH_RPC.GENERATE_VIDEO_FIRST_LAST,
-      result.text,
-      requestId,
-    );
+    try {
+      deps.pacer?.admissionCheck()();
+      if (deps.pacer) await deps.pacer.recordSubmit();
+      const result = await timeoutable(
+        runFlowBatchPageRpc({
+          tabId: tab.id,
+          rpcId: FLOW_BATCH_RPC.GENERATE_VIDEO_FIRST_LAST,
+          fReq,
+        }),
+        120_000,
+      );
+      return await completeOperationBackedBatchVideo(
+        tab.id,
+        payload,
+        FLOW_BATCH_RPC.GENERATE_VIDEO_FIRST_LAST,
+        result.text,
+        requestId,
+      );
+    } catch (error) {
+      if (deps.pacer) await deps.pacer.observeError(toFlowBatchBridgeError(error));
+      throw error;
+    }
   }
 
   async function generateReferenceVideoViaBatch(
@@ -866,6 +919,7 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
     }
 
     throwIfGenerationAborted(requestId);
+    deps.pacer?.admissionCheck()();
     const captchaToken = await batchCaptchaToken(payload.projectId, FLOW_BATCH_CAPTCHA_ACTION.VIDEO);
     throwIfGenerationAborted(requestId);
     const fReq = buildFlowReferenceVideoRequest({
@@ -876,21 +930,28 @@ export function createFlowBatchGenerate(deps: SwBatchGenerateDeps) {
       aspect: payload.aspectRatio ?? '16:9',
     }).split(FLOW_BATCH_CAPTCHA_SLOT).join(captchaToken);
 
-    const result = await timeoutable(
-      runFlowBatchPageRpc({
-        tabId: tab.id,
-        rpcId: FLOW_BATCH_RPC.GENERATE_VIDEO_REFERENCES,
-        fReq,
-      }),
-      120_000,
-    );
-    return completeOperationBackedBatchVideo(
-      tab.id,
-      payload,
-      FLOW_BATCH_RPC.GENERATE_VIDEO_REFERENCES,
-      result.text,
-      requestId,
-    );
+    try {
+      deps.pacer?.admissionCheck()();
+      if (deps.pacer) await deps.pacer.recordSubmit();
+      const result = await timeoutable(
+        runFlowBatchPageRpc({
+          tabId: tab.id,
+          rpcId: FLOW_BATCH_RPC.GENERATE_VIDEO_REFERENCES,
+          fReq,
+        }),
+        120_000,
+      );
+      return await completeOperationBackedBatchVideo(
+        tab.id,
+        payload,
+        FLOW_BATCH_RPC.GENERATE_VIDEO_REFERENCES,
+        result.text,
+        requestId,
+      );
+    } catch (error) {
+      if (deps.pacer) await deps.pacer.observeError(toFlowBatchBridgeError(error));
+      throw error;
+    }
   }
 
   async function pollFlowBatchMediaStatus(

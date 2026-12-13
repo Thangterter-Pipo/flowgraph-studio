@@ -275,11 +275,11 @@ function isNonEmptyText(v: unknown, max = 300): v is string {
 }
 
 function isOptionalText(v: unknown, max = 300): boolean {
-  return v === undefined || isNonEmptyText(v, max);
+  return v === undefined || v === null || (typeof v === 'string' && v.trim().length === 0) || isNonEmptyText(v, max);
 }
 
 function isOptionalNonNegNumber(v: unknown, max = 86_400): boolean {
-  return v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max);
+  return v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max);
 }
 
 function isStringArray(v: unknown, maxLen: number, allowEmpty = true): v is string[] {
@@ -291,43 +291,45 @@ function isStringArray(v: unknown, maxLen: number, allowEmpty = true): v is stri
   );
 }
 
+/** Return bounded schema field diagnostics without exposing authored content. */
+export function atomicActionSpecIssues(v: unknown): string[] {
+  if (!isPlainRecord(v)) return ['object'];
+  const issues: string[] = [];
+  const rawBadKeys = Object.keys(v).filter((k) => !(ATOMIC_ACTION_ALLOWED_KEYS as readonly string[]).includes(k));
+  if (rawBadKeys.length > 0) {
+    const safeKeys = rawBadKeys
+      .map((k) => k.replace(/[^A-Za-z0-9_$-]/g, '').slice(0, 32))
+      .filter(Boolean)
+      .slice(0, 4);
+    issues.push(safeKeys.length > 0 ? `unknownFields(${safeKeys.join(',')})` : 'unknownFields');
+  }
+  const check = (field: string, valid: boolean) => { if (!valid) issues.push(field); };
+  check('actionId', isNonEmptyText(v.actionId, 100));
+  check('shotId', isOptionalText(v.shotId, 80));
+  check('verbClass', (VERB_CLASSES as readonly unknown[]).includes(v.verbClass));
+  check('actor', isNonEmptyText(v.actor, 160));
+  check('targetObject', isNonEmptyText(v.targetObject, 200));
+  check('tool', isOptionalText(v.tool, 160));
+  check('sourceContainer', isOptionalText(v.sourceContainer, 200));
+  check('destinationContainer', isOptionalText(v.destinationContainer, 200));
+  check('initialState', isNonEmptyText(v.initialState, 300));
+  check('finalState', isNonEmptyText(v.finalState, 300));
+  check('intermediateStates', isStringArray(v.intermediateStates, 24, true));
+  check('requiredRepetitions', typeof v.requiredRepetitions === 'number' && Number.isInteger(v.requiredRepetitions) && v.requiredRepetitions >= 1 && v.requiredRepetitions <= 200);
+  check('requiredVisibleEvidence', isStringArray(v.requiredVisibleEvidence, 24, true));
+  check('dependencies', v.dependencies === undefined || v.dependencies === null || isStringArray(v.dependencies, 24, true));
+  check('prohibitedTransformations', v.prohibitedTransformations === undefined || v.prohibitedTransformations === null || isStringArray(v.prohibitedTransformations, 24, true));
+  check('setupSeconds', isOptionalNonNegNumber(v.setupSeconds, 30));
+  check('secondsPerRepetition', v.secondsPerRepetition === undefined || v.secondsPerRepetition === null || (typeof v.secondsPerRepetition === 'number' && Number.isFinite(v.secondsPerRepetition) && v.secondsPerRepetition > 0 && v.secondsPerRepetition <= 30));
+  check('transitionSeconds', isOptionalNonNegNumber(v.transitionSeconds, 30));
+  check('resultHoldSeconds', isOptionalNonNegNumber(v.resultHoldSeconds, 30));
+  check('estimatedMinimumDuration', isOptionalNonNegNumber(v.estimatedMinimumDuration, 120));
+  check('realWorldDurationSeconds', isOptionalNonNegNumber(v.realWorldDurationSeconds, 86_400));
+  return issues;
+}
+
 export function isAtomicActionSpec(v: unknown): v is AtomicActionSpec {
-  if (!isPlainRecord(v)) return false;
-  if (!Object.keys(v).every((k) => (ATOMIC_ACTION_ALLOWED_KEYS as readonly string[]).includes(k))) return false;
-  if (!isNonEmptyText(v.actionId, 100)) return false;
-  if (!isOptionalText(v.shotId, 80)) return false;
-  if (!(VERB_CLASSES as readonly unknown[]).includes(v.verbClass)) return false;
-  if (!isNonEmptyText(v.actor, 160) || !isNonEmptyText(v.targetObject, 200)) return false;
-  if (!isOptionalText(v.tool, 160)) return false;
-  if (!isOptionalText(v.sourceContainer, 200) || !isOptionalText(v.destinationContainer, 200)) return false;
-  if (!isNonEmptyText(v.initialState, 300) || !isNonEmptyText(v.finalState, 300)) return false;
-  if (!isStringArray(v.intermediateStates, 24, true)) return false;
-  if (
-    typeof v.requiredRepetitions !== 'number' ||
-    !Number.isInteger(v.requiredRepetitions) ||
-    v.requiredRepetitions < 1 ||
-    v.requiredRepetitions > 200
-  ) {
-    return false;
-  }
-  if (!isStringArray(v.requiredVisibleEvidence, 24, true)) return false;
-  if (v.dependencies !== undefined && !isStringArray(v.dependencies, 24, true)) return false;
-  if (v.prohibitedTransformations !== undefined && !isStringArray(v.prohibitedTransformations, 24, true)) return false;
-  if (!isOptionalNonNegNumber(v.setupSeconds, 30)) return false;
-  if (
-    v.secondsPerRepetition !== undefined &&
-    (typeof v.secondsPerRepetition !== 'number' ||
-      !Number.isFinite(v.secondsPerRepetition) ||
-      v.secondsPerRepetition <= 0 ||
-      v.secondsPerRepetition > 30)
-  ) {
-    return false;
-  }
-  if (!isOptionalNonNegNumber(v.transitionSeconds, 30)) return false;
-  if (!isOptionalNonNegNumber(v.resultHoldSeconds, 30)) return false;
-  if (!isOptionalNonNegNumber(v.estimatedMinimumDuration, 120)) return false;
-  if (!isOptionalNonNegNumber(v.realWorldDurationSeconds, 86_400)) return false;
-  return true;
+  return atomicActionSpecIssues(v).length === 0;
 }
 
 const ELLIPSIS_FRIENDLY_GENRE_RE =

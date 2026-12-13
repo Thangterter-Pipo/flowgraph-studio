@@ -1,4 +1,4 @@
-import { planGraph } from '../../runtime/GraphPlanner';
+import { planGraph, sortConcatVideoEdges } from '../../runtime/GraphPlanner';
 import { executionStage } from '../../runtime/executionPolicy';
 import type { RuntimeValue } from '../../runtime/RuntimeValue';
 import type { RuntimeOutputs } from '../../engine/execution/NodeExecutor';
@@ -27,6 +27,11 @@ const PROVIDER_TIER_SENSITIVE_KINDS = new Set([
   'imageUpscale', 'videoUpscale', 'i2i', 'inpaint', 'outpaint', 'camera',
 ]);
 
+/** Node kinds whose re-execution can spend paid Google Flow provider credits. */
+export function isPaidProviderNodeKind(kind: string): boolean {
+  return PROVIDER_TIER_SENSITIVE_KINDS.has(kind);
+}
+
 // URL refreshes and canvas presentation are not execution changes. Edge order is
 // retained: multi-input executors (notably concat) consume that order.
 export function runNodeSignatures(
@@ -35,6 +40,14 @@ export function runNodeSignatures(
   projectId: string,
   qualityMode: 'DRAFT' | 'MASTER' = 'MASTER',
 ): Map<string, string> {
+  const metaById = new Map(nodes.map((node) => [node.id, {
+    id: node.id,
+    kind: node.data.kind,
+    title: node.data.title,
+    position: node.position,
+    config: node.data.config,
+  }]));
+  const orderedEdges = sortConcatVideoEdges(edges, metaById);
   return new Map(nodes.map((node) => [node.id, JSON.stringify({
     projectId,
     kind: node.data.kind,
@@ -42,7 +55,7 @@ export function runNodeSignatures(
       .filter(([key]) => !['signedPreviewUrl', 'transientUrl', 'flowMode'].includes(key)
         && !(key === 'serviceTier' && !PROVIDER_TIER_SENSITIVE_KINDS.has(node.data.kind)))
       .sort(([a], [b]) => a.localeCompare(b))),
-    incoming: edges.filter((edge) => edge.target === node.id).map((edge) => [
+    incoming: orderedEdges.filter((edge) => edge.target === node.id).map((edge) => [
       edge.source, edge.sourceHandle ?? '', edge.targetHandle ?? '',
     ]),
     qualityMode,
@@ -219,10 +232,21 @@ export function buildRunModePlan(
   projectId: string,
   options?: { verifiedLocalArtifactIds?: ReadonlySet<string>; qualityMode?: 'DRAFT' | 'MASTER' },
 ) {
-  const graph = planGraph(nodes.map((node) => ({ id: node.id, kind: node.data.kind })), edges.map((edge) => ({
-    ...edge, sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined,
-  })));
-  const signatures = runNodeSignatures(nodes, edges, projectId, options?.qualityMode ?? 'MASTER');
+  const metaById = new Map(nodes.map((node) => [node.id, {
+    id: node.id,
+    kind: node.data.kind,
+    title: node.data.title,
+    position: node.position,
+    config: node.data.config,
+  }]));
+  const orderedEdges = sortConcatVideoEdges(edges, metaById);
+  const graph = planGraph(
+    nodes.map((node) => ({ id: node.id, kind: node.data.kind, title: node.data.title, position: node.position })),
+    orderedEdges.map((edge) => ({
+      ...edge, sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined,
+    })),
+  );
+  const signatures = runNodeSignatures(nodes, orderedEdges, projectId, options?.qualityMode ?? 'MASTER');
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const run: string[] = [];
   const reuse: string[] = [];
@@ -240,7 +264,7 @@ export function buildRunModePlan(
   if (!blocked.length) for (const id of targetOrder) {
     const node = byId.get(id)!;
     const receipt = node.data.runReceipt as RunReceipt | undefined;
-    if (continueLike && ((node.data.status === 'success' && !receipt)
+    if (continueLike && ((node.data.status === 'success' && !receipt && isPaidProviderNodeKind(node.data.kind))
       || edges.some((edge) => edge.target === id && blocked.includes(edge.source)))) {
       blocked.push(id);
       blockReason = 'Không thể Tiếp tục chạy: bước đã thành công thiếu run receipt để xác minh đầu ra. Chọn Chạy lại từ đầu (Restart) và xác nhận tiêu tốn credit để tạo lại; các bước phụ thuộc cũng bị chặn.';

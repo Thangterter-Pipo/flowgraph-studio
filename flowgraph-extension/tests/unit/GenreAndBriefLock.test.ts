@@ -470,12 +470,17 @@ describe('Section 7 — Creative Brief & User Intent Lock', () => {
       .spyOn((agent as unknown as { client: { chat: (...args: unknown[]) => Promise<unknown> } }).client, 'chat')
       .mockResolvedValue({ message: { role: 'assistant', content: 'Đã ghi nhận yêu cầu.' }, finishReason: 'stop' });
 
-    await agent.runPrompt('Tạo video mèo màu cam, tạp dề xanh lá, tô thủy tinh trong suốt, không có người, chưa cần render');
+    const incompleteBuild = await agent.runPrompt('Tạo video mèo màu cam, tạp dề xanh lá, tô thủy tinh trong suốt, không có người, chưa cần render');
+    expect(incompleteBuild.success).toBe(false);
+    expect(incompleteBuild.error).toContain('COMPLETION_GATE_BLOCKED');
+    expect(chatSpy).toHaveBeenCalledTimes(4);
+    expect(nodes).toHaveLength(0);
+    expect(edges).toHaveLength(0);
     expect(readCreativeBriefLock('agent-brief-proj')?.lockedWardrobeColors.apron).toBe('green');
 
     await agent.runPrompt('đổi tạp dề sang màu đỏ, chưa cần render');
     expect(readCreativeBriefLock('agent-brief-proj')?.lockedWardrobeColors.apron).toBe('red');
-    expect(chatSpy).toHaveBeenCalledTimes(2);
+    expect(chatSpy).toHaveBeenCalledTimes(5);
   });
 
   it('strips parenthetical/colon negations before positive wardrobe & medium extraction, stops enNegationRe at "and <verb>", and honors hyphenated negations ("non-clay", "clay-free")', () => {

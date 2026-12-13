@@ -1,4 +1,5 @@
 /** Compact, safe and user-facing AI output utilities. */
+import { t, type AppLanguage } from '../i18n/i18n';
 function stripAnsiAndControlChars(input: string): string {
   let out = '';
   for (let i = 0; i < input.length; i += 1) {
@@ -27,9 +28,13 @@ function stripAnsiAndControlChars(input: string): string {
   return out;
 }
 
-export function normalizeDirectorOutput(value: unknown, error = false): string {
+export function normalizeDirectorOutput(value: unknown, error = false, lang?: AppLanguage): string {
   let text = stripAnsiAndControlChars(String(value ?? '')).replace(/\r\n?/g, '\n').trim();
-  if (!text) return error ? 'Không thể hoàn thành yêu cầu. Bạn có thể thử lại.' : 'Không có nội dung phản hồi.';
+  if (!text) {
+    return error
+      ? t('Không thể hoàn thành yêu cầu. Bạn có thể thử lại.', 'Unable to complete the request. Please try again.', undefined, lang)
+      : t('Không có nội dung phản hồi.', 'No response content.', undefined, lang);
+  }
   if (text.startsWith('{') && text.endsWith('}')) {
     try {
       const parsed = JSON.parse(text) as Record<string, unknown>;
@@ -42,7 +47,12 @@ export function normalizeDirectorOutput(value: unknown, error = false): string {
   }
   if (error) {
     if (/Agent chưa xác minh đồ thị bằng validate_graph|Agent đã thao tác trên đồ thị nhưng chưa xác minh bằng validate_graph/i.test(text)) {
-      return 'Thao tác trên workflow chưa được xác minh. Hãy thử lại hoặc yêu cầu AI kiểm tra workflow.';
+      return t(
+        'Thao tác trên workflow chưa được xác minh. Hãy thử lại hoặc yêu cầu AI kiểm tra workflow.',
+        'Workflow changes have not been verified yet. Please retry or ask AI to validate the workflow.',
+        undefined,
+        lang,
+      );
     }
     text = text.replace(/\bfg-[a-z-]+-[a-z0-9]+\b/gi, '').replace(/^\s*(?:error|lỗi)\s*:\s*/i, '').trim();
   }

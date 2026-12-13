@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { isImeComposing } from './canvasKeyboard';
 import type { FlowEdge, FlowNode, RunStatus } from './model';
+import { t as translate, useLanguage } from '../i18n';
 import {
   activateProjectFolderMediaSaver,
   checkOrRequestFolderPermission,
@@ -75,6 +76,7 @@ export function ProjectFolderControl({
   onExportJson,
   onFeedback,
 }: ProjectFolderControlProps) {
+  const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorState, setErrorState] = useState<{ projectId?: string; message: string }>({ message: '' });
@@ -151,7 +153,12 @@ export function ProjectFolderControl({
           if (!granted) {
             setBoundFolderState((prev) => (prev && prev.projectId === latest.projectId ? { ...prev, hasPermission: false } : prev));
             if (detail?.checkpoint === 'complete') {
-              latest.onFeedback?.('Không tự động đồng bộ được vào thư mục dự án vì mất quyền ghi.');
+              latest.onFeedback?.(
+                translate(
+                  'Không tự động đồng bộ được vào thư mục dự án vì mất quyền ghi.',
+                  'Unable to auto-sync to the project folder because write permission was lost.',
+                ),
+              );
             }
             return;
           }
@@ -164,12 +171,24 @@ export function ProjectFolderControl({
             edges: latest.edges,
           });
           if (detail?.checkpoint === 'complete') {
-            latest.onFeedback?.(`Đã tự động lưu dự án (${res.imagesSaved} ảnh, ${res.videosSaved} video) vào thư mục ${res.folderName}`);
+            latest.onFeedback?.(
+              translate(
+                'Đã tự động lưu dự án ({images} ảnh, {videos} video) vào thư mục {folder}',
+                'Auto-saved project ({images} images, {videos} videos) to folder {folder}',
+                { images: res.imagesSaved, videos: res.videosSaved, folder: res.folderName },
+              ),
+            );
           }
         } catch (err) {
           if (detail?.checkpoint === 'complete') {
             const msg = err instanceof Error ? err.message : String(err);
-            latestSyncArgsRef.current.onFeedback?.(`Tự động lưu vào thư mục dự án gặp lỗi: ${msg}`);
+            latestSyncArgsRef.current.onFeedback?.(
+              translate(
+                'Tự động lưu vào thư mục dự án gặp lỗi: {msg}',
+                'Auto-saving to project folder failed: {msg}',
+                { msg },
+              ),
+            );
           }
         } finally {
           autoSyncInFlightRef.current = false;
@@ -290,11 +309,17 @@ export function ProjectFolderControl({
         nodes,
         edges,
       });
-      onFeedback?.(`Đã lưu ${res.imagesSaved} ảnh, ${res.videosSaved} video vào ${res.folderName}`);
+      onFeedback?.(
+        t(
+          'Đã lưu {images} ảnh, {videos} video vào {folder}',
+          'Saved {images} images, {videos} videos to {folder}',
+          { images: res.imagesSaved, videos: res.videosSaved, folder: res.folderName },
+        ),
+      );
       closeMenu(false);
     } catch (error) {
       if (!isUserAbortError(error)) {
-        const msg = error instanceof Error ? error.message : 'Không thể gắn Thư mục Dự án.';
+        const msg = error instanceof Error ? error.message : t('Không thể gắn Thư mục Dự án.', 'Unable to bind Project Folder.');
         setErrorMessage(msg);
         onFeedback?.(msg);
       }
@@ -311,7 +336,7 @@ export function ProjectFolderControl({
       const granted = await checkOrRequestFolderPermission(boundFolder.handle, true, 'readwrite');
       if (!granted) {
         setBoundFolderState((prev) => (prev ? { ...prev, hasPermission: false } : prev));
-        const msg = 'Chưa được cấp quyền ghi vào thư mục dự án.';
+        const msg = t('Chưa được cấp quyền ghi vào thư mục dự án.', 'Write permission for the project folder was not granted.');
         setErrorMessage(msg);
         onFeedback?.(msg);
         return;
@@ -325,11 +350,17 @@ export function ProjectFolderControl({
         nodes,
         edges,
       });
-      onFeedback?.(`Đã lưu ${res.imagesSaved} ảnh, ${res.videosSaved} video vào ${res.folderName}`);
+      onFeedback?.(
+        t(
+          'Đã lưu {images} ảnh, {videos} video vào {folder}',
+          'Saved {images} images, {videos} videos to {folder}',
+          { images: res.imagesSaved, videos: res.videosSaved, folder: res.folderName },
+        ),
+      );
       closeMenu(false);
     } catch (error) {
       if (!isUserAbortError(error)) {
-        const msg = error instanceof Error ? error.message : 'Đồng bộ thư mục dự án thất bại.';
+        const msg = error instanceof Error ? error.message : t('Đồng bộ thư mục dự án thất bại.', 'Project folder sync failed.');
         setErrorMessage(msg);
         onFeedback?.(msg);
       }
@@ -345,9 +376,14 @@ export function ProjectFolderControl({
     try {
       await clearProjectDirectoryHandle(projectId);
       setBoundFolderState(null);
-      onFeedback?.('Đã ngắt liên kết Thư mục Dự án (không xóa tệp trên ổ đĩa).');
+      onFeedback?.(
+        t(
+          'Đã ngắt liên kết Thư mục Dự án (không xóa tệp trên ổ đĩa).',
+          'Unlinked Project Folder (files on disk were not deleted).',
+        ),
+      );
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Không thể ngắt liên kết thư mục.';
+      const msg = error instanceof Error ? error.message : t('Không thể ngắt liên kết thư mục.', 'Unable to unlink folder.');
       setErrorMessage(msg);
       onFeedback?.(msg);
     } finally {
@@ -380,7 +416,7 @@ export function ProjectFolderControl({
       closeMenu(false);
     } catch (error) {
       if (!isUserAbortError(error)) {
-        const msg = error instanceof Error ? error.message : 'Không thể mở Thư mục Dự án.';
+        const msg = error instanceof Error ? error.message : t('Không thể mở Thư mục Dự án.', 'Unable to open Project Folder.');
         setErrorMessage(msg);
         onFeedback?.(msg);
       }
@@ -404,7 +440,7 @@ export function ProjectFolderControl({
       await onApplyHandoff(loaded);
       closeMenu(false);
     } catch (error) {
-      const msg = error instanceof Error ? error.message : 'Không thể nhập tệp .json dự án.';
+      const msg = error instanceof Error ? error.message : t('Không thể nhập tệp .json dự án.', 'Unable to import project .json file.');
       setErrorMessage(msg);
       onFeedback?.(msg);
     } finally {
@@ -414,9 +450,9 @@ export function ProjectFolderControl({
 
   const triggerTitle = boundFolder
     ? boundFolder.hasPermission
-      ? `Thư mục dự án đang đồng bộ: ${boundFolder.folderName}`
-      : `Thư mục đã gắn (${boundFolder.folderName}) — bấm để cấp lại quyền ghi`
-    : 'Thư mục Dự án · Lưu, Xuất và Chuyển tài khoản làm tiếp';
+      ? t('Thư mục dự án đang đồng bộ: {folder}', 'Syncing project folder: {folder}', { folder: boundFolder.folderName })
+      : t('Thư mục đã gắn ({folder}) — bấm để cấp lại quyền ghi', 'Bound folder ({folder}) — click to re-grant write permission', { folder: boundFolder.folderName })
+    : t('Thư mục Dự án · Lưu, Xuất và Chuyển tài khoản làm tiếp', 'Project Folder · Save, Export & Account Handoff');
 
   return (
     <div
@@ -440,14 +476,14 @@ export function ProjectFolderControl({
           setOpen((prev) => !prev);
         }}
         title={triggerTitle}
-        aria-label={boundFolder ? boundFolder.name : 'Thư mục dự án'}
+        aria-label={boundFolder ? boundFolder.name : t('Thư mục dự án', 'Project folder')}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={popoverId}
         disabled={busy}
       >
         <FolderOpen size={14} aria-hidden="true" />
-        <span className="fg-btn-label">{boundFolder ? boundFolder.name : 'Thư mục'}</span>
+        <span className="fg-btn-label">{boundFolder ? boundFolder.name : t('Thư mục', 'Folder')}</span>
         {boundFolder?.hasPermission ? (
           <span className="project-folder-dot is-granted" aria-hidden="true" />
         ) : boundFolder ? (
@@ -460,7 +496,7 @@ export function ProjectFolderControl({
         type="file"
         accept=".json,application/json"
         style={{ display: 'none' }}
-        aria-label="Chọn tệp JSON dự án"
+        aria-label={t('Chọn tệp JSON dự án', 'Select project JSON file')}
         onChange={(event) => {
           void handleImportJsonChange(event);
         }}
@@ -471,7 +507,7 @@ export function ProjectFolderControl({
           ref={popoverRef}
           id={popoverId}
           role="dialog"
-          aria-label="Thư mục Dự án"
+          aria-label={t('Thư mục Dự án', 'Project Folder')}
           aria-busy={busy}
           className="project-folder-popover"
           style={{
@@ -490,7 +526,7 @@ export function ProjectFolderControl({
           }}
         >
           <div className="project-folder-header">
-            <span className="project-folder-title">Thư mục Dự án</span>
+            <span className="project-folder-title">{t('Thư mục Dự án', 'Project Folder')}</span>
             {boundFolder ? (
               <span
                 className={`project-folder-status${boundFolder.hasPermission ? ' is-granted' : ' is-pending'}`}
@@ -502,17 +538,20 @@ export function ProjectFolderControl({
                     <span>{boundFolder.folderName}</span>
                   </>
                 ) : (
-                  <span>Cần cấp lại quyền · {boundFolder.folderName}</span>
+                  <span>{t('Cần cấp lại quyền · {folder}', 'Permission required · {folder}', { folder: boundFolder.folderName })}</span>
                 )}
               </span>
             ) : (
-              <span className="project-folder-status">Chưa gắn thư mục</span>
+              <span className="project-folder-status">{t('Chưa gắn thư mục', 'No folder bound')}</span>
             )}
           </div>
 
           {!pickerSupported && (
             <p className="project-folder-note" role="status" style={{ overflowWrap: 'anywhere' }}>
-              Trình duyệt hiện tại không hỗ trợ chọn thư mục trực tiếp. Bạn vẫn có thể nhập tệp .json bên dưới.
+              {t(
+                'Trình duyệt hiện tại không hỗ trợ chọn thư mục trực tiếp. Bạn vẫn có thể nhập tệp .json bên dưới.',
+                'This browser does not support direct folder selection. You can still import a .json file below.',
+              )}
             </p>
           )}
 
@@ -538,10 +577,10 @@ export function ProjectFolderControl({
                     <Save size={14} aria-hidden="true" />
                     <span className="project-folder-item-copy">
                       <span className="project-folder-item-head">
-                        <strong>Lưu dự án</strong>
+                        <strong>{t('Lưu dự án', 'Save project')}</strong>
                         <kbd className="project-folder-kbd">Ctrl+S</kbd>
                       </span>
-                      <small>Lưu đồ thị hiện tại và đồng bộ vào thư mục đã gắn</small>
+                      <small>{t('Lưu đồ thị hiện tại và đồng bộ vào thư mục đã gắn', 'Save the current graph and sync to the bound folder')}</small>
                     </span>
                   </button>
                 )}
@@ -558,8 +597,8 @@ export function ProjectFolderControl({
                   >
                     <FileDown size={14} aria-hidden="true" />
                     <span className="project-folder-item-copy">
-                      <strong>Xuất file .json dự án</strong>
-                      <small>Tải tệp JSON sao lưu đồ thị và Film Bible về máy</small>
+                      <strong>{t('Xuất file .json dự án', 'Export project .json')}</strong>
+                      <small>{t('Tải tệp JSON sao lưu đồ thị và Film Bible về máy', 'Download a JSON backup of the graph and Film Bible')}</small>
                     </span>
                   </button>
                 )}
@@ -574,15 +613,19 @@ export function ProjectFolderControl({
               type="button"
               className="project-folder-item"
               disabled={busy || !projectId || !pickerSupported}
-              title={!projectId ? 'Hãy mở một dự án trước khi gắn thư mục trên ổ đĩa' : undefined}
+              title={!projectId ? t('Hãy mở một dự án trước khi gắn thư mục trên ổ đĩa', 'Open a project before binding a local folder') : undefined}
               onClick={() => {
                 void handleBindOrChangeFolder();
               }}
             >
               <FolderOpen size={14} aria-hidden="true" />
               <span className="project-folder-item-copy">
-                <strong>{boundFolder ? 'Đổi Thư mục Dự án trên ổ đĩa…' : 'Gắn Thư mục Dự án trên ổ đĩa…'}</strong>
-                <small>Lưu JSON, Film Bible, nhân vật, ảnh và video vào 1 thư mục</small>
+                <strong>
+                  {boundFolder
+                    ? t('Đổi Thư mục Dự án trên ổ đĩa…', 'Change local Project Folder…')
+                    : t('Gắn Thư mục Dự án trên ổ đĩa…', 'Bind local Project Folder…')}
+                </strong>
+                <small>{t('Lưu JSON, Film Bible, nhân vật, ảnh và video vào 1 thư mục', 'Save JSON, Film Bible, characters, images, and videos into one folder')}</small>
               </span>
             </button>
 
@@ -600,10 +643,12 @@ export function ProjectFolderControl({
                   <span className="project-folder-item-copy">
                     <strong>
                       {boundFolder.hasPermission
-                        ? 'Đồng bộ ngay vào Thư mục'
-                        : 'Cấp lại quyền & Đồng bộ ngay'}
+                        ? t('Đồng bộ ngay vào Thư mục', 'Sync to Folder now')
+                        : t('Cấp lại quyền & Đồng bộ ngay', 'Re-grant permission & Sync now')}
                     </strong>
-                    <small style={{ overflowWrap: 'anywhere' }}>Ghi đè bản mới nhất vào {boundFolder.folderName}</small>
+                    <small style={{ overflowWrap: 'anywhere' }}>
+                      {t('Ghi đè bản mới nhất vào {folder}', 'Write the latest changes into {folder}', { folder: boundFolder.folderName })}
+                    </small>
                   </span>
                 </button>
 
@@ -617,8 +662,8 @@ export function ProjectFolderControl({
                 >
                   <Unlink size={14} aria-hidden="true" />
                   <span className="project-folder-item-copy">
-                    <strong>Ngắt liên kết</strong>
-                    <small>Chỉ ngắt kết nối với Studio, không xóa tệp trên ổ đĩa</small>
+                    <strong>{t('Ngắt liên kết', 'Unlink folder')}</strong>
+                    <small>{t('Chỉ ngắt kết nối với Studio, không xóa tệp trên ổ đĩa', 'Disconnect from Studio only; files on disk are not deleted')}</small>
                   </span>
                 </button>
               </>
@@ -632,15 +677,21 @@ export function ProjectFolderControl({
               type="button"
               className="project-folder-item"
               disabled={busy || !pickerSupported || !canOpenHandoff}
-              title={runStatus === 'running' ? 'Dừng workflow đang chạy trước khi mở dự án khác' : isProjectMismatch ? 'Đang lệch dự án trên tab Google Flow — hãy chọn đúng dự án trước' : undefined}
+              title={
+                runStatus === 'running'
+                  ? t('Dừng workflow đang chạy trước khi mở dự án khác', 'Stop the running workflow before opening another project')
+                  : isProjectMismatch
+                    ? t('Đang lệch dự án trên tab Google Flow — hãy chọn đúng dự án trước', 'Project mismatch on the Google Flow tab — select the matching project first')
+                    : undefined
+              }
               onClick={() => {
                 void handleOpenHandoffFolder();
               }}
             >
               <FolderInput size={14} aria-hidden="true" />
               <span className="project-folder-item-copy">
-                <strong>Mở Thư mục Dự án (Chuyển tài khoản làm tiếp)…</strong>
-                <small>Giữ nguyên cảnh video đã xong (0 credit) và nạp ảnh chờ upload</small>
+                <strong>{t('Mở Thư mục Dự án (Chuyển tài khoản làm tiếp)…', 'Open Project Folder (Account handoff)…')}</strong>
+                <small>{t('Giữ nguyên cảnh video đã xong (0 credit) và nạp ảnh chờ upload', 'Keep completed video scenes (0 credits) and stage images for upload')}</small>
               </span>
             </button>
 
@@ -648,15 +699,21 @@ export function ProjectFolderControl({
               type="button"
               className="project-folder-item"
               disabled={busy || !canOpenHandoff}
-              title={runStatus === 'running' ? 'Dừng workflow đang chạy trước khi nhập tệp' : isProjectMismatch ? 'Đang lệch dự án trên tab Google Flow — hãy chọn đúng dự án trước' : undefined}
+              title={
+                runStatus === 'running'
+                  ? t('Dừng workflow đang chạy trước khi nhập tệp', 'Stop the running workflow before importing a file')
+                  : isProjectMismatch
+                    ? t('Đang lệch dự án trên tab Google Flow — hãy chọn đúng dự án trước', 'Project mismatch on the Google Flow tab — select the matching project first')
+                    : undefined
+              }
               onClick={() => {
                 jsonInputRef.current?.click();
               }}
             >
               <FileUp size={14} aria-hidden="true" />
               <span className="project-folder-item-copy">
-                <strong>Nhập file .json dự án…</strong>
-                <small>Khôi phục đồ thị và Film Bible từ tệp dự án đã xuất</small>
+                <strong>{t('Nhập file .json dự án…', 'Import project .json…')}</strong>
+                <small>{t('Khôi phục đồ thị và Film Bible từ tệp dự án đã xuất', 'Restore the graph and Film Bible from an exported project file')}</small>
               </span>
             </button>
           </div>

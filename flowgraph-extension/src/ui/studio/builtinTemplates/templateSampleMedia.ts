@@ -98,7 +98,7 @@ export const BUILTIN_TEMPLATE_SAMPLES: Partial<Record<string, TemplateSamplePack
           resolution: '1376×768',
           media: {
             kind: 'image',
-            src: 'template-previews/tpl-pro-image-batch-select/variant-0.webp',
+            src: 'template-previews/tpl-pro-image-batch-select/sample-output.webp',
             alt: 'Biến thể 0 · Bình gốm trên bàn gỗ sồi tròn có bát gia vị bên cửa sổ nắng',
             aspect: '16/9',
           },
@@ -228,7 +228,7 @@ export const BUILTIN_TEMPLATE_SAMPLES: Partial<Record<string, TemplateSamplePack
           resolution: '1376×768',
           media: {
             kind: 'image',
-            src: 'template-previews/tpl-pro-character-consistency-scenes/scene-1-wide.webp',
+            src: 'template-previews/tpl-pro-character-consistency-scenes/sample-output.webp',
             alt: 'Cảnh 1 Toàn cảnh Quân bên bờ sông Hội An',
             aspect: '16/9',
           },
@@ -735,7 +735,7 @@ export const BUILTIN_TEMPLATE_SAMPLES: Partial<Record<string, TemplateSamplePack
       ],
     },
     metadata: {
-      models: ['Nano Banana 2', 'Omni 1.2 Flash'],
+      models: ['Nano Banana Pro', 'Omni 1.2 Flash'],
       durationSec: 60,
       aspectRatio: '16:9',
       resolution: '960×540',

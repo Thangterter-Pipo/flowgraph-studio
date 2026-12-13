@@ -67,4 +67,27 @@ describe('Production Director SSE lifecycle', () => {
         const bytes = ['data: ' + JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'a', function: { name: 'add_node', arguments: JSON.stringify({ kind: 'prompt', config: { prompt: 'PRIVATE PROMPT', token: 'PRIVATE TOKEN' } }) } }] }, finish_reason: 'tool_calls' }] }) + '\n\n', 'data: [DONE]\n\n']; const seen: any[] = [];
         const stream = new ReadableStream<Uint8Array>({ start(c) { bytes.forEach(x => c.enqueue(enc.encode(x))); c.close(); } }); await parseChatSSE(stream, undefined, x => seen.push(x)); expect(JSON.stringify(seen)).not.toContain('PRIVATE'); expect(seen.at(-1).tools[0].fields.kind).toBe('prompt');
     });
+    it('keeps streamed prose visible across completion-gate continuation rounds and preserves partial streamed text on turn error', async () => {
+        renderDock();
+        const c1 = await send('Tạo video 8 giây cảnh bình minh trên biển.');
+        await act(async () => { append(c1, { content: 'Kịch bản mở đầu: ánh nắng bình minh chiếu qua mặt biển.' }); await wait(); });
+        expect(document.querySelector('.director-chat-draft')?.textContent).toContain('Kịch bản mở đầu');
+        // Finish round 1 without tool calls so CompletionGate triggers round 2; streamed prose must NOT vanish!
+        await act(async () => { finish(c1, 'stop'); });
+        await waitFor(() => expect(connections.length).toBe(2));
+        await act(async () => { await wait(); });
+        expect(document.querySelector('.director-chat-draft')?.textContent).toContain('Kịch bản mở đầu');
+        // Fail round 2 with an unrecoverable mid-stream error; previously streamed text must remain readable in chat history!
+        const c2 = connections[1];
+        await act(async () => {
+            c2.controller.enqueue(enc.encode('data: {"error":{"message":"Quota exceeded"}}\r\n\r\n'));
+            c2.controller.enqueue(enc.encode('data: [DONE]\r\n\r\n'));
+            c2.controller.close();
+            c2.closed = true;
+            await wait();
+        });
+        await waitFor(() => expect(document.querySelector('.director-chat-draft')).toBeNull());
+        expect(document.body.textContent).toContain('Kịch bản mở đầu: ánh nắng bình minh chiếu qua mặt biển.');
+        expect(document.body.textContent).toContain('Quota exceeded');
+    });
 });

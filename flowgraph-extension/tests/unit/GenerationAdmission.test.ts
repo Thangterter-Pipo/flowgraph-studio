@@ -7,6 +7,13 @@ import { createT2iBatchDispatch } from '../../src/background/t2iBatchDispatch';
 
 const source = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
 const start = source.indexOf('const generationUiMutex =');
+const createPacerStub = () => ({
+  ensureReady: vi.fn(async () => {}),
+  admissionCheck: vi.fn(() => () => {}),
+  waitTurn: vi.fn(async () => {}),
+  recordSubmit: vi.fn(async () => {}),
+  observeError: vi.fn(async () => {}),
+});
 const code = transformSync(source.slice(start, source.indexOf('async function handleGenerateWithLease(', start)), { loader: 'ts', target: 'es2022' }).code;
 
 describe('service worker generation admission across clients', () => {
@@ -15,12 +22,12 @@ describe('service worker generation admission across clients', () => {
     const provider = vi.fn(async () => ({ mediaId: 'should-never-submit' }));
     const handle = new Function(
       'FlowUiMutex', 'FlowUiLease', 'GenerationAdmissionGate', 'throwIfGenerationAborted', 'findFlowTab', 'handleGenerateWithLease', 'bridgeError',
-      'createT2iBatchDispatch', 'flowBatch', 'handleCancel',
+      'createT2iBatchDispatch', 'flowBatch', 'handleCancel', 'flowGeneratePacer',
       `${code}; return handleGenerate;`,
     )(
       FlowUiMutex, FlowUiLease, GenerationAdmissionGate, () => {}, findFlowTab, provider,
       (errorCode: string, message: string, retryable: boolean) => Object.assign(new Error(message), { code: errorCode, retryable }),
-      createT2iBatchDispatch, { generateT2iBatchVariants: vi.fn() }, vi.fn(),
+      createT2iBatchDispatch, { generateT2iBatchVariants: vi.fn() }, vi.fn(), createPacerStub(),
     ) as (payload: { kind: string; projectId: string; batchCount: number }, id: string) => Promise<unknown>;
 
     await expect(handle({ kind: 't2i', projectId: 'p', batchCount }, 'run')).rejects.toMatchObject({
@@ -41,36 +48,32 @@ describe('service worker generation admission across clients', () => {
       active--;
       return { mediaId: 'test-only-result' };
     });
-    const handle = new Function('FlowUiMutex', 'FlowUiLease', 'GenerationAdmissionGate', 'throwIfGenerationAborted', 'findFlowTab', 'handleGenerateWithLease', 'createT2iBatchDispatch', 'flowBatch', 'handleCancel', `${code}; return handleGenerate;`)(FlowUiMutex, FlowUiLease, GenerationAdmissionGate, () => {}, async () => undefined, work, createT2iBatchDispatch, { generateT2iBatchVariants: vi.fn() }, vi.fn()) as (p: { kind?: string; projectId: string; flowUiPipeline?: boolean }, id: string) => Promise<unknown>;
+    const handle = new Function('FlowUiMutex', 'FlowUiLease', 'GenerationAdmissionGate', 'throwIfGenerationAborted', 'findFlowTab', 'handleGenerateWithLease', 'createT2iBatchDispatch', 'flowBatch', 'handleCancel', 'flowGeneratePacer', `${code}; return handleGenerate;`)(FlowUiMutex, FlowUiLease, GenerationAdmissionGate, () => {}, async () => undefined, work, createT2iBatchDispatch, { generateT2iBatchVariants: vi.fn() }, vi.fn(), createPacerStub()) as (p: { kind?: string; projectId: string }, id: string) => Promise<unknown>;
     await Promise.all([handle({ projectId: 'p' }, 'first'), handle({ projectId: 'p' }, 'second')]);
     expect(work).toHaveBeenCalledTimes(2);
     expect(peak).toBe(1);
   });
 
-  it('pipelines up to 2 reference/i2v/t2v renders when flowUiPipeline is true while serializing exclusive t2i', async () => {
+  it('strictly serializes reference/i2v/t2v/t2i renders to peak 1 at all times', async () => {
     let active = 0;
     let peak = 0;
-    let t2iConcurrent = 0;
     const work = vi.fn(async (payload: { kind: string }, _id: unknown, lease: FlowUiLease) => {
       active++;
       peak = Math.max(peak, active);
-      if (payload.kind === 't2i') t2iConcurrent = Math.max(t2iConcurrent, active);
       lease.yield();
       await new Promise(resolve => setTimeout(resolve, 25));
-      if (payload.kind === 't2i') t2iConcurrent = Math.max(t2iConcurrent, active);
       active--;
       return { mediaId: `media-${payload.kind}` };
     });
-    const handle = new Function('FlowUiMutex', 'FlowUiLease', 'GenerationAdmissionGate', 'throwIfGenerationAborted', 'findFlowTab', 'handleGenerateWithLease', 'createT2iBatchDispatch', 'flowBatch', 'handleCancel', `${code}; return handleGenerate;`)(FlowUiMutex, FlowUiLease, GenerationAdmissionGate, () => {}, async () => undefined, work, createT2iBatchDispatch, { generateT2iBatchVariants: vi.fn() }, vi.fn()) as (p: { kind: string; projectId: string; flowUiPipeline?: boolean }, id: string) => Promise<unknown>;
+    const handle = new Function('FlowUiMutex', 'FlowUiLease', 'GenerationAdmissionGate', 'throwIfGenerationAborted', 'findFlowTab', 'handleGenerateWithLease', 'createT2iBatchDispatch', 'flowBatch', 'handleCancel', 'flowGeneratePacer', `${code}; return handleGenerate;`)(FlowUiMutex, FlowUiLease, GenerationAdmissionGate, () => {}, async () => undefined, work, createT2iBatchDispatch, { generateT2iBatchVariants: vi.fn() }, vi.fn(), createPacerStub()) as (p: { kind: string; projectId: string }, id: string) => Promise<unknown>;
     await Promise.all([
-      handle({ kind: 'reference', projectId: 'p', flowUiPipeline: true }, 'r1'),
-      handle({ kind: 'i2v', projectId: 'p', flowUiPipeline: true }, 'r2'),
-      handle({ kind: 't2v', projectId: 'p', flowUiPipeline: true }, 'r3'),
-      handle({ kind: 't2i', projectId: 'p', flowUiPipeline: true }, 'e1'),
+      handle({ kind: 'reference', projectId: 'p' }, 'r1'),
+      handle({ kind: 'i2v', projectId: 'p' }, 'r2'),
+      handle({ kind: 't2v', projectId: 'p' }, 'r3'),
+      handle({ kind: 't2i', projectId: 'p' }, 'e1'),
     ]);
     expect(work).toHaveBeenCalledTimes(4);
-    expect(peak).toBe(2);
-    expect(t2iConcurrent).toBe(1);
+    expect(peak).toBe(1);
   });
 
   it('preserves FIFO fairness so queued exclusive generations are not starved by later pipelined arrivals and cleans up aborted waiters', async () => {

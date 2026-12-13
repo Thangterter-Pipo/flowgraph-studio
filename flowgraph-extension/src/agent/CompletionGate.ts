@@ -72,6 +72,39 @@ export function productionIntent(text: string) {
   return { qc, master };
 }
 
+/** New video/workflow creation, not inspection, script-only work, or targeted edits. */
+export function requiresVideoBuild(text: string): boolean {
+  const t = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd').trim();
+  if (/^(?:tai sao|vi sao|giai thich|what is|why|explain|kiem tra|inspect|review|phan tich|sua loi|khac phuc|debug|fix)\b/.test(t)) return false;
+  if (/\b(?:chi|only|just)\s+(?:lap ke hoach|len kich ban|viet kich ban|plan|write (?:a )?script)\b/.test(t)
+      && !/\b(?:dung workflow|build (?:the )?workflow|validate_graph)\b/.test(t)) return false;
+  // Explicit graph assembly is not screenplay-driven production. Match known node kinds,
+  // not arbitrary arrows or a generic mention of nodes in a creative brief.
+  const nodeKind = '(?:prompt|t2i|t2v|i2v|text[ -]to[ -](?:image|video)|image[ -]to[ -]video|audio[ -]sync|composite|stitch|download|video[ -]?concat)';
+  const explicitChain = new RegExp(`\\b${nodeKind}\\s*(?:->|→)\\s*${nodeKind}\\b`).test(t);
+  const explicitNodes = new RegExp(`\\bnode\\s+${nodeKind}\\b[^;\\n]*?\\bnode\\s+${nodeKind}\\b`).test(t);
+  const explicitTools = /\b(?:dung|su dung|goi|use|call|via)\s+`?(?:add_node|connect_nodes)\b/.test(t)
+    || /\badd_node\b\s*(?:,|\+|and|va|->)\s*\bconnect_nodes\b/.test(t);
+  if (explicitChain || explicitNodes || explicitTools) return false;
+  if (/\b(?:tao|dung|lam|san xuat|create|build|make|produce|generate)\s+(?:cho\s+\w+\s+|mot\s+|a\s+|an\s+|the\s+|lai\s+){0,3}(?:video|phim|film|movie|clip|workflow)\b/.test(t)) return true;
+  return false;
+}
+
+type BuildPhase = 'PLAN' | 'REVIEW' | 'BUILD' | 'VALIDATE' | 'COMPLETE';
+/**
+ * Media-staging tools that materialize user-attached or reference images onto the
+ * canvas as `uploadImage` / pending anchor nodes so their `nodeId` can be passed
+ * into `plan_video_workflow` via `entities[].referenceNodeId` during `PLAN`.
+ */
+const PREPLAN_MEDIA_STAGING_TOOLS = new Set([
+  'import_chat_image', 'generate_reference_image', 'upload_media_to_canvas',
+]);
+const PREBUILD_GRAPH_TOOLS = new Set([
+  'add_node', ...PREPLAN_MEDIA_STAGING_TOOLS,
+  'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas',
+  'apply_selective_repair', 'auto_layout',
+]);
+
 export class CompletionGate {
   readonly intent: ReturnType<typeof productionIntent>;
   quality?: QualityPlanSnapshot;
@@ -79,12 +112,82 @@ export class CompletionGate {
   masterId?: string;
   verified = false;
   downloaded = false;
+  readonly requiresBuild: boolean;
+  private buildPhase: BuildPhase = 'PLAN';
+  private planId?: string;
 
   constructor(text: string) {
     this.intent = productionIntent(text);
+    this.requiresBuild = requiresVideoBuild(text);
+  }
+
+  get phase(): BuildPhase { return this.buildPhase; }
+
+  buildNext(): string | undefined {
+    if (!this.requiresBuild) return;
+    switch (this.buildPhase) {
+      case 'PLAN': return 'plan_video_workflow (create the complete intent; set autoBuild=true for one-shot build+validate)';
+      case 'REVIEW': return 'plan_video_workflow (correct the review blockers and re-run)';
+      case 'BUILD': return 'build_planned_video with planId=' + this.planId;
+      case 'VALIDATE': return 'validate_graph (validate the committed canvas)';
+      case 'COMPLETE': return;
+    }
+  }
+
+  private observeBuild(name: string, result: Record<string, unknown>): void {
+    if (!this.requiresBuild) return;
+    if (name === 'plan_video_workflow') {
+      this.planId = undefined;
+      this.buildPhase = 'PLAN';
+      if (result.success !== true || result.error) return;
+      this.buildPhase = 'REVIEW';
+      const report = isRecord(result.scriptReport) ? result.scriptReport : undefined;
+      // UNVERIFIED is the existing legacy structural-review contract, not semantic PASS.
+      if (result.buildable === true && result.selfReviewRequired === false
+          && (report?.status === 'PASS' || report?.status === 'UNVERIFIED')
+          && typeof result.planId === 'string' && result.planId.length > 0) {
+        this.planId = result.planId;
+        const buildRes = isRecord(result.buildResult) ? result.buildResult : undefined;
+        const valRes = isRecord(result.validationResult) ? result.validationResult : undefined;
+        if (result.autoBuilt === true && buildRes?.success === true && buildRes.changed === true && buildRes.validated === true) {
+          this.buildPhase = valRes?.valid === true ? 'COMPLETE' : 'VALIDATE';
+        } else {
+          this.buildPhase = 'BUILD';
+        }
+      }
+      return;
+    }
+    if (name === 'apply_workflow_template') {
+      if (result.success === true && result.changed === true) {
+        this.planId = undefined;
+        this.buildPhase = result.validated === true ? 'COMPLETE' : 'VALIDATE';
+      }
+      return;
+    }
+    if (name === 'build_planned_video' || name === 'build_workflow') {
+      if (this.buildPhase !== 'BUILD') return;
+      if (result.success === true && result.changed === true && result.validated === true
+          && result.planId === this.planId
+          && (name === 'build_planned_video' || result.recovery === 'COMPILED_PLAN_APPLIED')) {
+        this.buildPhase = 'VALIDATE';
+      } else if (typeof result.error === 'string' && /STALE|REPLAN_REQUIRED/.test(result.error)) {
+        this.planId = undefined;
+        this.buildPhase = 'PLAN';
+      }
+      return;
+    }
+    if (name === 'validate_graph' && (this.buildPhase === 'VALIDATE' || this.buildPhase === 'COMPLETE')) {
+      this.buildPhase = result.valid === true && !result.error ? 'COMPLETE' : 'VALIDATE';
+    }
+    if (result.success === true && result.changed !== false && PREBUILD_GRAPH_TOOLS.has(name) && name !== 'auto_layout'
+        && this.buildPhase === 'COMPLETE') {
+      this.planId = undefined;
+      this.buildPhase = 'PLAN';
+    }
   }
 
   observe(name: string, result: unknown): void {
+    if (isRecord(result)) this.observeBuild(name, result);
     if (name === 'run_autonomous_qc' && isRecord(result) && result.error === 'QC_TURN_BUDGET_EXCEEDED') {
       this.qcBudgetExhausted = true;
       return;
@@ -124,6 +227,8 @@ export class CompletionGate {
   }
 
   next(): string | undefined {
+    const build = this.buildNext();
+    if (build) return build;
     if (!this.intent.qc) return;
     if (this.qcBudgetExhausted) return;
     if (!this.quality) return 'get_quality_action_plan';
@@ -144,6 +249,19 @@ export class CompletionGate {
   }
 
   permits(name: string, args?: Record<string, unknown>): boolean {
+    if (this.requiresBuild) {
+      if (name === 'apply_workflow_template') return this.buildPhase === 'PLAN' || this.buildPhase === 'COMPLETE';
+      if (name === 'build_planned_video') return this.buildPhase === 'BUILD' && args?.planId === this.planId;
+      if (name === 'build_workflow') return this.buildPhase === 'BUILD' || this.buildPhase === 'VALIDATE' || this.buildPhase === 'COMPLETE';
+      if (name === 'validate_graph') return this.buildPhase === 'VALIDATE' || this.buildPhase === 'COMPLETE';
+      if (name === 'request_render_approval' || name === 'trigger_render') return this.buildPhase === 'COMPLETE';
+      if (PREBUILD_GRAPH_TOOLS.has(name) && this.buildPhase !== 'COMPLETE') {
+        if (PREPLAN_MEDIA_STAGING_TOOLS.has(name) && this.buildPhase === 'PLAN') {
+          return true;
+        }
+        return name === 'auto_layout' && this.buildPhase === 'VALIDATE';
+      }
+    }
     if (!this.intent.master) return true;
     if (name === 'prepare_master') return this.quality?.sampleGate === 'SAMPLED_ACCEPTABLE';
     if (name === 'verify_master' || name === 'download_master') {

@@ -3,6 +3,7 @@ import type { FlowEdge, FlowNode } from './model';
 import { isImageArtifact, loadImageArtifact } from '../../runtime/image/ImageArtifactStore';
 import { isStitchArtifact, loadStitchArtifact } from '../../runtime/stitch/StitchArtifactStore';
 import { readCachedProviderMediaUrl } from '../../runtime/assets/ProviderMediaCache';
+import { isSafeMediaDisplayUrl } from '../../shared/security';
 
 export interface TemplatePreviewMedia {
   kind: 'image' | 'video';
@@ -63,6 +64,7 @@ export interface TemplateSamplePackage {
 }
 
 const MAX_UPLOAD_VIDEO_BYTES = 15 * 1024 * 1024;
+const MAX_UPLOAD_IMAGE_BYTES = 15 * 1024 * 1024;
 const MAX_CAPTURE_VIDEO_BYTES = 25 * 1024 * 1024;
 const VIDEO_PREVIEW_NODE_KINDS = new Set([
   't2v',
@@ -78,17 +80,21 @@ const LOCAL_MEDIA_KEY_RE = /^(?:local-|dropped-|local-vid-)/i;
 const LEGACY_FLAT_STOCK_PREVIEW_RE = /^template-previews\/[^/]+\.(?:jpg|jpeg|png|webp|mp4|webm)$/i;
 
 export function resolveBundledPreviewUrl(src: string): string {
-  if (!src) return '';
+  const trimmed = typeof src === 'string' ? src.trim() : '';
+  if (!trimmed) return '';
   if (
-    src.startsWith('data:') ||
-    src.startsWith('blob:') ||
-    src.startsWith('http://') ||
-    src.startsWith('https://') ||
-    src.startsWith('/')
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('./')
   ) {
-    return src;
+    return isSafeMediaDisplayUrl(trimmed) ? trimmed : '';
   }
-  const clean = src.replace(/^\.?\//, '');
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return '';
+  const clean = trimmed.replace(/^\.?\//, '');
+  if (!clean || clean.includes('..') || !isSafeMediaDisplayUrl(`./${clean}`)) return '';
   if (typeof chrome !== 'undefined' && typeof chrome.runtime?.getURL === 'function') {
     return chrome.runtime.getURL(clean);
   }
@@ -253,7 +259,7 @@ export async function captureAndPersistCanvasPreview(
     rawDataUrl: string,
     node: FlowNode,
   ): Promise<TemplatePreviewMedia> => {
-    const posterDataUrl = await captureVideoPosterDataUrl(rawDataUrl);
+    const { poster: posterDataUrl } = await captureVideoMetadata(rawDataUrl, 640, 2500);
     const src = await persistPreviewBlob(storageKey, rawDataUrl);
     let poster: string | undefined;
     if (posterDataUrl) {
@@ -347,12 +353,16 @@ export async function captureAndPersistCanvasPreview(
           if (approxBytes > MAX_CAPTURE_VIDEO_BYTES) continue;
           return await persistVideoCapture(candidate, node);
         }
-        if (candidate.startsWith('data:image/')) {
+        if (candidate.startsWith('data:image/') && !/^data:image\/svg\+xml/i.test(candidate)) {
+          const approxBytes = Math.ceil((candidate.length * 3) / 4);
+          if (approxBytes > MAX_UPLOAD_IMAGE_BYTES) continue;
           return await persistImageCapture(candidate, node);
         }
         if (candidate.startsWith('blob:') || candidate.startsWith('https://')) {
           const resp = await fetch(candidate);
           if (!resp.ok) continue;
+          const declaredLen = Number.parseInt(resp.headers.get('content-length') ?? '', 10);
+          if (Number.isFinite(declaredLen) && declaredLen > MAX_CAPTURE_VIDEO_BYTES) continue;
           const blob = await resp.blob();
           const isVideoBlob =
             blob.type.startsWith('video/') ||
@@ -364,9 +374,11 @@ export async function captureAndPersistCanvasPreview(
             }
             continue;
           }
-          if (blob.type.startsWith('image/')) {
-            const rawDataUrl = await blobToDataUrl(blob, 'image/png');
-            return await persistImageCapture(rawDataUrl, node);
+          if (blob.type.startsWith('image/') && blob.type !== 'image/svg+xml') {
+            if (blob.size > 0 && blob.size <= MAX_UPLOAD_IMAGE_BYTES) {
+              const rawDataUrl = await blobToDataUrl(blob, 'image/png');
+              return await persistImageCapture(rawDataUrl, node);
+            }
           }
         }
       } catch {
@@ -390,97 +402,75 @@ function readFileAsDataUrl(file: File): Promise<string> {
 }
 
 async function downscaleImageDataUrl(dataUrl: string, maxDim = 960): Promise<string> {
-  if (typeof document === 'undefined' || typeof Image === 'undefined') return dataUrl;
-  try {
-    return await new Promise<string>((resolve) => {
-      const img = new Image();
-      const timer = window.setTimeout(() => resolve(dataUrl), 2500);
-      img.onload = () => {
-        window.clearTimeout(timer);
-        try {
-          const w = img.naturalWidth || img.width;
-          const h = img.naturalHeight || img.height;
-          if (!w || !h) {
-            resolve(dataUrl);
-            return;
-          }
-          const scale = Math.min(1, maxDim / Math.max(w, h));
-          const tw = Math.max(1, Math.round(w * scale));
-          const th = Math.max(1, Math.round(h * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = tw;
-          canvas.height = th;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(dataUrl);
-            return;
-          }
-          ctx.drawImage(img, 0, 0, tw, th);
-          resolve(canvas.toDataURL('image/jpeg', 0.84));
-        } catch {
-          resolve(dataUrl);
-        }
-      };
-      img.onerror = () => {
-        window.clearTimeout(timer);
+  if (/^data:image\/svg\+xml/i.test(dataUrl)) {
+    throw new Error('Không hỗ trợ định dạng ảnh SVG cho mẫu xem trước.');
+  }
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return isSafeMediaDisplayUrl(dataUrl) ? dataUrl : '';
+  }
+  return await new Promise<string>((resolve, reject) => {
+    const img = new Image();
+    let settled = false;
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+      img.removeAttribute?.('src');
+    };
+    const fallbackOrReject = () => {
+      if (isSafeMediaDisplayUrl(dataUrl)) {
         resolve(dataUrl);
-      };
-      img.src = dataUrl;
-    });
-  } catch {
-    return dataUrl;
-  }
-}
-
-async function captureVideoPosterDataUrl(dataUrl: string): Promise<string | undefined> {
-  if (typeof document === 'undefined') return undefined;
-  try {
-    return await new Promise<string | undefined>((resolve) => {
-      const video = document.createElement('video');
-      video.muted = true;
-      video.playsInline = true;
-      video.preload = 'metadata';
-      let settled = false;
-      const finish = (poster?: string) => {
-        if (settled) return;
-        settled = true;
-        window.clearTimeout(timer);
-        video.onloadeddata = null;
-        video.onerror = null;
-        video.removeAttribute('src');
-        try {
-          video.load();
-        } catch {
-          // ignore non-browser test stubs
+      } else {
+        reject(new Error('Dữ liệu ảnh xem trước không hợp lệ.'));
+      }
+    };
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fallbackOrReject();
+    }, 2500);
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          cleanup();
+          fallbackOrReject();
+          return;
         }
-        resolve(poster);
-      };
-      const timer = window.setTimeout(() => finish(undefined), 2500);
-      video.onloadeddata = () => {
-        try {
-          const vw = video.videoWidth || 640;
-          const vh = video.videoHeight || 360;
-          const scale = Math.min(1, 640 / Math.max(vw, vh));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(vw * scale));
-          canvas.height = Math.max(1, Math.round(vh * scale));
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            finish(undefined);
-            return;
-          }
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          finish(canvas.toDataURL('image/jpeg', 0.8));
-        } catch {
-          finish(undefined);
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const tw = Math.max(1, Math.round(w * scale));
+        const th = Math.max(1, Math.round(h * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = tw;
+        canvas.height = th;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          cleanup();
+          fallbackOrReject();
+          return;
         }
-      };
-      video.onerror = () => finish(undefined);
-      video.src = dataUrl;
-    });
-  } catch {
-    return undefined;
-  }
+        ctx.drawImage(img, 0, 0, tw, th);
+        const encoded = canvas.toDataURL('image/jpeg', 0.84);
+        cleanup();
+        resolve(encoded);
+      } catch {
+        cleanup();
+        fallbackOrReject();
+      }
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      cleanup();
+      fallbackOrReject();
+    };
+    img.src = dataUrl;
+  });
 }
 
 async function persistPreviewBlob(key: string, dataUrl: string): Promise<string> {
@@ -488,7 +478,10 @@ async function persistPreviewBlob(key: string, dataUrl: string): Promise<string>
     await setMediaBlob(key, dataUrl);
     return `idb:${key}`;
   }
-  return dataUrl.length > 64_000 ? '' : dataUrl;
+  if (dataUrl.length > 64_000) {
+    throw new Error('IndexedDB không khả dụng để lưu media xem trước dung lượng lớn.');
+  }
+  return dataUrl;
 }
 
 function inferAspectFromDimensions(width: number, height: number): '16/9' | '9/16' | '1/1' {
@@ -503,14 +496,27 @@ async function detectImageAspect(dataUrl: string): Promise<'16/9' | '9/16' | '1/
   if (typeof Image === 'undefined') return '16/9';
   return await new Promise((resolve) => {
     const img = new Image();
-    img.onload = () => resolve(inferAspectFromDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height));
-    img.onerror = () => resolve('16/9');
+    let settled = false;
+    const finish = (aspect: '16/9' | '9/16' | '1/1') => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      img.removeAttribute?.('src');
+      resolve(aspect);
+    };
+    const timer = window.setTimeout(() => finish('16/9'), 2500);
+    img.onload = () => finish(inferAspectFromDimensions(img.naturalWidth || img.width, img.naturalHeight || img.height));
+    img.onerror = () => finish('16/9');
     img.src = dataUrl;
   });
 }
 
 async function captureVideoMetadata(
-  dataUrl: string,
+  sourceUrl: string,
+  maxDim = 960,
+  timeoutMs = 3000,
 ): Promise<{ poster?: string; aspect: '16/9' | '9/16' | '1/1' }> {
   try {
     if (typeof document === 'undefined') return { aspect: '16/9' };
@@ -523,18 +529,27 @@ async function captureVideoMetadata(
       const finish = (result: { poster?: string; aspect: '16/9' | '9/16' | '1/1' }) => {
         if (done) return;
         done = true;
-        clearTimeout(timer);
+        window.clearTimeout(timer);
+        video.onloadeddata = null;
+        video.onerror = null;
         video.removeAttribute('src');
-        video.load();
+        try {
+          video.load();
+        } catch {
+          // ignore non-browser test stubs
+        }
         resolve(result);
       };
-      const timer = setTimeout(() => finish({ aspect: '16/9' }), 3000);
+      const timer = window.setTimeout(() => finish({ aspect: '16/9' }), timeoutMs);
       video.onloadeddata = () => {
-        const vw = video.videoWidth || 1280;
-        const vh = video.videoHeight || 720;
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        if (!vw || !vh) {
+          finish({ aspect: '16/9' });
+          return;
+        }
         const aspect = inferAspectFromDimensions(vw, vh);
         try {
-          const maxDim = 960;
           const scale = Math.min(1, maxDim / Math.max(vw, vh));
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(vw * scale));
@@ -548,7 +563,7 @@ async function captureVideoMetadata(
         }
       };
       video.onerror = () => finish({ aspect: '16/9' });
-      video.src = dataUrl;
+      video.src = sourceUrl;
     });
   } catch {
     return { aspect: '16/9' };
@@ -559,11 +574,15 @@ export async function saveUploadedTemplatePreview(
   file: File,
   keyHint?: string,
 ): Promise<TemplatePreviewMedia> {
-  const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+  const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+  const isImage = !isSvg && (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|avif)$/i.test(file.name));
   const isVideo = file.type.startsWith('video/') || /\.(mp4|webm|mov)$/i.test(file.name);
 
   if (!isImage && !isVideo) {
     throw new Error('Chỉ hỗ trợ tệp ảnh hoặc video (PNG, JPG, WebP, MP4, WebM).');
+  }
+  if (isImage && file.size > MAX_UPLOAD_IMAGE_BYTES) {
+    throw new Error('Ảnh mẫu tối đa 15 MB để đảm bảo tải nhanh.');
   }
   if (isVideo && file.size > MAX_UPLOAD_VIDEO_BYTES) {
     throw new Error('Video mẫu tối đa 15 MB để đảm bảo tải nhanh.');
@@ -574,9 +593,9 @@ export async function saveUploadedTemplatePreview(
     .replace(/^-+|-+$/g, '')
     .slice(0, 24);
   const storageKey = `tpl-preview:${slugHint || 'custom'}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const rawDataUrl = await readFileAsDataUrl(file);
 
   if (isImage) {
+    const rawDataUrl = await readFileAsDataUrl(file);
     const aspect = await detectImageAspect(rawDataUrl);
     const optimized = await downscaleImageDataUrl(rawDataUrl);
     const src = await persistPreviewBlob(storageKey, optimized);
@@ -588,7 +607,22 @@ export async function saveUploadedTemplatePreview(
     };
   }
 
-  const { poster: posterDataUrl, aspect } = await captureVideoMetadata(rawDataUrl);
+  let objectUrl: string | null = null;
+  let videoMeta: { poster?: string; aspect: '16/9' | '9/16' | '1/1' } | undefined;
+  if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    try {
+      objectUrl = URL.createObjectURL(file);
+      videoMeta = await captureVideoMetadata(objectUrl);
+    } catch {
+      videoMeta = undefined;
+    } finally {
+      if (objectUrl && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+  }
+  const rawDataUrl = await readFileAsDataUrl(file);
+  const { poster: posterDataUrl, aspect } = videoMeta ?? (await captureVideoMetadata(rawDataUrl));
   const src = await persistPreviewBlob(storageKey, rawDataUrl);
   let poster: string | undefined;
   if (posterDataUrl) {

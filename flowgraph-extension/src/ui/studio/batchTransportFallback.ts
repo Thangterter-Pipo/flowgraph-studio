@@ -5,7 +5,7 @@ export const BATCH_REFUSED_KEY = 'flowgraph.transport.batchRpcRefused.v1';
 // Account-level refusals tend to clear over time, so the batch path is tried again after this window.
 export const BATCH_REFUSED_TTL_MS = 24 * 60 * 60 * 1000;
 
-const REFUSAL_REASONS = new Set(['BATCH_RPC_ERROR', 'PUBLIC_ERROR_UNUSUAL_ACTIVITY']);
+const REFUSAL_REASONS = new Set(['BATCH_RPC_ERROR']);
 
 type TransportStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export type RunTransport = 'BATCH_RPC' | 'FLOW_UI';
@@ -13,7 +13,7 @@ export type RunTransport = 'BATCH_RPC' | 'FLOW_UI';
 export function isBatchRefusal(error: { code?: string; reason?: string; message?: string } | undefined): boolean {
   if (!error) return false;
   if (error.reason && REFUSAL_REASONS.has(error.reason)) return true;
-  return error.code === 'PROVIDER_ERROR' && /BATCH_RPC_ERROR|PUBLIC_ERROR_UNUSUAL_ACTIVITY/.test(error.message ?? '');
+  return error.code === 'PROVIDER_ERROR' && /^BATCH_RPC_ERROR:/.test(error.message ?? '');
 }
 
 export function markBatchRefused(storage: TransportStorage, now = Date.now()): void {

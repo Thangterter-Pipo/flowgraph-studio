@@ -48,14 +48,14 @@ describe('fail-closed prompt commit', () => {
 
   it('re-checks exact match immediately before Generate click and Enter fallback', () => {
     const source = readFileSync(resolve(__dirname, '../../src/background/service-worker.ts'), 'utf8');
-    expect(source.replace(/\/\/[^\n]*/g, '')).toMatch(/await assertPromptReadyToSubmit\(\);\s*await assertMediaReadyToSubmit\(\);\s*throwIfGenerationAborted\(requestId\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
+    expect(source.replace(/\/\/[^\n]*/g, '')).toMatch(/await assertPromptReadyToSubmit\(\);\s*await assertMediaReadyToSubmit\(\);\s*throwIfGenerationAborted\(requestId\);\s*checkSubmitRefusal\(\);\s*flowGeneratePacer\.admissionCheck\(\)\(\);\s*const submitRecorded = flowGeneratePacer\.recordSubmit\(\);\s*try \{\s*await clickAtCenter\(fresh\.x, fresh\.y\);\s*\} finally \{\s*await submitRecorded;\s*\}/);
     const flat = source.replace(/\s+/g, ' ');
     const enterIdx = flat.indexOf("key: 'Enter', code: 'Enter'");
     const clickIdx = flat.indexOf('await clickAtCenter(fresh.x, fresh.y);');
     expect(clickIdx).toBeGreaterThan(-1);
     expect(enterIdx).toBeGreaterThan(clickIdx);
     const betweenClickAndEnter = flat.slice(clickIdx, enterIdx);
-    expect(betweenClickAndEnter).toContain('await assertPromptReadyToSubmit()');
+    expect(betweenClickAndEnter).toMatch(/await assertScalarReadyToSubmit\(\); await assertModeReadyToSubmit\(\); await assertModelReadyToSubmit\(\); await assertPromptReadyToSubmit\(\); await evalOnPage\(`\(\(\) => \{ const ed = document\.querySelector\('\[data-slate-editor="true"\]\[contenteditable="true"\]'\) \|\| document\.querySelector\('\.ProseMirror\[contenteditable="true"\]'\) \|\| document\.querySelector\('\[role="textbox"\]\[contenteditable="true"\]'\); if \(ed\) ed\.focus\(\); \}\)\(\)`\); await waitWhileNotAborted\(300, requestId\); await assertMediaReadyToSubmit\(\); throwIfGenerationAborted\(requestId\); checkSubmitRefusal\(\); flowGeneratePacer\.admissionCheck\(\)\(\); const enterRecorded = flowGeneratePacer\.recordSubmit\(\); try \{ await debuggerSendCommand\(target, 'Input\.dispatchKeyEvent', \{ type: 'rawKeyDown', $/);
   });
   it('canonical long prompt and clean state contract', () => {
     const source = 'Bimo Naya sambal '.repeat(300);

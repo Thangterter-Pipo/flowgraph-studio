@@ -200,6 +200,15 @@ describe('writeAspectRatio — nested IMAGE-mode dropdown', () => {
     const res = await writeAspectRatio('9:16');
     expect(res).toMatchObject({ ok: false, code: 'UI_NOT_READY' });
   });
+
+  it('recognizes non-leading ratio labels like "Dọc (9:16)" in the nested dropdown', async () => {
+    const h = mountImageMode('16:9');
+    const origTrigger = document.getElementById('ratioTrigger')!;
+    origTrigger.setAttribute('aria-label', 'Tỷ lệ: 16:9');
+    const res = await writeAspectRatio('9:16');
+    expect(res).toMatchObject({ ok: true, value: '9:16' });
+    expect(h.clicks).toEqual(['trigger', 'item:9:16']);
+  });
 });
 
 describe('writeAspectRatio — legacy VIDEO-mode toggle group (backward compatibility)', () => {

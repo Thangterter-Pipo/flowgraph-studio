@@ -7,6 +7,7 @@ import {
   LEMONGRASS_CHILI_CHICKEN_SHORTS,
 } from '../CookingShortsWorkflow';
 import type { WorkflowTemplate } from '../workflowTemplates';
+import { edge, promptNode, STUDIO_DEFAULT_TIER, t2iConfig, W_IMAGE, W_PROMPT, W_VIDEO } from './templateHelpers';
 
 /**
  * Production-grade multi-stage workflows (storyboard film, dialogue, UGC ad,
@@ -21,44 +22,17 @@ import type { WorkflowTemplate } from '../workflowTemplates';
  * Built-ins intentionally omit `preview`; the UI shows a neutral placeholder.
  */
 
-const W_PROMPT = { stroke: '#9a52f8' };
-const W_IMAGE = { stroke: '#4e9fff' };
-const W_VIDEO = { stroke: '#3ad39c' };
-
-const edge = (
-  id: string,
-  source: string,
-  sourceHandle: string,
-  target: string,
-  targetHandle: string,
-  style: { stroke: string },
-): FlowEdge => ({ id, source, sourceHandle, target, targetHandle, type: 'default', animated: false, style });
-
-const TIER = 'SERVICE_TIER_INTERMEDIATE';
-
-const t2iConfig = (aspectRatio: string): Record<string, string> =>
-  deriveRegistryConfig('t2i', {
-    model: '🍌 Nano Banana 2',
-    serviceTier: TIER,
-    aspectRatio,
-    batchCount: '1',
-    promptSource: 'Input',
-  });
-
 const i2vConfig = (aspectRatio: string, mode: 'Khung hình' | 'Thành phần' = 'Khung hình'): Record<string, string> =>
   deriveRegistryConfig('i2v', {
     model: 'Omni 1.2 Flash',
     mode,
-    serviceTier: TIER,
+    serviceTier: STUDIO_DEFAULT_TIER,
     aspectRatio,
     duration: '8 seconds',
     targetResolution: '720p',
     batchCount: '1',
     promptSource: 'Input',
   });
-
-const promptNode = (id: string, x: number, y: number, title: string, subtitle: string, prompt: string): FlowNode =>
-  node(id, 'prompt', x, y, { title, subtitle, config: { prompt } });
 
 // ---------------------------------------------------------------------------
 // 6. Storyboard 9-grid film: T2I grid -> 4K upscale -> split -> 9x I2V -> concat
@@ -373,28 +347,28 @@ const UGC_BEATS: ReadonlyArray<{ key: string; title: string; subtitle: string; p
     title: 'Hook · Gây chú ý',
     subtitle: '0–8s · Câu mở đầu ngắn',
     prompt:
-      'Vertical selfie-style medium close-up in {bối_cảnh}. {nhân_vật} holds up the {chủ_đề} from the reference toward the lens and says one short, energetic hook line. One slow push-in. Natural room ambience and clear voice only, no music, no on-screen text. The product keeps its exact shape and color from the reference. {phong_cách_hình_ảnh}.',
+      '{tỷ_lệ} selfie-style medium close-up in {bối_cảnh}. {nhân_vật} holds up the {chủ_đề} from the reference toward the lens and says one short, energetic hook line. One slow push-in. Natural room ambience and clear voice only, no music, no on-screen text. The product keeps its exact shape and color from the reference. {phong_cách_hình_ảnh}.',
   },
   {
     key: 'problem',
     title: 'Problem · Nỗi đau',
     subtitle: '8–16s · Vấn đề thường gặp',
     prompt:
-      'Vertical medium shot in {bối_cảnh}. {nhân_vật} shows the everyday frustration behind the story "{câu_chuyện}" with one expressive gesture and says one short sentence about the problem. Static framing, no camera movement. {chủ_đề} rests visible on the table. Natural ambience and clear voice only, no music, no on-screen text. Same person, outfit and lighting as the references. {phong_cách_hình_ảnh}.',
+      '{tỷ_lệ} medium shot in {bối_cảnh}. {nhân_vật} shows the everyday frustration behind the story "{câu_chuyện}" with one expressive gesture and says one short sentence about the problem. Static framing, no camera movement. {chủ_đề} rests visible on the table. Natural ambience and clear voice only, no music, no on-screen text. Same person, outfit and lighting as the references. {phong_cách_hình_ảnh}.',
   },
   {
     key: 'solution',
     title: 'Solution · Giải pháp',
     subtitle: '16–24s · Dùng sản phẩm',
     prompt:
-      'Vertical medium close-up in {bối_cảnh}. {nhân_vật} picks up the {chủ_đề} and uses it once, clearly showing the visible benefit, then says one short line of delight. One smooth slow pan from the hands to the face. Natural product sound and clear voice only, no music, no on-screen text. Product design stays identical to the reference. {phong_cách_hình_ảnh}.',
+      '{tỷ_lệ} medium close-up in {bối_cảnh}. {nhân_vật} picks up the {chủ_đề} and uses it once, clearly showing the visible benefit, then says one short line of delight. One smooth slow pan from the hands to the face. Natural product sound and clear voice only, no music, no on-screen text. Product design stays identical to the reference. {phong_cách_hình_ảnh}.',
   },
   {
     key: 'cta',
     title: 'CTA · Kêu gọi hành động',
     subtitle: '24–32s · Chốt đơn',
     prompt:
-      'Vertical selfie-style close-up in {bối_cảnh}. {nhân_vật} smiles, holds the {chủ_đề} beside the face facing the lens, and says one short call-to-action line of about eight words, ending with a small confident nod. Static framing, no camera movement. Natural ambience and clear voice only, no music, no on-screen text, no watermark. Same person, outfit and lighting as the references. {phong_cách_hình_ảnh}.',
+      '{tỷ_lệ} selfie-style close-up in {bối_cảnh}. {nhân_vật} smiles, holds the {chủ_đề} beside the face facing the lens, and says one short call-to-action line of about eight words, ending with a small confident nod. Static framing, no camera movement. Natural ambience and clear voice only, no music, no on-screen text, no watermark. Same person, outfit and lighting as the references. {phong_cách_hình_ảnh}.',
   },
 ];
 

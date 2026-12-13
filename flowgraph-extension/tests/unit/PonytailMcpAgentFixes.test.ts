@@ -8,6 +8,7 @@ import { CompletionGate } from '../../src/agent/CompletionGate';
 import { FlowGraphAgent } from '../../src/agent/FlowGraphAgent';
 import { FlowGraphAgentToolRunner, type ToolExecutionContext } from '../../src/agent/FlowGraphAgentTools';
 import { MAX_GATEWAY_IMAGE_BYTES, generateGatewayImage } from '../../src/agent/gatewayImageClient';
+import * as mediaStorage from '../../src/ui/studio/mediaStorage';
 import { node, type FlowEdge, type FlowNode } from '../../src/ui/studio/model';
 import {
   MAX_MCP_IMAGE_BYTES,
@@ -608,6 +609,91 @@ describe('Ponytail Slice C — MCP & Agent Security, Lifecycle, and Graph Integr
     ).rejects.toThrow('GATEWAY_IMAGE_SIZE_LIMIT_EXCEEDED');
     expect(MAX_GATEWAY_IMAGE_BYTES).toBe(25 * 1024 * 1024);
     expect(chunksPulled).toBeLessThanOrEqual(27);
+  });
+
+  it.each([undefined, 'google_flow'] as const)('builds pending Flow reference anchors for source %s', async (source) => {
+    localStorage.setItem('flowgraph.settings.v1', JSON.stringify({
+      aiRefImageSource: source, defaultImageModel: 'IMAGE_MODEL_NANO_BANANA_2', defaultAspectRatio: '9:16',
+    }));
+    let nodes = [node('10', 't2i', 900, 200)];
+    let edges: FlowEdge[] = [];
+    const onBeforeGraphMutation = vi.fn();
+    const onRequestApproval = vi.fn().mockResolvedValue(false);
+    const runner = new FlowGraphAgentToolRunner({
+      getNodes: () => nodes, setNodes: u => { nodes = u(nodes); },
+      getEdges: () => edges, setEdges: u => { edges = u(edges); },
+      getActiveProject: () => ({ projectId: 'ref-test' }),
+      getEffectiveServiceTier: () => 'SERVICE_TIER_ADVANCED',
+      onBeforeGraphMutation, onRequestApproval,
+    });
+    const result = await runner.executeTool('generate_reference_image', { prompt: 'A cat', targetNodeId: '10' });
+    expect(result).toMatchObject({ success: true, provider: 'google_flow', kind: 't2i', requiresRender: true });
+    expect(nodes.find(n => n.id === result.promptNodeId)?.data.config.prompt).toBe('A cat');
+    expect(nodes.find(n => n.id === result.nodeId)?.data.config).toMatchObject({
+      model: '🍌 Nano Banana 2', aspectRatio: '9:16', serviceTier: 'SERVICE_TIER_ADVANCED',
+    });
+    expect(edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ source: result.promptNodeId, target: result.nodeId, sourceHandle: 'prompt', targetHandle: 'prompt' }),
+      expect.objectContaining({ source: result.nodeId, target: '10', sourceHandle: 'image', targetHandle: 'references' }),
+    ]));
+    expect(onBeforeGraphMutation).toHaveBeenCalledWith('generate_reference_image');
+    expect(onRequestApproval).not.toHaveBeenCalled();
+  });
+
+  it('imports a mocked ai_gateway reference image without requesting Flow render', async () => {
+    localStorage.setItem('flowgraph.settings.v1', JSON.stringify({
+      aiRefImageSource: 'ai_gateway', aiGatewayUrl: 'https://gateway.example/v1',
+      aiImageModel: 'openai/gpt-image-1', autoImportRefImages: true,
+    }));
+    const dataUrl = `data:image/png;base64,${ONE_PIXEL_PNG_B64}`;
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [{ b64_json: ONE_PIXEL_PNG_B64 }] }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    }));
+    vi.stubGlobal('chrome', undefined);
+    vi.stubGlobal('fetch', fetchMock);
+    const store = vi.spyOn(mediaStorage, 'setMediaBlob').mockResolvedValue();
+    let nodes: FlowNode[] = [];
+    let edges: FlowEdge[] = [];
+    const onRequestApproval = vi.fn();
+    const runner = new FlowGraphAgentToolRunner({
+      getNodes: () => nodes, setNodes: u => { nodes = u(nodes); },
+      getEdges: () => edges, setEdges: u => { edges = u(edges); },
+      getActiveProject: () => ({ projectId: 'ref-test' }), onRequestApproval,
+    });
+    const result = await runner.executeTool('generate_reference_image', { prompt: 'A cat' });
+    expect(result).toMatchObject({ success: true, importedToCanvas: true, kind: 'uploadImage' });
+    expect(fetchMock).toHaveBeenCalledWith('https://gateway.example/v1/images/generations', expect.objectContaining({ method: 'POST' }));
+    expect(store).toHaveBeenCalledWith(result.mediaId, dataUrl);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].data.result).toMatchObject({ mediaId: result.mediaId, previewUrl: dataUrl });
+    expect(onRequestApproval).not.toHaveBeenCalled();
+  });
+
+  it('rejects invalid Flow reference target ports without mutating the canvas', async () => {
+    localStorage.setItem('flowgraph.settings.v1', JSON.stringify({ aiRefImageSource: 'google_flow', defaultImageModel: '' }));
+    const nodes = [node('10', 't2i', 900, 200)];
+    const setNodes = vi.fn(), setEdges = vi.fn(), onBeforeGraphMutation = vi.fn();
+    const runner = new FlowGraphAgentToolRunner({
+      getNodes: () => nodes, setNodes, getEdges: () => [], setEdges,
+      getActiveProject: () => ({ projectId: 'ref-test' }), onBeforeGraphMutation, onRequestApproval: vi.fn(),
+    });
+    const result = await runner.executeTool('generate_reference_image', { prompt: 'A cat', targetNodeId: '10', targetHandle: 'missing' });
+    expect(result).toMatchObject({ success: false, error: expect.any(String), message: expect.any(String) });
+    expect(setNodes).not.toHaveBeenCalled();
+    expect(setEdges).not.toHaveBeenCalled();
+    expect(onBeforeGraphMutation).not.toHaveBeenCalled();
+  });
+
+  it('keeps the configured gateway path and reports missing gateway model without adding nodes', async () => {
+    localStorage.setItem('flowgraph.settings.v1', JSON.stringify({ aiRefImageSource: 'ai_gateway', aiImageModel: '' }));
+    const setNodes = vi.fn();
+    const runner = new FlowGraphAgentToolRunner({
+      getNodes: () => [], setNodes, getEdges: () => [], setEdges: vi.fn(),
+      getActiveProject: () => ({ projectId: 'ref-test' }), onRequestApproval: vi.fn(),
+    });
+    expect(await runner.executeTool('generate_reference_image', { prompt: 'A cat' }))
+      .toMatchObject({ success: false, error: 'GATEWAY_IMAGE_NOT_CONFIGURED' });
+    expect(setNodes).not.toHaveBeenCalled();
   });
 
   it('Finding #16 & #17: resets long-lived MCP state, enforces runnable kinds & active project, and invalidates downstream runtime state on graph/image mutations', async () => {

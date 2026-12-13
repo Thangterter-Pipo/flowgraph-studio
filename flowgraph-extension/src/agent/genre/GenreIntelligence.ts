@@ -149,7 +149,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'strict_atomic_physical',
     typicalShotTypes: ['top-down flat-lay', '45-degree workbench medium-close', 'macro detail insert'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['keyframe_i2v', 'continuous', 'reference'],
@@ -231,7 +231,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'strict_atomic_physical',
     typicalShotTypes: ['clean top-down flat-lay', '45-degree culinary close-up', 'macro wok/pan sizzle insert', 'hero dish push-in'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['keyframe_i2v', 'continuous', 't2v'],
@@ -316,7 +316,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'strict_atomic_physical',
     typicalShotTypes: ['overhead craft desk flat-lay', 'macro crease/tool contact close-up', 'three-quarter finished object reveal'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['keyframe_i2v', 'continuous', 'reference'],
@@ -391,7 +391,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'strict_atomic_physical',
     typicalShotTypes: ['extreme macro texture close-up', 'locked-off overhead tabletop shot', 'shallow-DOF side profile'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['keyframe_i2v', 'continuous', 't2v'],
@@ -463,7 +463,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['wide room setup', 'whip-focus trigger insert', 'handheld-feel medium reaction', 'wide aftermath tableau'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v', 'continuous'],
@@ -538,7 +538,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['two-shot comedic staging', 'tight facial reaction close-up', 'deadpan wide reveal'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v'],
@@ -613,7 +613,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['wide establishing shot', 'medium tracking shot', 'intimate emotional close-up', 'symbolic detail insert'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v', 'continuous', 't2v'],
@@ -686,7 +686,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['low-angle hero tracking', 'lateral pursuit pan', 'impact medium-close', 'wide geography anchor'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['continuous', 'reference', 'keyframe_i2v'],
@@ -760,7 +760,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['epic scale wide vista', 'over-the-shoulder realm reveal', 'artifact close-up', 'hero low-angle push-in'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v', 'interpolation', 't2v'],
@@ -832,7 +832,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['off-center negative-space wide', 'slow creeping hallway push-in', 'tight fearful eyes close-up'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['keyframe_i2v', 'continuous', 'reference'],
@@ -906,7 +906,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['shallow-DOF intimate close-up', 'over-the-shoulder shared gaze', 'warm golden-hour two-shot'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v'],
@@ -979,7 +979,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['establishing two-shot', 'over-the-shoulder medium-close', 'single speaker close-up'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v'],
@@ -1051,7 +1051,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['clean subject overview', 'macro mechanism demonstration', 'clear side-profile process diagram view'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['keyframe_i2v', 't2v', 'reference'],
@@ -1122,7 +1122,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'stylized_montage',
     typicalShotTypes: ['macro material highlight', ' turntable/orbital product glide', 'lifestyle interaction medium', 'centered packshot hold'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v', 'interpolation'],
@@ -1193,7 +1193,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'strict_atomic_physical',
     typicalShotTypes: ['hands-on 45-degree tabletop medium', 'button/mechanism macro insert', 'result proof shot'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v', 'continuous'],
@@ -1263,7 +1263,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'strict_atomic_physical',
     typicalShotTypes: ['locked-architecture wide Before', 'active restoration medium-close', 'matched-angle wide After reveal'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['interpolation', 'keyframe_i2v', 'continuous'],
@@ -1336,7 +1336,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'strict_atomic_physical',
     typicalShotTypes: ['locked corner wide architectural frame', 'surface installation medium', 'finished interior slow push-in'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['interpolation', 'keyframe_i2v', 'continuous'],
@@ -1407,7 +1407,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['telephoto observational medium', 'environmental wide landscape', 'macro natural detail'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['t2v', 'keyframe_i2v', 'reference'],
@@ -1474,7 +1474,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'stylized_montage',
     typicalShotTypes: ['low-angle performance hero', 'stylized silhouette wide', 'kinetic dolly/orbit portrait', 'symbolic macro insert'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v', 'interpolation'],
@@ -1544,7 +1544,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['vertical 9:16 center-weighted medium-close', 'punchy hook close-up', 'payoff reveal'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['keyframe_i2v', 'reference', 'continuous'],
@@ -1615,7 +1615,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'standard_narrative',
     typicalShotTypes: ['recurring world establishing shot', 'character anchor medium', 'dramatic close-up', 'cliffhanger hold'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['reference', 'keyframe_i2v', 'continuous'],
@@ -1786,7 +1786,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'stylized_montage',
     typicalShotTypes: ['locked-off isometric or medium tableau', 'seamless orbital or cyclic walk frame'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['interpolation', 'keyframe_i2v'],
@@ -1857,7 +1857,7 @@ const GENRE_PROFILES: Record<GenreId, GenreProfile> = {
     actionComplexityPolicy: 'stylized_montage',
     typicalShotTypes: ['macro fluid/material sculpture', 'geometric architectural composition', 'seamless morph canvas'],
     modelPreferences: {
-      anchorModel: '🍌 Nano Banana Pro',
+      anchorModel: '🍌 Nano Banana 2',
       draftVideoModel: 'Omni 1.2 Flash',
       masterVideoModel: 'Veo 3.1 - Lite',
       preferredStrategies: ['interpolation', 't2v', 'keyframe_i2v'],

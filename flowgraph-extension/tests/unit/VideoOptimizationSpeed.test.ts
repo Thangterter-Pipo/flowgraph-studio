@@ -10,17 +10,14 @@ import { validateGraph } from '../../src/runtime/GraphValidator';
 import type { GoogleFlowAdapter } from '../../src/adapters/google-flow/GoogleFlowAdapter';
 
 describe('Video Generation Speed Optimization (Unconstrained & Constrained)', () => {
-  describe('1. Unconstrained: Stage-Aware Parallel Concurrency', () => {
-    it('allows Stage 0 (prep/prompt/gemini) to execute with high concurrency (up to 8)', () => {
+  describe('1. Strict Sequential Node Execution Policy', () => {
+    it('enforces sequential concurrency (1) on Stage 0 (prep/prompt/gemini) regardless of request', () => {
       expect(executionStage('prompt')).toBe(0);
       expect(executionStage('gemini')).toBe(0);
 
-      // Default requested 4 -> 4 parallel workers
-      expect(resolveEffectiveConcurrencyForStage(0, 4)).toBe(4);
-      // High requested 8 -> 8 parallel workers
-      expect(resolveEffectiveConcurrencyForStage(0, 8)).toBe(8);
-      // Capped at max 8
-      expect(resolveEffectiveConcurrencyForStage(0, 50)).toBe(8);
+      expect(resolveEffectiveConcurrencyForStage(0, 4)).toBe(1);
+      expect(resolveEffectiveConcurrencyForStage(0, 8)).toBe(1);
+      expect(resolveEffectiveConcurrencyForStage(0, 50)).toBe(1);
     });
 
     it('enforces verified provider safety on Stage 1 & 2 even when burst is requested', () => {
@@ -37,11 +34,11 @@ describe('Video Generation Speed Optimization (Unconstrained & Constrained)', ()
       expect(resolveEffectiveConcurrencyForStage(2, 10, { allowBurst: true })).toBe(1);
     });
 
-    it('allows Stage 4 (download) to execute concurrently (up to 4)', () => {
+    it('enforces sequential concurrency (1) on Stage 4 (download) regardless of request', () => {
       expect(executionStage('download')).toBe(4);
 
-      expect(resolveEffectiveConcurrencyForStage(4, 4)).toBe(4);
-      expect(resolveEffectiveConcurrencyForStage(4, 10)).toBe(4);
+      expect(resolveEffectiveConcurrencyForStage(4, 4)).toBe(1);
+      expect(resolveEffectiveConcurrencyForStage(4, 10)).toBe(1);
     });
   });
 

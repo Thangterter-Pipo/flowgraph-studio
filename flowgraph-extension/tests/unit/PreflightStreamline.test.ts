@@ -68,12 +68,15 @@ describe('model proof cache (skip a model switch that already matches)', () => {
     clearModelProof();
     expect(hasFreshModelProof(7, 'Veo 3.1 - Fast', 'u1', 1_500)).toBe(false);
   });
-  it('bindRealtimeModel consults the proof and mode switches clear it', () => {
+  it('bindRealtimeModel consults the proof and only actual mode switches clear it', () => {
     const model = slice('async function bindRealtimeModelCached(', 'async function bindRealtimeModel(');
     expect(model).toContain('hasFreshModelProof(');
     expect(model).toContain('rememberModelProof(');
-    const mode = slice('async function bindRealtimeMode(', 'const target: chrome.debugger.Debuggee');
-    expect(mode).toContain('clearModelProof()');
+    const mode = slice('async function bindRealtimeMode(', 'async function bindRealtimeDuration(');
+    const earlyReturnIdx = mode.indexOf('if (modeMatches(chip)) return');
+    const clearIdx = mode.indexOf('clearModelProof()');
+    expect(earlyReturnIdx).toBeGreaterThan(-1);
+    expect(clearIdx).toBeGreaterThan(earlyReturnIdx);
   });
 });
 

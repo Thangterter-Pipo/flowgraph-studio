@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { executeRunWorkflow, type RunWorkflowExecutionContext } from '../../src/ui/studio/runWorkflowExecution';
+import { executeRunWorkflow, validateWorkflowGraph, type RunWorkflowExecutionContext } from '../../src/ui/studio/runWorkflowExecution';
 import { hydrateNodeData, paletteSpecForKind } from '../../src/ui/studio/model';
+import { BUILTIN_TEMPLATES } from '../../src/ui/studio/workflowTemplates';
+import { deriveRegistryConfig } from '../../src/ui/studio/flowModelRegistry';
+import { collectKeyframeNodeIds } from '../../src/ui/studio/workflowRunMode';
 
 const studioSource = readFileSync(new URL('../../src/ui/studio/main.tsx', import.meta.url), 'utf8');
 
@@ -59,7 +62,7 @@ function harness(connectionOverrides: Record<string, unknown> = {}) {
       refreshFlow: vi.fn(async () => undefined),
       ...connectionOverrides,
     },
-    settings: { skipExperimentalPrompt: true, enableDebugLogs: false, flowUiPipeline: false },
+    settings: { enableDebugLogs: false },
     qualityMode: 'DRAFT' as const,
     activeWorkflowId: 'w',
     workflowName: 'W',
@@ -74,7 +77,6 @@ function harness(connectionOverrides: Record<string, unknown> = {}) {
     setCreditsAfter: vi.fn(),
     setLiveEvents: vi.fn(),
     setConfirmRerun: vi.fn(),
-    setExperimentalGate: vi.fn(),
     creditsBefore: undefined,
     pendingRunModeRef: { current: 'continue' as const },
     runStartingRef: { current: false },
@@ -179,5 +181,76 @@ describe('main run-mode gate guard', () => {
     expect(h.runtime.run).toHaveBeenCalledOnce();
     expect(studioSource).toContain('CẢNH BÁO CREDIT');
     expect(studioSource).toContain('runWorkflow(false, true, true, pendingRunModeRef.current)');
+  });
+
+  it('logs readable validation summary via console.info without triggering chrome://extensions console.warn [object Object]', async () => {
+    const h = harness();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const broken = {
+        ...node('broken-t2i', 'idle'),
+        data: {
+          ...node('broken-t2i', 'idle').data,
+          config: { model: 'Nano Banana 2', aspectRatio: '16:9', promptSource: 'Input' },
+        },
+      };
+      const ctx = { ...h, nodes: [broken], edges: [] } as unknown as RunWorkflowExecutionContext;
+      await executeRunWorkflow(ctx, false, true, true, 'continue');
+      expect(h.setRunStatus).toHaveBeenCalledWith('error');
+      expect(h.setRunError).toHaveBeenCalledWith(expect.objectContaining({ code: 'MISSING_REQUIRED_INPUT' }));
+      expect(warnSpy).not.toHaveBeenCalled();
+      const validationLog = infoSpy.mock.calls.find((call) => call[0] === '[runWorkflow] Validation failed:');
+      expect(validationLog).toBeDefined();
+      expect(String(validationLog?.[1])).toContain('MISSING_REQUIRED_INPUT[broken-t2i]');
+      expect(String(validationLog?.[1])).not.toContain('[object Object]');
+    } finally {
+      warnSpy.mockRestore();
+      infoSpy.mockRestore();
+    }
+  });
+
+  it('does not report false EMPTY_GRAPH in keyframes mode when a video-only graph uses Custom prompt', async () => {
+    const h = harness();
+    const t2vNode = {
+      id: 'v1',
+      type: 'flowNode' as const,
+      position: { x: 0, y: 0 },
+      data: {
+        ...hydrateNodeData(paletteSpecForKind('t2v')!),
+        status: 'idle' as const,
+        config: deriveRegistryConfig('t2v', {
+          model: 'Omni 1.2 Flash',
+          duration: '8 seconds',
+          aspectRatio: '16:9 (Landscape)',
+          promptSource: 'Custom',
+          customPrompt: 'A calm morning lake.',
+        }),
+      },
+    };
+    const ctx = { ...h, nodes: [t2vNode], edges: [] } as unknown as RunWorkflowExecutionContext;
+    await executeRunWorkflow(ctx, false, true, true, 'keyframes');
+    expect(h.setRunStatus).not.toHaveBeenCalledWith('error');
+    expect(h.setRunError).not.toHaveBeenCalledWith(expect.objectContaining({ code: 'EMPTY_GRAPH' }));
+  });
+
+  it('validates all built-in templates across keyframes scope and INTERMEDIATE/ADVANCED tiers', () => {
+    const TIER_KINDS = new Set(['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend', 'imageUpscale', 'videoUpscale']);
+    for (const tpl of BUILTIN_TEMPLATES) {
+      for (const tier of ['SERVICE_TIER_INTERMEDIATE', 'SERVICE_TIER_ADVANCED'] as const) {
+        const synced = tpl.nodes.map((n) => (
+          TIER_KINDS.has(n.data.kind)
+            ? { ...n, data: { ...n.data, config: deriveRegistryConfig(n.data.kind, { ...n.data.config, serviceTier: tier }) } }
+            : n
+        ));
+        const full = validateWorkflowGraph(synced, tpl.edges, 'proj-test');
+        expect(full.errors, `${tpl.id}@${tier}: ${JSON.stringify(full.errors)}`).toHaveLength(0);
+        const kfIds = collectKeyframeNodeIds(synced.map((n) => ({ id: n.id, kind: n.data.kind })), tpl.edges);
+        const kfNodes = kfIds.size > 0 ? synced.filter((n) => kfIds.has(n.id)) : synced;
+        const kfEdges = kfIds.size > 0 ? tpl.edges.filter((e) => kfIds.has(e.source) && kfIds.has(e.target)) : tpl.edges;
+        const kf = validateWorkflowGraph(kfNodes, kfEdges, 'proj-test');
+        expect(kf.errors, `${tpl.id}@${tier}[keyframes]: ${JSON.stringify(kf.errors)}`).toHaveLength(0);
+      }
+    }
   });
 });

@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../../src/ui/studio/SettingsModal', () => ({
   loadSettings: () => ({ aiApiKey:'test-secret', aiGatewayUrl:'https://gateway.test/v1', aiModel:'test-model' }),
 }));
-import { AgentClient } from '../../src/agent/AgentClient';
+import { AgentClient, GATEWAY_OVERLOAD_BACKOFF_MS } from '../../src/agent/AgentClient';
 
 const completion = (finish_reason='stop') => ({
   choices:[{message:{role:'assistant',content:'Đã hoàn tất câu trả lời.'},finish_reason}],
   usage:{prompt_tokens:100,completion_tokens:100,total_tokens:200},
 });
-afterEach(()=>{vi.unstubAllGlobals();vi.restoreAllMocks();});
+afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
 describe('AI Director automatic response token budget',()=>{
   it('omits max_tokens and lets the gateway choose the model output limit', async()=>{
@@ -41,9 +41,22 @@ describe('AI Director automatic response token budget',()=>{
   });
   it('never retries a timeout or server error as a token negotiation',async()=>{
     vi.stubGlobal('chrome',undefined);
-    const fetch=vi.fn(async()=>({ok:false,status:500,statusText:'Server Error',text:async()=> 'gateway unavailable'}));
+    vi.useFakeTimers();
+    const fetch=vi.fn(async (_url:string, init:RequestInit)=> {
+      expect(JSON.parse(String(init.body))).not.toHaveProperty('max_tokens');
+      return {ok:false,status:500,statusText:'Server Error',text:async()=> 'gateway unavailable'};
+    });
     vi.stubGlobal('fetch',fetch);
-    await expect(new AgentClient({token:'test-secret'}).chat([{role:'user',content:'Lập phim'}],[])).rejects.toThrow(/500/);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    const rejected=expect(new AgentClient({token:'test-secret'}).chat([{role:'user',content:'Lập phim'}],[])).rejects.toThrow(/quá tải/);
+    await vi.runAllTimersAsync();
+    await rejected;
+    expect(fetch).toHaveBeenCalledTimes(GATEWAY_OVERLOAD_BACKOFF_MS.length + 1);
+    const timeoutFetch=vi.fn(async (_url:string, init:RequestInit)=> {
+      expect(JSON.parse(String(init.body))).not.toHaveProperty('max_tokens');
+      throw new Error('AI_GATEWAY_TIMEOUT');
+    });
+    vi.stubGlobal('fetch',timeoutFetch);
+    await expect(new AgentClient({token:'test-secret'}).chat([{role:'user',content:'Lập phim'}],[])).rejects.toThrow('AI_GATEWAY_TIMEOUT');
+    expect(timeoutFetch).toHaveBeenCalledTimes(1);
   });
 });

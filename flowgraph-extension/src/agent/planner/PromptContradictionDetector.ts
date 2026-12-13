@@ -356,28 +356,77 @@ const TRACKED_CONTAINMENT_SUBJECTS = [
   'origami',
 ] as const;
 
+// Active transfer describes a change of state, not an already occupied surface.
+const ACTIVE_TRANSFER_RE = /\b(?:sets?|setting|places?|placing|puts?|putting|drops?|dropping|pours?|pouring|adds?|adding|transfers?|transferring|slides?|sliding|scoops?|scooping|lays?|laying|serves?|serving|plates?|plating|spoons?|spooning|dips?|dipping|spreads?|spreading)\s+(?!is\b|are\b|was\b|were\b|rests?\b|sits?\b|remain\w*\b|on\b|in\b|inside\b|onto\b|into\b|of\b)[^.;,!?\n]{1,100}?\s+(?:on|onto|in|into|inside)\s+/gi;
+
+function withoutActiveTransfers(text: string): string {
+  // Remove only the action/object phrase, retaining adjacent static assertions.
+  return text.replace(ACTIVE_TRANSFER_RE, (match, offset: number) => {
+    // Do not mistake container/utensil nouns or reduced passive clauses for verbs.
+    const before = text.slice(0, offset);
+    if (/\b(?:empty|the|a|an|white|wooden|ceramic|glass|clean)\s+$/i.test(before)
+      || /^(?:plates?|spoons?)\s+(?:with|and|containing|holding)\b/i.test(match)
+      || /^(?:set|put|spread|lay)\s+(?:\w+ly\s+)+(?:on|onto|in|into|inside)\s+$/i.test(match)) return match;
+    return '; ';
+  });
+}
+
 function detectSpatialContainmentConflict(
   text: string,
   options?: DetectPromptContradictionsOptions,
 ): PromptContradiction | undefined {
-  const combined = [options?.initialContainment, options?.spatial, text].filter(Boolean).join('. ');
+  const initial = [options?.initialContainment, options?.spatial].filter(Boolean).join('. ');
+  if (options?.promptRole !== 'video' || options.isStillKeyframe) {
+    return detectSpatialSnapshotConflict([initial, text].filter(Boolean).join('. '));
+  }
+  // Explicit ending states are separate snapshots; never compare them to the opening.
+  const ending: string[] = [];
+  const opening = text.replace(/\b(?:Ending visible state|Ending state)\s*:\s*[^.!?\n]+/gi, (clause) => {
+    ending.push(clause);
+    return '';
+  });
+  return detectSpatialSnapshotConflict([initial, opening].filter(Boolean).join('. '))
+    ?? detectSpatialSnapshotConflict(ending.join('. '));
+}
+
+function detectSpatialSnapshotConflict(snapshot: string): PromptContradiction | undefined {
+  const combined = withoutActiveTransfers(snapshot);
   if (!combined.trim()) return undefined;
 
   // 1. Empty surface/container vs occupied surface/container
+  const NON_PHYSICAL_SURFACE_SUBJECT_RE =
+    /^(?:(?:warm|cool|soft|harsh|gentle|subtle|bright|dim|golden|amber|natural|direct|diffused|ambient|directional|crisp|clean|sharp|clear|shallow|focused|macro|overhead|close[- ]?up|top[- ]?down|45[- ]?degree|slight|faint|thin|wispy|fine|glossy|matte|wet|dry|smooth)\s+)*(?:highlights?|shadows?|light(?:ing)?|sunlight|daylight|backlight|rim\s+light|glow|glint|gleam|reflections?|sheen|gloss|shine|shimmer|focus|framing|angle|view|shot|camera|lens|steam|vapor|mist|haze|smoke|condensation|warmth|color|tone|texture|grain|pattern|finish|surface|rim|edge|exterior|interior|details?)\s+(?:is\s+|are\s+)?(?:on|inside|in)\b/i;
+  const CONTAINER_QUALIFIER_RE =
+    /\b(raw|prep|seasoning|marinade|coating|flour|batter|egg|sauce|dipping|serving|rice|soup|mixing|glass|ceramic|porcelain|wooden|wood|bamboo|metal|steel|iron|plastic|small|large|second|other|separate)\b/i;
   const surfaces = ['cutting board', 'chopping board', 'wooden board', 'bowl', 'glass bowl', 'mixing bowl', 'cup', 'plate', 'wok', 'pan', 'tray'];
   for (const surf of surfaces) {
     const esc = escapeRegex(surf);
-    const emptyRe = new RegExp(`\\b(?:(?:the|a)\\s+)?${esc}\\s+is\\s+(?:completely\\s+|strictly\\s+)?empty\\b|\\bempty\\s+${esc}\\b`, 'gi');
+    const emptyRe = new RegExp(`\\b(?:(?:the|a)\\s+)?(?:[\\w-]+\\s+){0,2}${esc}\\s+is\\s+(?:completely\\s+|strictly\\s+)?empty\\b|\\bempty\\s+(?:[\\w-]+\\s+){0,2}${esc}\\b`, 'gi');
     const emptyMatches = findUnnegatedMatches(combined, emptyRe);
     if (emptyMatches.length === 0) continue;
+    const emptyQualifiers = new Set(
+      emptyMatches
+        .map((m) => CONTAINER_QUALIFIER_RE.exec(m.replace(new RegExp(`\\b${esc}\\b`, 'i'), ''))?.[1]?.toLowerCase())
+        .filter((q): q is string => Boolean(q)),
+    );
+    const hasUnqualifiedEmpty = emptyMatches.some(
+      (m) => !CONTAINER_QUALIFIER_RE.test(m.replace(new RegExp(`\\b${esc}\\b`, 'i'), '')),
+    );
 
     const occupiedRe = new RegExp(
       `\\b(?!no\\b|not\\b|never\\b|zero\\b|nothing\\b|without\\b)([A-Za-z][A-Za-z0-9\\s-]{1,35}?)\\s+(?:is\\s+|are\\s+)?(?:(?:rest(?:s|ing)?|sit(?:s|ting)?|lie(?:s)?|lying|placed|scattered|spread|arranged|remain(?:s|ing)?)\\s+)?(?:on|inside|in)\\s+(?:the\\s+|a\\s+)?(?:[\\w-]+\\s+){0,2}${esc}\\b`,
       'gi',
     );
-    const occMatches = findUnnegatedMatches(combined, occupiedRe).filter(
-      (m) => !/\b(?:nothing|none|zero|empty)\b/i.test(m),
-    );
+    const occMatches = findUnnegatedMatches(combined, occupiedRe).filter((m) => {
+      if (/\b(?:nothing|none|zero|empty)\b/i.test(m)) return false;
+      if (NON_PHYSICAL_SURFACE_SUBJECT_RE.test(m.trim())) return false;
+      if (!hasUnqualifiedEmpty && emptyQualifiers.size > 0) {
+        const tailMatch = m.match(new RegExp(`(?:on|inside|in)\\s+(?:the\\s+|a\\s+)?((?:[\\w-]+\\s+){0,2})${esc}\\b`, 'i'));
+        const occQual = CONTAINER_QUALIFIER_RE.exec(tailMatch?.[1] ?? '')?.[1]?.toLowerCase();
+        if (occQual && !emptyQualifiers.has(occQual)) return false;
+      }
+      return true;
+    });
     if (occMatches.length > 0) {
       return {
         code: 'SPATIAL_CONTAINMENT_CONFLICT',
@@ -571,9 +620,13 @@ function detectHardConstraintViolations(
     }
     STYLIZED_MEDIUM_RE.lastIndex = 0;
 
-    // 3. Color or Material lock on a specific garment/object/vessel (e.g. "green apron" vs "blue apron")
+    // 3. Color or Material lock on a specific garment/object/vessel (e.g. "green apron" vs "blue apron").
+    // A single constraint may list several locked items ("black pan, white plate, red apron");
+    // evaluate each clause separately so a color is only bound to the noun in its own clause.
+    const lockClauses = hc.split(/\s*(?:[,;\n]|\band\b|\bvà\b)\s*/i).map((c) => c.trim()).filter(Boolean);
+    for (const clause of lockClauses) {
     const matchedNoun = LOCKABLE_NOUNS.find((noun) =>
-      new RegExp(`\\b${escapeRegex(noun)}s?\\b`, 'i').test(hc),
+      new RegExp(`\\b${escapeRegex(noun)}s?\\b`, 'i').test(clause),
     );
     if (matchedNoun) {
       const nounEsc = escapeRegex(matchedNoun);
@@ -585,7 +638,7 @@ function detectHardConstraintViolations(
         (otherLockableNouns.length ? `|${otherLockableNouns.join('|')}` : '') +
         `)s?\\b`;
       const adjSpan = `(?:(?!${npBoundaryWord})[\\w-]+\\s+){0,2}`;
-      const lockedColor = COLOR_CANON.find((c) => c.re.test(hc));
+      const lockedColor = COLOR_CANON.find((c) => c.re.test(clause));
       if (lockedColor) {
         for (const otherColor of COLOR_CANON) {
           if (otherColor.group === lockedColor.group) continue;
@@ -605,16 +658,16 @@ function detectHardConstraintViolations(
             out.push({
               code: 'HARD_CONSTRAINT_VIOLATION',
               severity: 'error',
-              message: `Prompt drifts from locked attribute "${hc}" to conflicting color "${conflicts[0]}".`,
-              conflictingClauses: [hc, conflicts[0]],
-              suggestedFix: `Replace "${conflicts[0]}" with the user-locked "${hc}".`,
+              message: `Prompt drifts from locked attribute "${clause}" to conflicting color "${conflicts[0]}".`,
+              conflictingClauses: [clause, conflicts[0]],
+              suggestedFix: `Replace "${conflicts[0]}" with the user-locked "${clause}".`,
             });
             break;
           }
         }
       }
 
-      const lockedMaterial = MATERIAL_CANON.find((m) => m.re.test(hc));
+      const lockedMaterial = MATERIAL_CANON.find((m) => m.re.test(clause));
       if (lockedMaterial) {
         for (const otherMat of MATERIAL_CANON) {
           if (otherMat.group === lockedMaterial.group) continue;
@@ -627,14 +680,15 @@ function detectHardConstraintViolations(
             out.push({
               code: 'HARD_CONSTRAINT_VIOLATION',
               severity: 'error',
-              message: `Prompt drifts from locked material "${hc}" to conflicting material "${conflicts[0]}".`,
-              conflictingClauses: [hc, conflicts[0]],
-              suggestedFix: `Replace "${conflicts[0]}" with the locked material "${hc}".`,
+              message: `Prompt drifts from locked material "${clause}" to conflicting material "${conflicts[0]}".`,
+              conflictingClauses: [clause, conflicts[0]],
+              suggestedFix: `Replace "${conflicts[0]}" with the locked material "${clause}".`,
             });
             break;
           }
         }
       }
+    }
     }
   }
 

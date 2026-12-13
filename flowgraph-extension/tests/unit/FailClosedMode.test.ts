@@ -59,14 +59,14 @@ describe('fail-closed composer mode', () => {
 
   it('re-checks exact composer mode immediately before Generate click and Enter fallback', () => {
     const source = workerSource();
-    expect(source.replace(/\/\/[^\n]*/g, '')).toMatch(/await assertModeReadyToSubmit\(\);\s*await assertModelReadyToSubmit\(\);\s*await assertPromptReadyToSubmit\(\);\s*await assertMediaReadyToSubmit\(\);\s*throwIfGenerationAborted\(requestId\);\s*await clickAtCenter\(fresh\.x, fresh\.y\);/);
+    expect(source.replace(/\/\/[^\n]*/g, '')).toMatch(/await assertModeReadyToSubmit\(\);\s*await assertModelReadyToSubmit\(\);\s*await assertPromptReadyToSubmit\(\);\s*await assertMediaReadyToSubmit\(\);\s*throwIfGenerationAborted\(requestId\);\s*checkSubmitRefusal\(\);\s*flowGeneratePacer\.admissionCheck\(\)\(\);\s*const submitRecorded = flowGeneratePacer\.recordSubmit\(\);\s*try \{\s*await clickAtCenter\(fresh\.x, fresh\.y\);\s*\} finally \{\s*await submitRecorded;\s*\}/);
     const flat = source.replace(/\s+/g, ' ');
     const enterIdx = flat.indexOf("key: 'Enter', code: 'Enter'");
     const clickIdx = flat.indexOf('await clickAtCenter(fresh.x, fresh.y);');
     expect(clickIdx).toBeGreaterThan(-1);
     expect(enterIdx).toBeGreaterThan(clickIdx);
     const betweenClickAndEnter = flat.slice(clickIdx, enterIdx);
-    expect(betweenClickAndEnter).toContain('await assertModeReadyToSubmit()');
+    expect(betweenClickAndEnter).toMatch(/await assertScalarReadyToSubmit\(\); await assertModeReadyToSubmit\(\); await assertModelReadyToSubmit\(\); await assertPromptReadyToSubmit\(\); await evalOnPage\(`\(\(\) => \{ const ed = document\.querySelector\('\[data-slate-editor="true"\]\[contenteditable="true"\]'\) \|\| document\.querySelector\('\.ProseMirror\[contenteditable="true"\]'\) \|\| document\.querySelector\('\[role="textbox"\]\[contenteditable="true"\]'\); if \(ed\) ed\.focus\(\); \}\)\(\)`\); await waitWhileNotAborted\(300, requestId\); await assertMediaReadyToSubmit\(\); throwIfGenerationAborted\(requestId\); checkSubmitRefusal\(\); flowGeneratePacer\.admissionCheck\(\)\(\); const enterRecorded = flowGeneratePacer\.recordSubmit\(\); try \{ await debuggerSendCommand\(target, 'Input\.dispatchKeyEvent', \{ type: 'rawKeyDown', $/);
   });
 
   it('uses one semantic click per composer mode selection and fails closed on a mismatched readback', () => {

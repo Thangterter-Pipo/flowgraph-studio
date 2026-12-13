@@ -23,7 +23,11 @@ export async function parseChatSSE(
   if(done)fail('AFTER_DONE');
   if(raw.trim()==='[DONE]'){done=true;return;}
   let p:unknown;try{p=JSON.parse(raw);}catch{fail('INVALID_JSON');}
-  if(!isRecord(p)||p.error||!Array.isArray(p.choices))fail('INVALID_EVENT');
+  if(isRecord(p)&&p.error){
+   const detail=redactSensitiveText(isRecord(p.error)?String(p.error.message??p.error.code??''):String(p.error)).slice(0,400);
+   throw Error(`EVAL_SSE_INVALID_EVENT: ${detail}`);
+  }
+  if(!isRecord(p)||!Array.isArray(p.choices))fail('INVALID_EVENT');
   const payload=p as Record<string,unknown>&{choices:unknown[]};
   if(isRecord(payload.usage)){const u=payload.usage;const hasAny=u.prompt_tokens!==undefined||u.completion_tokens!==undefined||u.total_tokens!==undefined;if(hasAny){const pt=u.prompt_tokens??0,ct=u.completion_tokens??0,tt=u.total_tokens??(Number(pt)+Number(ct));if(typeof pt==='number'&&typeof ct==='number'&&typeof tt==='number'&&[pt,ct,tt].every(n=>Number.isSafeInteger(n)&&n>=0))usage={promptTokens:pt,completionTokens:ct,totalTokens:tt};else fail('INVALID_USAGE');}}
   for(const choice of payload.choices){
@@ -105,7 +109,9 @@ export async function parseChatSSE(
    if(rawFinish!=null){if(!['stop','tool_calls','length'].includes(rawFinish))fail('FINISH_REASON');finish=rawFinish;}
   }
   const snapOrdered=[...calls.values()].sort((a,b)=>a.sortKey-b.sortKey||a.order-b.order);
-  onSnapshot?.({text:content,tools:snapOrdered.map((x,index)=>({index,name:/^[a-zA-Z_][a-zA-Z0-9_]{0,95}$/.test(x.name)?x.name:'',argumentChars:x.args.length,fields:previewFields(x.args)}))});
+  const prefix=content.trimStart().toLowerCase();
+  const hidden=calls.size===0&&('[error]'.startsWith(prefix)||prefix.startsWith('[error]'));
+  onSnapshot?.({text:hidden?'':content,tools:snapOrdered.map((x,index)=>({index,name:/^[a-zA-Z_][a-zA-Z0-9_]{0,95}$/.test(x.name)?x.name:'',argumentChars:x.args.length,fields:previewFields(x.args)}))});
  };
  const line=(s:string)=>{if(s===''){event();return;}if(s.startsWith(':'))return;const i=s.indexOf(':');const field=i<0?s:s.slice(0,i);let v=i<0?'':s.slice(i+1);if(v.startsWith(' '))v=v.slice(1);if(field==='data')data.push(v);};
  const flush=(eof=false)=>{for(;;){const m=/[\r\n]/.exec(buffer);if(!m)break;const i=m.index;if(!eof&&buffer[i]==='\r'&&i===buffer.length-1)break;const skip=buffer[i]==='\r'&&buffer[i+1]==='\n'?2:1;line(buffer.slice(0,i));buffer=buffer.slice(i+skip);}if(eof&&buffer){line(buffer);buffer='';}};
@@ -210,7 +216,9 @@ export async function fetchDirectorStream(
    const isQuota=/429|rate.?limit|quota|resource_exhausted/i.test(safeBody);
    const resetMatch=safeBody.match(/reset\s+after\s+(\d+\s*[smh])/i);
    const hint=isQuota?` (chạm giới hạn tốc độ/quota${resetMatch?`, thử lại sau ${resetMatch[1]}`:''})`:'';
-   const e=Error(`AI Gateway error HTTP ${res.status}${hint}`) as Error&{status?:number;responseText?:string};
+   const e=Error(`AI Gateway error HTTP ${res.status}${hint}`) as Error&{status?:number;responseText?:string;retryAfterMs?:number};
+   const retryAfter=res.headers.get('Retry-After');
+   if(retryAfter&&/^\d+(?:\.\d+)?$/.test(retryAfter))e.retryAfterMs=Math.min(40_000,Number(retryAfter)*1000);
    e.status=res.status;e.responseText=safeBody;throw e;
   }
   const ct=res.headers.get('content-type')?.toLowerCase()??'';

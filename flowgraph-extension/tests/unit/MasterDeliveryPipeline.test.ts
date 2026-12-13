@@ -48,5 +48,11 @@ describe('Delivery orchestration with real PCM, checksum and IndexedDB; mocked c
  });
  it('measures normalized real PCM',async()=>{const pcm=PCM();await mixMasterAudio(pcm,{nativeGainDb:0,duckMusicDb:-9,stems:[],normalizeLoudness:true});const r=await measureMasterLoudness(pcm);expect(r.integratedLufs).toBeCloseTo(-14,0);expect(r.truePeakDbtp).toBeLessThanOrEqual(-1);});
  it.each([24,30,60])('checks exact %s fps packet clock and rejects missing frames',fps=>{const frames=Array.from({length:fps},(_,i)=>({timestamp:i/fps,duration:1/fps}));expect(()=>assertFrameClock(frames,1,fps)).not.toThrow();expect(()=>assertFrameClock(frames.slice(1),1,fps)).toThrow();});
+ it('accepts 96s 24fps hardware H.264 packets with fractional tail duration and nominal final stts delta',()=>{
+  const fps=24,duration=95.978,count=Math.ceil(duration*fps);
+  const frames=Array.from({length:count},(_,i)=>({timestamp:i/fps+(i%3===0?0.004:0),duration:1/fps}));
+  expect(()=>assertFrameClock(frames,duration,fps)).not.toThrow();
+  expect(()=>assertFrameClock(frames.slice(0,-3),duration,fps)).toThrow('DELIVERY_FRAME_COUNT');
+ });
  it('handles unavailable capability probes',async()=>{expect(await chooseDeliveryFormat('mp4',async()=>{throw Error('unsupported');})).toBe('webm');});
 });

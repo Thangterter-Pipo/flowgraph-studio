@@ -22,6 +22,14 @@ import {
 } from './projectMediaUploadUi';
 import { FLOWGRAPH_MEDIA_CLIP, FLOWGRAPH_MEDIA_DRAG } from './studioClipboard';
 import { releaseVideoDecoder } from './media/videoPlaybackCoordinator';
+import { SafeImage } from './media/SafeImage';
+import { t as translate, useLanguage } from '../i18n';
+
+const MEDIA_FILTER_EN: Record<'all' | 'IMAGE' | 'VIDEO', string> = {
+  all: 'All',
+  IMAGE: 'Images',
+  VIDEO: 'Videos',
+};
 
 /**
  * Viewport-gated video thumbnail for MediaLibrary:
@@ -124,6 +132,7 @@ function MediaLibraryImpl({
   onAddToCanvas,
   onClose,
 }: MediaLibraryProps) {
+  const { t, isEnglish } = useLanguage();
   const imagePickerRef = useRef<HTMLInputElement>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -161,7 +170,11 @@ function MediaLibraryImpl({
       if (lastError || !reply?.ok || reply.data?.projectId !== id
         || !Array.isArray(reply.data.items)) {
         setListingState('error');
-        setListingError(lastError?.message || reply?.error?.message || 'Không thể đọc danh sách Google Flow.');
+        setListingError(
+          lastError?.message
+            || reply?.error?.message
+            || translate('Không thể đọc danh sách Google Flow.', 'Unable to read Google Flow media list.'),
+        );
         return;
       }
       const items = reply.data.items.filter(item => item.projectId === id);
@@ -198,11 +211,25 @@ function MediaLibraryImpl({
               try {
                 const url = media.previewUrl || '';
                 const parsed = new URL(url);
-                const validPath = media.type === 'IMAGE'
-                  ? /^\/image\/[0-9a-f-]{36}$/i.test(parsed.pathname)
-                  : /^\/video\/[0-9a-f-]{36}$/i.test(parsed.pathname);
-                if (parsed.origin === 'https://flow-content.google' && validPath) {
-                  result.previewUrl = url;
+                if (parsed.protocol === 'https:') {
+                  if (media.type === 'VIDEO') {
+                    if (
+                      parsed.origin === 'https://flow-content.google'
+                      && /^\/video\/[0-9a-f._=-]+$/i.test(parsed.pathname)
+                    ) {
+                      result.previewUrl = url;
+                    }
+                  } else {
+                    const host = parsed.hostname.toLowerCase();
+                    const allowedImageHost =
+                      (host === 'flow-content.google' && /^\/image\/[0-9a-f._=-]+$/i.test(parsed.pathname))
+                      || (host === 'flow.google.com' && /^(?:\/u\/\d+)?\/asb\/.+/i.test(parsed.pathname))
+                      || host.endsWith('.googleusercontent.com')
+                      || host === 'storage.googleapis.com';
+                    if (allowedImageHost) {
+                      result.previewUrl = url;
+                    }
+                  }
                 }
               } catch { /* Missing provider preview is not a type failure. */ }
               resolve(result);
@@ -258,7 +285,7 @@ function MediaLibraryImpl({
           ) : null}
         </div>
         {onClose ? (
-          <button type="button" className="sidebar-close-btn" onClick={onClose} title="Thu gọn" aria-label="Thu gọn Kho Media">
+          <button type="button" className="sidebar-close-btn" onClick={onClose} title={t('Thu gọn', 'Collapse')} aria-label={t('Thu gọn Kho Media', 'Collapse Media Library')}>
             <X size={15} aria-hidden="true" />
           </button>
         ) : null}
@@ -269,14 +296,14 @@ function MediaLibraryImpl({
         <input
           id="media-library-search-input"
           type="search"
-          aria-label="Tìm kiếm trong kho media"
+          aria-label={t('Tìm kiếm trong kho media', 'Search media library')}
           value={query}
           onChange={(e) => { setQuery(e.target.value); setVisibleLimit(36); }}
-          placeholder="Tìm media dự án Flow..."
+          placeholder={t('Tìm media dự án Flow...', 'Search Flow project media...')}
         />
       </div>
 
-      <div className="media-library-filters" role="group" aria-label="Lọc loại media">
+      <div className="media-library-filters" role="group" aria-label={t('Lọc loại media', 'Filter media type')}>
         {([
           ['all', 'Tất cả'],
           ['IMAGE', 'Ảnh'],
@@ -289,21 +316,21 @@ function MediaLibraryImpl({
             className={`filter-pill-btn ${kind === id ? 'active' : ''}`}
             onClick={() => { setKind(id); setVisibleLimit(36); }}
           >
-            {label}
+            {t(label, MEDIA_FILTER_EN[id])}
           </button>
         ))}
         <button
           type="button"
           className="filter-pill-btn is-disabled"
           disabled
-          title={MEDIA_AUDIO_COMING_SOON}
+          title={t(MEDIA_AUDIO_COMING_SOON, 'Audio coming soon')}
         >
-          Âm thanh
+          {isEnglish ? 'Audio' : <>Âm thanh</>}
         </button>
       </div>
 
       <div className="media-add-panel">
-        <div className="media-add-title">{MEDIA_ADD_TITLE}</div>
+        <div className="media-add-title">{t(MEDIA_ADD_TITLE, 'Add media')}</div>
         <div
           className={`media-add-drop ${enabled ? '' : 'is-disabled'} ${uploading ? 'is-uploading' : ''}`}
           onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = enabled && !uploading ? 'copy' : 'none'; }}
@@ -314,7 +341,7 @@ function MediaLibraryImpl({
           }}
         >
           <Upload size={14} aria-hidden="true" />
-          <span>{uploading ? 'Đang tải lên…' : MEDIA_DROP_COPY}</span>
+          <span>{uploading ? t('Đang tải lên…', 'Uploading…') : t(MEDIA_DROP_COPY, 'Drop files here')}</span>
           {uploading ? <span className="media-add-progress" aria-hidden="true" /> : null}
         </div>
         <div className="media-add-actions">
@@ -324,14 +351,20 @@ function MediaLibraryImpl({
             disabled={!enabled || uploading}
             onClick={() => imagePickerRef.current?.click()}
           >
-            Ảnh
+            {t('Ảnh', 'Image')}
           </button>
-          <button type="button" className="project-upload-btn is-disabled" disabled title={PROJECT_UPLOAD_VIDEO_DISABLED}>
-            Video
-          </button>
+          {isEnglish ? (
+            <button type="button" className="project-upload-btn is-disabled" disabled title="Video upload is not runtime-verified yet">
+              Video
+            </button>
+          ) : (
+            <button type="button" className="project-upload-btn is-disabled" disabled title={PROJECT_UPLOAD_VIDEO_DISABLED}>
+              Video
+            </button>
+          )}
         </div>
         <div className="media-add-notes">
-          <span>{PROJECT_UPLOAD_VIDEO_DISABLED}</span>
+          <span>{t(PROJECT_UPLOAD_VIDEO_DISABLED, 'Video upload is not runtime-verified yet')}</span>
         </div>
         <input
           ref={imagePickerRef}
@@ -361,12 +394,12 @@ function MediaLibraryImpl({
       </div>
 
       <div className="media-library-section-label" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <span style={{ fontVariantNumeric: 'tabular-nums' }}>MEDIA DỰ ÁN ({visibleFlow.length})</span>
+        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{t('MEDIA DỰ ÁN ({count})', 'PROJECT MEDIA ({count})', { count: visibleFlow.length })}</span>
         <button
           type="button"
           className="fg-btn"
-          title="Đồng bộ danh sách ảnh và video từ Google Flow"
-          aria-label="Làm mới media dự án"
+          title={t('Đồng bộ danh sách ảnh và video từ Google Flow', 'Sync images and videos from Google Flow')}
+          aria-label={t('Làm mới media dự án', 'Refresh project media')}
           onClick={() => { setVisibleLimit(36); setRefreshIndex(i => i + 1); }}
           disabled={listingState === 'loading'}
           style={{ minWidth: 28, minHeight: 28, padding: '4px 6px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
@@ -375,11 +408,13 @@ function MediaLibraryImpl({
         </button>
       </div>
       {listingState === 'loading' ? (
-        <div className="project-upload-hint" role="status" style={{ padding: '0 12px 6px' }}>Đang tải ảnh và video của dự án Google Flow…</div>
+        <div className="project-upload-hint" role="status" style={{ padding: '0 12px 6px' }}>{t('Đang tải ảnh và video của dự án Google Flow…', 'Loading Google Flow project images and videos…')}</div>
       ) : null}
       {listingState === 'error' ? (
         <div className="project-upload-hint" role="alert" style={{ padding: '0 12px 6px', overflowWrap: 'anywhere' }}>
-          Không thể đồng bộ toàn bộ media: {listingError}. Đang hiển thị media đã ghi nhận.
+          {isEnglish
+            ? `Unable to sync all media: ${listingError}. Showing recorded media.`
+            : `Không thể đồng bộ toàn bộ media: ${listingError}. Đang hiển thị media đã ghi nhận.`}
         </div>
       ) : null}
       <div
@@ -390,8 +425,8 @@ function MediaLibraryImpl({
       >
         {visibleFlow.length === 0 ? (
           listingState === 'loading' ? null : <div className="media-library-empty">
-            <strong>{listingState === 'error' ? 'Chưa có media đã đồng bộ' : 'Dự án chưa có media'}</strong>
-            <span>{listingState === 'error' ? 'Nhấn Làm mới để thử tải lại.' : 'Ảnh và video trong Google Flow sẽ xuất hiện tại đây.'}</span>
+            <strong>{listingState === 'error' ? t('Chưa có media đã đồng bộ', 'No synced media yet') : t('Dự án chưa có media', 'No project media yet')}</strong>
+            <span>{listingState === 'error' ? t('Nhấn Làm mới để thử tải lại.', 'Click Refresh to try loading again.') : t('Ảnh và video trong Google Flow sẽ xuất hiện tại đây.', 'Images and videos from Google Flow will appear here.')}</span>
           </div>
         ) : shownFlow.map((item) => {
           const label = item.fileName || sessionMediaInspector(item).fileName;
@@ -413,16 +448,21 @@ function MediaLibraryImpl({
                 (window as unknown as Record<string, unknown>).__draggedLibraryMedia = null;
               }}
               title={/^[0-9a-f-]{36}$/i.test(item.mediaId)
-                ? 'Kéo ra canvas · Nhấp đúp để tạo node'
-                : 'Phiên bản upscale của Flow — chưa hỗ trợ nối trực tiếp vào node'}
+                ? t('Kéo ra canvas · Nhấp đúp để tạo node', 'Drag to canvas · Double-click to create node')
+                : t('Phiên bản upscale của Flow — chưa hỗ trợ nối trực tiếp vào node', 'Flow upscaled variant — direct node linking is not supported yet')}
             >
               <span className="media-library-thumb">
-                {item.previewUrl && item.mediaType === 'IMAGE' ? (
-                  <img src={item.previewUrl} alt={label} loading="lazy" decoding="async" />
+                {item.mediaType === 'IMAGE' && (item.previewUrl || /^[0-9a-f-]{36}$/i.test(item.mediaId)) ? (
+                  <SafeImage
+                    src={item.previewUrl || ''}
+                    mediaId={item.mediaId}
+                    projectId={item.projectId}
+                    alt={label}
+                  />
                 ) : item.previewUrl && item.mediaType === 'VIDEO' ? (
                   <MediaLibraryVideoThumb src={item.previewUrl} label={label} />
                 ) : (
-                  <span className="project-upload-thumb" aria-label="Chưa có hình xem trước">
+                  <span className="project-upload-thumb" aria-label={t('Chưa có hình xem trước', 'No preview available')}>
                     {item.mediaType === 'VIDEO' ? <Play size={21} aria-hidden="true" /> : <ImageIcon size={21} aria-hidden="true" />}
                   </span>
                 )}
@@ -433,7 +473,7 @@ function MediaLibraryImpl({
                 )}
               </span>
               <span className="media-library-card-meta" style={{ fontVariantNumeric: 'tabular-nums' }}>
-                <strong>{item.mediaType === 'VIDEO' ? 'Video' : 'Ảnh'}</strong>
+                <strong>{item.mediaType === 'VIDEO' ? 'Video' : t('Ảnh', 'Image')}</strong>
                 <em title={label}>{label}</em>
               </span>
             </button>
@@ -448,12 +488,17 @@ function MediaLibraryImpl({
           style={{ flex: '0 0 auto', margin: '0 10px 8px', minHeight: 32, fontVariantNumeric: 'tabular-nums' }}
           onClick={() => setVisibleLimit(n => n + 36)}
         >
-          Hiển thị thêm ({shownFlow.length}/{visibleFlow.length})
+          {t('Hiển thị thêm ({shown}/{total})', 'Show more ({shown}/{total})', { shown: shownFlow.length, total: visibleFlow.length })}
         </button>
       ) : null}
       {listingState === 'ready' ? (
         <div className="media-storage-footer" style={{ fontVariantNumeric: 'tabular-nums' }}>
-          <span style={{ minWidth: 0 }}>{allFlow.filter(item => item.mediaType === 'IMAGE').length} ảnh · {allFlow.filter(item => item.mediaType === 'VIDEO').length} video</span>
+          <span style={{ minWidth: 0 }}>
+            {t('{images} ảnh · {videos} video', '{images} images · {videos} videos', {
+              images: allFlow.filter(item => item.mediaType === 'IMAGE').length,
+              videos: allFlow.filter(item => item.mediaType === 'VIDEO').length,
+            })}
+          </span>
           <span style={{ flexShrink: 0 }}>{allFlow.length} media</span>
         </div>
       ) : null}

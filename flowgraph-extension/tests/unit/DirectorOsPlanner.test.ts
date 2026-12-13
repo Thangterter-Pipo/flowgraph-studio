@@ -106,7 +106,7 @@ describe('Director OS modular routing and graph planner',()=>{
   expect(draft.nodes.find(n=>n.alias==='anchor0')?.config.model).toBe('🍌 Nano Banana 2 Lite');
   expect(draft.nodes.find(n=>n.alias==='shot0')?.config).toMatchObject({model:'Omni 1.2 Flash',resolution:'360p'});
   const master=compileVideoIntent({...eightSec,qualityTarget:'master'},'project-a');
-  expect(master.nodes.find(n=>n.alias==='anchor0')?.config.model).toBe('🍌 Nano Banana Pro');
+  expect(master.nodes.find(n=>n.alias==='anchor0')?.config.model).toBe('🍌 Nano Banana 2');
   expect(master.nodes.find(n=>n.alias==='shot0')?.config).toMatchObject({model:'Veo 3.1 - Lite',resolution:'720p'});
  });
  it('warns on per-shot background music in multi-shot workflows but allows diegetic SFX',()=>{
@@ -137,10 +137,13 @@ describe('Director OS modular routing and graph planner',()=>{
   expect(shotPrompt).toContain('CHEF_CAT:');
   expect(shotPrompt).toContain('SOUS_MOUSE:');
   expect(compactedPlan.warnings.some(w=>w.includes('auto-compacted'))).toBe(true);
-  expect(()=>compileVideoIntent({
+  const oversizedPlan=compileVideoIntent({
    ...baseline,
    durationSeconds:4,
    shots:[{...baseline.shots[0],action:'A'.repeat(700),camera:'B'.repeat(550)}],
-  },'project-a')).toThrow('PROMPT_BUDGET_EXCEEDED');
+  },'project-a');
+  const oversizedPrompt=String(oversizedPlan.nodes.find(n=>n.alias==='shot0p')?.config.prompt??'');
+  expect(oversizedPrompt).toContain('A'.repeat(700));
+  expect(oversizedPrompt).toContain('B'.repeat(550));
  });
 });

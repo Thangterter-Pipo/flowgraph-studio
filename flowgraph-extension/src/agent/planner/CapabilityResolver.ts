@@ -16,8 +16,8 @@ const ratioCodes: Record<string, string> = {
 
 const imageRank: Record<QualityTarget, string[]> = {
   draft: ['🍌 Nano Banana 2 Lite', '🍌 Nano Banana 2', '🍌 Nano Banana Pro'],
-  standard: [],
-  master: ['🍌 Nano Banana Pro', '🍌 Nano Banana 2', '🍌 Nano Banana 2 Lite'],
+  standard: ['🍌 Nano Banana 2', '🍌 Nano Banana 2 Lite', '🍌 Nano Banana Pro'],
+  master: ['🍌 Nano Banana 2', '🍌 Nano Banana Pro', '🍌 Nano Banana 2 Lite'],
 };
 
 function videoPreferenceScore(familyName: string, qualityTarget: QualityTarget): number {

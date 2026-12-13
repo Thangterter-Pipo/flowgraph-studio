@@ -17,22 +17,36 @@ function isProviderVideoRecord(record: unknown[]): boolean {
 }
 
 function imageThumbnail(record: unknown): string | undefined {
-  const found: string[] = [];
-  const fallback: string[] = [];
+  const asbUrls: string[] = [];
+  const googleCdnUrls: string[] = [];
+  const flowContentUrls: string[] = [];
   const visit = (node: unknown, depth: number): void => {
-    if (depth > 10 || found.length >= 8) return;
+    if (depth > 20 || asbUrls.length >= 8) return;
     if (typeof node === 'string') {
-      if (/^https:\/\/[^/]+\/asb\//i.test(node)) {
-        found.push(node);
-      } else if (fallback.length < 4 && /^https:\/\/flow-content\.google\/image\//i.test(node)) {
-        fallback.push(node);
+      if (/^https:\/\/[^/]+\/(?:u\/\d+\/)?asb\/\S+/i.test(node)) {
+        asbUrls.push(node);
+      } else if (/^\/(?:u\/\d+\/)?asb\/\S+/i.test(node)) {
+        asbUrls.push(`https://flow.google.com${node}`);
+      } else if (flowContentUrls.length < 8 && /^https:\/\/flow-content\.google\/image\/\S+/i.test(node)) {
+        flowContentUrls.push(node);
+      } else if (
+        googleCdnUrls.length < 8
+        && /^https:\/\/(?:[a-z0-9-]+\.googleusercontent\.com|storage\.googleapis\.com)\/\S+/i.test(node)
+        && !/\/video\//i.test(node)
+      ) {
+        googleCdnUrls.push(node);
       }
       return;
     }
     if (Array.isArray(node)) for (const child of node) visit(child, depth + 1);
   };
   visit(record, 0);
-  return found[0] ?? fallback[0];
+  return (
+    asbUrls[0]
+    ?? flowContentUrls.find((u) => u.includes('?'))
+    ?? googleCdnUrls[0]
+    ?? flowContentUrls[0]
+  );
 }
 
 function extractRawImagePrompt(record: unknown[]): string | undefined {
@@ -64,6 +78,7 @@ export interface ProviderProjectMediaEntry {
   prompt: string;
   previewUrl?: string;
   thumbnailUrl?: string;
+  assetId?: string;
 }
 
 /**
@@ -102,12 +117,16 @@ export function extractProviderProjectMediaIndex(
     const rawPrompt = extractRawImagePrompt(record) ?? '';
     const prompt = rawPrompt.length > opPrompt.length ? rawPrompt : opPrompt;
     const thumb = imageThumbnail(record);
+    const secondaryId = typeof record[2] === 'string' && ID_RE.test(record[2])
+      ? record[2].toLowerCase()
+      : undefined;
     entries.push({
       mediaId: normalizedId,
       mediaType: isVideo ? 'VIDEO' : 'IMAGE',
       prompt,
       previewUrl: isVideo ? undefined : thumb,
       thumbnailUrl: thumb,
+      ...(secondaryId && secondaryId !== normalizedId ? { assetId: secondaryId } : {}),
     });
   }
   return entries;

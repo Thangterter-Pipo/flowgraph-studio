@@ -14,7 +14,7 @@
  * Imports are intentionally limited to ../model, ../customTemplateStorage and
  * ../videoTemplateVariables to keep the dependency graph acyclic.
  */
-import { node, type FlowEdge, type FlowNode } from '../model';
+import { node, type FlowNode } from '../model';
 import {
   attachSampleCharacterOutputToNodes,
   type SampleCharacterOutputSpec,
@@ -25,29 +25,7 @@ import {
   CHARACTER_SHEET_BLUEPRINT_SECTIONS,
   STANDARD_FLOW_MAX_DURATION_SECONDS,
 } from '../videoTemplateVariables';
-
-// Edge palette: must match the wire colors used across the studio.
-const W_PROMPT = { stroke: '#9a52f8' };
-const W_IMAGE = { stroke: '#4e9fff' };
-const W_VIDEO = { stroke: '#3ad39c' };
-
-const edge = (
-  id: string,
-  source: string,
-  sourceHandle: string,
-  target: string,
-  targetHandle: string,
-  style: { stroke: string },
-): FlowEdge => ({
-  id,
-  source,
-  sourceHandle,
-  target,
-  targetHandle,
-  type: 'default',
-  animated: false,
-  style,
-});
+import { edge, W_IMAGE, W_PROMPT, W_VIDEO } from './templateHelpers';
 
 const TEXT_POLICY = 'NO TEXT IN THE IMAGE. No captions, titles, labels, logos, signage text or watermarks anywhere in the frame.';
 const NO_TEXT_VIDEO = 'No music, no voice-over, no on-screen text.';
@@ -375,7 +353,7 @@ const buildProductHero8s = (): WorkflowTemplate => {
 const ESTABLISHING_PROMPT = [
   'NO TEXT IN THE IMAGE. No captions, titles, signage text or watermarks.',
   'Cinematic establishing shot of {bối_cảnh}, {thời_gian}. Atmosphere: {thế_giới}. Genre mood: {thể_loại}. Visual style: {phong_cách_hình_ảnh}.',
-  'One continuous 8-second shot with a single slow crane-up that rises smoothly from low level to reveal the wider scene. The only motion in the frame is natural ambient movement: mist drifts slowly across the scene. No people in the foreground. Lighting from a single natural source that stays constant for the whole shot.',
+  'One continuous {thời_lượng} shot with a single slow crane-up that rises smoothly from low level to reveal the wider scene. The only motion in the frame is natural ambient movement: mist drifts slowly across the scene. No people in the foreground. Lighting from a single natural source that stays constant for the whole shot.',
   'Audio: diegetic ambience only, gentle water lapping, distant birds and a soft rope creak. ' + NO_TEXT_VIDEO,
 ].join('\n');
 

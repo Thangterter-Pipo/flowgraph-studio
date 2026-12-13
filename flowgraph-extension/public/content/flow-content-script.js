@@ -1177,14 +1177,21 @@
   }
 
   // ---- Nested aspect-ratio dropdown (new Flow IMAGE-mode composer) ----
-  const ASPECT_RATIO_TRIGGER_ARIA_RE = /t[ỷỉ]\s*lệ\s*khung\s*hình|aspect\s*ratio/i;
+  const ASPECT_RATIO_TRIGGER_ARIA_RE = /t[ỷỉ]\s*lệ(?:\s*khung\s*hình)?|aspect\s*ratio/i;
 
   function findNestedAspectRatioTrigger(menu) {
     if (!menu) return null;
     return Array.from(menu.querySelectorAll('[aria-haspopup]')).find((el) => {
       const popup = el.getAttribute('aria-haspopup');
       if (!popup || popup === 'false') return false;
-      return ASPECT_RATIO_TRIGGER_ARIA_RE.test((el.getAttribute('aria-label') || '').normalize('NFC'));
+      const aria = (el.getAttribute('aria-label') || '').normalize('NFC');
+      const title = (el.getAttribute('title') || '').normalize('NFC');
+      if (ASPECT_RATIO_TRIGGER_ARIA_RE.test(`${aria} ${title}`)) return true;
+      const text = normalizeSettingText(el.innerText || el.textContent || '');
+      if (/banana|veo|omni|imagen|mô hình|model/i.test(`${aria} ${text}`)) return false;
+      const hasCropIcon = Array.from(el.querySelectorAll('i.google-symbols, .google-symbols, mat-icon'))
+        .some((i) => /^crop_/.test(normalizeSettingText(i.textContent).toLowerCase()));
+      return hasCropIcon || /(?:^|[^\d])(\d{1,2}:\d{1,2})(?!\d)/.test(text);
     }) || null;
   }
 
@@ -1216,7 +1223,7 @@
     if (!item) return null;
     const label = item.querySelector('.label');
     const text = normalizeSettingText(label?.textContent || item.innerText || item.textContent || '');
-    const match = text.match(/^(\d{1,2}:\d{1,2})(?![\d])/) || (label ? null : text.match(/\b(\d{1,2}:\d{1,2})\b/));
+    const match = text.match(/(?:^|[^\d])(\d{1,2}:\d{1,2})(?!\d)/);
     return match ? match[1] : null;
   }
 
@@ -1281,6 +1288,7 @@
           originEventId,
         };
       }
+      item.scrollIntoView?.({ block: 'center', inline: 'center' });
       clickMenuItemLike(item);
       for (let tick = 0; tick < 8; tick += 1) {
         await syncSleep(150);

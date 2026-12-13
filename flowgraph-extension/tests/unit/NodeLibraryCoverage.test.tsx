@@ -11,12 +11,12 @@ describe('NodeLibrary palette coverage', () => {
     const { container } = render(<NodeLibrary search="" setSearch={vi.fn()} locked={false} />);
     const titles = Array.from(container.querySelectorAll('.palette-node-title'))
       .map((element) => element.textContent);
-    const HIDDEN_IN_LIBRARY = new Set(['reference']);
-    expect(titles).not.toContain('Reference Images Video');
+    // Every executable palette node (including Reference Images Video, which AI Director builds) is listed.
+    expect(titles).toContain('Reference Images Video');
     expect(titles).toContain('Image to Video');
     expect(titles).toContain('Xóa watermark ảnh');
     expect(titles).toContain('Xóa watermark video');
-    expect(titles.sort()).toEqual(palette.filter((spec) => !HIDDEN_IN_LIBRARY.has(spec.kind)).map((spec) => spec.title).sort());
+    expect(titles.sort()).toEqual(palette.map((spec) => spec.title).sort());
   });
 
   it('keeps Video Last Frame discoverable by search and locked with the project gate', () => {

@@ -1,5 +1,4 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { DeveloperModeToggle } from '../components/DeveloperModeToggle';
 import {
   X,
   Settings as SettingsIcon,
@@ -18,9 +17,10 @@ import {
   KeyRound,
 } from 'lucide-react';
 import {
-  THEME_DEFINITIONS,
+  getLocalizedThemeDefinitions,
   type FlowGraphTheme,
 } from '../themeSystem';
+import { LanguageToggle, getLanguage, useLanguage } from '../i18n';
 import { isImeComposing } from './canvasKeyboard';
 import { RUN_HISTORY_CHANGED } from './workflowLog';
 import { CODEX_IMAGE_MODEL_PRESETS, fetchGatewayImageModels } from '../../agent/gatewayImageClient';
@@ -67,16 +67,34 @@ interface GatewayModelListPayload {
   data?: Array<{ id?: string; name?: string }>;
 }
 
+type CacheState =
+  | { kind: 'loading' }
+  | { kind: 'count'; count: number }
+  | { kind: 'cleared' }
+  | { kind: 'unknown' };
+
+type ProfileNoticeState =
+  | null
+  | { kind: 'saved' }
+  | { kind: 'resetDoc'; filename: string }
+  | { kind: 'resetAll' };
+
+type CacheMessageState =
+  | null
+  | { kind: 'cleared' }
+  | { kind: 'error'; detail: string };
+
 export function SettingsModalDialog({ open, onClose, settings, onSave }: SettingsModalProps) {
+  const { lang, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<TabType>('ai');
   const [activeProfileKey, setActiveProfileKey] = useState<DirectorProfileKey>('soul');
   const [directorProfile, setDirectorProfile] = useState<DirectorProfileDocs>(() => loadDirectorProfile());
-  const [profileNotice, setProfileNotice] = useState<string>('');
-  const [form, setForm] = useState<FlowGraphSettings>(settings);
+  const [profileNoticeState, setProfileNoticeState] = useState<ProfileNoticeState>(null);
+  const [form, setForm] = useState<FlowGraphSettings>(() => ({ ...settings, language: lang }));
   const [showApiKey, setShowApiKey] = useState(false);
   const [showMcpToken, setShowMcpToken] = useState(false);
   const [copiedMcpToken, setCopiedMcpToken] = useState(false);
-  const [saveError, setSaveError] = useState<string>('');
+  const [saveFailed, setSaveFailed] = useState(false);
   const mountedRef = useRef(true);
   const fetchModelsSeqRef = useRef(0);
   const fetchModelsAbortRef = useRef<AbortController | null>(null);
@@ -94,9 +112,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
     };
   }, []);
   const [testStatus, setTestStatus] = useState<{ testing: boolean; message: string; ok?: boolean } | null>(null);
-  const [cacheSize, setCacheSize] = useState<string>('Đang tính...');
+  const [cacheState, setCacheState] = useState<CacheState>({ kind: 'loading' });
   const [clearCacheConfirm, setClearCacheConfirm] = useState(false);
-  const [cacheMessage, setCacheMessage] = useState<string>('');
+  const [cacheMessageState, setCacheMessageState] = useState<CacheMessageState>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const [availableModels, setAvailableModels] = useState<string[]>(() => {
@@ -118,10 +136,17 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   const [imageModelStatus, setImageModelStatus] = useState<{ loading: boolean; message: string; ok?: boolean } | null>(null);
 
   const handleFetchImageModels = async () => {
-    setImageModelStatus({ loading: true, message: 'Đang tải danh sách model ảnh (/models/image)...' });
+    setImageModelStatus({
+      loading: true,
+      message: t('Đang tải danh sách model ảnh (/models/image)...', 'Loading image models (/models/image)...'),
+    });
     const perm = await ensureGatewayHostPermission(form.aiGatewayUrl);
     if (!perm.granted) {
-      setImageModelStatus({ loading: false, ok: false, message: 'Chưa được cấp quyền truy cập host AI Gateway.' });
+      setImageModelStatus({
+        loading: false,
+        ok: false,
+        message: t('Chưa được cấp quyền truy cập host AI Gateway.', 'Host permission for AI Gateway was not granted.'),
+      });
       return;
     }
     try {
@@ -137,14 +162,19 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
         loading: false,
         ok: list.length > 0,
         message: list.length > 0
-          ? `Tìm thấy ${list.length} model tạo ảnh.`
-          : 'Gateway chưa có model ảnh nào ở /models/image hoặc /models. Bạn vẫn có thể nhập tay tên model (VD: gemini/gemini-3-pro-image-preview) hoặc bật provider ảnh trên AI Gateway.',
+          ? t('Tìm thấy {count} model tạo ảnh.', 'Found {count} image models.', { count: list.length })
+          : t(
+              'Gateway chưa có model ảnh nào ở /models/image hoặc /models. Bạn vẫn có thể nhập tay tên model (VD: gemini/gemini-3-pro-image-preview) hoặc bật provider ảnh trên AI Gateway.',
+              'No image models found at /models/image or /models. You can still enter a model name manually (e.g. gemini/gemini-3-pro-image-preview) or enable an image provider on AI Gateway.',
+            ),
       });
     } catch (err) {
       setImageModelStatus({
         loading: false,
         ok: false,
-        message: err instanceof Error ? err.message : 'Không tải được danh sách model ảnh.',
+        message: err instanceof Error
+          ? err.message
+          : t('Không tải được danh sách model ảnh.', 'Failed to load image model list.'),
       });
     }
   };
@@ -208,16 +238,30 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
           /* localStorage may be unavailable */
         }
         if (showToast) {
-          setTestStatus({ testing: false, ok: true, message: `Kết nối thành công! Đã nạp ${list.length} models vào danh sách chọn.` });
+          setTestStatus({
+            testing: false,
+            ok: true,
+            message: t(
+              'Kết nối thành công! Đã nạp {count} models vào danh sách chọn.',
+              'Connected successfully! Loaded {count} models into the selector.',
+              { count: list.length },
+            ),
+          });
         }
         return list;
       } else {
-        throw new Error('Không tìm thấy model nào trong phản hồi.');
+        throw new Error(t('Không tìm thấy model nào trong phản hồi.', 'No models found in the response.'));
       }
     } catch (err) {
       if (!mountedRef.current || seq !== fetchModelsSeqRef.current || controller.signal.aborted) return null;
       if (showToast) {
-        setTestStatus({ testing: false, ok: false, message: `Không thể kết nối Gateway: ${err instanceof Error ? err.message : String(err)}` });
+        setTestStatus({
+          testing: false,
+          ok: false,
+          message: t('Không thể kết nối Gateway: {error}', 'Unable to connect to Gateway: {error}', {
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        });
       }
       return null;
     }
@@ -229,16 +273,16 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
       return;
     }
     const current = settingsRef.current;
-    setForm(current);
+    setForm({ ...current, language: getLanguage() });
     setDirectorProfile(loadDirectorProfile());
-    setProfileNotice('');
+    setProfileNoticeState(null);
     setShowApiKey(false);
     setShowMcpToken(false);
     setCopiedMcpToken(false);
-    setSaveError('');
+    setSaveFailed(false);
     setTestStatus(null);
     setClearCacheConfirm(false);
-    setCacheMessage('');
+    setCacheMessageState(null);
     // Auto fetch models once when modal opens if gateway url exists
     if (current.aiGatewayUrl) {
       void fetchModels(current.aiGatewayUrl, current.aiApiKey, false);
@@ -250,9 +294,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
         const k = localStorage.key(i) || '';
         if (k.startsWith('flowgraph.')) itemsCount++;
       }
-      setCacheSize(`~${itemsCount} khóa cấu hình & phiên`);
+      setCacheState({ kind: 'count', count: itemsCount });
     } catch {
-      setCacheSize('Không xác định');
+      setCacheState({ kind: 'unknown' });
     }
   }, [open]);
   const onCloseRef = useRef(onClose);
@@ -314,10 +358,10 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   };
 
   const patch = (changes: Partial<FlowGraphSettings>) => {
-    const updated = { ...form, ...changes };
+    const updated = { ...form, language: lang, ...changes };
     setForm(updated);
     const saved = saveSettings(updated);
-    setSaveError(saved ? '' : 'Không thể lưu cài đặt vào bộ nhớ trình duyệt (bộ nhớ đầy hoặc bị chặn).');
+    setSaveFailed(!saved);
     onSave(updated);
   };
 
@@ -328,37 +372,111 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
   const updateDirectorProfileDoc = (key: DirectorProfileKey, value: string) => {
     const next = saveDirectorProfile({ ...directorProfile, [key]: value });
     setDirectorProfile(next);
-    setProfileNotice('Đã lưu và áp dụng ngay cho lượt chat tiếp theo trong phiên hiện tại.');
+    setProfileNoticeState({ kind: 'saved' });
   };
 
   const handleResetProfileDoc = (key: DirectorProfileKey) => {
     const next = resetDirectorProfileDoc(key);
     setDirectorProfile(next);
     const filename = DIRECTOR_PROFILE_FILES.find((f) => f.key === key)?.filename || key;
-    setProfileNotice(`Đã khôi phục ${filename} về mặc định và áp dụng ngay.`);
+    setProfileNoticeState({ kind: 'resetDoc', filename });
   };
 
   const handleResetAllProfileDocs = () => {
     const next = resetDirectorProfileAll();
     setDirectorProfile(next);
-    setProfileNotice('Đã khôi phục cả 3 file SOUL.md, IDENTITY.md, USER.md về mặc định.');
+    setProfileNoticeState({ kind: 'resetAll' });
   };
 
   const activeProfileMeta = DIRECTOR_PROFILE_FILES.find((f) => f.key === activeProfileKey) || DIRECTOR_PROFILE_FILES[0];
   const anyProfileCustomized = DIRECTOR_PROFILE_FILES.some((f) => isDirectorProfileDocCustomized(directorProfile, f.key));
 
+  const profileShortDesc = activeProfileMeta.key === 'soul'
+    ? t('Tư duy đạo diễn, giọng điệu & độ chi tiết', 'Director mindset, tone & detail level')
+    : activeProfileMeta.key === 'identity'
+      ? t('Danh tính, vai trò & cách xưng hô', 'Identity, role & addressing style')
+      : t('Hồ sơ người dùng & gu sản xuất video', 'User profile & video production taste');
+
+  const profileGuidance = activeProfileMeta.key === 'soul'
+    ? t(
+        'Định hình cách AI Director suy nghĩ, phản hồi (ngắn gọn hay chuyên sâu), cách phản biện kịch bản và nguyên tắc chỉnh sửa workflow trên FlowGraph Studio.',
+        'Shapes how AI Director thinks, responds (concise or in-depth), critiques scripts, and edits workflows in FlowGraph Studio.',
+      )
+    : activeProfileMeta.key === 'identity'
+      ? t(
+          'Quy định tên gọi, vai trò chuyên môn, ngôn ngữ và cách xưng hô của AI Director trong mọi cuộc trò chuyện của phiên làm việc.',
+          'Defines AI Director’s name, role, language, and addressing style across every conversation in this session.',
+        )
+      : t(
+          'Lưu phong cách làm video, tỉ lệ khung hình/thời lượng quen dùng, gu ánh sáng/âm thanh và các lưu ý cá nhân để AI Director áp dụng xuyên suốt.',
+          'Stores your video style, preferred aspect ratio/duration, lighting/audio taste, and personal notes for AI Director to follow consistently.',
+        );
+
+  const profileNotice = profileNoticeState === null
+    ? ''
+    : profileNoticeState.kind === 'saved'
+      ? t(
+          'Đã lưu và áp dụng ngay cho lượt chat tiếp theo trong phiên hiện tại.',
+          'Saved and applied immediately for the next chat turn in this session.',
+        )
+      : profileNoticeState.kind === 'resetDoc'
+        ? t(
+            'Đã khôi phục {filename} về mặc định và áp dụng ngay.',
+            'Restored {filename} to default and applied immediately.',
+            { filename: profileNoticeState.filename },
+          )
+        : t(
+            'Đã khôi phục cả 3 file SOUL.md, IDENTITY.md, USER.md về mặc định.',
+            'Restored all 3 files (SOUL.md, IDENTITY.md, USER.md) to defaults.',
+          );
+
+  const cacheSize = cacheState.kind === 'loading'
+    ? t('Đang tính...', 'Calculating...')
+    : cacheState.kind === 'count'
+      ? t('~{count} khóa cấu hình & phiên', '~{count} config & session keys', { count: cacheState.count })
+      : cacheState.kind === 'cleared'
+        ? t('Đã dọn lịch sử chạy', 'Run history cleared')
+        : t('Không xác định', 'Unknown');
+
+  const cacheMessage = cacheMessageState === null
+    ? ''
+    : cacheMessageState.kind === 'cleared'
+      ? t('Đã xóa lịch sử chạy của Studio.', 'Cleared Studio run history.')
+      : t('Không thể xóa lịch sử chạy: {error}', 'Unable to clear run history: {error}', {
+          error: cacheMessageState.detail,
+        });
+
+  const saveError = saveFailed
+    ? t(
+        'Không thể lưu cài đặt vào bộ nhớ trình duyệt (bộ nhớ đầy hoặc bị chặn).',
+        'Unable to save settings to browser storage (storage full or blocked).',
+      )
+    : '';
+
+  const themeOptions = getLocalizedThemeDefinitions(lang);
+
   // Realtime instant save via update()
 
   const handleTestConnection = async () => {
-    setTestStatus({ testing: true, message: 'Đang kiểm tra quyền & kết nối Gateway...' });
+    setTestStatus({
+      testing: true,
+      message: t('Đang kiểm tra quyền & kết nối Gateway...', 'Checking host permission & Gateway connection...'),
+    });
     const perm = await ensureGatewayHostPermission(form.aiGatewayUrl);
     if (!perm.granted) {
       setTestStatus({
         testing: false,
         ok: false,
         message: perm.reason === 'INVALID_URL'
-          ? 'URL Gateway không hợp lệ. Hãy nhập đúng dạng https://.../v1'
-          : 'Chưa được cấp quyền truy cập ' + (perm.originPattern || 'Gateway HTTPS') + '. Hãy chấp nhận hộp thoại cấp quyền của Chrome để kết nối custom gateway.',
+          ? t(
+              'URL Gateway không hợp lệ. Hãy nhập đúng dạng https://.../v1',
+              'Invalid Gateway URL. Enter a valid format such as https://.../v1',
+            )
+          : t(
+              'Chưa được cấp quyền truy cập {origin}. Hãy chấp nhận hộp thoại cấp quyền của Chrome để kết nối custom gateway.',
+              'Access permission for {origin} was not granted. Accept Chrome’s permission prompt to connect to your custom gateway.',
+              { origin: perm.originPattern || t('Gateway HTTPS', 'HTTPS Gateway') },
+            ),
       });
       return;
     }
@@ -372,10 +490,13 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
         window.dispatchEvent(new Event(RUN_HISTORY_CHANGED));
       }
       setClearCacheConfirm(false);
-      setCacheMessage('Đã xóa lịch sử chạy của Studio.');
-      setCacheSize('Đã dọn lịch sử chạy');
+      setCacheMessageState({ kind: 'cleared' });
+      setCacheState({ kind: 'cleared' });
     } catch (err) {
-      setCacheMessage(`Không thể xóa lịch sử chạy: ${err instanceof Error ? err.message : String(err)}`);
+      setCacheMessageState({
+        kind: 'error',
+        detail: err instanceof Error ? err.message : String(err),
+      });
     }
   };
 
@@ -394,11 +515,26 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
           <div className="settings-title-wrap" style={{ minWidth: 0, flex: '1 1 auto' }}>
             <div className="settings-icon-badge" aria-hidden="true" style={{ flexShrink: 0 }}><SettingsIcon size={18} aria-hidden="true" /></div>
             <div style={{ minWidth: 0 }}>
-              <h2 id="flowgraph-settings-title" className="settings-title">Cài đặt FlowGraph Studio</h2>
-              <p className="settings-subtitle">Tùy chỉnh AI Gateway, Hồ sơ AI, Canvas và hệ thống</p>
+              <h2 id="flowgraph-settings-title" className="settings-title">
+                {t('Cài đặt FlowGraph Studio', 'FlowGraph Studio Settings')}
+              </h2>
+              <p className="settings-subtitle">
+                {t(
+                  'Tùy chỉnh AI Gateway, Hồ sơ AI, Canvas và hệ thống',
+                  'Customize AI Gateway, AI Profile, Canvas, and system',
+                )}
+              </p>
             </div>
           </div>
-          <button type="button" className="settings-close-btn" style={{ flexShrink: 0 }} onClick={closeWithoutSaving} aria-label="Đóng cài đặt"><X size={18} aria-hidden="true" /></button>
+          <button
+            type="button"
+            className="settings-close-btn"
+            style={{ flexShrink: 0 }}
+            onClick={closeWithoutSaving}
+            aria-label={t('Đóng cài đặt', 'Close settings')}
+          >
+            <X size={18} aria-hidden="true" />
+          </button>
         </div>
 
         {/* Body Layout: Sidebar Tabs + Content */}
@@ -408,7 +544,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             className="settings-tabs-sidebar"
             style={{ flexShrink: 0 }}
             role="tablist"
-            aria-label="Nhóm cài đặt"
+            aria-label={t('Nhóm cài đặt', 'Settings categories')}
             aria-orientation="vertical"
             onKeyDown={(e) => {
               const order: TabType[] = ['ai', 'profile', 'canvas', 'runtime'];
@@ -437,7 +573,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             >
               <Bot size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
               <div className="tab-text" style={{ minWidth: 0 }}>
-                <span className="tab-name">AI & Gateway</span>
+                <span className="tab-name">AI &amp; Gateway</span>
                 <span className="tab-desc">Gemini, OpenAI, 9router</span>
               </div>
             </button>
@@ -454,7 +590,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             >
               <FileText size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
               <div className="tab-text" style={{ minWidth: 0 }}>
-                <span className="tab-name">Hồ sơ AI</span>
+                <span className="tab-name">{t('Hồ sơ AI', 'AI Profile')}</span>
                 <span className="tab-desc">SOUL · IDENTITY · USER</span>
               </div>
             </button>
@@ -471,8 +607,8 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             >
               <Palette size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
               <div className="tab-text" style={{ minWidth: 0 }}>
-                <span className="tab-name">Canvas & Theme</span>
-                <span className="tab-desc">Giao diện, Lưới, Dây nối</span>
+                <span className="tab-name">{t('Canvas & Theme', 'Canvas & Appearance')}</span>
+                <span className="tab-desc">{t('Giao diện, Lưới, Dây nối', 'Theme, Language, Grid, Edges')}</span>
               </div>
             </button>
 
@@ -488,8 +624,8 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             >
               <Cpu size={16} aria-hidden="true" style={{ flexShrink: 0 }} />
               <div className="tab-text" style={{ minWidth: 0 }}>
-                <span className="tab-name">Hệ thống & Log</span>
-                <span className="tab-desc">Debug, Bộ nhớ đệm, Cache</span>
+                <span className="tab-name">{t('Hệ thống & Log', 'System & Logs')}</span>
+                <span className="tab-desc">{t('Debug, Bộ nhớ đệm, Cache', 'Debug, Storage, Cache')}</span>
               </div>
             </button>
           </div>
@@ -506,11 +642,18 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             {/* 1. TAB AI & GATEWAY */}
             {activeTab === 'ai' && (
               <div className="settings-section" style={{ minWidth: 0 }}>
-                <h3 className="section-heading">Google Flow & AI Gateway</h3>
-                <p className="section-tip">Cấu hình entitlement của Google Flow và AI Prompt Enhancer dùng trong workflow.</p>
+                <h3 className="section-heading">Google Flow &amp; AI Gateway</h3>
+                <p className="section-tip">
+                  {t(
+                    'Cấu hình entitlement của Google Flow và AI Prompt Enhancer dùng trong workflow.',
+                    'Configure your Google Flow entitlement and AI Prompt Enhancer used in workflows.',
+                  )}
+                </p>
 
                 <div className="form-group" style={{ minWidth: 0 }}>
-                  <label className="form-label" htmlFor="settings-flow-entitlement">Google Flow plan / entitlement</label>
+                  <label className="form-label" htmlFor="settings-flow-entitlement">
+                    {t('Google Flow plan / entitlement', 'Google Flow plan / entitlement')}
+                  </label>
                   <select
                     id="settings-flow-entitlement"
                     className="form-select"
@@ -518,12 +661,15 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                     value={form.flowEntitlement}
                     onChange={(e) => update('flowEntitlement', e.target.value as FlowGraphSettings['flowEntitlement'])}
                   >
-                    <option value="auto">Auto detect từ Google Flow</option>
+                    <option value="auto">{t('Auto detect từ Google Flow', 'Auto-detect from Google Flow')}</option>
                     <option value="pro">Google AI Pro</option>
                     <option value="ultra">Google AI Ultra</option>
                   </select>
                   <span className="input-hint" style={{ lineHeight: 1.45 }}>
-                    Ultra bật SERVICE_TIER_ADVANCED: các variant 4s/6s theo registry, Veo Lite Lower Priority, pricing Ultra và 4K upscale. Auto vẫn được ưu tiên khi entitlement API hoạt động.
+                    {t(
+                      'Ultra bật SERVICE_TIER_ADVANCED: các variant 4s/6s theo registry, Veo Lite Lower Priority, pricing Ultra và 4K upscale. Auto vẫn được ưu tiên khi entitlement API hoạt động.',
+                      'Ultra enables SERVICE_TIER_ADVANCED: registry 4s/6s variants, Veo Lite Lower Priority, Ultra pricing, and 4K upscale. Auto still takes priority whenever the entitlement API is available.',
+                    )}
                   </span>
                 </div>
 
@@ -538,7 +684,12 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                     onChange={(e) => update('aiGatewayUrl', e.target.value)}
                     placeholder="http://127.0.0.1:20128/v1"
                   />
-                  <span className="input-hint" style={{ lineHeight: 1.45 }}>Hỗ trợ 9router local, PipoGateway, Antigravityx hoặc OpenAI chính thức.</span>
+                  <span className="input-hint" style={{ lineHeight: 1.45 }}>
+                    {t(
+                      'Hỗ trợ 9router local, PipoGateway, Antigravityx hoặc OpenAI chính thức.',
+                      'Supports local 9router, PipoGateway, Antigravityx, or official OpenAI endpoints.',
+                    )}
+                  </span>
                 </div>
 
                 <div className="form-group" style={{ minWidth: 0 }}>
@@ -550,11 +701,17 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       className="form-input"
                       value={form.aiApiKey}
                       onChange={(e) => update('aiApiKey', e.target.value)}
-                      placeholder="Access Token (để trống nếu không cần)"
+                      placeholder={t('Access Token (để trống nếu không cần)', 'Access Token (leave blank if not required)')}
                       aria-label="API Key / Access Token"
                       autoComplete="off"
                     />
-                    <button type="button" className="settings-secret-toggle" aria-label={showApiKey ? 'Ẩn API key' : 'Hiện API key'} aria-pressed={showApiKey} onClick={() => setShowApiKey(v => !v)}>
+                    <button
+                      type="button"
+                      className="settings-secret-toggle"
+                      aria-label={showApiKey ? t('Ẩn API key', 'Hide API key') : t('Hiện API key', 'Show API key')}
+                      aria-pressed={showApiKey}
+                      onClick={() => setShowApiKey(v => !v)}
+                    >
                       {showApiKey ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
                     </button>
                   </div>
@@ -562,10 +719,10 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
 
                 <div className="form-group" style={{ minWidth: 0 }}>
                   <label className="form-label" htmlFor="settings-ai-model">
-                    Model AI Enhance mặc định
+                    {t('Model AI Enhance mặc định', 'Default AI Enhance model')}
                     {availableModels.length > 0 && (
                       <span className="input-hint" style={{ display: 'inline', marginLeft: 8, fontVariantNumeric: 'tabular-nums' }}>
-                        ({availableModels.length} models sẵn sàng)
+                        {t('({count} models sẵn sàng)', '({count} models available)', { count: availableModels.length })}
                       </span>
                     )}
                   </label>
@@ -578,7 +735,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       onChange={(e) => update('aiModel', e.target.value)}
                     >
                       {!availableModels.includes(form.aiModel) && form.aiModel && (
-                        <option value={form.aiModel}>{form.aiModel} (Hiện tại)</option>
+                        <option value={form.aiModel}>
+                          {t('{model} (Hiện tại)', '{model} (Current)', { model: form.aiModel })}
+                        </option>
                       )}
                       {availableModels.map((m) => (
                         <option key={m} value={m}>{m}</option>
@@ -592,13 +751,18 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       style={{ minWidth: 0, maxWidth: '100%' }}
                       value={form.aiModel}
                       onChange={(e) => update('aiModel', e.target.value)}
-                      placeholder="cx/gpt-5.6-luna hoặc ag/gemini-3.8-flash-high"
+                      placeholder={t(
+                        'cx/gpt-5.6-luna hoặc ag/gemini-3.8-flash-high',
+                        'cx/gpt-5.6-luna or ag/gemini-3.8-flash-high',
+                      )}
                     />
                   )}
                 </div>
 
                 <div className="form-group" style={{ minWidth: 0 }}>
-                  <label htmlFor="settings-ref-image-source">Nguồn sinh ảnh tham chiếu khi viết kịch bản</label>
+                  <label htmlFor="settings-ref-image-source">
+                    {t('Nguồn sinh ảnh tham chiếu khi viết kịch bản', 'Reference image source during scripting')}
+                  </label>
                   <select
                     id="settings-ref-image-source"
                     className="form-select"
@@ -613,7 +777,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       });
                     }}
                   >
-                    <option value="google_flow">Google Flow (Nano Banana t2i — khuyên dùng)</option>
+                    <option value="google_flow">
+                      {t('Google Flow (Nano Banana t2i — khuyên dùng)', 'Google Flow (Nano Banana t2i — recommended)')}
+                    </option>
                     <option value="ai_gateway">AI Gateway (9Router /v1/images/generations)</option>
                   </select>
                 </div>
@@ -622,7 +788,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                   <>
                     <div className="form-group" style={{ minWidth: 0 }}>
                       <label htmlFor="settings-ai-image-model" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <span>Model sinh ảnh (AI Gateway)</span>
+                        <span>{t('Model sinh ảnh (AI Gateway)', 'Image generation model (AI Gateway)')}</span>
                         <button
                           type="button"
                           className="fg-btn fg-btn-secondary"
@@ -630,7 +796,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                           disabled={imageModelStatus?.loading}
                           onClick={() => void handleFetchImageModels()}
                         >
-                          {imageModelStatus?.loading ? 'Đang tải...' : 'Tải model ảnh (/models/image)'}
+                          {imageModelStatus?.loading
+                            ? t('Đang tải...', 'Loading...')
+                            : t('Tải model ảnh (/models/image)', 'Load image models (/models/image)')}
                         </button>
                       </label>
                       <input
@@ -641,7 +809,10 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                         style={{ minWidth: 0, maxWidth: '100%' }}
                         value={form.aiImageModel ?? ''}
                         onChange={(e) => update('aiImageModel', e.target.value)}
-                        placeholder="VD: cx/gpt-image-2.5 hoặc gemini/gemini-3-pro-image-preview"
+                        placeholder={t(
+                          'VD: cx/gpt-image-2.5 hoặc gemini/gemini-3-pro-image-preview',
+                          'e.g. cx/gpt-image-2.5 or gemini/gemini-3-pro-image-preview',
+                        )}
                       />
                       <datalist id="settings-ai-image-model-list">
                         {Array.from(new Set([...availableImageModels, ...CODEX_IMAGE_MODEL_PRESETS])).map((m) => (
@@ -665,7 +836,13 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                         checked={form.autoImportRefImages !== false}
                         onChange={(e) => update('autoImportRefImages', e.target.checked)}
                       />
-                      <span>Tự động nhập ảnh tham chiếu AI sinh ra thành node <code>uploadImage</code> trên Canvas</span>
+                      <span>
+                        {lang === 'en' ? (
+                          <>Automatically import AI-generated reference images as <code>uploadImage</code> nodes on Canvas</>
+                        ) : (
+                          <>Tự động nhập ảnh tham chiếu AI sinh ra thành node <code>uploadImage</code> trên Canvas</>
+                        )}
+                      </span>
                     </label>
                   </>
                 )}
@@ -679,7 +856,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                     disabled={testStatus?.testing}
                   >
                     {testStatus?.testing ? <RefreshCw size={14} className="spin" aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}
-                    Kiểm tra kết nối AI Gateway
+                    {t('Kiểm tra kết nối AI Gateway', 'Test AI Gateway connection')}
                   </button>
                   {testStatus && (
                     <span
@@ -697,7 +874,10 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                   <div className="mcp-settings-header">
                     <h3 className="section-heading">MCP Server &amp; Studio Bridge (Claude Desktop · Cursor · Antigravity)</h3>
                     <p className="section-tip">
-                      Cho phép agent ngoài điều khiển trực tiếp FlowGraph Studio qua giao thức MCP (44 công cụ Studio + trạng thái Bridge). Khi bật chế độ MCP trên thanh AI Director, Chat AI sẽ tự khóa để tránh xung đột.
+                      {t(
+                        'Cho phép agent ngoài điều khiển trực tiếp FlowGraph Studio qua giao thức MCP (44 công cụ Studio + trạng thái Bridge). Khi bật chế độ MCP trên thanh AI Director, Chat AI sẽ tự khóa để tránh xung đột.',
+                        'Allows external agents to control FlowGraph Studio directly over MCP (44 Studio tools + Bridge status). When MCP mode is enabled on the AI Director bar, built-in AI Chat locks automatically to prevent conflicts.',
+                      )}
                     </p>
                   </div>
 
@@ -713,7 +893,11 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       placeholder="ws://127.0.0.1:3846/fge-mcp"
                     />
                     <span className="input-hint" style={{ lineHeight: 1.45 }}>
-                      Mặc định local là <code>ws://127.0.0.1:3846/fge-mcp</code>. Nếu nối qua VPS/domain có TLS, dùng <code>wss://...</code>.
+                      {lang === 'en' ? (
+                        <>Default local URL is <code>ws://127.0.0.1:3846/fge-mcp</code>. For a TLS-enabled VPS/domain, use <code>wss://...</code>.</>
+                      ) : (
+                        <>Mặc định local là <code>ws://127.0.0.1:3846/fge-mcp</code>. Nếu nối qua VPS/domain có TLS, dùng <code>wss://...</code>.</>
+                      )}
                     </span>
                   </div>
 
@@ -728,9 +912,18 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                           onChange={(e) => update('mcpAuthEnabled', e.target.checked)}
                         />
                         <span className="mcp-auth-toggle-copy">
-                          <strong>Bật xác thực Bearer Token cho MCP Server / Studio Bridge</strong>
+                          <strong>
+                            {t(
+                              'Bật xác thực Bearer Token cho MCP Server / Studio Bridge',
+                              'Enable Bearer Token authentication for MCP Server / Studio Bridge',
+                            )}
+                          </strong>
                           <span className="input-hint" style={{ display: 'block', lineHeight: 1.45 }}>
-                            Khi bật, WebSocket Studio Bridge và endpoint HTTP <code>/mcp</code> yêu cầu trùng Token bên dưới (khớp <code>MCP_AUTH_ENABLED=true</code>).
+                            {lang === 'en' ? (
+                              <>When enabled, the WebSocket Studio Bridge and HTTP <code>/mcp</code> endpoint require the matching token below (matches <code>MCP_AUTH_ENABLED=true</code>).</>
+                            ) : (
+                              <>Khi bật, WebSocket Studio Bridge và endpoint HTTP <code>/mcp</code> yêu cầu trùng Token bên dưới (khớp <code>MCP_AUTH_ENABLED=true</code>).</>
+                            )}
                           </span>
                         </span>
                       </label>
@@ -752,6 +945,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                             (!form.mcpAuthToken.trim() || form.mcpAuthEnabled !== true);
                           const updated: FlowGraphSettings = {
                             ...form,
+                            language: lang,
                             mcpAuthToken: nextToken,
                             ...(shouldAutoEnable ? { mcpAuthEnabled: true } : {}),
                           };
@@ -759,14 +953,18 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                           saveSettings(updated);
                           onSave(updated);
                         }}
-                        placeholder={form.mcpAuthEnabled ? 'Nhập hoặc tạo ngẫu nhiên Token bảo mật…' : 'Tùy chọn khi tắt xác thực local'}
+                        placeholder={
+                          form.mcpAuthEnabled
+                            ? t('Nhập hoặc tạo ngẫu nhiên Token bảo mật…', 'Enter or generate a secure Token…')
+                            : t('Tùy chọn khi tắt xác thực local', 'Optional when local auth is off')
+                        }
                         aria-label="MCP Auth Token"
                         autoComplete="off"
                       />
                       <button
                         type="button"
                         className="settings-secret-toggle"
-                        aria-label={showMcpToken ? 'Ẩn MCP Token' : 'Hiện MCP Token'}
+                        aria-label={showMcpToken ? t('Ẩn MCP Token', 'Hide MCP Token') : t('Hiện MCP Token', 'Show MCP Token')}
                         aria-pressed={showMcpToken}
                         onClick={() => setShowMcpToken((v) => !v)}
                       >
@@ -783,6 +981,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                           const generated = `fgmcp_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
                           const updated: FlowGraphSettings = {
                             ...form,
+                            language: lang,
                             mcpAuthToken: generated,
                             mcpAuthEnabled: true,
                           };
@@ -792,7 +991,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                         }}
                       >
                         <KeyRound size={14} aria-hidden="true" />
-                        Tạo Token ngẫu nhiên
+                        {t('Tạo Token ngẫu nhiên', 'Generate random Token')}
                       </button>
                       <button
                         type="button"
@@ -815,11 +1014,15 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                         }}
                       >
                         {copiedMcpToken ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-                        {copiedMcpToken ? 'Đã sao chép Token' : 'Sao chép Token'}
+                        {copiedMcpToken ? t('Đã sao chép Token', 'Token copied') : t('Sao chép Token', 'Copy Token')}
                       </button>
                     </div>
                     <span className="input-hint" style={{ lineHeight: 1.45, marginTop: 2 }}>
-                      Token được lưu riêng trong <code>chrome.storage.local</code> và không bao giờ ghi ra <code>localStorage</code> hoặc log khung chat.
+                      {lang === 'en' ? (
+                        <>Tokens are stored separately in <code>chrome.storage.local</code> and are never written to <code>localStorage</code> or chat logs.</>
+                      ) : (
+                        <>Token được lưu riêng trong <code>chrome.storage.local</code> và không bao giờ ghi ra <code>localStorage</code> hoặc log khung chat.</>
+                      )}
                     </span>
                   </div>
 
@@ -838,9 +1041,14 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
               <div className="settings-section" style={{ minWidth: 0 }}>
                 <div className="director-profile-header-row">
                   <div style={{ minWidth: 0 }}>
-                    <h3 className="section-heading">Hồ sơ AI Director (SOUL · IDENTITY · USER)</h3>
+                    <h3 className="section-heading">
+                      {t('Hồ sơ AI Director (SOUL · IDENTITY · USER)', 'AI Director Profile (SOUL · IDENTITY · USER)')}
+                    </h3>
                     <p className="section-tip" style={{ marginTop: 4 }}>
-                      Tùy chỉnh tính cách, cách xưng hô, độ chi tiết phản hồi và gu sáng tạo video cho riêng dự án. Mọi thay đổi được áp dụng ngay trong phiên hiện tại mà không cần tải lại trang.
+                      {t(
+                        'Tùy chỉnh tính cách, cách xưng hô, độ chi tiết phản hồi và gu sáng tạo video cho riêng dự án. Mọi thay đổi được áp dụng ngay trong phiên hiện tại mà không cần tải lại trang.',
+                        'Customize personality, addressing style, response depth, and creative taste for your projects. All changes apply immediately in the current session without reloading.',
+                      )}
                     </p>
                   </div>
                   {anyProfileCustomized && (
@@ -848,15 +1056,22 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       type="button"
                       className="fg-btn director-profile-reset-all-btn"
                       onClick={handleResetAllProfileDocs}
-                      title="Khôi phục cả 3 file về mặc định của FlowGraph Studio"
+                      title={t(
+                        'Khôi phục cả 3 file về mặc định của FlowGraph Studio',
+                        'Restore all 3 files to FlowGraph Studio defaults',
+                      )}
                     >
                       <RotateCcw size={13} aria-hidden="true" />
-                      <span>Khôi phục cả 3</span>
+                      <span>{t('Khôi phục cả 3', 'Reset all 3')}</span>
                     </button>
                   )}
                 </div>
 
-                <div className="director-profile-tabs" role="tablist" aria-label="Tệp cấu hình AI Director">
+                <div
+                  className="director-profile-tabs"
+                  role="tablist"
+                  aria-label={t('Tệp cấu hình AI Director', 'AI Director profile files')}
+                >
                   {DIRECTOR_PROFILE_FILES.map((file) => {
                     const selected = activeProfileKey === file.key;
                     const customized = isDirectorProfileDocCustomized(directorProfile, file.key);
@@ -873,7 +1088,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       >
                         <span className="director-profile-tab-name">{file.filename}</span>
                         <span className={`director-profile-badge ${customized ? 'is-custom' : ''}`}>
-                          {customized ? 'Tùy chỉnh' : 'Mặc định'}
+                          {customized ? t('Tùy chỉnh', 'Custom') : t('Mặc định', 'Default')}
                         </span>
                       </button>
                     );
@@ -889,7 +1104,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                   <div className="director-profile-toolbar">
                     <div style={{ minWidth: 0 }}>
                       <strong className="director-profile-file-title">{activeProfileMeta.filename}</strong>
-                      <span className="director-profile-file-desc"> — {activeProfileMeta.shortDesc}</span>
+                      <span className="director-profile-file-desc"> — {profileShortDesc}</span>
                     </div>
                     <button
                       type="button"
@@ -898,18 +1113,18 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       onClick={() => handleResetProfileDoc(activeProfileMeta.key)}
                     >
                       <RotateCcw size={12} aria-hidden="true" />
-                      <span>Khôi phục mặc định</span>
+                      <span>{t('Khôi phục mặc định', 'Reset to default')}</span>
                     </button>
                   </div>
 
                   <p className="input-hint" style={{ margin: 0, lineHeight: 1.45 }}>
-                    {activeProfileMeta.guidance}
+                    {profileGuidance}
                   </p>
 
                   <textarea
                     id={`settings-director-${activeProfileMeta.key}`}
                     className="form-input director-profile-editor"
-                    aria-label={`Nội dung ${activeProfileMeta.filename}`}
+                    aria-label={t('Nội dung {filename}', '{filename} content', { filename: activeProfileMeta.filename })}
                     value={directorProfile[activeProfileMeta.key]}
                     maxLength={MAX_DIRECTOR_PROFILE_DOC_CHARS}
                     rows={12}
@@ -919,7 +1134,10 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
 
                   <div className="director-profile-meta-row">
                     <span className="input-hint">
-                      Áp dụng trực tiếp ở lượt nhắn kế tiếp · Các quy tắc an toàn & cổng duyệt render luôn được bảo vệ.
+                      {t(
+                        'Áp dụng trực tiếp ở lượt nhắn kế tiếp · Các quy tắc an toàn & cổng duyệt render luôn được bảo vệ.',
+                        'Applies immediately on the next message · Safety rules and render approval gates always remain protected.',
+                      )}
                     </span>
                     <span className="director-profile-char-count">
                       {directorProfile[activeProfileMeta.key].length} / {MAX_DIRECTOR_PROFILE_DOC_CHARS}
@@ -938,13 +1156,49 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             {/* 3. TAB CANVAS & THEME */}
             {activeTab === 'canvas' && (
               <div className="settings-section" style={{ minWidth: 0 }}>
-                <h3 className="section-heading">Tùy chỉnh Giao diện Canvas & Chủ đề (Theme)</h3>
-                <p className="section-tip">Chọn FlowGraph Dark hoặc FlowGraph Light. Bố cục và thao tác giữ nguyên ở cả hai chế độ.</p>
+                <h3 className="section-heading">
+                  {t('Tùy chỉnh Giao diện Canvas & Chủ đề (Theme)', 'Canvas Appearance, Language & Theme')}
+                </h3>
+                <p className="section-tip">
+                  {t(
+                    'Chọn FlowGraph Dark hoặc FlowGraph Light. Bố cục và thao tác giữ nguyên ở cả hai chế độ.',
+                    'Choose FlowGraph Dark or FlowGraph Light, or switch interface language. Layout and controls stay consistent across modes.',
+                  )}
+                </p>
 
                 <div className="form-group" style={{ minWidth: 0 }}>
-                  <label className="form-label">Chủ đề giao diện (Theme)</label>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                      <span className="form-label" style={{ display: 'block', marginBottom: 2 }}>
+                        {t('Ngôn ngữ giao diện', 'Interface Language')}
+                      </span>
+                      <span className="input-hint" style={{ lineHeight: 1.45 }}>
+                        {t(
+                          'Chuyển đổi trực tiếp giữa Tiếng Việt và Tiếng Anh cho toàn bộ Studio và Sidepanel.',
+                          'Switch instantly between Vietnamese and English across Studio and Sidepanel.',
+                        )}
+                      </span>
+                    </div>
+                    <LanguageToggle
+                      value={lang}
+                      onChange={(nextLang) => update('language', nextLang)}
+                      ariaLabel={t('Ngôn ngữ giao diện', 'Interface language')}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-group" style={{ minWidth: 0 }}>
+                  <label className="form-label">{t('Chủ đề giao diện (Theme)', 'Appearance Theme')}</label>
                   <div className="theme-selector-grid theme-selector-grid-2">
-                    {THEME_DEFINITIONS.map((th) => (
+                    {themeOptions.map((th) => (
                       <button
                         type="button"
                         key={th.id}
@@ -966,7 +1220,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
 
                 <div className="form-row" style={{ flexWrap: 'wrap' }}>
                   <div className="form-group flex-1" style={{ minWidth: 180 }}>
-                    <label className="form-label" htmlFor="settings-edge-type">Kiểu đường nối dây (Edge Style)</label>
+                    <label className="form-label" htmlFor="settings-edge-type">
+                      {t('Kiểu đường nối dây (Edge Style)', 'Edge Style')}
+                    </label>
                     <select
                       id="settings-edge-type"
                       className="form-select"
@@ -974,14 +1230,16 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       value={form.edgeType}
                       onChange={(e) => update('edgeType', e.target.value as FlowGraphSettings['edgeType'])}
                     >
-                      <option value="bezier">Cubic Bezier (Đường cong mềm mại)</option>
-                      <option value="step">Step Curve (Đường vuông góc né node)</option>
-                      <option value="straight">Straight Line (Đường thẳng trực tiếp)</option>
+                      <option value="bezier">{t('Cubic Bezier (Đường cong mềm mại)', 'Cubic Bezier (Smooth curve)')}</option>
+                      <option value="step">{t('Step Curve (Đường vuông góc né node)', 'Step Curve (Right-angle routing)')}</option>
+                      <option value="straight">{t('Straight Line (Đường thẳng trực tiếp)', 'Straight Line (Direct path)')}</option>
                     </select>
                   </div>
 
                   <div className="form-group flex-1" style={{ minWidth: 180 }}>
-                    <label className="form-label" htmlFor="settings-grid-size">Kích thước bước lưới (Grid Size)</label>
+                    <label className="form-label" htmlFor="settings-grid-size">
+                      {t('Kích thước bước lưới (Grid Size)', 'Grid Size')}
+                    </label>
                     <select
                       id="settings-grid-size"
                       className="form-select"
@@ -989,9 +1247,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       value={form.gridSize}
                       onChange={(e) => update('gridSize', Number(e.target.value))}
                     >
-                      <option value={15}>15px (Mịn)</option>
-                      <option value={20}>20px (Tiêu chuẩn)</option>
-                      <option value={30}>30px (Rộng)</option>
+                      <option value={15}>{t('15px (Mịn)', '15px (Fine)')}</option>
+                      <option value={20}>{t('20px (Tiêu chuẩn)', '20px (Standard)')}</option>
+                      <option value={30}>{t('30px (Rộng)', '30px (Wide)')}</option>
                     </select>
                   </div>
                 </div>
@@ -1004,7 +1262,12 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       checked={form.gridSnap}
                       onChange={(e) => update('gridSnap', e.target.checked)}
                     />
-                    <span>Hít theo lưới (Snap to Grid) khi kéo thả node trên Canvas</span>
+                    <span>
+                      {t(
+                        'Hít theo lưới (Snap to Grid) khi kéo thả node trên Canvas',
+                        'Snap to Grid when dragging nodes on Canvas',
+                      )}
+                    </span>
                   </label>
                 </div>
 
@@ -1016,7 +1279,12 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       checked={form.autoSave}
                       onChange={(e) => update('autoSave', e.target.checked)}
                     />
-                    <span>Tự động lưu trạng thái Canvas vào bộ nhớ trình duyệt</span>
+                    <span>
+                      {t(
+                        'Tự động lưu trạng thái Canvas vào bộ nhớ trình duyệt',
+                        'Automatically save Canvas state to browser storage',
+                      )}
+                    </span>
                   </label>
                 </div>
               </div>
@@ -1025,42 +1293,59 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
             {/* 4. TAB RUNTIME & DEBUG */}
             {activeTab === 'runtime' && (
               <div className="settings-section" style={{ minWidth: 0 }}>
-                <h3 className="section-heading">Quản trị Hệ thống, Bộ nhớ đệm & Bắt lỗi</h3>
-                <label className="checkbox-label" style={{ alignItems: 'flex-start', lineHeight: 1.45 }}>
-                  <input type="checkbox" style={{ flexShrink: 0, marginTop: 2 }} checked={form.flowUiPipeline === true}
-                    onChange={(e) => update('flowUiPipeline', e.target.checked)} />
-                  <span>Gửi nối tiếp cảnh video độc lập (T2V, Reference, I2V — tối đa 2 cảnh đang render; ô nhập vẫn dùng tuần tự)</span>
-                </label>
+                <h3 className="section-heading">
+                  {t('Quản trị Hệ thống, Bộ nhớ đệm & Bắt lỗi', 'System, Storage & Diagnostics')}
+                </h3>
                 <label className="checkbox-label" style={{ alignItems: 'flex-start', lineHeight: 1.45 }}>
                   <input type="checkbox" style={{ flexShrink: 0, marginTop: 2 }} checked={form.pauseAfterImageStage === true}
                     onChange={(e) => update('pauseAfterImageStage', e.target.checked)} />
-                  <span>Dừng sau bước tạo ảnh (Stage 1) để duyệt tạo hình Anchor trước khi tạo video</span>
+                  <span>
+                    {t(
+                      'Dừng sau bước tạo ảnh (Stage 1) để duyệt tạo hình Anchor trước khi tạo video',
+                      'Pause after image generation (Stage 1) to review Anchor visuals before generating video',
+                    )}
+                  </span>
                 </label>
                 <label className="checkbox-label" style={{ alignItems: 'flex-start', lineHeight: 1.45 }}>
                   <input type="checkbox" style={{ flexShrink: 0, marginTop: 2 }} checked={form.directorFullAutopilot === true}
                     onChange={(e) => update('directorFullAutopilot', e.target.checked)} />
-                  <span>{`AI Director Full Autopilot (mở toàn bộ ${DIRECTOR_TOOL_COUNT} công cụ, tự duyệt thay thế canvas và tự chạy render tạo video)`}</span>
+                  <span>
+                    {t(
+                      'AI Director Full Autopilot (mở toàn bộ {count} công cụ, tự duyệt thay thế canvas và tự chạy render tạo video)',
+                      'AI Director Full Autopilot (unlocks all {count} tools, auto-approves canvas replacements, and runs video rendering automatically)',
+                      { count: DIRECTOR_TOOL_COUNT },
+                    )}
+                  </span>
                 </label>
-                <p className="section-tip">Theo dõi dung lượng, xóa cache và bật nhật ký chi tiết chuỗi workflow.</p>
+                <p className="section-tip">
+                  {t(
+                    'Theo dõi dung lượng, xóa cache và bật nhật ký chi tiết chuỗi workflow.',
+                    'Monitor storage usage, clear cache, and enable detailed workflow run logs.',
+                  )}
+                </p>
 
                 <div className="system-status-box">
                   <div className="status-row" style={{ minWidth: 0, flexWrap: 'wrap' }}>
-                    <span>Trạng thái bộ nhớ tạm:</span>
+                    <span>{t('Trạng thái bộ nhớ tạm:', 'Local storage status:')}</span>
                     <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{cacheSize}</strong>
                   </div>
                   {!clearCacheConfirm ? (
                     <button
                       type="button"
                       className="fg-btn fg-btn-danger-outline"
-                      onClick={() => { setClearCacheConfirm(true); setCacheMessage(''); }}
+                      onClick={() => { setClearCacheConfirm(true); setCacheMessageState(null); }}
                     >
-                      <Trash2 size={14} aria-hidden="true" /> Xóa lịch sử chạy
+                      <Trash2 size={14} aria-hidden="true" /> {t('Xóa lịch sử chạy', 'Clear run history')}
                     </button>
                   ) : (
                     <div className="settings-confirm-row" role="alert" style={{ flexWrap: 'wrap' }}>
-                      <span>Xóa toàn bộ lịch sử chạy đã lưu trên máy?</span>
-                      <button type="button" className="fg-btn" onClick={() => setClearCacheConfirm(false)}>Hủy</button>
-                      <button type="button" className="fg-btn fg-btn-danger" onClick={handleClearCache}>Xóa</button>
+                      <span>{t('Xóa toàn bộ lịch sử chạy đã lưu trên máy?', 'Delete all locally saved run history?')}</span>
+                      <button type="button" className="fg-btn" onClick={() => setClearCacheConfirm(false)}>
+                        {t('Hủy', 'Cancel')}
+                      </button>
+                      <button type="button" className="fg-btn fg-btn-danger" onClick={handleClearCache}>
+                        {t('Xóa', 'Delete')}
+                      </button>
                     </div>
                   )}
                   {cacheMessage ? <div className="settings-inline-status" role="status" style={{ overflowWrap: 'anywhere' }}>{cacheMessage}</div> : null}
@@ -1074,20 +1359,12 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       checked={form.enableDebugLogs}
                       onChange={(e) => update('enableDebugLogs', e.target.checked)}
                     />
-                    <span>Lưu lịch sử chạy workflow trên thiết bị (không lưu URL xác thực hoặc khóa API)</span>
-                  </label>
-                </div>
-                <DeveloperModeToggle />
-
-                <div className="checkbox-row">
-                  <label className="checkbox-label" style={{ alignItems: 'flex-start', lineHeight: 1.45 }}>
-                    <input
-                      type="checkbox"
-                      style={{ flexShrink: 0, marginTop: 2 }}
-                      checked={form.skipExperimentalPrompt}
-                      onChange={(e) => update('skipExperimentalPrompt', e.target.checked)}
-                    />
-                    <span>Tự động chấp nhận modal cảnh báo tính năng thử nghiệm (Run anyway)</span>
+                    <span>
+                      {t(
+                        'Lưu lịch sử chạy workflow trên thiết bị (không lưu URL xác thực hoặc khóa API)',
+                        'Save workflow run history on this device (never stores auth URLs or API keys)',
+                      )}
+                    </span>
                   </label>
                 </div>
               </div>
@@ -1097,7 +1374,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
         <div className="settings-save-footer" role="status">
           {saveError
             ? <span style={{ color: 'var(--danger, #ef4444)' }}>{saveError}</span>
-            : <><Check size={14} aria-hidden="true" /> Thay đổi được lưu tự động.</>}
+            : <><Check size={14} aria-hidden="true" /> {t('Thay đổi được lưu tự động.', 'Changes are saved automatically.')}</>}
         </div>
       </div>
     </div>

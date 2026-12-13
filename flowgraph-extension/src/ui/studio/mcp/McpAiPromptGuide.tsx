@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Sparkles, Lock, ShieldOff } from 'lucide-react';
 import { DEFAULT_MCP_BRIDGE_URL } from './mcpBridgeProtocol';
+import { t as translate, useLanguage } from '../../i18n';
 
 export interface DerivedMcpEndpoints {
   wsUrl: string;
@@ -61,7 +62,7 @@ export function buildMcpJsonSnippet(opts: {
             },
           },
         },
-        'streamable-http (không xác thực)': {
+        [translate('streamable-http (không xác thực)', 'streamable-http (no auth)')]: {
           mcpServers: {
             'flowgraph-studio-http': {
               url: httpMcpUrl,
@@ -76,7 +77,10 @@ export function buildMcpJsonSnippet(opts: {
 
   return JSON.stringify(
     {
-      'stdio (Claude Desktop / Cursor / Antigravity có Token)': {
+      [translate(
+        'stdio (Claude Desktop / Cursor / Antigravity có Token)',
+        'stdio (Claude Desktop / Cursor / Antigravity with Token)',
+      )]: {
         mcpServers: {
           'flowgraph-studio': {
             command: 'node',
@@ -94,7 +98,7 @@ export function buildMcpJsonSnippet(opts: {
           },
         },
       },
-      'streamable-http (có Bearer Token)': {
+      [translate('streamable-http (có Bearer Token)', 'streamable-http (with Bearer Token)')]: {
         mcpServers: {
           'flowgraph-studio-remote': {
             url: httpMcpUrl,
@@ -120,39 +124,88 @@ export function buildMcpAiConnectionPrompt(opts: {
 
   if (!opts.authEnabled) {
     return [
-      'Hãy kết nối và điều khiển FlowGraph Studio qua MCP Server ở chế độ KHÔNG BẬT XÁC THỰC (local):',
+      translate(
+        'Hãy kết nối và điều khiển FlowGraph Studio qua MCP Server ở chế độ KHÔNG BẬT XÁC THỰC (local):',
+        'Connect and control FlowGraph Studio via the MCP Server in UNAUTHENTICATED (local) mode:',
+      ),
       '',
-      '1. Trên FlowGraph Studio (Chrome):',
-      `   - URL Studio Bridge: ${wsUrl}`,
-      '   - Đã TẮT checkbox xác thực Bearer Token (`MCP_AUTH_ENABLED=false`).',
-      '   - Trên thanh AI Director, chuyển nút gạt sang tab [MCP] để mở cầu nối WebSocket (Chat AI tự khóa).',
+      translate('1. Trên FlowGraph Studio (Chrome):', '1. In FlowGraph Studio (Chrome):'),
+      translate('   - URL Studio Bridge: {wsUrl}', '   - Studio Bridge URL: {wsUrl}', { wsUrl }),
+      translate(
+        '   - Đã TẮT checkbox xác thực Bearer Token (`MCP_AUTH_ENABLED=false`).',
+        '   - Bearer Token authentication checkbox is OFF (`MCP_AUTH_ENABLED=false`).',
+      ),
+      translate(
+        '   - Trên thanh AI Director, chuyển nút gạt sang tab [MCP] để mở cầu nối WebSocket (Chat AI tự khóa).',
+        '   - In the AI Director bar, switch the toggle to the [MCP] tab to open the WebSocket bridge (AI Chat pauses automatically).',
+      ),
       '',
-      '2. Cấu hình MCP client (chọn 1 trong 2 transport):',
-      `   - Local stdio: chạy \`node e:/Flow_veo/flowgraph-extension/mcp-server/dist/index.js --transport stdio\` với \`MCP_AUTH_ENABLED=false\`.`,
-      `   - Streamable HTTP: chạy \`npm --prefix e:/Flow_veo/flowgraph-extension/mcp-server run start:http\` rồi kết nối URL \`${httpMcpUrl}\` (Host: ${host}, Port: ${port}, không cần header Authorization).`,
+      translate(
+        '2. Cấu hình MCP client (chọn 1 trong 2 transport):',
+        '2. Configure your MCP client (choose 1 of 2 transports):',
+      ),
+      translate(
+        '   - Local stdio: chạy `node e:/Flow_veo/flowgraph-extension/mcp-server/dist/index.js --transport stdio` với `MCP_AUTH_ENABLED=false`.',
+        '   - Local stdio: run `node e:/Flow_veo/flowgraph-extension/mcp-server/dist/index.js --transport stdio` with `MCP_AUTH_ENABLED=false`.',
+      ),
+      translate(
+        '   - Streamable HTTP: chạy `npm --prefix e:/Flow_veo/flowgraph-extension/mcp-server run start:http` rồi kết nối URL `{httpMcpUrl}` (Host: {host}, Port: {port}, không cần header Authorization).',
+        '   - Streamable HTTP: run `npm --prefix e:/Flow_veo/flowgraph-extension/mcp-server run start:http` and connect to `{httpMcpUrl}` (Host: {host}, Port: {port}, no Authorization header required).',
+        { httpMcpUrl, host, port },
+      ),
       '',
       jsonConfig,
       '',
-      '3. Sau khi kết nối, gọi tool `get_studio_connection_status` trước để xác nhận `bridgeConnected: true` và `controlMode: "mcp"`, sau đó mới gọi các công cụ tạo/sửa workflow hoặc QC trên FlowGraph.',
+      translate(
+        '3. Sau khi kết nối, gọi tool `get_studio_connection_status` trước để xác nhận `bridgeConnected: true` và `controlMode: "mcp"`, sau đó mới gọi các công cụ tạo/sửa workflow hoặc QC trên FlowGraph.',
+        '3. Once connected, call `get_studio_connection_status` first to verify `bridgeConnected: true` and `controlMode: "mcp"`, then invoke workflow editing or QC tools on FlowGraph.',
+      ),
     ].join('\n');
   }
 
   return [
-    'Hãy kết nối và điều khiển FlowGraph Studio qua MCP Server ở chế độ CÓ XÁC THỰC BEARER TOKEN:',
+    translate(
+      'Hãy kết nối và điều khiển FlowGraph Studio qua MCP Server ở chế độ CÓ XÁC THỰC BEARER TOKEN:',
+      'Connect and control FlowGraph Studio via the MCP Server in BEARER TOKEN AUTHENTICATED mode:',
+    ),
     '',
-    '1. Trên FlowGraph Studio (Chrome):',
-    `   - URL Studio Bridge: ${wsUrl}`,
-    '   - Đã BẬT xác thực Bearer Token (`MCP_AUTH_ENABLED=true`).',
-    `   - Token dùng cho cả Studio Bridge và MCP Server: ${opts.tokenValue}`,
-    '   - Trên thanh AI Director, chuyển nút gạt sang tab [MCP] để xác thực và kết nối WebSocket.',
+    translate('1. Trên FlowGraph Studio (Chrome):', '1. In FlowGraph Studio (Chrome):'),
+    translate('   - URL Studio Bridge: {wsUrl}', '   - Studio Bridge URL: {wsUrl}', { wsUrl }),
+    translate(
+      '   - Đã BẬT xác thực Bearer Token (`MCP_AUTH_ENABLED=true`).',
+      '   - Bearer Token authentication is ON (`MCP_AUTH_ENABLED=true`).',
+    ),
+    translate(
+      '   - Token dùng cho cả Studio Bridge và MCP Server: {tokenValue}',
+      '   - Token shared by Studio Bridge and MCP Server: {tokenValue}',
+      { tokenValue: opts.tokenValue },
+    ),
+    translate(
+      '   - Trên thanh AI Director, chuyển nút gạt sang tab [MCP] để xác thực và kết nối WebSocket.',
+      '   - In the AI Director bar, switch the toggle to the [MCP] tab to authenticate and connect WebSocket.',
+    ),
     '',
-    '2. Cấu hình MCP client (bắt buộc truyền đúng Token):',
-    `   - Local stdio: chạy \`node e:/Flow_veo/flowgraph-extension/mcp-server/dist/index.js --transport stdio\` với \`MCP_AUTH_ENABLED=true\` và \`MCP_AUTH_TOKEN=${opts.tokenValue}\`.`,
-    `   - Streamable HTTP / Remote VPS: kết nối \`${httpMcpUrl}\` (Host: ${host}, Port: ${port}) kèm header HTTP \`Authorization: Bearer ${opts.tokenValue}\`.`,
+    translate(
+      '2. Cấu hình MCP client (bắt buộc truyền đúng Token):',
+      '2. Configure your MCP client (must pass the matching Token):',
+    ),
+    translate(
+      '   - Local stdio: chạy `node e:/Flow_veo/flowgraph-extension/mcp-server/dist/index.js --transport stdio` với `MCP_AUTH_ENABLED=true` và `MCP_AUTH_TOKEN={tokenValue}`.',
+      '   - Local stdio: run `node e:/Flow_veo/flowgraph-extension/mcp-server/dist/index.js --transport stdio` with `MCP_AUTH_ENABLED=true` and `MCP_AUTH_TOKEN={tokenValue}`.',
+      { tokenValue: opts.tokenValue },
+    ),
+    translate(
+      '   - Streamable HTTP / Remote VPS: kết nối `{httpMcpUrl}` (Host: {host}, Port: {port}) kèm header HTTP `Authorization: Bearer {tokenValue}`.',
+      '   - Streamable HTTP / Remote VPS: connect to `{httpMcpUrl}` (Host: {host}, Port: {port}) with HTTP header `Authorization: Bearer {tokenValue}`.',
+      { httpMcpUrl, host, port, tokenValue: opts.tokenValue },
+    ),
     '',
     jsonConfig,
     '',
-    '3. Lưu ý bảo mật: không in lại Token ra phản hồi hoặc log. Gọi `get_studio_connection_status` đầu tiên để kiểm tra `bridgeConnected: true` và `controlMode: "mcp"` trước khi thao tác canvas.',
+    translate(
+      '3. Lưu ý bảo mật: không in lại Token ra phản hồi hoặc log. Gọi `get_studio_connection_status` đầu tiên để kiểm tra `bridgeConnected: true` và `controlMode: "mcp"` trước khi thao tác canvas.',
+      '3. Security note: never echo the Token in replies or logs. Call `get_studio_connection_status` first to confirm `bridgeConnected: true` and `controlMode: "mcp"` before mutating the canvas.',
+    ),
   ].join('\n');
 }
 
@@ -169,6 +222,7 @@ export const McpAiPromptGuide: React.FC<McpAiPromptGuideProps> = ({
   authToken,
   showToken,
 }) => {
+  const { t } = useLanguage();
   const [tabState, setTabState] = useState<{ authSync: boolean; tab: 'unauth' | 'auth' }>({
     authSync: authEnabled,
     tab: authEnabled ? 'auth' : 'unauth',
@@ -189,9 +243,9 @@ export const McpAiPromptGuide: React.FC<McpAiPromptGuideProps> = ({
   const maskedTokenForPreview = trimmedToken
     ? showToken
       ? trimmedToken
-      : '<MCP_AUTH_TOKEN_ĐÃ_ẨN>'
-    : '<CHƯA_TẠO_MCP_AUTH_TOKEN>';
-  const clipboardTokenValue = trimmedToken || '<DÁN_MCP_AUTH_TOKEN_VÀO_ĐÂY>';
+      : t('<MCP_AUTH_TOKEN_ĐÃ_ẨN>', '<MCP_AUTH_TOKEN_HIDDEN>')
+    : t('<CHƯA_TẠO_MCP_AUTH_TOKEN>', '<MCP_AUTH_TOKEN_NOT_SET>');
+  const clipboardTokenValue = trimmedToken || t('<DÁN_MCP_AUTH_TOKEN_VÀO_ĐÂY>', '<PASTE_MCP_AUTH_TOKEN_HERE>');
 
   const isAuthTab = activeTab === 'auth';
   const previewText = buildMcpAiConnectionPrompt({
@@ -228,12 +282,12 @@ export const McpAiPromptGuide: React.FC<McpAiPromptGuideProps> = ({
       <div className="mcp-ai-guide-top">
         <div className="mcp-ai-guide-title-row">
           <Sparkles size={14} aria-hidden="true" />
-          <strong>Prompt hướng dẫn AI kết nối MCP</strong>
+          <strong>{t('Prompt hướng dẫn AI kết nối MCP', 'AI Prompt Guide for MCP Connection')}</strong>
         </div>
         <div
           className="mcp-ai-guide-tabs"
           role="tablist"
-          aria-label="Chọn kịch bản prompt hướng dẫn AI kết nối MCP"
+          aria-label={t('Chọn kịch bản prompt hướng dẫn AI kết nối MCP', 'Select MCP AI connection prompt scenario')}
         >
           <button
             type="button"
@@ -243,7 +297,7 @@ export const McpAiPromptGuide: React.FC<McpAiPromptGuideProps> = ({
             onClick={() => setTabState({ authSync: authEnabled, tab: 'unauth' })}
           >
             <ShieldOff size={12} aria-hidden="true" />
-            <span>Không bật xác thực</span>
+            <span>{t('Không bật xác thực', 'Without auth')}</span>
           </button>
           <button
             type="button"
@@ -253,18 +307,24 @@ export const McpAiPromptGuide: React.FC<McpAiPromptGuideProps> = ({
             onClick={() => setTabState({ authSync: authEnabled, tab: 'auth' })}
           >
             <Lock size={12} aria-hidden="true" />
-            <span>Khi bật xác thực</span>
+            <span>{t('Khi bật xác thực', 'With auth')}</span>
           </button>
         </div>
       </div>
 
       <p className="input-hint mcp-ai-guide-desc">
         {isAuthTab
-          ? 'Dán prompt dưới cho AI (Antigravity / Claude / Cursor) khi bật MCP_AUTH_ENABLED=true. Token thực được giữ ẩn trên màn hình khi nút mắt đang tắt, và tự điền khi bấm Sao chép.'
-          : 'Dán prompt dưới cho AI (Antigravity / Claude / Cursor) để kết nối nhanh ở chế độ local không yêu cầu Bearer Token.'}
+          ? t(
+            'Dán prompt dưới cho AI (Antigravity / Claude / Cursor) khi bật MCP_AUTH_ENABLED=true. Token thực được giữ ẩn trên màn hình khi nút mắt đang tắt, và tự điền khi bấm Sao chép.',
+            'Paste the prompt below into your AI client (Antigravity / Claude / Cursor) when MCP_AUTH_ENABLED=true. The real token stays hidden on screen while the eye toggle is off and is filled automatically on Copy.',
+          )
+          : t(
+            'Dán prompt dưới cho AI (Antigravity / Claude / Cursor) để kết nối nhanh ở chế độ local không yêu cầu Bearer Token.',
+            'Paste the prompt below into your AI client (Antigravity / Claude / Cursor) for quick local connection without a Bearer Token.',
+          )}
       </p>
 
-      <pre className="mcp-ai-guide-pre" aria-label="Nội dung prompt hướng dẫn AI kết nối MCP">
+      <pre className="mcp-ai-guide-pre" aria-label={t('Nội dung prompt hướng dẫn AI kết nối MCP', 'MCP AI connection prompt content')}>
         {previewText}
       </pre>
 
@@ -275,7 +335,7 @@ export const McpAiPromptGuide: React.FC<McpAiPromptGuideProps> = ({
           onClick={() => void handleCopy('prompt')}
         >
           {copiedKind === 'prompt' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-          <span>{copiedKind === 'prompt' ? 'Đã sao chép Prompt' : 'Sao chép Prompt cho AI'}</span>
+          <span>{copiedKind === 'prompt' ? t('Đã sao chép Prompt', 'Copied Prompt') : t('Sao chép Prompt cho AI', 'Copy AI Prompt')}</span>
         </button>
         <button
           type="button"
@@ -283,7 +343,7 @@ export const McpAiPromptGuide: React.FC<McpAiPromptGuideProps> = ({
           onClick={() => void handleCopy('json')}
         >
           {copiedKind === 'json' ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
-          <span>{copiedKind === 'json' ? 'Đã sao chép JSON' : 'Sao chép JSON mcpServers'}</span>
+          <span>{copiedKind === 'json' ? t('Đã sao chép JSON', 'Copied JSON') : t('Sao chép JSON mcpServers', 'Copy mcpServers JSON')}</span>
         </button>
       </div>
     </div>

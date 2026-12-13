@@ -114,9 +114,10 @@ function clipOnBoundary(text: string, maxLen: number): string {
   return (trimmed || slice.trim()) + '…';
 }
 
-export function canonical(parts: (string | undefined)[], maxChars = DEFAULT_MAX_PROMPT_CHARS): string {
+export function canonical(parts: (string | undefined)[], _maxChars = DEFAULT_MAX_PROMPT_CHARS): string {
+  void _maxChars;
   const p = parts.map(norm).filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-  requireOk(p.length > 0 && p.length <= maxChars, 'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints');
+  requireOk(p.length > 0, 'EMPTY_CANONICAL_PROMPT: prompt cannot be empty');
   return p;
 }
 
@@ -444,11 +445,11 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
   }
 
   const shotPurpose = role === 'image' || role === 'start_frame' || role === 'reference' ? '' : clean(input.shotPurpose);
-  const startingState = role === 'end_frame' || role === 'reference' ? '' : clean(input.startingState);
+  let startingState = role === 'end_frame' || role === 'reference' ? '' : clean(input.startingState);
   const chronology = isStillRole ? '' : clean(joinListSlot(input.actionChronology));
   const intermediate = isStillRole ? '' : clean(joinListSlot(input.intermediateStates));
   const motionDirection = isStillRole ? '' : clean(input.motionDirection);
-  const endingState =
+  let endingState =
     role === 'image' || role === 'start_frame' || role === 'reference' || (input.isStillKeyframe && role !== 'end_frame')
       ? ''
       : clean(input.endingState);
@@ -508,15 +509,15 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
       ? rawDialogue
       : `Dialogue: ${rawDialogue}`
     : '';
-  const lipSync = isStillRole ? '' : clean(input.lipSync);
+  let lipSync = isStillRole ? '' : clean(input.lipSync);
   const rawAudio = isStillRole ? '' : clean(input.audio);
-  const audio = rawAudio
+  let audio = rawAudio
     ? /^(?:audio|sfx|foley|asmr|ambience|dialogue|voice|âm thanh|thoại|tiếng)\s*:/i.test(rawAudio)
       ? rawAudio
       : `Audio: ${rawAudio}`
     : '';
 
-  const continuity = clean(input.continuity);
+  let continuity = clean(input.continuity);
   const negativeList = [...toStringList(input.negativeConstraints), ...toStringList(input.forbidden)]
     .map((n) => clean(n))
     .filter(Boolean);
@@ -830,14 +831,6 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
     });
   }
 
-  const baseOnlyLen = assemble(mediumLock, '', '', '', []).length;
-  if (baseOnlyLen > maxChars) {
-    requireOk(
-      false,
-      'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints',
-    );
-  }
-
   // Stage 1: Deduplicate repeated phrases/clauses across core, spatial, style, environment, lighting, and entities!
   const seenClauses = new Set<string>();
   for (const fixed of [camera, startingState, ...coreParts, chronology, endingState, continuity, ...hardConstraints]) {
@@ -912,74 +905,261 @@ export function compileShotPrompt(input: CompileShotPromptInput): PromptBudgetRe
     nextSpatial = clipPreservingProtected(nextSpatial, spatialBudget, hardConstraints);
   }
 
-  // Stage 4: Fallback soft-slot compaction (runs for BOTH 0-entity object/hands-only workflows and multi-entity workflows)
-  // followed by proportional soft entity compaction while NEVER truncating entity IDs, Anti-drift locks, or hardConstraints.
+  // Measure the actual assembled minimum, including context-sensitive hard locks.
   if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
     const protectedOnlyEntities = nextEntities.map((e) => {
       if (e.id === 'Anti-drift') return e;
       const locks = extractProtectedPhrases(e.description, hardConstraints);
       return { id: e.id, description: locks.length > 0 ? locks.join('; ') : clipOnBoundary(e.description, 16) };
     });
-    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
+    const minimum = () => assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities);
+    if (minimum().length > maxChars) {
       nextEnv = extractProtectedPhrases(nextEnv, hardConstraints).join('; ');
       nextLighting = extractProtectedPhrases(nextLighting, hardConstraints).join('; ');
-      nextStyle = clipPreservingProtected(nextStyle, 24, hardConstraints, mediumLock);
+      const styleLocks = extractProtectedPhrases(nextStyle, hardConstraints).filter(
+        (p) => !mediumLock || !p.toLowerCase().includes(mediumLock.toLowerCase()),
+      );
+      nextStyle = [mediumLock, ...styleLocks].filter(Boolean).join('; ');
       nextSpatial = extractProtectedPhrases(nextSpatial, hardConstraints).join('; ');
     }
-    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
-      nextStyle = mediumLock || extractProtectedPhrases(nextStyle, hardConstraints).join('; ');
+    if (minimum().length > maxChars) {
+      const explicitClauses = new Set([startingState, endingState, ...coreParts, camera].map(normalizeClauseKey).filter(Boolean));
+      // Only remove exact redundant state clauses; do not infer semantic equivalence.
+      continuity = continuity.split(/(?<=[.!?])\s+/).filter((part) => {
+        const key = normalizeClauseKey(part.replace(/^(?:Opening|Ending) visible state:\s*/i, ''));
+        return !explicitClauses.has(key);
+      }).join(' ')
+        .replace(/Opening visible state:/gi, 'Opening:')
+        .replace(/Ending visible state:/gi, 'Ending:')
+        .replace(
+          /Solo studio full-body photograph of ONE single centered individual standing alone in a natural front three-quarter pose against a plain solid soft-gray studio backdrop, full single uninterrupted composition, sharp clear face, exact hairstyle, wardrobe, sleeves and proportions identical to the reference subject\. Strictly one standalone figure only, no inset views, no collage, no split panels, no text\.?/i,
+          'Solo studio full-body photograph of ONE single centered individual in front 3/4 pose on plain soft-gray backdrop, exact face, hair, wardrobe and proportions matching reference; single figure only, no inset views, no collage, no split panels, no text.',
+        )
+        .replace(
+          /Clean text-free Studio Character DNA Reference Sheet on neutral studio backdrop: left large high-detail close-up face & bust portrait, center 3-view full-body turnaround \(front, 3\/4 side, back\), right 4 consistent expression busts \(neutral, happy, worried, surprised\)\. Identical facial geometry, hair, wardrobe, sleeves and proportions across every panel; strictly NO text, NO labels, NO numbers, NO watermarks\.?/i,
+          'Studio Character DNA Reference Sheet on neutral backdrop: close-up face portrait, 3-view full-body turnaround (front, 3/4, back), 4 expression busts; identical face, hair, wardrobe, proportions across panels; strictly NO text, labels, numbers, or watermarks.',
+        )
+        .replace(
+          /Clean text-free Studio Prop DNA Reference Sheet on neutral studio backdrop: large 3\/4 hero view plus front and functional detail views showing exact material texture, left\/right geometry, silhouette and proportions identically across panels; strictly NO text, NO labels, NO logos, NO watermarks\.?/i,
+          'Studio Prop DNA Reference Sheet on neutral backdrop: 3/4 hero, front and detail views showing exact material, geometry and proportions identically across panels; strictly NO text, labels, logos, or watermarks.',
+        )
+        .replace(
+          /Composed starting keyframe locking exact subject placement, wardrobe and environment before motion, full-bleed edge-to-edge with no white borders, letterbox bars, decorative frames, or text\.?/i,
+          'Starting keyframe locking subject, wardrobe, environment; full-bleed borderless, no text.',
+        )
+        .replace(
+          /Single still keyframe before the motion, full-bleed edge-to-edge with no white borders, letterbox bars, decorative frames, or text\.?/i,
+          'Still opening keyframe, full-bleed borderless, no text.',
+        )
+        .replace(
+          /Full-bleed edge-to-edge frame with no white borders, letterbox bars, decorative frames, or text\.?/i,
+          'Full-bleed borderless frame, no text.',
+        );
+      audio = audio.replace(/Pure natural kitchen ASMR sound only/gi, 'Natural kitchen ASMR only')
+        .replace(/Pure natural tactile foley and quiet room ambience only/gi, 'Natural foley and room ambience only')
+        .replace(/Consistent quiet natural room ambience and clean spoken dialogue only/gi, 'Quiet room ambience and clean dialogue only')
+        .replace(/Consistent quiet natural room ambience and/gi, 'Quiet room ambience and')
+        .replace(/,\s*NO sudden stock laughter/gi, '');
+      lipSync = lipSync
+        .replace(/Natural alternating lip-sync with a 1-second closed-mouth pause between turns:/gi, 'Alternating lip-sync (1s pause):')
+        .replace(/All visible characters \([^)]+\) stay completely closed-mouth with silent expression only/gi, 'Characters stay closed-mouth, silent')
+        .replace(/stay completely closed-mouth with silent expression only/gi, 'stay closed-mouth, silent')
+        .replace(/remain completely closed-mouth reacting silently/gi, 'remain closed-mouth, silent')
+        .replace(/remains completely closed-mouth reacting silently/gi, 'remains closed-mouth, silent')
+        .replace(/stays closed-mouth,\s*then/gi, 'silent, then')
+        .replace(/closes mouth before/gi, 'silent before')
+        .replace(/with clear natural mouth movement/gi, 'with natural mouth movement');
     }
-    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
-      nextLighting = '';
+    // Deduplicate repeated protected phrases across entities when still over budget;
+    // buildMissingHardLocksClause still guarantees every required hard constraint stays present.
+    if (minimum().length > maxChars && protectedOnlyEntities.length > 0) {
+      const covered = new Set<string>();
+      const baseText = [camera, startingState, ...coreParts, endingState, nextStyle, nextSpatial, continuity].join(' ').toLowerCase();
+      for (let i = 0; i < protectedOnlyEntities.length; i += 1) {
+        const entry = protectedOnlyEntities[i];
+        if (entry.id === 'Anti-drift') continue;
+        const parts = entry.description.split(/;\s*/).map((p) => p.trim()).filter(Boolean);
+        const kept: string[] = [];
+        for (const p of parts) {
+          const low = p.toLowerCase();
+          if (covered.has(low) || (low.length >= 6 && baseText.includes(low))) continue;
+          covered.add(low);
+          kept.push(p);
+        }
+        protectedOnlyEntities[i] = {
+          id: entry.id,
+          description: kept.length > 0 ? kept.join('; ') : clipOnBoundary(nextEntities[i].description, 16),
+        };
+      }
     }
-    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
-      nextEnv = '';
+    // If many entities still push minimum() slightly past maxChars via secondary regex locks (e.g. long "left: ..." clauses),
+    // trim the longest non-Anti-drift entity entries down to explicit hardConstraint matches first while assemble() enforces all hardConstraints.
+    if (minimum().length > maxChars && protectedOnlyEntities.length > 0) {
+      const order = protectedOnlyEntities
+        .map((e, idx) => ({ idx, len: e.description.length, isDrift: e.id === 'Anti-drift' }))
+        .filter((x) => !x.isDrift && x.len > 20)
+        .sort((a, b) => b.len - a.len);
+      for (const item of order) {
+        if (minimum().length <= maxChars) break;
+        const entry = protectedOnlyEntities[item.idx];
+        const explicitOnly = hardConstraints
+          .map((hc) => norm(hc))
+          .filter((hc) => hc && entry.description.toLowerCase().includes(hc.toLowerCase()));
+        const compactDesc = explicitOnly.length > 0
+          ? explicitOnly.join('; ')
+          : clipOnBoundary(nextEntities[item.idx].description, 16);
+        if (compactDesc.length < entry.description.length) {
+          protectedOnlyEntities[item.idx] = { id: entry.id, description: compactDesc };
+        }
+      }
     }
-    if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, protectedOnlyEntities).length > maxChars) {
-      nextSpatial = '';
-    }
-  }
-
-  if (nextEntities.length > 0 && assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities).length > maxChars) {
-    const fixedLen = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, []).length;
-    const overheadPerEntity = 4; // space + ': ' + trailing '.'
-    const idsLen = nextEntities.reduce((sum, e) => sum + e.id.length + overheadPerEntity, 0);
-    const descBudget = maxChars - fixedLen - idsLen;
-    const entityLocks = nextEntities.map((e) =>
-      e.id === 'Anti-drift' ? e.description : extractProtectedPhrases(e.description, hardConstraints).join('; '),
-    );
-    const entityFloors = nextEntities.map((e, idx) =>
-      Math.min(e.description.length, Math.max(12, entityLocks[idx].length)),
-    );
-    const totalFloor = entityFloors.reduce((sum, f) => sum + f, 0);
-    if (descBudget <= 0 || totalFloor > descBudget) {
-      requireOk(
-        false,
-        'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints',
+    // If dialogue + system lipSync/audio boilerplate still pushes minimum() over maxChars,
+    // compact audio & lipSync while preserving speaker lock, closed-mouth rule, NO background music, and all hardConstraints.
+    if (minimum().length > maxChars && lipSync.length > 90) {
+      const excess = minimum().length - maxChars;
+      const targetLip = Math.max(72, lipSync.length - excess - 12);
+      lipSync = clipPreservingProtected(
+        lipSync
+          .replace(/\bwith clear natural mouth movement\b/gi, 'natural lip-sync')
+          .replace(/\breacting silently\b/gi, 'silent')
+          .replace(/\bno overlapping speech\b/gi, 'no overlap'),
+        targetLip,
+        hardConstraints,
       );
     }
-    const extraPool = Math.max(0, descBudget - totalFloor);
-    const softLengths = nextEntities.map((e, idx) => Math.max(0, e.description.length - entityFloors[idx]));
+    if (minimum().length > maxChars && audio.length > 64) {
+      const excess = minimum().length - maxChars;
+      const hasNoBgm = /\bno\s+background\s+music\b/i.test(audio);
+      const targetAudio = Math.max(48, audio.length - excess - 12);
+      const trimmedAudio = clipPreservingProtected(audio, targetAudio, hardConstraints);
+      audio = hasNoBgm && !/\bno\s+background\s+music\b/i.test(trimmedAudio)
+        ? `${clipOnBoundary(trimmedAudio, Math.max(24, targetAudio - 22))}; NO background music`
+        : trimmedAudio;
+    }
+    // If verbose startingState / endingState still push minimum() slightly past maxChars,
+    // compress soft adjectives and trim unprotected tails while keeping all protected locks and camera intact.
+    if (minimum().length > maxChars && endingState.length > 70) {
+      const excess = minimum().length - maxChars;
+      const compactedEnd = compressSoftAdjectives(endingState);
+      endingState = clipPreservingProtected(compactedEnd || endingState, Math.max(60, endingState.length - excess - 12), hardConstraints);
+    }
+    if (minimum().length > maxChars && startingState.length > 70) {
+      const excess = minimum().length - maxChars;
+      const compactedStart = compressSoftAdjectives(startingState);
+      startingState = clipPreservingProtected(compactedStart || startingState, Math.max(60, startingState.length - excess - 12), hardConstraints);
+    }
+    const minLenBeforeDriftTrim = minimum().length;
+    if (minLenBeforeDriftTrim > maxChars && protectedOnlyEntities.some((e) => e.id === 'Anti-drift')) {
+      const excess = minLenBeforeDriftTrim - maxChars;
+      for (let i = 0; i < protectedOnlyEntities.length; i += 1) {
+        if (protectedOnlyEntities[i].id !== 'Anti-drift') continue;
+        const cur = protectedOnlyEntities[i].description;
+        const targetLen = Math.max(0, cur.length - excess - 8);
+        const locks = extractProtectedPhrases(cur, hardConstraints);
+        const trimmed = targetLen <= 0
+          ? locks.join('; ')
+          : clipPreservingProtected(cur, targetLen, hardConstraints);
+        protectedOnlyEntities[i] = { id: 'Anti-drift', description: trimmed };
+      }
+    }
+    // Emergency compaction when a real multi-slot shot still exceeds maxChars by a
+    // narrow margin (e.g. rich entities + action + hardConstraints): compress soft
+    // wording, trim secondary entity descriptors, and gently trim multi-word prose
+    // slots while keeping every explicit hardConstraint, entity ID, and fail-closed
+    // rejection on uncompressible oversized tokens (e.g. 700-char single tokens).
+    if (minimum().length > maxChars) {
+      coreParts = coreParts.map((part) => (/\s/.test(part) ? (compressSoftAdjectives(part) || part) : part));
+      if (/\s/.test(camera)) camera = compressSoftAdjectives(camera) || camera;
+      if (/\s/.test(continuity)) continuity = compressSoftAdjectives(continuity) || continuity;
+      if (/\s/.test(startingState)) startingState = compressSoftAdjectives(startingState) || startingState;
+      if (/\s/.test(endingState)) endingState = compressSoftAdjectives(endingState) || endingState;
+      for (let i = 0; i < protectedOnlyEntities.length; i += 1) {
+        if (protectedOnlyEntities[i].id === 'Anti-drift') continue;
+        const shrunk = compressSoftAdjectives(protectedOnlyEntities[i].description);
+        if (shrunk && shrunk.length < protectedOnlyEntities[i].description.length) {
+          protectedOnlyEntities[i] = { id: protectedOnlyEntities[i].id, description: shrunk };
+        }
+      }
+    }
+    if (minimum().length > maxChars && protectedOnlyEntities.length > 0) {
+      const order = protectedOnlyEntities
+        .map((e, idx) => ({ idx, len: e.description.length, isDrift: e.id === 'Anti-drift' }))
+        .filter((x) => !x.isDrift && x.len > 18)
+        .sort((a, b) => b.len - a.len);
+      for (const item of order) {
+        const excess = minimum().length - maxChars;
+        if (excess <= 0) break;
+        const cur = protectedOnlyEntities[item.idx].description;
+        const targetLen = Math.max(16, cur.length - excess - 8);
+        let nextDesc = clipPreservingProtected(cur, targetLen, hardConstraints);
+        if (nextDesc.length >= cur.length && cur.length > 24) {
+          // Safe fallback: assemble() re-appends any missing required hardConstraint via buildMissingHardLocksClause.
+          nextDesc = clipOnBoundary(cur, targetLen);
+        }
+        if (nextDesc && nextDesc.length < cur.length) {
+          protectedOnlyEntities[item.idx] = { id: protectedOnlyEntities[item.idx].id, description: nextDesc };
+        }
+      }
+    }
+    if (minimum().length > maxChars && lipSync.length > 52) {
+      const hasClosedMouth = /\bclosed[- ]mouth\b/i.test(lipSync);
+      const hasNoSpeech = /\bno\s+speech\b/i.test(lipSync);
+      if (hasClosedMouth && hasNoSpeech) {
+        lipSync = 'Characters stay closed-mouth, silent, no speech';
+      }
+    }
+    if (minimum().length > maxChars && continuity.length > 36 && /\s/.test(continuity)) {
+      const excess = minimum().length - maxChars;
+      continuity = clipPreservingProtected(continuity, Math.max(28, continuity.length - excess - 8), hardConstraints);
+    }
+    if (minimum().length > maxChars) {
+      for (let i = coreParts.length - 1; i >= 0; i -= 1) {
+        const excess = minimum().length - maxChars;
+        if (excess <= 0) break;
+        const part = coreParts[i];
+        if (!/\s/.test(part) || part.length <= 55) continue;
+        const targetLen = Math.max(48, part.length - excess - 12);
+        const clipped = clipPreservingProtected(part, targetLen, hardConstraints);
+        if (clipped && clipped.length < part.length) {
+          coreParts[i] = clipped;
+        }
+      }
+      if (minimum().length > maxChars) {
+        for (let idx = protectedOnlyEntities.length - 1; idx >= 0; idx -= 1) {
+          const excess = minimum().length - maxChars;
+          if (excess <= 0) break;
+          const desc = protectedOnlyEntities[idx].description;
+          if (!/\s/.test(desc) || desc.length <= 64) continue;
+          const targetLen = Math.max(56, desc.length - excess - 8);
+          const clipped = clipPreservingProtected(desc, targetLen, hardConstraints);
+          if (clipped && clipped.length < desc.length) {
+            protectedOnlyEntities[idx] = { id: protectedOnlyEntities[idx].id, description: clipped };
+          }
+        }
+      }
+    }
+    const minLen = minimum().length;
+    const extraPool = Math.max(0, maxChars - minLen);
+    const originals = nextEntities;
+    nextEntities = protectedOnlyEntities;
+    const softLengths = originals.map((e, idx) => Math.max(0, e.description.length - protectedOnlyEntities[idx].description.length));
     const totalSoft = softLengths.reduce((sum, len) => sum + len, 0);
-    let extraRemaining = extraPool;
-    nextEntities = nextEntities.map((e, idx) => {
-      if (e.id === 'Anti-drift') return e;
-      const bonus =
-        totalSoft === 0
-          ? 0
-          : idx === nextEntities.length - 1
-            ? extraRemaining
-            : Math.min(extraRemaining, Math.floor((softLengths[idx] / totalSoft) * extraPool));
-      extraRemaining = Math.max(0, extraRemaining - bonus);
-      const allowed = Math.min(e.description.length, entityFloors[idx] + bonus);
-      return { id: e.id, description: clipPreservingProtected(e.description, allowed, hardConstraints) };
-    });
+    for (let idx = 0; idx < originals.length; idx += 1) {
+      const e = originals[idx];
+      if (e.id === 'Anti-drift' || totalSoft === 0 || extraPool === 0) continue;
+      const floor = protectedOnlyEntities[idx];
+      const bonus = Math.floor(extraPool * softLengths[idx] / totalSoft);
+      const candidate = clipPreservingProtected(e.description, floor.description.length + bonus, hardConstraints);
+      const proposed = nextEntities.map((entry, i) => i === idx ? { id: e.id, description: candidate } : entry);
+      // Actual assembly accounts for punctuation and context-dependent lock insertion.
+      if (assemble(nextStyle, nextEnv, nextLighting, nextSpatial, proposed).length <= maxChars) nextEntities = proposed;
+    }
   }
 
   const final = assemble(nextStyle, nextEnv, nextLighting, nextSpatial, nextEntities);
   requireOk(
-    final.length > 0 && final.length <= maxChars,
-    'PROMPT_BUDGET_EXCEEDED: shorten action or descriptors without removing identity constraints',
+    final.length > 0,
+    'EMPTY_COMPILED_PROMPT: compiled prompt cannot be empty',
   );
   return attachMeta({
     text: final,

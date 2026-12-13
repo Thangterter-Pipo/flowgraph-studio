@@ -2,7 +2,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 import type { FlowGraphSettings } from './SettingsModal';
 import type { FlowEdge, FlowNode, RunStatus } from './model';
-import { capabilityFor } from './capabilities';
 import { syncValuesForNode } from './studioHelpers';
 import type { StudioConnection } from './useStudioConnection';
 import { computeRunBlockReason } from './useStudioConnection';
@@ -10,6 +9,7 @@ import {
   buildRunModePlan,
   collectKeyframeNodeIds,
   createRunReceipt,
+  isPaidProviderNodeKind,
   runNodeSignatures,
   verifyReceiptLocalArtifacts,
   type WorkflowRunMode,
@@ -55,6 +55,7 @@ import {
   evaluateEndStateGate,
   type EndStateVisualInspector,
 } from '../../agent/evaluation/EndStateGate';
+import { t } from '../i18n/i18n';
 
 export interface NodeErrorInfo {
   code: string;
@@ -85,7 +86,6 @@ export interface RunWorkflowExecutionContext {
   setCreditsAfter?: Dispatch<SetStateAction<number | undefined>>;
   setLiveEvents: Dispatch<SetStateAction<Array<RuntimeEvent & { timestamp: number; kind: string; projectId: string; workflowId: string }>>>;
   setConfirmRerun: Dispatch<SetStateAction<string[]>>;
-  setExperimentalGate: Dispatch<SetStateAction<{ open: boolean; failureMode: boolean }>>;
   creditsBefore: number | undefined;
   pendingRunModeRef: MutableRefObject<WorkflowRunMode>;
   runStartingRef: MutableRefObject<boolean>;
@@ -373,30 +373,40 @@ export function validateWorkflowGraph(
 async function reconcileLockedGateBeforeRun(
   connection: StudioConnection,
   runStatusForGate: RunStatus,
-): Promise<{ unlocked: boolean; block: ReturnType<typeof computeRunBlockReason> }> {
+): Promise<{
+  unlocked: boolean;
+  block: ReturnType<typeof computeRunBlockReason>;
+  account: StudioConnection['account'];
+  flow: StudioConnection['flow'];
+}> {
   let unlocked = connection.isCanvasUnlocked;
   let block = connection.runBlockReason;
+  let account = connection.account;
+  let flow = connection.flow;
   if (!unlocked) {
     try {
       console.log('[runWorkflow] Gate locked. Attempting bounded live health reconciliation...');
       await Promise.all([connection.refreshAccount(), connection.refreshFlow()]);
       const freshAccountRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('flowgraph.accountStatus') : null;
       const freshFlowRaw = typeof localStorage !== 'undefined' ? localStorage.getItem('flowgraph.flowStatus') : null;
-      const freshAccount = freshAccountRaw ? JSON.parse(freshAccountRaw) : connection.account;
-      const freshFlow = freshFlowRaw ? JSON.parse(freshFlowRaw) : connection.flow;
-      block = computeRunBlockReason(freshAccount, freshFlow, connection.activeProject, runStatusForGate);
+      account = freshAccountRaw ? JSON.parse(freshAccountRaw) : connection.account;
+      flow = freshFlowRaw ? JSON.parse(freshFlowRaw) : connection.flow;
+      block = computeRunBlockReason(account, flow, connection.activeProject, runStatusForGate);
       unlocked = block === null;
     } catch (err) {
-      console.warn('[runWorkflow] Reconciliation failed, proceeding with displayed gate:', err);
+      console.warn(
+        '[runWorkflow] Reconciliation failed, proceeding with displayed gate:',
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
-  return { unlocked, block };
+  return { unlocked, block, account, flow };
 }
 
 export async function executeRunWorkflow(
   ctx: RunWorkflowExecutionContext,
   failureMode = false,
-  allowExperimental = false,
+  _allowExperimental = false,
   restartConfirmed = false,
   mode: WorkflowRunMode = 'continue',
   forceTransport?: 'BATCH_RPC' | 'FLOW_UI',
@@ -420,7 +430,6 @@ export async function executeRunWorkflow(
     setCreditsAfter,
     setLiveEvents,
     setConfirmRerun,
-    setExperimentalGate,
     creditsBefore,
     pendingRunModeRef,
     runStartingRef,
@@ -449,7 +458,7 @@ export async function executeRunWorkflow(
     const verifiedLocalArtifactIds = mode === 'restart'
       ? undefined
       : await verifyReceiptLocalArtifacts(nodes, activeProjectId);
-    const runPlan = buildRunModePlan(mode, nodes, edges, activeProjectId, { verifiedLocalArtifactIds });
+    const runPlan = buildRunModePlan(mode, nodes, edges, activeProjectId, { verifiedLocalArtifactIds, qualityMode });
     if (mode === 'restart') {
       runPlan.run = nodes.map((n) => n.id);
       runPlan.bypassCacheNodeIds = new Set(runPlan.run);
@@ -457,7 +466,12 @@ export async function executeRunWorkflow(
       runPlan.blockReason = undefined;
     }
 
-    const { unlocked: currentUnlocked, block: currentBlock } = await reconcileLockedGateBeforeRun(connection, runStatus);
+    const {
+      unlocked: currentUnlocked,
+      block: currentBlock,
+      account: reconciledAccount,
+      flow: reconciledFlow,
+    } = await reconcileLockedGateBeforeRun(connection, runStatus);
 
     try {
       const win = window as unknown as {
@@ -486,8 +500,8 @@ export async function executeRunWorkflow(
     }
 
     if (!currentUnlocked) {
-      const block = currentBlock || { code: 'GATE_LOCKED', message: 'Canvas đang bị khóa' };
-      console.warn('[runWorkflow] Blocked after reconciliation check:', block);
+      const block = currentBlock || { code: 'GATE_LOCKED', message: t('Canvas đang bị khóa', 'Canvas is locked') };
+      console.info('[runWorkflow] Blocked after reconciliation check:', `${block.code}: ${block.message}`);
       setRunError({ code: block.code, message: block.message, retryable: true });
       setRunStatus('error');
       return;
@@ -520,18 +534,34 @@ export async function executeRunWorkflow(
       runPlan.blockReason = undefined;
     }
 
-    const report = validateWorkflowGraph(nodes, edges, connection.activeProject?.projectId);
+    const keyframeScopeIds = mode === 'keyframes'
+      ? collectKeyframeNodeIds(nodes.map((n) => ({ id: n.id, kind: n.data.kind })), edges)
+      : undefined;
+    const useKeyframeScope = Boolean(keyframeScopeIds && keyframeScopeIds.size > 0);
+    const validationNodes = useKeyframeScope
+      ? nodes.filter((n) => keyframeScopeIds!.has(n.id))
+      : nodes;
+    const validationEdges = useKeyframeScope
+      ? edges.filter((e) => keyframeScopeIds!.has(e.source) && keyframeScopeIds!.has(e.target))
+      : edges;
+    const report = validateWorkflowGraph(validationNodes, validationEdges, connection.activeProject?.projectId);
     console.log('[runWorkflow] Validation report:', report);
     (window as unknown as { __lastValidationReport?: unknown }).__lastValidationReport = report;
     setValidationIssues(report.errors.map((issue) => `${issue.code}: ${issue.message}`));
     if (!report.valid) {
-      console.warn('[runWorkflow] Validation failed:', report.errors);
+      const errorSummary = report.errors
+        .map((issue) => `${issue.code}${issue.nodeIds?.length ? `[${issue.nodeIds.join(',')}]` : ''}: ${issue.message}`)
+        .join(' | ');
+      console.info('[runWorkflow] Validation failed:', errorSummary || 'VALIDATION_FAILED');
       const firstError = report.errors[0];
       const nodeObj = firstError?.nodeIds?.[0] ? nodes.find((n) => n.id === firstError.nodeIds![0]) : null;
       const nodeName = nodeObj?.data?.title || nodeObj?.data?.kind || 'Node';
       const specificMessage = firstError
         ? `[${nodeName}] ${firstError.message}`
-        : 'Quy trình còn lỗi kết nối, vui lòng kiểm tra các cổng bắt buộc.';
+        : t(
+          'Quy trình còn lỗi kết nối, vui lòng kiểm tra các cổng bắt buộc.',
+          'The workflow has connection errors. Please check all required ports.',
+        );
       setRunError({
         code: firstError?.code || 'VALIDATION_FAILED',
         message: specificMessage,
@@ -545,14 +575,15 @@ export async function executeRunWorkflow(
       setRunError(undefined);
       setRunFeedback(
         mode === 'keyframes'
-          ? 'Tất cả ảnh Keyframe đã sẵn sàng. Hãy kiểm tra trên canvas rồi bấm Chạy để render video Veo 3.1.'
-          : 'Không có công việc cần chạy. Các đầu ra hiện tại vẫn hợp lệ.',
+          ? t(
+            'Tất cả ảnh Keyframe đã sẵn sàng. Hãy kiểm tra trên canvas rồi bấm Chạy để render video Veo 3.1.',
+            'All Keyframe images are ready. Review them on the canvas, then click Run to render Veo 3.1 videos.',
+          )
+          : t(
+            'Không có công việc cần chạy. Các đầu ra hiện tại vẫn hợp lệ.',
+            'Nothing to run. Current outputs are still valid.',
+          ),
       );
-      return;
-    }
-    if (!allowExperimental && !settings.skipExperimentalPrompt && nodes.some((node) => runPlan.run.includes(node.id) && capabilityFor(node.data.kind).experimental)) {
-      pendingRunModeRef.current = mode;
-      setExperimentalGate({ open: true, failureMode });
       return;
     }
     if (mode === 'restart' && !restartConfirmed) {
@@ -576,7 +607,7 @@ export async function executeRunWorkflow(
       : edges;
     const preflight = await runPreflightCheck({ nodes: preflightSpecs, edges: preflightEdges }, {
       projectId: connection.activeProject?.projectId ?? '',
-      provider: { accountState: connection.account.state, flowState: connection.flow.state, projectId: connection.flow.projectId, credits: connection.credits?.credits, serviceTier: connection.credits?.serviceTier },
+      provider: { accountState: reconciledAccount.state, flowState: reconciledFlow.state, projectId: reconciledFlow.projectId, credits: connection.credits?.credits, serviceTier: connection.credits?.serviceTier },
       probeProvider: ctx.preflightProbe, completedNodeIds: runPlan.initialCompleted, requireConfiguredInputs: true,
     });
     if (runEpochRef.current !== startEpoch) return;
@@ -604,7 +635,7 @@ export async function executeRunWorkflow(
         });
         console.log('[runWorkflow] Preflight result:', preflight);
       } catch (err) {
-        console.warn('[runWorkflow] Non-blocking preflight exception:', err);
+        console.warn('[runWorkflow] Non-blocking preflight exception:', err instanceof Error ? err.message : String(err));
       }
     }
 
@@ -640,17 +671,30 @@ export async function executeRunWorkflow(
       };
     }));
 
-    const specs = buildSpecs(nodes, edges);
+    const specs = mode === 'keyframes' ? preflightSpecs : buildSpecs(nodes, edges);
+    const runtimeEdges = mode === 'keyframes' ? preflightEdges : edges;
     const runEvents: RuntimeEvent[] = [];
     setLiveEvents([]);
     const { transport, stickyFlowUi } = resolveRunTransport(forceTransport, localStorage);
-    if (stickyFlowUi) setRunFeedback('Google Flow vừa từ chối đường gửi batch, lần chạy này tự dùng giao diện Flow (Flow UI).');
+    if (stickyFlowUi) {
+      setRunFeedback(
+        t(
+          'Google Flow vừa từ chối đường gửi batch, lần chạy này tự dùng giao diện Flow (Flow UI).',
+          'Google Flow rejected batch dispatch; this run will automatically use Flow UI.',
+        ),
+      );
+    }
     let batchRefusalNoted = false;
     const noteBatchRefusal = (error: { code?: string; reason?: string; message?: string } | undefined) => {
       if (batchRefusalNoted || transport === 'FLOW_UI' || !isBatchRefusal(error)) return;
       batchRefusalNoted = true;
       markBatchRefused(localStorage);
-      setRunFeedback('Lần chạy tiếp theo sẽ tự dùng giao diện Flow (Flow UI). Node lỗi không được gửi lại tự động.');
+      setRunFeedback(
+        t(
+          'Lần chạy tiếp theo sẽ tự dùng giao diện Flow (Flow UI). Node lỗi không được gửi lại tự động.',
+          'The next run will automatically use Flow UI. Failed nodes will not be resubmitted automatically.',
+        ),
+      );
     };
     let lastForwardedNodeError: { code?: string; message?: string; retryable?: boolean; reason?: string } | undefined;
     const emit = (event: RuntimeEvent) => {
@@ -687,9 +731,10 @@ export async function executeRunWorkflow(
           lastForwardedNodeError = error;
           setRunError(error);
           setRunStatus('error');
-          console.warn('[FlowGraph] Media reconciliation blocked invalid success', {
-            nodeId: event.nodeId, runId: event.runId, code: mapping.code,
-          });
+          console.warn(
+            '[FlowGraph] Media reconciliation blocked invalid success:',
+            `nodeId=${event.nodeId} runId=${event.runId} code=${mapping.code}`,
+          );
         }
         if (event.error) {
           lastForwardedNodeError = event.error;
@@ -746,8 +791,15 @@ export async function executeRunWorkflow(
           setRunStatus('ready');
           setRunFeedback(
             event.gateCode
-              ? `Tạm dừng trước bước render video kế tiếp (${event.gateCode}): cần kiểm tra Visual QC hoặc cấu hình Vision model (0 credit video phát sinh cho các cảnh chờ duyệt).`
-              : 'Đã tạo xong ảnh Keyframe (0 credit video). Kiểm tra ảnh trên canvas rồi bấm Chạy để render Veo 3.1.',
+              ? t(
+                'Tạm dừng trước bước render video kế tiếp ({gateCode}): cần kiểm tra Visual QC hoặc cấu hình Vision model (0 credit video phát sinh cho các cảnh chờ duyệt).',
+                'Paused before the next video render ({gateCode}): check Visual QC or Vision model settings (0 video credits spent on pending scenes).',
+                { gateCode: event.gateCode },
+              )
+              : t(
+                'Đã tạo xong ảnh Keyframe (0 credit video). Kiểm tra ảnh trên canvas rồi bấm Chạy để render Veo 3.1.',
+                'Keyframe images finished (0 video credits). Review them on the canvas, then click Run to render Veo 3.1.',
+              ),
           );
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('flowgraph:project-autosync-checkpoint', {
@@ -792,17 +844,16 @@ export async function executeRunWorkflow(
     try {
       await getRuntime(runtimeRef).run(
         specs,
-        edges,
+        runtimeEdges,
         {
           workflowId: activeWorkflowId,
           activeProject: connection.activeProject!,
-          account: connection.account,
-          flow: connection.flow,
+          account: reconciledAccount,
+          flow: reconciledFlow,
           bypassCacheNodeIds,
           initialOutputs,
           initialCompleted,
-          concurrency: qualityMode === 'DRAFT' ? 4 : 1,
-          flowUiPipeline: settings.flowUiPipeline === true,
+          concurrency: 1,
           pauseAfterImageStage: settings.pauseAfterImageStage === true,
           stopAfterImageStage: mode === 'keyframes',
           transportPreference: transport,
@@ -818,15 +869,20 @@ export async function executeRunWorkflow(
           ? error
           : new RuntimeError('PROVIDER_ERROR', error instanceof Error ? error.message : String(error));
         noteBatchRefusal(runtimeError);
-        const isUnusual = runtimeError.reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY'
-          || runtimeError.message.includes('PUBLIC_ERROR_UNUSUAL_ACTIVITY');
+        const isLocalHold = runtimeError.reason === 'LOCAL_GENERATION_HOLD'
+          || /LOCAL_GENERATION_HOLD|local generation hold/i.test(runtimeError.message);
+        const isUnusual = !isLocalHold && (runtimeError.reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY'
+          || /UNUSUAL_ACTIVITY|TOO_MUCH_TRAFFIC|hoạt động bất thường|unusual activity/i.test(runtimeError.message));
         const displayMessage = isUnusual
-          ? 'Google Flow từ chối yêu cầu do phát hiện hoạt động bất thường (UNUSUAL_ACTIVITY). Hãy bấm mũi tên ở nút Chạy và chọn "Chạy qua Giao diện Flow (Flow UI)" để tiếp tục.'
+          ? t(
+            'Google Flow báo hoạt động bất thường (UNUSUAL_ACTIVITY). Đã dừng gửi yêu cầu mới. Hãy kiểm tra trực tiếp tab Flow và hoàn tất xác minh nếu được yêu cầu; không tự gửi lại hoặc đổi transport để vượt qua từ chối.',
+            'Google Flow reported unusual activity (UNUSUAL_ACTIVITY). Stopped sending new requests. Inspect the Flow tab directly and complete verification if prompted; do not auto-retry or switch transport to bypass the block.',
+          )
           : runtimeError.message;
         setRunError({
           code: runtimeError.code,
           message: displayMessage,
-          retryable: runtimeError.retryable,
+          retryable: !isUnusual && !isLocalHold && runtimeError.retryable,
           diagnosticId: runtimeError.diagnosticId,
           reason: runtimeError.reason,
         });
@@ -903,9 +959,10 @@ export async function retryFailedNodeRun(
   if (ctx.runStatus === 'running' || ctx.runStartingRef?.current) return;
   if (ctx.runStartingRef) ctx.runStartingRef.current = true;
   try {
+    const latestAtRetry = ctx.currentGraph?.();
+    const nodes = latestAtRetry?.nodes ?? ctx.nodes;
+    const edges = latestAtRetry?.edges ?? ctx.edges;
     const {
-      nodes,
-      edges,
       setNodes,
       connection,
       settings,
@@ -921,16 +978,38 @@ export async function retryFailedNodeRun(
     } = ctx;
 
     const reportRetryFailure = (code: string, message: string, retryable = false) => {
+      setNodes((current) => current.map((n) => (
+        n.id === nodeId && (n.data.status === 'queued' || n.data.status === 'running')
+          ? {
+            ...n,
+            data: {
+              ...n.data,
+              status: 'failed',
+              errorCode: code,
+              errorMessage: message,
+              errorRetryable: retryable,
+            },
+          }
+          : n
+      )));
       setRunError?.({ code, message, retryable });
       setRunFeedback?.(message);
       setRunStatus('error');
     };
 
-    const { unlocked: retryUnlocked, block: retryBlock } = await reconcileLockedGateBeforeRun(connection, ctx.runStatus);
+    const {
+      unlocked: retryUnlocked,
+      block: retryBlock,
+      account: reconciledAccount,
+      flow: reconciledFlow,
+    } = await reconcileLockedGateBeforeRun(connection, ctx.runStatus);
     if (!retryUnlocked) {
       const block = retryBlock ?? {
         code: 'GATE_LOCKED',
-        message: 'Canvas đang bị khóa. Hãy kết nối Google Flow và chọn đúng dự án trước khi thử lại node.',
+        message: t(
+          'Canvas đang bị khóa. Hãy kết nối Google Flow và chọn đúng dự án trước khi thử lại node.',
+          'Canvas is locked. Connect Google Flow and select the matching project before retrying this node.',
+        ),
       };
       reportRetryFailure(block.code, block.message, true);
       return;
@@ -938,7 +1017,14 @@ export async function retryFailedNodeRun(
 
     const projectIdAtStart = connection.activeProject?.projectId;
     if (!projectIdAtStart) {
-      reportRetryFailure('PROJECT_REQUIRED', 'Chưa chọn dự án Google Flow nên chưa thể thử lại node này.', true);
+      reportRetryFailure(
+        'PROJECT_REQUIRED',
+        t(
+          'Chưa chọn dự án Google Flow nên chưa thể thử lại node này.',
+          'No Google Flow project selected; cannot retry this node yet.',
+        ),
+        true,
+      );
       return;
     }
 
@@ -953,7 +1039,6 @@ export async function retryFailedNodeRun(
     }
 
     const effectiveQualityMode = qualityMode ?? 'MASTER';
-    const flowUiPipeline = settings?.flowUiPipeline === true;
     const storage = typeof localStorage !== 'undefined' ? localStorage : undefined;
     const { transport: transportPreference } = storage
       ? resolveRunTransport(undefined, storage)
@@ -967,10 +1052,9 @@ export async function retryFailedNodeRun(
     const sharedRunOptions = {
       workflowId: activeWorkflowId,
       activeProject: connection.activeProject!,
-      account: connection.account,
-      flow: connection.flow,
-      concurrency: effectiveQualityMode === 'DRAFT' ? 4 : 1,
-      flowUiPipeline,
+      account: reconciledAccount,
+      flow: reconciledFlow,
+      concurrency: 1,
       transportPreference,
       qualityMode: effectiveQualityMode,
       ...(retryGateHooks.onAfterStartFrameNode ? { onAfterStartFrameNode: retryGateHooks.onAfterStartFrameNode } : {}),
@@ -979,17 +1063,40 @@ export async function retryFailedNodeRun(
 
     setRunError?.(undefined);
     setRunFeedback?.('');
-    const signatures = runNodeSignatures(nodes, edges, projectIdAtStart);
+    const signatures = runNodeSignatures(nodes, edges, projectIdAtStart, effectiveQualityMode);
     const epochAtStart = ++runEpochRef.current;
     runGenerationRef.current = { runId: PENDING_RUN_ID, projectId: projectIdAtStart };
     setRunStatus('running');
+    setNodes((current) => current.map((n) => (
+      n.id === nodeId
+        ? {
+          ...n,
+          data: {
+            ...n.data,
+            status: 'queued',
+            errorMessage: undefined,
+            errorCode: undefined,
+            errorRetryable: undefined,
+            diagnosticId: undefined,
+          },
+        }
+        : n
+    )));
     const specs = buildSpecs(nodes, edges);
     let reconciliationFailed = false;
+    let usedScopedFallback = false;
     const handleEvent = (event: RuntimeEvent) => {
       if (!acceptRuntimeEvent(event, projectIdAtStart, runGenerationRef.current, epochAtStart, runEpochRef.current)) return;
       if (runGenerationRef.current?.runId === PENDING_RUN_ID && event.runId) {
         runGenerationRef.current = { runId: event.runId, projectId: projectIdAtStart };
       }
+      ctx.setLiveEvents?.((prev) => [...prev.slice(-499), {
+        ...event,
+        projectId: projectIdAtStart,
+        workflowId: activeWorkflowId,
+        timestamp: Date.now(),
+        kind: event.type === 'node' ? (event.state === 'success' ? 'node:result' : 'node:status') : 'run:state',
+      }]);
       if (event.type === 'node') {
         const signature = signatures.get(event.nodeId);
         const receipt = event.state === 'success' && event.outputs && signature
@@ -1025,18 +1132,66 @@ export async function retryFailedNodeRun(
           });
         }
       } else if (event.type === 'run') {
-        if (event.state === 'success' && !reconciliationFailed) setRunStatus('success');
+        if (event.state === 'success' && !reconciliationFailed) {
+          setRunStatus('success');
+          if (usedScopedFallback) {
+            const downstreamSkipped = new Set<string>();
+            const queue = [nodeId];
+            while (queue.length) {
+              const src = queue.pop()!;
+              for (const e of edges) {
+                if (e.source === src && !downstreamSkipped.has(e.target)) {
+                  downstreamSkipped.add(e.target);
+                  queue.push(e.target);
+                }
+              }
+            }
+            if (downstreamSkipped.size > 0) {
+              setNodes((current) => current.map((n) => (
+                downstreamSkipped.has(n.id) && n.data.status === 'skipped'
+                  ? { ...n, data: { ...n.data, status: 'idle' } }
+                  : n
+              )));
+              setRunFeedback?.(
+                t(
+                  'Đã chạy xong node thử lại. Bấm Tiếp tục chạy (Continue) để chạy tiếp các bước phía sau.',
+                  'Retried node finished. Click Run (Continue) to proceed with downstream steps.',
+                ),
+              );
+            }
+          }
+        }
         if (event.state === 'failed') setRunStatus('error');
+        if (event.state === 'cancelled') setRunStatus('ready');
+        if (event.state === 'paused') {
+          setNodes((current) => current.map((n) => (
+            n.data.status === 'queued' ? { ...n, data: { ...n.data, status: 'idle' } } : n
+          )));
+          setRunStatus('ready');
+          setRunFeedback?.(
+            event.gateCode
+              ? t(
+                'Tạm dừng sau bước thử lại ({gateCode}): hãy kiểm tra ảnh trên canvas rồi bấm Chạy để tiếp tục.',
+                'Paused after retry ({gateCode}): review the image on the canvas, then click Run to continue.',
+                { gateCode: event.gateCode },
+              )
+              : t(
+                'Đã chạy xong bước thử lại. Kiểm tra kết quả trên canvas rồi bấm Chạy để tiếp tục các bước tiếp theo.',
+                'Retry finished. Review the result on the canvas, then click Run to continue downstream steps.',
+              ),
+          );
+        }
       }
     };
     try {
       await getRuntime(runtimeRef).retryNode(nodeId, specs, edges, sharedRunOptions, handleEvent);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (/No run session to retry|has no retryable failure|Workflow graph or config changed/.test(message)) {
-        // A reloaded Studio has no in-memory retry session. Re-run only this
-        // failed node and its upstream dependencies, never the entire graph:
-        // unrelated incomplete I2V/video nodes must not block T2I retry.
+      if (/No run session to retry|has no retryable failure|Workflow graph or config changed|Workflow validation failed|Execution was cancelled|Cannot retry in a different project/.test(message)) {
+        // A reloaded Studio, non-auto-retryable provider failure, or edited graph has no
+        // reusable in-memory retry session. Re-run only this failed node and its upstream
+        // dependencies, never the entire graph: unrelated incomplete I2V/video nodes must
+        // not block T2I retry.
         const scope = retryNodeScope(nodes, edges, nodeId);
         const projectId = projectIdAtStart;
         const report = validateWorkflowGraph(scope.nodes, scope.edges, projectId);
@@ -1048,24 +1203,38 @@ export async function retryFailedNodeRun(
           reportRetryFailure(
             firstError?.code || 'VALIDATION_FAILED',
             firstError
-              ? `Không thể thử lại node vì thiếu điều kiện đầu vào: [${label}] ${firstError.message}`
-              : 'Không thể thử lại node vì đồ thị đầu vào còn lỗi kết nối.',
+              ? t(
+                'Không thể thử lại node vì thiếu điều kiện đầu vào: [{label}] {message}',
+                'Cannot retry node due to missing input requirements: [{label}] {message}',
+                { label, message: firstError.message },
+              )
+              : t(
+                'Không thể thử lại node vì đồ thị đầu vào còn lỗi kết nối.',
+                'Cannot retry node because the upstream graph has connection errors.',
+              ),
             false,
           );
           return;
         }
         const verifiedLocalArtifactIds = await verifyReceiptLocalArtifacts(scope.nodes, projectId);
-        const plan = buildRunModePlan('continue', scope.nodes, scope.edges, projectId, { verifiedLocalArtifactIds });
+        const plan = buildRunModePlan('continue', scope.nodes, scope.edges, projectId, {
+          verifiedLocalArtifactIds,
+          qualityMode: effectiveQualityMode,
+        });
         // Do not re-create paid upstream media merely because its saved receipt
-        // was lost. Such a case requires an explicit broader run confirmation.
+        // was lost. Zero-credit upstream nodes (prompt, imageInput, videoInput,
+        // uploadImage, local watermark removal, imageSelect, etc.) can safely re-run.
         const unavailable = scope.nodes.filter((node) => node.id !== nodeId
           && node.data.status === 'success'
-          && node.data.kind !== 'prompt'
+          && isPaidProviderNodeKind(node.data.kind)
           && !plan.reuse.includes(node.id));
         if (plan.blocked.length || unavailable.length) {
           reportRetryFailure(
             'UPSTREAM_RECEIPT_MISSING',
-            'Không thể thử lại riêng node này vì bước phía trước thiếu biên nhận kết quả hợp lệ. Hãy chạy lại từ bước trước hoặc dùng Chạy lại từ đầu.',
+            t(
+              'Không thể thử lại riêng node này vì bước phía trước thiếu biên nhận kết quả hợp lệ. Hãy chạy lại từ bước trước hoặc dùng Chạy lại từ đầu.',
+              'Cannot retry this node alone because an upstream step lacks a valid run receipt. Re-run from the upstream step or use Restart from beginning.',
+            ),
             false,
           );
           return;
@@ -1074,7 +1243,10 @@ export async function retryFailedNodeRun(
         if (!required.some((node) => node.id === nodeId)) {
           reportRetryFailure(
             'RETRY_NOT_REQUIRED',
-            'Node này hiện đã có kết quả hợp lệ hoặc không nằm trong phạm vi cần chạy lại.',
+            t(
+              'Node này hiện đã có kết quả hợp lệ hoặc không nằm trong phạm vi cần chạy lại.',
+              'This node already has a valid result or does not need to be re-run.',
+            ),
             false,
           );
           return;
@@ -1087,6 +1259,7 @@ export async function retryFailedNodeRun(
             return;
           }
         }
+        usedScopedFallback = true;
         runGenerationRef.current = { runId: PENDING_RUN_ID, projectId };
         setRunStatus('running');
         try {
@@ -1094,7 +1267,7 @@ export async function retryFailedNodeRun(
             ...sharedRunOptions,
             initialOutputs: plan.initialOutputs,
             initialCompleted: plan.initialCompleted,
-            bypassCacheNodeIds: new Set([nodeId]),
+            bypassCacheNodeIds: new Set([...plan.bypassCacheNodeIds, nodeId]),
           }, handleEvent);
         } catch (fallbackError) {
           const runtimeErr = fallbackError instanceof RuntimeError

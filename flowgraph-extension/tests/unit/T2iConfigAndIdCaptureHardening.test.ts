@@ -122,8 +122,9 @@ describe('T2I consecutive config-switch and ID capture hardening', () => {
       sw.indexOf('if (!wantVideo) {'),
       sw.indexOf('const sceneClipId = payload.kind === \'extend\''),
     );
-    const rpcCallIdx = imgLoop.indexOf('const rpcIndex = await fetchProjectMediaIndex();');
+    const rpcCallIdx = imgLoop.indexOf('const rpcIndex = shouldPollImageRpc ? await fetchProjectMediaIndex() : [];');
     const domInspectIdx = imgLoop.indexOf('const candidatesToInspect = newIds.slice(0, 6);');
+    expect(imgLoop).toContain('waitTick % 4 === 0');
     expect(rpcCallIdx).toBeGreaterThan(-1);
     expect(domInspectIdx).toBeGreaterThan(rpcCallIdx);
     expect(imgLoop).toContain('for (const id of [...capturedMediaIds, ...responseHintIds]) pushRpcCandidate(id);');
@@ -140,5 +141,38 @@ describe('T2I consecutive config-switch and ID capture hardening', () => {
     expect(clearFn).toContain("if (button.classList.contains('settings-trigger-button')) return true;");
     expect(clearFn).toContain("button.classList.contains('generate-icon-button')");
     expect(clearFn).not.toContain('const videoChip =');
+  });
+
+  it('gates T2I fast-img-rpc, DOM fallback, and collection attribution on confirmImageReady before completing', () => {
+    const sw = workerSource();
+    const imgLoop = sw.slice(
+      sw.indexOf('if (!wantVideo) {'),
+      sw.indexOf("const sceneClipId = payload.kind === 'extend'"),
+    );
+    expect(imgLoop).toContain('const readiness = await confirmImageReady(fastAttributedId, fastEntry);');
+    expect(imgLoop).toContain('if (readiness.ready) {');
+    expect(imgLoop).toContain('img-pending:');
+    expect(imgLoop).toContain('const readiness = await confirmImageReady(attributedId, matchedRpcEntry);');
+
+    const collectionFn = sw.slice(
+      sw.indexOf('const collectionTick = async'),
+      sw.indexOf('const pollIntervalMs ='),
+    );
+    expect(collectionFn).toContain('const readiness = await confirmImageReady(mediaId, rpcEntry);');
+    expect(collectionFn).toContain('if (!readiness.ready && !timedOut)');
+  });
+
+  it('bindRealtimeAspectRatio scrolls nested ratio items into view, hit-tests before CDP click, polls commit, and logs stage diagnostics', () => {
+    const sw = workerSource();
+    const aspectFn = sw.slice(
+      sw.indexOf('async function bindRealtimeAspectRatio('),
+      sw.indexOf('async function bindRealtimeBatch('),
+    );
+    expect(aspectFn).toContain("found.scrollIntoView({ block: 'center', inline: 'center' });");
+    expect(aspectFn).toContain('document.elementFromPoint(x, y)');
+    expect(aspectFn).toContain('for (const p of panels.reverse())');
+    expect(aspectFn).toContain("lastStage = 'nested-dom-click';");
+    expect(aspectFn).toContain('const fromTrigger = await readNestedTriggerRatio();');
+    expect(aspectFn).toContain('stage=${lastStage}, chip=${lastChip ?? \'none\'}, trigger=${lastTrigger ?? \'none\'}');
   });
 });

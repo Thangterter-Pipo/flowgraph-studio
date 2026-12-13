@@ -1655,7 +1655,8 @@
 .node-error-action {
   font-size: 12px;
   font-weight: 600;
-  padding: 3px 10px;
+  min-block-size: 28px;
+  padding: 4px 10px;
   border-radius: 6px;
   border: 1px solid currentColor;
   cursor: pointer;
@@ -1748,20 +1749,33 @@
   max-width: 640px;
 }
 
-.validation-alert-flowui {
+.validation-alert-flowui,
+.validation-alert-retry {
   font-size: 12px;
   font-weight: 600;
+  min-block-size: 28px;
   padding: 4px 11px;
   border-radius: 6px;
-  border: none;
-  background: var(--mf-accent, #4e9fff);
-  color: #ffffff;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text);
   cursor: pointer;
   white-space: nowrap;
 }
 
+.validation-alert-flowui {
+  border-color: var(--cta-border, var(--accent));
+  background: var(--cta-bg, var(--accent));
+  color: var(--cta-text, #ffffff);
+}
+
 .validation-alert-flowui:hover {
-  filter: brightness(1.08);
+  background: var(--cta-hover, var(--accent-strong));
+}
+
+.validation-alert-retry:hover {
+  background: var(--surface-hover, var(--panel-3));
+  border-color: var(--line-strong);
 }
 
 .validation-alert-close {
@@ -2329,7 +2343,6 @@ html body .react-flow__edge.edge-light-outgoing .react-flow__edge-path {
 
 .studio-app .node-library.modern-sidebar,
 .studio-app .media-library-sidebar,
-.studio-app .templates-modal-content,
 .studio-app .modal-flow-box {
   background: var(--panel);
   border: 1px solid var(--line);
@@ -3776,6 +3789,69 @@ html[data-theme] body .studio-app .character-name-input:focus:not(:disabled) {
   box-shadow: 0 0 0 2px var(--accent-soft);
   outline: none;
 }
+
+/* ==========================================================================
+   LANGUAGE TOGGLE (VI | EN) — Dark & Light theme parity
+   ========================================================================== */
+.fg-lang-toggle {
+  --fg-lang-bg: var(--panel-2, #202835);
+  --fg-lang-border: transparent;
+  --fg-lang-active-bg: var(--cta-bg, #315fc3);
+  --fg-lang-active-color: var(--cta-text, #ffffff);
+  --fg-lang-color: var(--text-muted, #aab8ce);
+  box-sizing: border-box;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.fg-lang-toggle:hover {
+  --fg-lang-border: var(--line, #303d4f);
+}
+
+.studio-app .studio-topbar .topbar-actions > .fg-lang-toggle {
+  height: 34px;
+  min-height: 34px;
+  box-sizing: border-box;
+}
+
+.studio-app .studio-topbar .topbar-actions > .fg-lang-toggle .fg-lang-toggle-btn {
+  height: 28px;
+  min-height: 28px;
+}
+
+html[data-theme="modern-minimal-light"] .fg-lang-toggle {
+  --fg-lang-bg: var(--panel-2, #edf1f6);
+  --fg-lang-border: transparent;
+  --fg-lang-active-bg: var(--cta-bg, #356be6);
+  --fg-lang-active-color: var(--cta-text, #ffffff);
+  --fg-lang-color: var(--text-muted, #52627A);
+}
+
+html[data-theme="modern-minimal-light"] .fg-lang-toggle:hover {
+  --fg-lang-border: var(--line, #d0d9e5);
+}
+
+.fg-lang-toggle-btn:not(.is-active):hover {
+  --fg-lang-color: var(--text, #f1f4fb);
+}
+
+html[data-theme="modern-minimal-light"] .fg-lang-toggle-btn:not(.is-active):hover {
+  --fg-lang-color: var(--text, #1d2a3d);
+}
+
+.fg-lang-toggle-btn:focus-visible {
+  outline: 2px solid var(--accent, #598dff);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .fg-lang-toggle {
+    border: 1px solid ButtonText;
+  }
+
+  .fg-lang-toggle-btn.is-active {
+    outline: 1px solid Highlight;
+  }
+}
 }
 
 @layer utilities {
@@ -3790,8 +3866,6 @@ html[data-theme] body .studio-app .character-name-input:focus:not(:disabled) {
       .settings-modal-content,
       .fg-confirm-backdrop,
       .fg-confirm-dialog,
-      .template-lightbox-backdrop,
-      .template-lightbox-dialog,
       .cmp-menu-popover,
       .custom-combobox-dropdown,
       .fg-portal-backdrop,

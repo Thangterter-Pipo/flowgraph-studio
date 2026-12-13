@@ -52,6 +52,8 @@ export function buildValidationSpecs(nodes: FlowNode[], edges: FlowEdge[]) {
     return {
       id: node.id,
       kind: node.data.kind,
+      title: node.data.title,
+      position: node.position,
       config: isLocalWatermarkOnlyImageInput(node, nodes, edges)
         ? { ...node.data.config, localOnly: 'true' }
         : node.data.config,

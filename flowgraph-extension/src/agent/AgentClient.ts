@@ -3,6 +3,7 @@ import type {AgentStreamSnapshot} from './streamTypes';
 import { loadSettings } from '../ui/studio/SettingsModal';
 import { redactSensitiveText } from '../shared/security';
 import type { AgentMessage, AgentChatMessage, AgentTool, ToolCall } from './types';
+import { extractTextToolCalls } from './textToolCalls';
 
 export interface AgentClientConfig {
   baseUrl?: string;
@@ -65,19 +66,22 @@ interface ProxyBridgeReply {
 interface GatewayHttpError extends Error {
   status?: number;
   responseText?: string;
+  retryAfterMs?: number;
 }
 
-function createHttpError(message: string, status: number, responseText: string): GatewayHttpError {
+function createHttpError(message: string, status: number, responseText: string, retryAfter?: string | null): GatewayHttpError {
   const err: GatewayHttpError = new Error(message);
   err.status = status;
   err.responseText = responseText;
+  if (retryAfter && /^\d+(?:\.\d+)?$/.test(retryAfter)) err.retryAfterMs = Math.min(40_000, Number(retryAfter) * 1000);
   return err;
 }
 
-function readHttpError(err: unknown): { status?: number; responseText?: string; message?: string } {
+function readHttpError(err: unknown): { status?: number; responseText?: string; message?: string; retryAfterMs?: number } {
   if (err && typeof err === 'object') {
     const record = err as Record<string, unknown>;
     return {
+      retryAfterMs: typeof record.retryAfterMs === 'number' ? record.retryAfterMs : undefined,
       status: typeof record.status === 'number' ? record.status : undefined,
       responseText: typeof record.responseText === 'string' ? record.responseText : undefined,
       message: typeof record.message === 'string' ? record.message : undefined,
@@ -90,9 +94,27 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
+/** Detect a gateway-wrapped upstream failure returned as plain assistant content. */
+export function wrappedUpstreamError(rawText: string): string | undefined {
+  try {
+    const json = JSON.parse(rawText) as { choices?: Array<{ message?: { content?: unknown; tool_calls?: unknown[] } }> };
+    const msg = json?.choices?.[0]?.message;
+    if (!msg || (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0)) return undefined;
+    const content = typeof msg.content === 'string' ? msg.content.trim() : '';
+    if (content.length > 600 || !/^\[error\]/i.test(content)) return undefined;
+    return /overload|\bbusy\b|try again|retry your request|temporarily|unavailable|error occurred while processing|rate[ _-]?limit|timeout|quota|billing|unauthorized|authentication|forbidden|invalid[ _-]?api[ _-]?key/i.test(content)
+      ? redactSensitiveText(content).slice(0, 300)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // AUTO: omit max_tokens so each model/gateway selects its supported output budget.
 // Fallback budgets are only used if a provider explicitly REQUIRES this parameter.
 export const DIRECTOR_REQUIRED_TOKEN_BUDGETS = [32768, 16384, 8192, 4096] as const;
+/** Bounded backoff before re-sending a chat request after a gateway overload (HTTP 429/5xx). */
+export const GATEWAY_OVERLOAD_BACKOFF_MS: readonly number[] = [2_000, 4_000, 8_000, 12_000, 18_000, 25_000, 30_000, 40_000];
 
 export class AgentClient {
   private baseUrl!: string;
@@ -281,7 +303,7 @@ export class AgentClient {
 
     if (!res.ok) {
       const errText = redactSensitiveText(await res.text().catch(() => ''));
-      throw createHttpError(`AI Gateway error HTTP ${res.status}: ${errText || res.statusText}`, res.status, errText);
+      throw createHttpError(`AI Gateway error HTTP ${res.status}: ${errText || res.statusText}`, res.status, errText, res.headers?.get('Retry-After'));
     }
     return await res.text();
   }
@@ -351,9 +373,55 @@ export class AgentClient {
     const activeModel = this.model;
     let rawText: string;
 
-    const request = (modelName:string,budget?:number)=>onStream
+    const rawRequest = (modelName:string,budget?:number)=>onStream
       ? fetchDirectorStream(url,headers,makePayload(modelName,budget),signal,onStream)
       : this.executeFetch(url,headers,JSON.stringify({...makePayload(modelName,budget),stream:false}),signal);
+    // Chat completions never spend Flow credits and carry no side effects, so a
+    // gateway "overloaded / temporarily unavailable" HTTP error is safe to retry a
+    // few times with backoff (abortable) before surfacing it to the user.
+    const request = async (modelName:string,budget?:number): Promise<string> => {
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          const text = await rawRequest(modelName,budget);
+          // Some gateways wrap an upstream failure as a normal HTTP 200 completion whose
+          // only content is "[Error] ..." (no tool calls). Treat it as a transient overload.
+          const payload = this.cleanJsonPayload(text);
+          const upstream = (payload as Record<string, unknown>).error;
+          if (upstream) throw new Error(`AI Gateway error: ${redactSensitiveText(isPlainRecord(upstream) ? String(upstream.message ?? upstream.code ?? '') : String(upstream)).slice(0, 400)}`);
+          const firstChoice = Array.isArray((payload as { choices?: unknown[] }).choices)
+            ? (payload as { choices: Array<{ finish_reason?: unknown; message?: { content?: unknown; tool_calls?: unknown[] } }> }).choices[0]
+            : undefined;
+          const finishReason = typeof firstChoice?.finish_reason === 'string' ? firstChoice.finish_reason.toLowerCase() : '';
+          const hasToolCalls = Array.isArray(firstChoice?.message?.tool_calls) && firstChoice!.message!.tool_calls!.length > 0;
+          const hasContent = typeof firstChoice?.message?.content === 'string' && firstChoice.message.content.trim().length > 0;
+          if ((finishReason === 'failed' || finishReason === 'error') && !hasToolCalls && !hasContent) {
+            throw createHttpError(`AI Gateway returned empty completion with finish_reason=${finishReason}`, 503, `finish_reason=${finishReason}`);
+          }
+          const wrapped = wrappedUpstreamError(JSON.stringify(payload));
+          if (wrapped) throw createHttpError(`AI Gateway upstream error: ${wrapped}`, 503, wrapped);
+          return text;
+        } catch (error: unknown) {
+          const parsed = readHttpError(error);
+          const detail = `${parsed.responseText ?? ''} ${parsed.message ?? ''}`.slice(0, 1200);
+          const denied = [401, 403].includes(Number(parsed.status)) || /insufficient[ _-]?(?:quota|credit)|quota[ _-]?exceeded|invalid[ _-]?api[ _-]?key|token_revoked|invalidated oauth token|invalid_grant|oauth.{0,24}revoked|authentication_error|unauthorized|billing|authentication|forbidden/i.test(detail);
+          const overloaded = !denied && ([408, 429].includes(Number(parsed.status)) || Number(parsed.status) >= 500 || /overload|\bbusy\b|temporarily unavailable|service unavailable|try again later|rate[ _-]?limit|upstream connection lost|connection (?:lost|reset|closed|dropped)|socket hang up|bad gateway|gateway timeout/i.test(detail));
+          const baseDelay = GATEWAY_OVERLOAD_BACKOFF_MS[attempt];
+          if (signal?.aborted) throw new Error('Aborted');
+          if (!overloaded) throw error;
+          if (baseDelay === undefined) throw new Error('AI Gateway đang quá tải. Đã thử kết nối lại nhiều lần; vui lòng thử lại sau.');
+          const delayMs = Math.min(40_000, Math.max(baseDelay + Math.floor(Math.random() * 100), parsed.retryAfterMs ?? 0));
+          onStream?.({ text: '', tools: [] });
+          console.info(`[AgentClient] Gateway overloaded (HTTP ${parsed.status}); retry ${attempt + 1}/${GATEWAY_OVERLOAD_BACKOFF_MS.length} in ${delayMs}ms.`);
+          await new Promise<void>((resolve) => {
+            const done = () => { clearTimeout(timer); signal?.removeEventListener('abort', done); resolve(); };
+            const timer = setTimeout(done, delayMs);
+            signal?.addEventListener('abort', done, { once: true });
+            if (signal?.aborted) done();
+          });
+          if (signal?.aborted) throw new Error('Aborted');
+        }
+      }
+    };
     const requestWithBudgetFallback = async (modelName: string): Promise<string> => {
       try {
         return await request(modelName);
@@ -386,14 +454,16 @@ export class AgentClient {
       const parsed = readHttpError(err);
       if (parsed.status === 404 && activeModel.startsWith('cx/')) {
         const fallbackModel = activeModel.replace(/^cx\//, 'x/');
-        console.warn('[AgentClient] Model alias not found (404); trying fallback alias.');
-        try {
-          rawText = await requestWithBudgetFallback(fallbackModel);
-        } catch {
-          throw err;
-        }
+        console.info('[AgentClient] Model alias not found (404); trying fallback alias.');
+        rawText = await requestWithBudgetFallback(fallbackModel);
       } else {
         const detail = String(parsed.responseText || parsed.message || '');
+        if (
+          Number(parsed.status) >= 500 &&
+          /token_revoked|invalidated oauth token|invalid_grant|oauth.{0,24}revoked|authentication_error|invalid[ _-]?api[ _-]?key/i.test(detail.slice(0, 1500))
+        ) {
+          throw new Error('AI Gateway báo lỗi xác thực tài khoản upstream (token_revoked / Invalid API key). Hãy kiểm tra hoặc đăng nhập lại tài khoản/API key trên AI Gateway (9Router) rồi thử lại.');
+        }
         if (
           hasMedia &&
           [400, 415, 422].includes(Number(parsed.status)) &&
@@ -439,13 +509,33 @@ export class AgentClient {
       }
     }
 
+    let finalContent = resMsg.content || null;
+    if (toolCalls.length === 0 && typeof finalContent === 'string' && tools.length > 0) {
+      // Some gateway/upstream models print tool calls as XML/JSON text instead of
+      // structured tool_calls. Recover only complete blocks for offered tools.
+      const recovered = extractTextToolCalls(finalContent, tools.map((t) => t.function.name));
+      if (recovered.calls.length > 0) {
+        for (const call of recovered.calls) {
+          toolCalls.push({
+            id: `call_${Math.random().toString(36).slice(2, 9)}`,
+            type: 'function',
+            function: { name: call.name, arguments: call.arguments },
+          });
+        }
+        finalContent = recovered.remainingContent || null;
+        console.info(`[AgentClient] Recovered ${recovered.calls.length} text-format tool call(s) from assistant content.`);
+      }
+    }
+
     return {
       message: {
         role: 'assistant',
-        content: resMsg.content || null,
+        content: finalContent,
         tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
       },
-      finishReason: choice.finish_reason,
+      finishReason: toolCalls.length > 0 && !(Array.isArray(resMsg.tool_calls) && resMsg.tool_calls.length > 0)
+        ? 'tool_calls'
+        : choice.finish_reason,
       usage: json.usage
         ? {
             promptTokens: json.usage.prompt_tokens,

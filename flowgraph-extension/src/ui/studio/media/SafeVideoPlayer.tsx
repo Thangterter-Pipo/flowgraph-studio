@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLanguage } from '../../i18n';
 import {
   claimVideoPlayback,
   registerVideoElement,
@@ -112,6 +113,7 @@ function SafeVideoPlayerImpl({
   sourceToken,
   onAspectDetected,
 }: SafeVideoPlayerProps) {
+  const { t } = useLanguage();
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const [blobPoster, setBlobPoster] = React.useState<string | null>(null);
   const [framePoster, setFramePoster] = React.useState<string | null>(() => capturedFramePosterCache.get(src) ?? null);
@@ -260,7 +262,7 @@ function SafeVideoPlayerImpl({
       {effectivePoster && (
         <img
           src={effectivePoster}
-          alt="Ảnh đại diện video"
+          alt={t('Ảnh đại diện video', 'Video thumbnail')}
           loading="lazy"
           decoding="async"
           onLoad={(e) => {
@@ -326,7 +328,7 @@ function SafeVideoPlayerImpl({
       ) : (
         !effectivePoster && (
           <div className="placeholder-art empty-media-well" aria-hidden="true">
-            <span className="empty-media-copy">Tạm ẩn ngoài khung nhìn</span>
+            <span className="empty-media-copy">{t('Tạm ẩn ngoài khung nhìn', 'Paused offscreen')}</span>
           </div>
         )
       )}

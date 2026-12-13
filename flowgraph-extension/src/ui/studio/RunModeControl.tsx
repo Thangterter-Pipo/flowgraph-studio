@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Image as ImageIcon, Play, RotateCcw, Square } from 'lucide-react';
 import { isImeComposing } from './canvasKeyboard';
+import { t as translate, useLanguage } from '../i18n';
 
 interface Props {
   running: boolean;
@@ -21,6 +22,7 @@ function RunModeMenuPortal({
   onRunKeyframes,
   onRestart,
 }: Pick<Props, 'menuOpen' | 'onMenuChange' | 'onRunKeyframes' | 'onRestart'> & { locked: boolean }) {
+  const { t } = useLanguage();
   const isMenuVisible = menuOpen && !locked;
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -97,7 +99,7 @@ function RunModeMenuPortal({
         <div
           ref={menuRef}
           role="menu"
-          aria-label="Tùy chọn chạy"
+          aria-label={t('Tùy chọn chạy', 'Run options')}
           className="run-mode-menu"
           onBlur={handleMenuBlur}
           style={{
@@ -120,7 +122,7 @@ function RunModeMenuPortal({
               className="fg-btn run-keyframes-btn"
               onClick={() => { onMenuChange(false); onRunKeyframes(); }}
             >
-              <ImageIcon size={14} aria-hidden="true" /> Tạo ảnh Keyframe trước (Duyệt ảnh)
+              <ImageIcon size={14} aria-hidden="true" /> {t('Tạo ảnh Keyframe trước (Duyệt ảnh)', 'Create Keyframe images first (Review images)')}
             </button>
           )}
           <button
@@ -129,7 +131,7 @@ function RunModeMenuPortal({
             className="fg-btn run-restart-btn"
             onClick={() => { onMenuChange(false); onRestart(); }}
           >
-            <RotateCcw size={14} aria-hidden="true" /> Chạy lại từ đầu
+            <RotateCcw size={14} aria-hidden="true" /> {t('Chạy lại từ đầu', 'Restart from beginning')}
           </button>
         </div>,
         document.body,
@@ -138,16 +140,15 @@ function RunModeMenuPortal({
   );
 }
 
-export function RunModeControl(props: Props) {
+function renderRunModeControl(props: Props, tr: typeof translate, canPortal: boolean) {
   const locked = props.running || props.disabled;
   const isMenuVisible = props.menuOpen && !locked;
-  const canPortal = typeof document !== 'undefined';
 
   return (
     <>
       <div
         role="group"
-        aria-label="Chạy workflow"
+        aria-label={tr('Chạy workflow', 'Run workflow')}
         style={{ display: 'inline-flex', position: 'relative' }}
         onBlur={(event) => {
           const related = event.relatedTarget as HTMLElement | null;
@@ -169,18 +170,18 @@ export function RunModeControl(props: Props) {
           style={{ borderRadius: '8px 0 0 8px' }}
           disabled={locked}
           onClick={props.onContinue}
-          aria-label="Chạy"
-          title="Chạy"
+          aria-label={tr('Chạy', 'Run')}
+          title={tr('Chạy', 'Run')}
         >
           <Play size={14} aria-hidden="true" />
-          <span className="run-btn-text"> Chạy</span>
+          <span className="run-btn-text"> {tr('Chạy', 'Run')}</span>
         </button>
         <button
           type="button"
           className="fg-btn fg-btn-primary"
           style={{ borderRadius: '0 8px 8px 0', borderLeft: '1px solid rgba(255,255,255,.3)', padding: '0 8px' }}
           disabled={locked}
-          aria-label="Tùy chọn chạy"
+          aria-label={tr('Tùy chọn chạy', 'Run options')}
           aria-haspopup="menu"
           aria-expanded={isMenuVisible}
           onClick={() => props.onMenuChange(!props.menuOpen)}
@@ -198,7 +199,7 @@ export function RunModeControl(props: Props) {
         ) : isMenuVisible ? (
           <div
             role="menu"
-            aria-label="Tùy chọn chạy"
+            aria-label={tr('Tùy chọn chạy', 'Run options')}
             className="run-mode-menu"
             style={{ position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 1200, borderRadius: 8, padding: 4, whiteSpace: 'nowrap', display: 'flex', flexDirection: 'column', gap: 2 }}
           >
@@ -209,7 +210,7 @@ export function RunModeControl(props: Props) {
                 className="fg-btn run-keyframes-btn"
                 onClick={() => { props.onMenuChange(false); props.onRunKeyframes?.(); }}
               >
-                <ImageIcon size={14} aria-hidden="true" /> Tạo ảnh Keyframe trước (Duyệt ảnh)
+                <ImageIcon size={14} aria-hidden="true" /> {tr('Tạo ảnh Keyframe trước (Duyệt ảnh)', 'Create Keyframe images first (Review images)')}
               </button>
             )}
             <button
@@ -218,16 +219,29 @@ export function RunModeControl(props: Props) {
               className="fg-btn run-restart-btn"
               onClick={() => { props.onMenuChange(false); props.onRestart(); }}
             >
-              <RotateCcw size={14} aria-hidden="true" /> Chạy lại từ đầu
+              <RotateCcw size={14} aria-hidden="true" /> {tr('Chạy lại từ đầu', 'Restart from beginning')}
             </button>
           </div>
         ) : null}
       </div>
       {props.running && (
-        <button type="button" className="fg-btn fg-btn-danger" onClick={props.onStop} aria-label="Dừng workflow">
-          <Square size={13} aria-hidden="true" /> Dừng workflow
+        <button type="button" className="fg-btn fg-btn-danger" onClick={props.onStop} aria-label={tr('Dừng workflow', 'Stop workflow')}>
+          <Square size={13} aria-hidden="true" /> {tr('Dừng workflow', 'Stop workflow')}
         </button>
       )}
     </>
   );
+}
+
+function RunModeControlInteractive(props: Props) {
+  const { t } = useLanguage();
+  return renderRunModeControl(props, t, true);
+}
+
+export function RunModeControl(props: Props) {
+  const canPortal = typeof document !== 'undefined';
+  if (canPortal) {
+    return <RunModeControlInteractive {...props} />;
+  }
+  return renderRunModeControl(props, translate, false);
 }

@@ -175,18 +175,15 @@ export function lockFilmBibleBrief(
   st.setItem(key(projectId), JSON.stringify(next));
   return next;
 }
-export function updateFilmBible(projectId: string, patch: FilmBiblePatch,
-  storage?: Pick<Storage, 'getItem' | 'setItem'>): FilmBible {
-  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
-  if (!st) throw new Error('FILM_BIBLE_STORAGE_UNAVAILABLE');
-  const current = readFilmBible(projectId, st);
-  if (!Number.isSafeInteger(patch?.expectedRevision) || patch.expectedRevision !== current.revision)
-    throw new Error('STALE_FILM_BIBLE_REVISION');
+function applySinglePatchToDraft(
+  next: FilmBible,
+  projectId: string,
+  patch: Omit<FilmBiblePatch, 'expectedRevision'>,
+): void {
   if (!patch.fields || typeof patch.fields !== 'object' || Array.isArray(patch.fields))
     throw new Error('INVALID_FILM_BIBLE_PATCH');
   const fields = Object.entries(patch.fields);
   if (fields.length === 0 || fields.length > 8) throw new Error('INVALID_FILM_BIBLE_PATCH');
-  const next: FilmBible = structuredClone(current);
   if (patch.genreId !== undefined) {
     if (!isGenreId(patch.genreId)) throw new Error('INVALID_FILM_BIBLE_FIELD');
     next.genreId = patch.genreId;
@@ -227,6 +224,68 @@ export function updateFilmBible(projectId: string, patch: FilmBiblePatch,
       list.push(entry);
     } else list[index] = entry;
   } else throw new Error('INVALID_FILM_BIBLE_SECTION');
+}
+
+export type FilmBibleBatchPatchItem = {
+  section: FilmBibleSection;
+  id?: string;
+  fields: Record<string, unknown>;
+};
+
+export function updateFilmBibleBatch(
+  projectId: string,
+  expectedRevision: number,
+  patches: readonly FilmBibleBatchPatchItem[],
+  options?: { genreId?: GenreId; creativeBriefLock?: CreativeBriefLock; allowLockedOverride?: boolean },
+  storage?: Pick<Storage, 'getItem' | 'setItem'>,
+): FilmBible {
+  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!st) throw new Error('FILM_BIBLE_STORAGE_UNAVAILABLE');
+  const current = readFilmBible(projectId, st);
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision !== current.revision)
+    throw new Error('STALE_FILM_BIBLE_REVISION');
+  if (!Array.isArray(patches) || patches.length === 0 || patches.length > 16)
+    throw new Error('INVALID_FILM_BIBLE_PATCH');
+  const next: FilmBible = structuredClone(current);
+  if (options?.genreId !== undefined) {
+    if (!isGenreId(options.genreId)) throw new Error('INVALID_FILM_BIBLE_FIELD');
+    next.genreId = options.genreId;
+  }
+  if (options?.creativeBriefLock !== undefined) {
+    if (!isValidCreativeBriefLock(options.creativeBriefLock)) throw new Error('INVALID_CREATIVE_BRIEF_LOCK');
+    next.creativeBriefLock = { ...options.creativeBriefLock, projectId: safeProjectId(projectId) };
+    if (!options.genreId) next.genreId = next.creativeBriefLock.genreId;
+  }
+  for (const item of patches) {
+    applySinglePatchToDraft(next, projectId, item);
+  }
+  const activeLock = next.creativeBriefLock ?? readCreativeBriefLock(projectId, st);
+  if (activeLock && options?.allowLockedOverride !== true) {
+    const lockValidation = validateCanonAgainstIntentLock(activeLock, { filmBible: next });
+    const blockingViolation = lockValidation.violations.find(
+      (v) => v.code === 'USER_INTENT_CANON_DRIFT' || v.code === 'FORBIDDEN_ELEMENT_INTRODUCED',
+    );
+    if (blockingViolation) {
+      throw new Error(`${blockingViolation.code}: ${blockingViolation.message}`);
+    }
+  }
+  next.revision++;
+  next.updatedAt = Date.now();
+  if (readFilmBible(projectId, st).revision !== current.revision)
+    throw new Error('STALE_FILM_BIBLE_REVISION');
+  st.setItem(key(projectId), JSON.stringify(next));
+  return next;
+}
+
+export function updateFilmBible(projectId: string, patch: FilmBiblePatch,
+  storage?: Pick<Storage, 'getItem' | 'setItem'>): FilmBible {
+  const st = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (!st) throw new Error('FILM_BIBLE_STORAGE_UNAVAILABLE');
+  const current = readFilmBible(projectId, st);
+  if (!Number.isSafeInteger(patch?.expectedRevision) || patch.expectedRevision !== current.revision)
+    throw new Error('STALE_FILM_BIBLE_REVISION');
+  const next: FilmBible = structuredClone(current);
+  applySinglePatchToDraft(next, projectId, patch);
 
   // Enforce CreativeBriefLock canon protection to prevent silent drift/overwrite of locked user intent
   const activeLock = next.creativeBriefLock ?? readCreativeBriefLock(projectId, st);
@@ -283,6 +342,7 @@ export function directorBibleContext(bible: FilmBible): string {
     || entrySections.some((section) => bible[section].length > 0));
   if (!hasData) return '';
   const compact = {
+    revision: bible.revision,
     ...(bible.genreId ? { genreId: bible.genreId } : {}),
     ...(bible.creativeBriefLock ? {
       creativeBriefLock: {

@@ -37,6 +37,13 @@ import { bindSidepanel } from './lifecycle';
 import { openFlow, openStudio, studioIsOpen } from './navigation';
 import { formatCreditsResetLabel } from '../../background/flowCreditsRpc';
 import { FlowGraphLogo } from '../FlowGraphLogo';
+import {
+  LanguageToggle,
+  applyDocumentLanguage,
+  getLocale,
+  t as translate,
+  useLanguage,
+} from '../i18n';
 
 import { creditsView, type LastRun } from './state';
 
@@ -101,12 +108,13 @@ function CopyTimerCleanup({ token }: { token: object }) {
   return null;
 }
 
-export function CopyButton({ text, label = 'Sao chép' }: { text: string; label?: string }) {
+export function CopyButton({ text, label }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
   // Key timer state by an immutable useState token so direct non-render unit calls mocking only useState stay safe,
   // while CopyTimerCleanup clears any pending timeout on real React unmount.
   const [copyToken] = useState<object>({});
+  const resolvedLabel = label ?? translate('Sao chép', 'Copy');
   async function handleCopy() {
     clearCopyTimerEntry(copyToken);
     setCopied(false); setCopyError(false);
@@ -141,13 +149,13 @@ export function CopyButton({ text, label = 'Sao chép' }: { text: string; label?
     <><button
       type="button"
       className="sp-copy-btn"
-      aria-label={`${label}: ${text}`}
-      title={copied ? 'Đã sao chép!' : `${label}: ${text}`}
+      aria-label={`${resolvedLabel}: ${text}`}
+      title={copied ? translate('Đã sao chép!', 'Copied!') : `${resolvedLabel}: ${text}`}
       onClick={handleCopy}
     >
       {copied ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-      <span className="sp-copy-text">{copied ? 'Đã sao chép' : 'Sao chép'}</span>
-    </button>{copyError && <span role="alert" className="sp-error">Không thể sao chép. Vui lòng thử lại.</span>}<CopyTimerCleanup token={copyToken} /></>
+      <span className="sp-copy-text">{copied ? translate('Đã sao chép', 'Copied') : translate('Sao chép', 'Copy')}</span>
+    </button>{copyError && <span role="alert" className="sp-error">{translate('Không thể sao chép. Vui lòng thử lại.', 'Unable to copy. Please try again.')}</span>}<CopyTimerCleanup token={copyToken} /></>
   );
 }
 
@@ -158,6 +166,7 @@ export function CreateProjectDialog({ busy, locked, error, createdProject, onClo
   busy: boolean; locked: boolean; error?: string; onClose: () => void; onCreate: (title: string) => Promise<void>;
   createdProject?: Snapshot['pendingCreated'];
 }) {
+  const { t } = useLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState('');
   const submitting = useRef(false);
@@ -183,15 +192,15 @@ export function CreateProjectDialog({ busy, locked, error, createdProject, onClo
     onCancel={event => { event.preventDefault(); if (!pending) onClose(); }}>
     <form aria-busy={pending} onSubmit={event => { event.preventDefault(); void submit(); }}>
       <div className="sp-dialog-heading"><span className="sp-dialog-icon"><FolderOpen size={22} aria-hidden="true" /></span>
-        <button type="button" className="sp-icon-button" aria-label="Đóng hộp thoại" disabled={pending} onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
-      <h2 id="sp-create-heading">{createdProject ? 'Đã tạo dự án' : 'Tạo dự án mới'}</h2><p className="sp-dialog-subtitle">{createdProject ? createdProject.projectTitle : 'Một không gian mới cho ý tưởng tiếp theo.'}</p>
-      {createdProject ? <p id="sp-create-help">Dự án đã được giữ lại. Thử chọn lại, không tạo thêm dự án.</p> : <><div className="sp-label-row"><label htmlFor="sp-new-title">Tên dự án</label><span id="sp-title-count">{title.length}/100</span></div>
-      <input id="sp-new-title" autoFocus maxLength={100} value={title} placeholder="Ví dụ: Bộ phim đầu tiên của tôi" disabled={pending}
+        <button type="button" className="sp-icon-button" aria-label={t('Đóng hộp thoại', 'Close dialog')} disabled={pending} onClick={onClose}><X size={18} aria-hidden="true" /></button></div>
+      <h2 id="sp-create-heading">{createdProject ? t('Đã tạo dự án', 'Project created') : t('Tạo dự án mới', 'Create new project')}</h2><p className="sp-dialog-subtitle">{createdProject ? createdProject.projectTitle : t('Một không gian mới cho ý tưởng tiếp theo.', 'A fresh workspace for your next idea.')}</p>
+      {createdProject ? <p id="sp-create-help">{t('Dự án đã được giữ lại. Thử chọn lại, không tạo thêm dự án.', 'Your project was kept. Retry selecting it without creating another.')}</p> : <><div className="sp-label-row"><label htmlFor="sp-new-title">{t('Tên dự án', 'Project name')}</label><span id="sp-title-count">{title.length}/100</span></div>
+      <input id="sp-new-title" autoFocus maxLength={100} value={title} placeholder={t('Ví dụ: Bộ phim đầu tiên của tôi', 'e.g. My first short film')} disabled={pending}
         aria-describedby="sp-title-count sp-create-help" onChange={event => setTitle(event.target.value)} />
-      <p id="sp-create-help">Để trống để dùng tên “Dự án chưa đặt tên”.</p></>}
+      <p id="sp-create-help">{t('Để trống để dùng tên “Dự án chưa đặt tên”.', 'Leave blank to use “Untitled project”.')}</p></>}
       {(localError || error) && <p role="alert" className="sp-error">{localError || error}</p>}
-      <div className="sp-dialog-actions"><button type="button" disabled={pending} onClick={onClose}>Hủy</button>
-        <button type="submit" className="sp-primary" disabled={pending || locked}>{pending ? <><LoaderCircle size={16} className="sp-spin" aria-hidden="true" />{createdProject ? 'Đang chọn…' : 'Đang tạo…'}</> : createdProject ? 'Thử chọn lại' : 'Tạo'}</button></div>
+      <div className="sp-dialog-actions"><button type="button" disabled={pending} onClick={onClose}>{t('Hủy', 'Cancel')}</button>
+        <button type="submit" className="sp-primary" disabled={pending || locked}>{pending ? <><LoaderCircle size={16} className="sp-spin" aria-hidden="true" />{createdProject ? t('Đang chọn…', 'Selecting…') : t('Đang tạo…', 'Creating…')}</> : createdProject ? t('Thử chọn lại', 'Retry selecting') : t('Tạo', 'Create')}</button></div>
     </form>
   </dialog>;
 }
@@ -354,7 +363,7 @@ function ProjectThumbnail({ url, title, hue, variant = 'default' }: {
   }
 
   const initials = title.trim().split(/\s+/u).filter(Boolean)
-    .slice(0, 2).map(part => Array.from(part)[0]?.toLocaleUpperCase('vi-VN') ?? '').join('') || 'FG';
+    .slice(0, 2).map(part => Array.from(part)[0]?.toLocaleUpperCase(getLocale()) ?? '').join('') || 'FG';
   return (
     <span className={`sp-thumbnail sp-project-logo${coverClass}`} style={{ '--project-hue': hue } as React.CSSProperties}
       aria-hidden="true" title={title}>
@@ -366,12 +375,17 @@ function ProjectThumbnail({ url, title, hue, variant = 'default' }: {
 export function SidepanelView({ state, controller, lastRun: _lastRun, historyError: _historyError }: {
   state: Snapshot; controller: Controller; lastRun?: LastRun | null; historyError?: string;
 }) {
+  const { lang, locale, t } = useLanguage();
   const [actionError, setActionError] = useState<string>();
   const [opening, setOpening] = useState(false);
   const [creating, setCreating] = useState(false);
   const [projectQuery, setProjectQuery] = useState('');
   const [projectSort, setProjectSort] = useState<'newest' | 'oldest' | 'name'>('newest');
   const [theme, setTheme] = useState<FlowGraphTheme>(() => readStoredTheme());
+
+  useEffect(() => {
+    applyDocumentLanguage(lang);
+  }, [lang]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -403,25 +417,26 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
     : undefined;
   const currentProjectName = currentProject?.projectTitle
     || (state.flow.state === 'READY' ? (state.flow.title || '').replace(/^Google Flow\s*[-–—]\s*/i, '').trim() : '')
-    || 'Dự án đang mở';
+    || t('Dự án đang mở', 'Active project');
   const currentProjectHue = Array.from(studioProjectId).reduce(
     (sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 0);
   const credits = creditsView(state.credits, state.refreshing);
   const creditResetLabel = formatCreditsResetLabel(state.credits?.resetAt);
   const creditTooltip = credits.state === 'known' || credits.state === 'zero'
-    ? [`${credits.text} tín dụng Google Flow`, creditResetLabel].filter(Boolean).join(' · ')
+    ? [t('{count} tín dụng Google Flow', '{count} Google Flow credits', { count: credits.text }), creditResetLabel].filter(Boolean).join(' · ')
     : credits.text;
+  const untitledProjectLabel = t('Dự án chưa đặt tên', 'Untitled project');
   const visibleProjects = useMemo(() => {
-    const query = projectQuery.trim().toLocaleLowerCase('vi-VN');
-    return state.projects.filter(project => !query || (project.projectTitle || 'Dự án chưa đặt tên').toLocaleLowerCase('vi-VN').includes(query) || project.projectId.toLowerCase().includes(query))
+    const query = projectQuery.trim().toLocaleLowerCase(locale);
+    return state.projects.filter(project => !query || (project.projectTitle || untitledProjectLabel).toLocaleLowerCase(locale).includes(query) || project.projectId.toLowerCase().includes(query))
       .sort((a, b) => {
-        if (projectSort === 'name') return (a.projectTitle || '').localeCompare(b.projectTitle || '', 'vi');
+        if (projectSort === 'name') return (a.projectTitle || '').localeCompare(b.projectTitle || '', lang);
         const aTime = a.creationTime ? new Date(a.creationTime).getTime() : 0;
         const bTime = b.creationTime ? new Date(b.creationTime).getTime() : 0;
         const diff = (Number.isFinite(bTime) ? bTime : 0) - (Number.isFinite(aTime) ? aTime : 0);
         return (projectSort === 'oldest' ? -diff : diff) || a.projectId.localeCompare(b.projectId);
       });
-  }, [state.projects, projectQuery, projectSort]);
+  }, [state.projects, projectQuery, projectSort, locale, lang, untitledProjectLabel]);
   const latestError = state.runtimeError;
   const projectLocked = state.running || state.selecting || opening || creating;
   const checking = !state.selecting && (state.account.state === 'CHECKING' || state.flow.state === 'CHECKING');
@@ -450,7 +465,7 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
       }
       const snap = controller.getSnapshot();
       if (snap.flow.state !== 'READY' || snap.flow.projectId !== projectId) {
-        throw new Error(snap.projectsError || 'Google Flow chưa xác nhận dự án đã chọn.');
+        throw new Error(snap.projectsError || t('Google Flow chưa xác nhận dự án đã chọn.', 'Google Flow has not confirmed the selected project yet.'));
       }
       await openStudio(projectId, title);
       createdForOpen.current = undefined;
@@ -467,10 +482,12 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
         const snap = controller.getSnapshot();
         if (snap.projectsError) throw new Error(snap.projectsError);
         const nextId = snap.flow.projectId;
-        if (!nextId || snap.flow.state !== 'READY') throw new Error('Google Flow chưa xác nhận dự án đã tạo.');
+        if (!nextId || snap.flow.state !== 'READY') {
+          throw new Error(t('Google Flow chưa xác nhận dự án đã tạo.', 'Google Flow has not confirmed the created project yet.'));
+        }
         const resolvedTitle =
           snap.projects.find((project) => project.projectId === nextId)?.projectTitle
-          || 'Dự án mới';
+          || t('Dự án mới', 'New project');
         createdForOpen.current = { projectId: nextId, title: resolvedTitle };
       }
       const created = createdForOpen.current;
@@ -506,13 +523,14 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
       <div className="sp-header-top">
         <h1><span className="sp-logo" aria-label="FlowGraph logo"><FlowGraphLogo /></span><span>Flow<span className="sp-brand-accent">Graph</span></span></h1>
         <div className="sp-header-actions">
+          <LanguageToggle compact />
           <button type="button" className="sp-icon-button sp-theme-toggle"
-            aria-label={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
-            title={lightTheme ? 'Chuyển sang giao diện tối' : 'Chuyển sang giao diện sáng'}
+            aria-label={lightTheme ? t('Chuyển sang giao diện tối', 'Switch to dark mode') : t('Chuyển sang giao diện sáng', 'Switch to light mode')}
+            title={lightTheme ? t('Chuyển sang giao diện tối', 'Switch to dark mode') : t('Chuyển sang giao diện sáng', 'Switch to light mode')}
             onClick={() => setTheme((prev) => toggleSidepanelTheme(prev))}>
             {lightTheme ? <Moon size={15} aria-hidden="true" /> : <Sun size={15} aria-hidden="true" />}
           </button>
-          <button type="button" className="sp-icon-button" aria-label="Làm mới kết nối" title="Làm mới kết nối và dự án"
+          <button type="button" className="sp-icon-button" aria-label={t('Làm mới kết nối', 'Refresh connection')} title={t('Làm mới kết nối và dự án', 'Refresh connection and projects')}
             disabled={state.refreshing || state.projectsLoading}
             onClick={() => {
               setActionError(undefined);
@@ -520,33 +538,33 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
               void Promise.all([controller.refresh(), controller.loadProjects()]);
             }}>
             <RefreshCcw size={15} className={state.refreshing ? 'sp-spin' : ''} aria-hidden="true" /></button>
-          {connected && <button type="button" className="sp-primary sp-new" aria-label="Tạo mới" disabled={projectLocked} onClick={() => void handleInstantCreateAndOpen()}>
-            {creating ? <LoaderCircle size={14} className="sp-spin" aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}Tạo mới</button>}
+          {connected && <button type="button" className="sp-primary sp-new" aria-label={t('Tạo mới', 'New project')} disabled={projectLocked} onClick={() => void handleInstantCreateAndOpen()}>
+            {creating ? <LoaderCircle size={14} className="sp-spin" aria-hidden="true" /> : <Plus size={15} aria-hidden="true" />}{t('Tạo mới', 'New')}</button>}
         </div>
       </div>
       {connected && <div className="sp-account" title={state.account.email}><span className="sp-dot" aria-hidden="true" />
-        <span className="sp-account-email">{state.account.email || 'Tài khoản đã kết nối'}</span>
+        <span className="sp-account-email">{state.account.email || t('Tài khoản đã kết nối', 'Connected account')}</span>
         {(credits.state === 'known' || credits.state === 'zero') && (
           <span className="sp-credits-pill" title={creditTooltip}><Coins size={11} aria-hidden="true" />{credits.text} cr</span>
         )}
-        <span className="sp-account-label">Đã kết nối</span></div>}
+        <span className="sp-account-label">{t('Đã kết nối', 'Connected')}</span></div>}
       {connected && studioProjectId && <div className="sp-header-project" role="status" title={currentProjectName}
-        aria-label={`Dự án đang mở: ${currentProjectName}`}>
+        aria-label={t('Dự án đang mở: {name}', 'Active project: {name}', { name: currentProjectName })}>
         <ProjectThumbnail url={currentProject?.thumbnailUrl} title={currentProjectName} hue={currentProjectHue} />
-        <span className="sp-header-project-tag">Đang mở</span>
-        <span className="sp-header-project-name">{formatProjectDisplayName(currentProjectName)}</span>
+        <span className="sp-header-project-tag">{t('Đang mở', 'Active')}</span>
+        <span className="sp-header-project-name">{formatProjectDisplayName(currentProjectName, lang)}</span>
       </div>}
     </header>
     <div className="sp-content">
       {(checking || connected) && <>
         {(state.account.error || state.flow.error) && <p className="sp-error" role="alert">{state.account.error || state.flow.error}</p>}
-        {actionError && <p className="sp-error sp-error-dismissible" role="alert">{actionError}<button type="button" className="sp-error-dismiss" aria-label="Đóng thông báo lỗi" title="Đóng thông báo lỗi" onClick={() => setActionError(undefined)}><X size={13} aria-hidden="true" /></button></p>}
-        {latestError && <p role="alert" className="sp-error sp-error-dismissible">{latestError.text}<button type="button" className="sp-error-dismiss" aria-label="Đóng thông báo lỗi lượt chạy" title="Đóng thông báo lỗi" onClick={() => controller.clearRuntimeError()}><X size={13} aria-hidden="true" /></button></p>}
+        {actionError && <p className="sp-error sp-error-dismissible" role="alert">{actionError}<button type="button" className="sp-error-dismiss" aria-label={t('Đóng thông báo lỗi', 'Dismiss error')} title={t('Đóng thông báo lỗi', 'Dismiss error')} onClick={() => setActionError(undefined)}><X size={13} aria-hidden="true" /></button></p>}
+        {latestError && <p role="alert" className="sp-error sp-error-dismissible">{latestError.text}<button type="button" className="sp-error-dismiss" aria-label={t('Đóng thông báo lỗi lượt chạy', 'Dismiss run error')} title={t('Đóng thông báo lỗi', 'Dismiss error')} onClick={() => controller.clearRuntimeError()}><X size={13} aria-hidden="true" /></button></p>}
       </>}
       {checking ? <section className="sp-hero" role="status" aria-live="polite">
         <div className="sp-radar" aria-hidden="true"><span /><Workflow size={30} /></div>
-        <h2>Đang kết nối Google Flow...</h2><p>Đang phát hiện tab Google Flow và phiên làm việc...</p>
-      </section> : !connected ? <section className="sp-hero sp-welcome sp-welcome-poster" aria-label="Bắt đầu với FlowGraph Studio">
+        <h2>{t('Đang kết nối Google Flow...', 'Connecting to Google Flow...')}</h2><p>{t('Đang phát hiện tab Google Flow và phiên làm việc...', 'Detecting Google Flow tab and session...')}</p>
+      </section> : !connected ? <section className="sp-hero sp-welcome sp-welcome-poster" aria-label={t('Bắt đầu với FlowGraph Studio', 'Get started with FlowGraph Studio')}>
         <div className="sp-welcome-statusbar">
           <div
             className={`sp-welcome-status${welcomeIsRefreshing || opening ? ' is-pending' : ' is-idle'}`}
@@ -560,10 +578,10 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
             )}
             <span>
               {opening
-                ? 'Đang mở Google Flow…'
+                ? t('Đang mở Google Flow…', 'Opening Google Flow…')
                 : welcomeIsRefreshing
-                  ? 'Đang kiểm tra kết nối…'
-                  : 'Chờ kết nối Google Flow'}
+                  ? t('Đang kiểm tra kết nối…', 'Checking connection…')
+                  : t('Chờ kết nối Google Flow', 'Waiting for Google Flow connection')}
             </span>
           </div>
           <button
@@ -571,15 +589,15 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
             className="sp-welcome-refresh"
             disabled={welcomeIsRefreshing || opening}
             onClick={handleWelcomeRefresh}
-            aria-label="Kiểm tra lại kết nối"
-            title="Kiểm tra lại kết nối"
+            aria-label={t('Kiểm tra lại kết nối', 'Recheck connection')}
+            title={t('Kiểm tra lại kết nối', 'Recheck connection')}
           >
             <RefreshCcw
               size={13}
               className={welcomeIsRefreshing ? 'sp-welcome-spinner' : undefined}
               aria-hidden="true"
             />
-            <span>Kiểm tra lại</span>
+            <span>{t('Kiểm tra lại', 'Recheck')}</span>
           </button>
         </div>
 
@@ -617,8 +635,8 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
                 <button
                   type="button"
                   className="sp-error-dismiss"
-                  aria-label="Đóng thông báo lỗi"
-                  title="Đóng thông báo lỗi"
+                  aria-label={t('Đóng thông báo lỗi', 'Dismiss error')}
+                  title={t('Đóng thông báo lỗi', 'Dismiss error')}
                   onClick={() => setActionError(undefined)}
                 >
                   <X size={13} aria-hidden="true" />
@@ -632,8 +650,8 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
                 <button
                   type="button"
                   className="sp-error-dismiss"
-                  aria-label="Đóng thông báo lỗi lượt chạy"
-                  title="Đóng thông báo lỗi"
+                  aria-label={t('Đóng thông báo lỗi lượt chạy', 'Dismiss run error')}
+                  title={t('Đóng thông báo lỗi', 'Dismiss error')}
                   onClick={() => controller.clearRuntimeError()}
                 >
                   <X size={13} aria-hidden="true" />
@@ -645,9 +663,12 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
 
         <div className="sp-welcome-body">
           <div className="sp-welcome-copy">
-            <h2>Workflow AI trực quan cho Google Flow</h2>
+            <h2>{t('Workflow AI trực quan cho Google Flow', 'Visual AI workflows for Google Flow')}</h2>
             <p className="sp-welcome-description">
-              Biến ý tưởng thành ảnh và video với quy trình sáng tạo liền mạch.
+              {t(
+                'Biến ý tưởng thành ảnh và video với quy trình sáng tạo liền mạch.',
+                'Turn ideas into images and videos with a seamless creative pipeline.',
+              )}
             </p>
           </div>
           <div className="sp-welcome-actions">
@@ -655,24 +676,26 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
               type="button"
               className="sp-primary sp-wide sp-welcome-cta"
               disabled={opening || welcomeIsRefreshing}
-              aria-label="Mở Google Flow"
+              aria-label={t('Mở Google Flow', 'Open Google Flow')}
               aria-busy={opening}
               onClick={() => void action(openFlow)}
             >
-              <span>{opening ? 'Đang mở Google Flow…' : 'Mở Google Flow'}</span>
+              <span>{opening ? t('Đang mở Google Flow…', 'Opening Google Flow…') : t('Mở Google Flow', 'Open Google Flow')}</span>
               {opening ? (
                 <LoaderCircle size={16} className="sp-welcome-spinner" aria-hidden="true" />
               ) : (
                 <ArrowUpRight size={16} aria-hidden="true" />
               )}
             </button>
-            <p className="sp-hint sp-welcome-hint">Đăng nhập Google để kết nối không gian làm việc.</p>
+            <p className="sp-hint sp-welcome-hint">
+              {t('Đăng nhập Google để kết nối không gian làm việc.', 'Sign in with Google to connect your workspace.')}
+            </p>
           </div>
         </div>
 
-        <section className="sp-welcome-section sp-quickstart" aria-label="Hướng dẫn bắt đầu">
+        <section className="sp-welcome-section sp-quickstart" aria-label={t('Hướng dẫn bắt đầu', 'Quick start guide')}>
           <div className="sp-welcome-section-header">
-            <h3>Bắt đầu trong 3 bước</h3>
+            <h3>{t('Bắt đầu trong 3 bước', 'Get started in 3 steps')}</h3>
             <span className="sp-welcome-section-meta" aria-hidden="true">01 — 03</span>
           </div>
           <ol className="sp-quickstart-list">
@@ -680,24 +703,24 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
               <span className="sp-quickstart-icon"><ExternalLink size={14} aria-hidden="true" /></span>
               <span className="sp-quickstart-number" aria-hidden="true">01</span>
               <div className="sp-quickstart-content">
-                <span className="sp-quickstart-title">Mở Google Flow</span>
-                <p>Mở trang tạo ảnh &amp; video.</p>
+                <span className="sp-quickstart-title">{t('Mở Google Flow', 'Open Google Flow')}</span>
+                <p>{t('Mở trang tạo ảnh & video.', 'Open the image & video workspace.')}</p>
               </div>
             </li>
             <li className="sp-quickstart-step">
               <span className="sp-quickstart-icon"><UserRoundCheck size={14} aria-hidden="true" /></span>
               <span className="sp-quickstart-number" aria-hidden="true">02</span>
               <div className="sp-quickstart-content">
-                <span className="sp-quickstart-title">Đăng nhập</span>
-                <p>Kết nối tài khoản Google.</p>
+                <span className="sp-quickstart-title">{t('Đăng nhập', 'Sign in')}</span>
+                <p>{t('Kết nối tài khoản Google.', 'Connect your Google account.')}</p>
               </div>
             </li>
             <li className="sp-quickstart-step">
               <span className="sp-quickstart-icon"><Workflow size={14} aria-hidden="true" /></span>
               <span className="sp-quickstart-number" aria-hidden="true">03</span>
               <div className="sp-quickstart-content">
-                <span className="sp-quickstart-title">Tạo workflow</span>
-                <p>Sáng tạo cùng FlowGraph.</p>
+                <span className="sp-quickstart-title">{t('Tạo workflow', 'Build a workflow')}</span>
+                <p>{t('Sáng tạo cùng FlowGraph.', 'Create with FlowGraph.')}</p>
               </div>
             </li>
           </ol>
@@ -705,76 +728,76 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
       </section> : <>
         <div className="sp-section-heading">
           <div className="sp-section-title-group">
-            <h2>Dự án của bạn</h2>
-            <span className="sp-count" aria-label={`${state.projects.length} dự án`}>{state.projects.length}</span>
+            <h2>{t('Dự án của bạn', 'Your projects')}</h2>
+            <span className="sp-count" aria-label={t('{count} dự án', '{count} projects', { count: state.projects.length })}>{state.projects.length}</span>
           </div>
-          {projectQuery.trim() && <span className="sp-filter-meta" role="status" aria-live="polite">Hiển thị {visibleProjects.length}/{state.projects.length}</span>}
+          {projectQuery.trim() && <span className="sp-filter-meta" role="status" aria-live="polite">{t('Hiển thị {visible}/{total}', 'Showing {visible}/{total}', { visible: visibleProjects.length, total: state.projects.length })}</span>}
         </div>
         <div className="sp-project-controls">
           <div className="sp-search">
             <Search size={14} aria-hidden="true" />
-            <input type="search" aria-label="Tìm dự án theo tên hoặc ID" placeholder="Tìm tên hoặc ID dự án..." value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
-            {projectQuery && <button type="button" className="sp-search-clear" aria-label="Xóa từ khóa tìm kiếm" title="Xóa từ khóa tìm kiếm" onClick={() => setProjectQuery('')}><X size={13} aria-hidden="true" /></button>}
+            <input type="search" aria-label={t('Tìm dự án theo tên hoặc ID', 'Search projects by name or ID')} placeholder={t('Tìm tên hoặc ID dự án...', 'Search project name or ID...')} value={projectQuery} onChange={event => setProjectQuery(event.target.value)} />
+            {projectQuery && <button type="button" className="sp-search-clear" aria-label={t('Xóa từ khóa tìm kiếm', 'Clear search query')} title={t('Xóa từ khóa tìm kiếm', 'Clear search query')} onClick={() => setProjectQuery('')}><X size={13} aria-hidden="true" /></button>}
           </div>
           <label className="sp-sort">
             <ArrowDownWideNarrow size={14} aria-hidden="true" />
-            <select aria-label="Sắp xếp dự án" value={projectSort} onChange={event => setProjectSort(event.target.value as 'newest' | 'oldest' | 'name')}>
-              <option value="newest">Mới nhất</option>
-              <option value="oldest">Cũ nhất</option>
-              <option value="name">Tên A–Z</option>
+            <select aria-label={t('Sắp xếp dự án', 'Sort projects')} value={projectSort} onChange={event => setProjectSort(event.target.value as 'newest' | 'oldest' | 'name')}>
+              <option value="newest">{t('Mới nhất', 'Newest')}</option>
+              <option value="oldest">{t('Cũ nhất', 'Oldest')}</option>
+              <option value="name">{t('Tên A–Z', 'Name A–Z')}</option>
             </select>
             <ChevronDown size={13} className="sp-sort-chevron" aria-hidden="true" />
           </label>
         </div>
-        <div className="sp-status" role="status" aria-live="polite" data-running={state.running ? 'true' : undefined}>{state.running ? 'Đang chạy — không thể đổi dự án.' : state.selecting ? 'Đang chọn và xác nhận dự án…'
-          : state.projectsLoading ? 'Đang tải danh sách dự án…' : !state.projectsLoaded && !state.projectsError ? 'Chưa tải danh sách dự án. Bấm làm mới để tải.' : ''}</div>
+        <div className="sp-status" role="status" aria-live="polite" data-running={state.running ? 'true' : undefined}>{state.running ? t('Đang chạy — không thể đổi dự án.', 'Running — cannot switch projects.') : state.selecting ? t('Đang chọn và xác nhận dự án…', 'Selecting and confirming project…')
+          : state.projectsLoading ? t('Đang tải danh sách dự án…', 'Loading project list…') : !state.projectsLoaded && !state.projectsError ? t('Chưa tải danh sách dự án. Bấm làm mới để tải.', 'Project list not loaded yet. Click refresh to load.') : ''}</div>
         {state.projectsError && !state.projects.length && <div className="sp-error" role="alert"><p>{state.projectsError}</p>
-          <button type="button" disabled={state.projectsLoading} onClick={() => void controller.loadProjects()}>Thử tải lại dự án</button></div>}
-        {state.projectsLoading && !state.projectsLoaded && !state.projects.length ? <div className="sp-skeleton-list" role="status" aria-label="Đang tải dự án">{[0, 1, 2, 3].map(i => <div className="sp-skeleton-card" key={i}><span className="sp-skeleton-thumb" /><span className="sp-skeleton-lines"><i /><i /></span></div>)}</div> : !state.projects.length && state.projectsLoaded && !state.projectsLoading && !state.projectsError ? <section className="sp-hero sp-empty">
+          <button type="button" disabled={state.projectsLoading} onClick={() => void controller.loadProjects()}>{t('Thử tải lại dự án', 'Retry loading projects')}</button></div>}
+        {state.projectsLoading && !state.projectsLoaded && !state.projects.length ? <div className="sp-skeleton-list" role="status" aria-label={t('Đang tải dự án', 'Loading projects')}>{[0, 1, 2, 3].map(i => <div className="sp-skeleton-card" key={i}><span className="sp-skeleton-thumb" /><span className="sp-skeleton-lines"><i /><i /></span></div>)}</div> : !state.projects.length && state.projectsLoaded && !state.projectsLoading && !state.projectsError ? <section className="sp-hero sp-empty">
           <div className="sp-empty-icon"><FolderOpen size={36} strokeWidth={1.3} aria-hidden="true" /><span><Plus size={12} aria-hidden="true" /></span></div>
-          <h2>Chưa có dự án nào</h2><p>Tạo dự án đầu tiên để bắt đầu tạo ảnh và video bằng FlowGraph Studio.</p>
+          <h2>{t('Chưa có dự án nào', 'No projects yet')}</h2><p>{t('Tạo dự án đầu tiên để bắt đầu tạo ảnh và video bằng FlowGraph Studio.', 'Create your first project to start generating images and videos with FlowGraph Studio.')}</p>
           <button type="button" className="sp-primary" disabled={projectLocked} onClick={() => void handleInstantCreateAndOpen()}>
-            {creating ? <LoaderCircle size={15} className="sp-spin" aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}Tạo dự án</button>
-        </section> : !visibleProjects.length && state.projects.length ? <section className="sp-search-empty" role="status"><Search size={22} aria-hidden="true" /><strong>Không tìm thấy dự án</strong><p>Hãy thử từ khóa khác hoặc xóa bộ lọc.</p><button type="button" onClick={() => setProjectQuery('')}>Xóa tìm kiếm</button></section> : <ul className="sp-project-list" aria-label="Danh sách dự án" aria-busy={state.projectsLoading}>
+            {creating ? <LoaderCircle size={15} className="sp-spin" aria-hidden="true" /> : <Plus size={16} aria-hidden="true" />}{t('Tạo dự án', 'Create project')}</button>
+        </section> : !visibleProjects.length && state.projects.length ? <section className="sp-search-empty" role="status"><Search size={22} aria-hidden="true" /><strong>{t('Không tìm thấy dự án', 'No projects found')}</strong><p>{t('Hãy thử từ khóa khác hoặc xóa bộ lọc.', 'Try a different keyword or clear the filter.')}</p><button type="button" onClick={() => setProjectQuery('')}>{t('Xóa tìm kiếm', 'Clear search')}</button></section> : <ul className="sp-project-list" aria-label={t('Danh sách dự án', 'Project list')} aria-busy={state.projectsLoading}>
           {visibleProjects.map((project) => {
             const selected = project.projectId === state.flow.projectId;
-            const title = project.projectTitle || 'Dự án chưa đặt tên';
+            const title = project.projectTitle || untitledProjectLabel;
             const date = project.creationTime ? new Date(project.creationTime) : undefined;
             const hue = Array.from(project.projectId).reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 0);
             return <li className={`sp-project-card${selected ? ' is-selected' : ''}`} key={project.projectId}>
-              <button type="button" className={`sp-project-select${selected ? ' is-cover-select' : ''}`} disabled={projectLocked} aria-label={`Chọn dự án ${title}`} aria-pressed={selected}
+              <button type="button" className={`sp-project-select${selected ? ' is-cover-select' : ''}`} disabled={projectLocked} aria-label={t('Chọn dự án {title}', 'Select project {title}', { title })} aria-pressed={selected}
                 onClick={() => void selectAndOpen(project.projectId, title)}>
                 {selected ? <span className="sp-project-cover">
                   <ProjectThumbnail url={project.thumbnailUrl} title={title} hue={hue} variant="cover" />
                   <span className="sp-cover-scrim" aria-hidden="true" />
                   <span className="sp-cover-top">
-                    <span className="sp-selected"><Check size={10} aria-hidden="true" />Đang chọn</span>
-                    <span className="sp-open-studio-btn" title={`Mở Studio cho ${title}`}>
+                    <span className="sp-selected"><Check size={10} aria-hidden="true" />{t('Đang chọn', 'Selected')}</span>
+                    <span className="sp-open-studio-btn" title={t('Mở Studio cho {title}', 'Open Studio for {title}', { title })}>
                       <Workflow size={12} aria-hidden="true" />
-                      <span>Mở Studio</span>
+                      <span>{t('Mở Studio', 'Open Studio')}</span>
                       <ArrowUpRight size={12} aria-hidden="true" />
                     </span>
                   </span>
                   <span className="sp-project-info sp-cover-info">
-                    <strong title={title}>{formatProjectDisplayName(title)}</strong>
-                    {date && Number.isFinite(date.getTime()) && <span className="sp-meta">Tạo {formatProjectCreationDate(date)}</span>}
+                    <strong title={title}>{formatProjectDisplayName(title, lang)}</strong>
+                    {date && Number.isFinite(date.getTime()) && <span className="sp-meta">{t('Tạo {date}', 'Created {date}', { date: formatProjectCreationDate(date, lang) })}</span>}
                   </span>
                 </span> : <>
                   <ProjectThumbnail url={project.thumbnailUrl} title={title} hue={hue} />
                   <span className="sp-project-info">
                     <span className="sp-project-title-row">
-                      <strong title={title}>{formatProjectDisplayName(title)}</strong>
+                      <strong title={title}>{formatProjectDisplayName(title, lang)}</strong>
                     </span>
-                    {date && Number.isFinite(date.getTime()) && <span className="sp-meta">Tạo {formatProjectCreationDate(date)}</span>}
+                    {date && Number.isFinite(date.getTime()) && <span className="sp-meta">{t('Tạo {date}', 'Created {date}', { date: formatProjectCreationDate(date, lang) })}</span>}
                   </span>
-                  <span className="sp-open-studio-btn" title={`Mở Studio cho ${title}`}>
+                  <span className="sp-open-studio-btn" title={t('Mở Studio cho {title}', 'Open Studio for {title}', { title })}>
                     <Workflow size={12} aria-hidden="true" />
-                    <span>Mở Studio</span>
+                    <span>{t('Mở Studio', 'Open Studio')}</span>
                     <ArrowUpRight size={12} aria-hidden="true" />
                   </span>
                 </>}
               </button>
-              <div className="sp-card-footer"><code title={project.projectId}>ID · {formatTruncatedUuid(project.projectId)}</code><CopyButton text={project.projectId} label="Sao chép ID" /></div>
+              <div className="sp-card-footer"><code title={project.projectId}>ID · {formatTruncatedUuid(project.projectId)}</code><CopyButton text={project.projectId} label={t('Sao chép ID', 'Copy ID')} /></div>
             </li>;
           })}
         </ul>}
@@ -782,17 +805,17 @@ export function SidepanelView({ state, controller, lastRun: _lastRun, historyErr
       </>}
     </div>
     {connected && !checking ? <footer className="sp-bottom-actions">
-      <button type="button" className="sp-studio sp-wide" disabled={projectLocked || !studioProjectId} title={!studioProjectId ? 'Chọn hoặc tạo dự án trước khi mở Studio' : undefined} onClick={() => void selectAndOpen(studioProjectId, state.projects.find(project => project.projectId === studioProjectId)?.projectTitle)}><Workflow size={18} aria-hidden="true" />Mở Studio<ArrowUpRight size={16} aria-hidden="true" /></button>
-      <div className="sp-utilities"><button type="button" disabled={opening} onClick={() => void action(openFlow)}><ExternalLink size={14} aria-hidden="true" />Trang Flow</button>
+      <button type="button" className="sp-studio sp-wide" disabled={projectLocked || !studioProjectId} title={!studioProjectId ? t('Chọn hoặc tạo dự án trước khi mở Studio', 'Select or create a project before opening Studio') : undefined} onClick={() => void selectAndOpen(studioProjectId, state.projects.find(project => project.projectId === studioProjectId)?.projectTitle)}><Workflow size={18} aria-hidden="true" />{t('Mở Studio', 'Open Studio')}<ArrowUpRight size={16} aria-hidden="true" /></button>
+      <div className="sp-utilities"><button type="button" disabled={opening} onClick={() => void action(openFlow)}><ExternalLink size={14} aria-hidden="true" />{t('Trang Flow', 'Flow Page')}</button>
         <button type="button" disabled={opening} onClick={() => void action(async () => {
-          if (typeof chrome === 'undefined' || !chrome.downloads?.showDefaultFolder) throw new Error('Không mở được thư mục tải xuống.');
+          if (typeof chrome === 'undefined' || !chrome.downloads?.showDefaultFolder) throw new Error(t('Không mở được thư mục tải xuống.', 'Unable to open downloads folder.'));
           await chrome.downloads.showDefaultFolder();
-        })}><CloudDownload size={15} aria-hidden="true" />Tệp đã tải</button></div>
+        })}><CloudDownload size={15} aria-hidden="true" />{t('Tệp đã tải', 'Downloads')}</button></div>
     </footer> : <footer className="sp-brand-footer">
       <Workflow size={13} strokeWidth={1.7} aria-hidden="true" />
       <span className="sp-brand-footer-name">FlowGraph Studio</span>
       <span className="sp-brand-footer-divider" aria-hidden="true" />
-      <span className="sp-brand-footer-caption">Không gian sáng tạo của bạn</span>
+      <span className="sp-brand-footer-caption">{t('Không gian sáng tạo của bạn', 'Your creative workspace')}</span>
     </footer>}
   </main>;
 }

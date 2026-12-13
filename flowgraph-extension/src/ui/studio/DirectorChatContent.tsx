@@ -9,6 +9,7 @@ import {
   type DirectorTextBlock,
 } from './directorOutput';
 import { isImeComposing } from './canvasKeyboard';
+import { useLanguage } from '../i18n';
 
 function inlineText(text: string): React.ReactNode[] {
   return text.split(/(\*\*[^*\n]+\*\*|\x60[^\x60\n]+\x60|\*[^*\n]+\*)/g).filter(Boolean).map((part, index) => {
@@ -22,6 +23,7 @@ function inlineText(text: string): React.ReactNode[] {
 }
 
 function DirectorCodeBlock({ code, language }: { code: string; language?: string }) {
+  const { t } = useLanguage();
   const [status, setStatus] = useState<'idle' | 'copied' | 'error'>('idle');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
@@ -32,10 +34,11 @@ function DirectorCodeBlock({ code, language }: { code: string; language?: string
     catch { if (!mounted.current) return; setStatus('error'); }
     timer.current = setTimeout(() => setStatus('idle'), 2300);
   };
-  return <div className="director-code-card"><div className="director-code-toolbar"><span>{language || 'Mã'}</span><button type="button" aria-label="Sao chép mã" data-copy-state={status} onClick={() => void copy()}>{status === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}<span>{status === 'copied' ? 'Đã sao chép' : status === 'error' ? 'Sao chép thất bại' : 'Sao chép'}</span></button></div><pre className="director-chat-code" tabIndex={0}><code>{code}</code></pre></div>;
+  return <div className="director-code-card"><div className="director-code-toolbar"><span>{language || t('Mã', 'Code')}</span><button type="button" aria-label={t('Sao chép mã', 'Copy code')} data-copy-state={status} onClick={() => void copy()}>{status === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}<span>{status === 'copied' ? t('Đã sao chép', 'Copied') : status === 'error' ? t('Sao chép thất bại', 'Copy failed') : t('Sao chép', 'Copy')}</span></button></div><pre className="director-chat-code" tabIndex={0}><code>{code}</code></pre></div>;
 }
 
 function DirectorTableBlock({ lines, allowExpand = true }: { lines: string[]; allowExpand?: boolean }) {
+  const { t } = useLanguage();
   const headers = directorTableCells(lines[0] ?? '');
   const rows = lines.slice(1).map((row) => directorTableCells(row));
   const isWide = headers.length >= 4;
@@ -94,21 +97,21 @@ function DirectorTableBlock({ lines, allowExpand = true }: { lines: string[]; al
       {canExpand && (
         <div className="director-table-toolbar">
           <span className="director-table-toolbar-meta">
-            {rows.length} dòng · {headers.length} cột
+            {t('{rows} dòng · {cols} cột', '{rows} rows · {cols} cols', { rows: rows.length, cols: headers.length })}
           </span>
           <button
             ref={expandBtnRef}
             type="button"
             className="director-table-expand-btn"
-            aria-label="Mở rộng bảng"
+            aria-label={t('Mở rộng bảng', 'Expand table')}
             onClick={() => setExpanded(true)}
           >
             <Maximize2 size={12} aria-hidden="true" />
-            <span>Mở rộng bảng</span>
+            <span>{t('Mở rộng bảng', 'Expand table')}</span>
           </button>
         </div>
       )}
-      <div className="director-chat-table-wrap" tabIndex={0} role="region" aria-label="Bảng dữ liệu">
+      <div className="director-chat-table-wrap" tabIndex={0} role="region" aria-label={t('Bảng dữ liệu', 'Data table')}>
         <table className="director-chat-table" data-wide-table={isWide ? 'true' : undefined}>
           <thead>
             <tr>
@@ -145,25 +148,25 @@ function DirectorTableBlock({ lines, allowExpand = true }: { lines: string[]; al
             className="director-table-modal"
             role="dialog"
             aria-modal="true"
-            aria-label="Bảng phân cảnh chi tiết"
+            aria-label={t('Bảng phân cảnh chi tiết', 'Detailed scene table')}
           >
             <div className="director-table-modal-header">
               <div className="director-table-modal-title">
-                <strong>Bảng phân cảnh chi tiết</strong>
-                <span>{rows.length} dòng · {headers.length} cột</span>
+                <strong>{t('Bảng phân cảnh chi tiết', 'Detailed scene table')}</strong>
+                <span>{t('{rows} dòng · {cols} cột', '{rows} rows · {cols} cols', { rows: rows.length, cols: headers.length })}</span>
               </div>
               <button
                 ref={closeBtnRef}
                 type="button"
                 className="director-table-modal-close"
-                aria-label="Đóng bảng chi tiết"
-                title="Đóng (Esc)"
+                aria-label={t('Đóng bảng chi tiết', 'Close detailed table')}
+                title={t('Đóng (Esc)', 'Close (Esc)')}
                 onClick={closeModal}
               >
                 <X size={15} aria-hidden="true" />
               </button>
             </div>
-            <div className="director-table-modal-body" tabIndex={0} role="region" aria-label="Nội dung bảng chi tiết">
+            <div className="director-table-modal-body" tabIndex={0} role="region" aria-label={t('Nội dung bảng chi tiết', 'Detailed table content')}>
               <table className="director-chat-table director-table-modal-table">
                 <thead>
                   <tr>
@@ -212,16 +215,17 @@ function renderDirectorBlocks(blocks: DirectorTextBlock[], allowTableExpand: boo
 }
 
 export const DirectorChatContent = React.memo(function DirectorChatContent({ text, error = false, streaming = false }: { text: string; error?: boolean; streaming?: boolean }) {
+  const { lang, t } = useLanguage();
   if (streaming) {
     const streamText = normalizeDirectorStreamText(text);
     const streamBlocks = parseDirectorText(streamText);
     return (
-      <div className="director-chat-streaming-text" aria-label="Phản hồi đang truyền">
+      <div className="director-chat-streaming-text" aria-label={t('Phản hồi đang truyền', 'Streaming response')}>
         {streamBlocks.length > 0 ? renderDirectorBlocks(streamBlocks, false) : streamText}
         <span className="director-stream-caret" aria-hidden="true" />
       </div>
     );
   }
-  const blocks = parseDirectorText(normalizeDirectorOutput(text, error));
+  const blocks = parseDirectorText(normalizeDirectorOutput(text, error, lang));
   return <div className="director-chat-formatted">{renderDirectorBlocks(blocks, true)}</div>;
 });

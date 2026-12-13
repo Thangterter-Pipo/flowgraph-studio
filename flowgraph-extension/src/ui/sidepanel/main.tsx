@@ -1,7 +1,5 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { installDiagnostics } from '../../shared/devDiagnostics';
-installDiagnostics('sidepanel');
 import { applyStoredTheme, isLightTheme } from '../themeSystem';
 
 function syncStoredTheme(): void {

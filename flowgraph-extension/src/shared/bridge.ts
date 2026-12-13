@@ -5,7 +5,6 @@
 // ever receives sanitized state (names, ids, statuses, error codes).
 
 export const BRIDGE_PREFIX = 'FLOWGRAPH_' as const;
-import { reportDiagnostic } from './devDiagnostics';
 import { redactSensitiveText } from './security';
 
 export { isSafeHttpsUrl, isSafeMediaDisplayUrl, redactSensitiveText, stripInvisibleAndControlChars } from './security';
@@ -140,7 +139,6 @@ export function makeResponse<T = unknown>(requestId: string, data?: T): BridgeRe
 }
 
 export function makeError<T = unknown>(requestId: string, code: string, message: string, retryable = false, reason?: string): BridgeResponse<T> {
-  reportDiagnostic('RPC_FAILED');
   const safeReason = sanitizeErrorReason(reason);
   const safeMessage = redactSensitiveText(message);
   return { requestId, ok: false, error: { code, message: safeMessage, retryable, ...(safeReason ? { reason: safeReason } : {}) } };
@@ -183,7 +181,6 @@ export function timeoutable<T>(promise: Promise<T>, ms: number): Promise<T> {
 export class BridgeTimeoutError extends Error {
   constructor(public readonly ms: number) {
     super(`Bridge request timed out after ${ms}ms`);
-    reportDiagnostic('RPC_FAILED');
     this.name = 'BridgeTimeoutError';
   }
 }
@@ -305,8 +302,6 @@ export interface GeneratePayload {
   batchCount?: number;
   /** Force explicit transport route (e.g. 'FLOW_UI' to bypass BATCH_RPC completely). */
   transportPreference?: 'BATCH_RPC' | 'FLOW_UI';
-  /** Allow serialized composer submission with concurrent background render wait (t2v/reference/i2v). */
-  flowUiPipeline?: boolean;
 }
 
 export interface MediaStatusPayload {

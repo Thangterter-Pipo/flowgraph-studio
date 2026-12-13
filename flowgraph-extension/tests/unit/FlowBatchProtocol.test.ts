@@ -121,9 +121,9 @@ describe('FlowBatchProtocol codec and readers', () => {
     try {
       firstFlowBatchPayload(unusualBad, FLOW_BATCH_RPC.GENERATE_VIDEO_REFERENCES);
       expect.fail('Must throw FlowBatchRpcError');
-    } catch (e: any) {
+    } catch (e: unknown) {
       expect(e).toBeInstanceOf(FlowBatchRpcError);
-      expect(JSON.stringify(e.detail)).toContain('PUBLIC_ERROR_UNUSUAL_ACTIVITY');
+      expect(JSON.stringify((e as FlowBatchRpcError).detail)).toContain('PUBLIC_ERROR_UNUSUAL_ACTIVITY');
     }
   });
 
@@ -164,12 +164,14 @@ describe('FlowBatchProtocol codec and readers', () => {
     expect(findFlowVideoAssetId(withoutAsset, workflowId)).toBeUndefined();
   });
 
-  it('extracts media ids from flow-content.google URLs', () => {
+  it('extracts media ids from flow-content.google URLs and prefers signed query URLs over bare 403 paths', () => {
+    const bareImageUrl = `https://flow-content.google/image/${MEDIA}`;
+    const bareVideoUrl = `https://flow-content.google/video/${MEDIA}`;
     const imageUrl = `https://flow-content.google/image/${MEDIA}?sig=x`;
     const videoUrl = `https://flow-content.google/video/${MEDIA}?sig=y`;
 
-    expect(readFlowGeneratedImages([imageUrl, imageUrl])).toEqual([{ mediaId: MEDIA, url: imageUrl }]);
-    expect(readFlowMediaUrls([imageUrl, videoUrl], MEDIA)).toEqual({
+    expect(readFlowGeneratedImages([bareImageUrl, imageUrl, bareImageUrl])).toEqual([{ mediaId: MEDIA, url: imageUrl }]);
+    expect(readFlowMediaUrls([bareImageUrl, bareVideoUrl, imageUrl, videoUrl], MEDIA)).toEqual({
       mediaId: MEDIA,
       image: imageUrl,
       video: videoUrl,

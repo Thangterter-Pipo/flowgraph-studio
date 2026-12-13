@@ -14,6 +14,7 @@ import type {
   McpChatLogEntry,
   McpConnectionState,
 } from './mcpBridgeProtocol';
+import { getLocale, useLanguage } from '../../i18n';
 
 interface McpModeHeaderControlsProps {
   controlMode: DirectorControlMode;
@@ -23,18 +24,21 @@ interface McpModeHeaderControlsProps {
   onReconnect: () => void;
 }
 
-function connectionBadgeLabel(state: McpConnectionState): string {
+function connectionBadgeLabel(
+  state: McpConnectionState,
+  t: (vi: string, en: string) => string,
+): string {
   switch (state) {
     case 'connected':
-      return 'MCP đã nối';
+      return t('MCP đã nối', 'MCP connected');
     case 'connecting':
-      return 'Đang nối…';
+      return t('Đang nối…', 'Connecting…');
     case 'auth_failed':
-      return 'Sai Token';
+      return t('Sai Token', 'Invalid Token');
     case 'error':
-      return 'Mất kết nối';
+      return t('Mất kết nối', 'Disconnected');
     default:
-      return 'Chờ MCP';
+      return t('Chờ MCP', 'Waiting for MCP');
   }
 }
 
@@ -45,12 +49,13 @@ export const McpModeHeaderControls: React.FC<McpModeHeaderControlsProps> = ({
   onModeChange,
   onReconnect,
 }) => {
+  const { t } = useLanguage();
   return (
     <div className="director-mode-controls">
       <div
         className="director-mode-segmented"
         role="tablist"
-        aria-label="Chế độ điều khiển AI Director"
+        aria-label={t('Chế độ điều khiển AI Director', 'AI Director control mode')}
       >
         <button
           type="button"
@@ -58,10 +63,13 @@ export const McpModeHeaderControls: React.FC<McpModeHeaderControlsProps> = ({
           aria-selected={controlMode === 'chat'}
           className={`director-mode-tab ${controlMode === 'chat' ? 'is-active' : ''}`}
           onClick={() => onModeChange('chat')}
-          title="Sử dụng khung Chat AI trực tiếp (tự ngắt kết nối MCP để tránh xung đột)"
+          title={t(
+            'Sử dụng khung Chat AI trực tiếp (tự ngắt kết nối MCP để tránh xung đột)',
+            'Use built-in AI Chat directly (disconnects MCP to avoid conflicts)',
+          )}
         >
           <Bot size={12} aria-hidden="true" />
-          <span>Chat AI</span>
+          <span>{t('Chat AI', 'AI Chat')}</span>
         </button>
         <button
           type="button"
@@ -69,7 +77,10 @@ export const McpModeHeaderControls: React.FC<McpModeHeaderControlsProps> = ({
           aria-selected={controlMode === 'mcp'}
           className={`director-mode-tab ${controlMode === 'mcp' ? 'is-active' : ''}`}
           onClick={() => onModeChange('mcp')}
-          title="Nhận lệnh qua MCP Server (tạm khóa Chat AI để tránh xung đột)"
+          title={t(
+            'Nhận lệnh qua MCP Server (tạm khóa Chat AI để tránh xung đột)',
+            'Receive commands via MCP Server (pauses AI Chat to avoid conflicts)',
+          )}
         >
           <Plug size={12} aria-hidden="true" />
           <span>MCP</span>
@@ -79,19 +90,19 @@ export const McpModeHeaderControls: React.FC<McpModeHeaderControlsProps> = ({
       {controlMode === 'mcp' && (
         <div
           className={`director-mcp-conn-pill is-${mcpConnectionState}`}
-          title={mcpConnectionDetail || connectionBadgeLabel(mcpConnectionState)}
+          title={mcpConnectionDetail || connectionBadgeLabel(mcpConnectionState, t)}
           role="status"
           aria-live="polite"
         >
           <span className="director-mcp-conn-dot" aria-hidden="true" />
-          <span>{connectionBadgeLabel(mcpConnectionState)}</span>
+          <span>{connectionBadgeLabel(mcpConnectionState, t)}</span>
           {mcpConnectionState !== 'connected' && (
             <button
               type="button"
               className="director-mcp-reconnect-btn"
               onClick={onReconnect}
-              title="Kết nối lại MCP Bridge"
-              aria-label="Kết nối lại MCP Bridge"
+              title={t('Kết nối lại MCP Bridge', 'Reconnect MCP Bridge')}
+              aria-label={t('Kết nối lại MCP Bridge', 'Reconnect MCP Bridge')}
             >
               <RefreshCw size={11} aria-hidden="true" />
             </button>
@@ -110,9 +121,9 @@ interface McpChatLogStreamProps {
   onReconnect: () => void;
 }
 
-function formatLogTime(ts: number): string {
+function formatLogTime(ts: number, locale?: string): string {
   try {
-    return new Date(ts).toLocaleTimeString('vi-VN', {
+    return new Date(ts).toLocaleTimeString(locale ?? getLocale(), {
       hour12: false,
       hour: '2-digit',
       minute: '2-digit',
@@ -145,17 +156,22 @@ export const McpChatLogStream: React.FC<McpChatLogStreamProps> = ({
   bridgeUrl,
   onReconnect,
 }) => {
+  const { t, locale } = useLanguage();
   return (
-    <div className="director-mcp-stream" aria-label="Nhật ký thực thi MCP">
+    <div className="director-mcp-stream" aria-label={t('Nhật ký thực thi MCP', 'MCP execution log')}>
       <div className={`director-mcp-mode-banner is-${connectionState}`} role="status">
         <div className="director-mcp-mode-banner-row">
           <Plug size={14} aria-hidden="true" />
-          <strong>Chế độ MCP đang bật — Chat AI tạm khóa để tránh xung đột.</strong>
+          <strong>{t('Chế độ MCP đang bật — Chat AI tạm khóa để tránh xung đột.', 'MCP mode is active — AI Chat is paused to avoid conflicts.')}</strong>
         </div>
         <p className="director-mcp-mode-banner-sub">
           {connectionState === 'connected'
-            ? `Đang lắng nghe lệnh từ Claude Desktop / Cursor / Antigravity qua ${bridgeUrl}. Mọi bước thực thi sẽ hiển thị trực tiếp tại đây.`
-            : connectionDetail || `Đang kết nối tới MCP Bridge (${bridgeUrl})…`}
+            ? t(
+              'Đang lắng nghe lệnh từ Claude Desktop / Cursor / Antigravity qua {bridgeUrl}. Mọi bước thực thi sẽ hiển thị trực tiếp tại đây.',
+              'Listening for commands from Claude Desktop / Cursor / Antigravity via {bridgeUrl}. Every execution step appears live here.',
+              { bridgeUrl },
+            )
+            : connectionDetail || t('Đang kết nối tới MCP Bridge ({bridgeUrl})…', 'Connecting to MCP Bridge ({bridgeUrl})…', { bridgeUrl })}
         </p>
         {connectionState !== 'connected' && (
           <div className="director-mcp-mode-banner-actions">
@@ -165,7 +181,7 @@ export const McpChatLogStream: React.FC<McpChatLogStreamProps> = ({
               onClick={onReconnect}
             >
               <RefreshCw size={12} aria-hidden="true" />
-              <span>Thử kết nối lại Bridge</span>
+              <span>{t('Thử kết nối lại Bridge', 'Reconnect Bridge')}</span>
             </button>
           </div>
         )}
@@ -174,9 +190,12 @@ export const McpChatLogStream: React.FC<McpChatLogStreamProps> = ({
       {logs.length === 0 ? (
         <div className="director-chat-empty director-mcp-empty">
           <Terminal size={20} aria-hidden="true" />
-          <strong>Chờ lệnh từ MCP Client</strong>
+          <strong>{t('Chờ lệnh từ MCP Client', 'Waiting for MCP Client commands')}</strong>
           <p>
-            Hãy gửi yêu cầu từ Claude Desktop, Cursor hoặc Antigravity; log gọi 44 công cụ FlowGraph Studio sẽ cập nhật theo thời gian thực ở đây.
+            {t(
+              'Hãy gửi yêu cầu từ Claude Desktop, Cursor hoặc Antigravity; log gọi 44 công cụ FlowGraph Studio sẽ cập nhật theo thời gian thực ở đây.',
+              'Send a request from Claude Desktop, Cursor, or Antigravity; tool calls across all 44 FlowGraph Studio tools will update live here.',
+            )}
           </p>
         </div>
       ) : (
@@ -195,7 +214,7 @@ export const McpChatLogStream: React.FC<McpChatLogStreamProps> = ({
                 )}
                 <span className="director-mcp-log-meta">
                   {typeof entry.durationMs === 'number' ? `${entry.durationMs}ms · ` : ''}
-                  {formatLogTime(entry.timestamp)}
+                  {formatLogTime(entry.timestamp, locale)}
                 </span>
               </div>
               <p className="director-mcp-log-summary">{entry.summary}</p>
@@ -204,7 +223,7 @@ export const McpChatLogStream: React.FC<McpChatLogStreamProps> = ({
               )}
               {(entry.toolArgsSummary || entry.toolResultSummary) && (
                 <details className="director-mcp-log-io">
-                  <summary>Tham số &amp; kết quả (đã ẩn dữ liệu nhạy cảm)</summary>
+                  <summary>{t('Tham số & kết quả (đã ẩn dữ liệu nhạy cảm)', 'Arguments & result (sensitive data redacted)')}</summary>
                   {entry.toolArgsSummary && (
                     <div className="director-mcp-log-io-row">
                       <span>Input:</span>

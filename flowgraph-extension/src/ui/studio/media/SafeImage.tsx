@@ -1,25 +1,234 @@
 import React from 'react';
+import { useLanguage } from '../../i18n';
 import {
   readCachedProviderMediaUrl,
+  revokeCachedProviderMediaUrl,
   saveCachedProviderMedia,
   cacheProviderMediaFromUrl,
+  decodeSafeImageDataUrlBlob,
 } from '../../../runtime/assets/ProviderMediaCache';
 import { isImageArtifact, acquireImageArtifactUrl } from '../../../runtime/image/ImageArtifactStore';
 import { RealGoogleFlowAdapter } from '../../../adapters/google-flow/GoogleFlowAdapter';
 import { isSafeHttpsUrl, isSafeMediaDisplayUrl } from '../../../shared/security';
 import { getMediaBlob } from '../mediaStorage';
+import { detectRasterImageMime } from '../../../background/flowImageCapture';
 
-function isFlowProjectTabUrl(tabUrl: string | undefined, projectId: string): boolean {
-  if (!tabUrl || !projectId) return false;
+const PROVIDER_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RASTER_IMAGE_MIME_RE = /^image\/(?:png|jpeg|jpg|webp|gif|avif)(?:;|$)/i;
+
+function isFlowProtectedUrl(rawUrl: string): boolean {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) return false;
   try {
-    const parsed = new URL(tabUrl);
-    if (parsed.protocol !== 'https:' || parsed.hostname !== 'flow.google.com') return false;
-    const match = parsed.pathname.match(/\/project\/([^/?#]+)/);
-    if (!match) return false;
-    return decodeURIComponent(match[1]) === projectId;
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'flow.google.com' || host === 'flow-content.google') return true;
+    return host.endsWith('.googleusercontent.com') && parsed.pathname.startsWith('/asb/');
+  } catch {
+    return trimmed.includes('/asb/') || trimmed.includes('flow-content.google');
+  }
+}
+
+function isRasterImageBlob(blob: Blob | null | undefined): blob is Blob {
+  return Boolean(blob && blob.size > 0 && RASTER_IMAGE_MIME_RE.test(blob.type));
+}
+
+function isCookieAuthFlowUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'flow.google.com') return true;
+    return host.endsWith('.googleusercontent.com') && /^(?:\/u\/\d+)?\/asb\//i.test(parsed.pathname);
   } catch {
     return false;
   }
+}
+
+// lh3.googleusercontent.com/asb/* always 302s cross-origin (lh3.google.com/rd-asb with
+// ACAO:* or accounts.google.com/ServiceLogin), so an extension-page fetch can never read it
+// and only spams CORS errors. Those bytes come from the Flow-tab capture or a plain <img>.
+function isCrossOriginAsbRedirectUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.hostname.toLowerCase().endsWith('.googleusercontent.com')
+      && /^(?:\/u\/\d+)?\/asb\//i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+async function fetchVerifiedImageBlob(url: string): Promise<Blob | null> {
+  if (!isSafeHttpsUrl(url) || isCrossOriginAsbRedirectUrl(url)) return null;
+  // flow-content.google is GCS UploadServer (ACAO: *, query-signed) -> fetch without cookies first.
+  const attempts: Array<RequestInit | undefined> = isCookieAuthFlowUrl(url)
+    ? [{ credentials: 'include' }, undefined]
+    : isFlowProtectedUrl(url)
+      ? [undefined, { credentials: 'include' }]
+      : [undefined];
+  for (const init of attempts) {
+    try {
+      const res = init ? await fetch(url, init) : await fetch(url);
+      if (!res.ok) continue;
+      if (typeof res.arrayBuffer === 'function') {
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const detectedMime = detectRasterImageMime(bytes);
+        if (detectedMime) {
+          return new Blob([bytes], { type: detectedMime });
+        }
+        continue;
+      }
+      const blob = await res.blob();
+      if (isRasterImageBlob(blob)) return blob;
+    } catch {
+      /* try next credentials mode or fallback */
+    }
+  }
+  return null;
+}
+
+type ResolvedProviderImage = {
+  blob?: Blob;
+  fallbackUrl?: string;
+};
+
+const inFlightProviderImageLoads = new Map<string, Promise<ResolvedProviderImage>>();
+
+export function resetSafeImageInFlightForTests(): void {
+  inFlightProviderImageLoads.clear();
+}
+
+async function resolveProviderImageUncached(
+  projectId: string | undefined,
+  mediaId: string | undefined,
+  src: string,
+): Promise<ResolvedProviderImage> {
+  const safeSrc = isSafeHttpsUrl(src) ? src : '';
+
+  // 1. Fast path: direct authenticated fetch from the extension page (with host_permissions).
+  if (safeSrc) {
+    const directBlob = await fetchVerifiedImageBlob(safeSrc);
+    if (directBlob) {
+      if (projectId && mediaId) {
+        void saveCachedProviderMedia(projectId, mediaId, directBlob);
+      }
+      return { blob: directBlob };
+    }
+  }
+
+  const hasBridge = typeof chrome !== 'undefined' && typeof chrome.runtime?.sendMessage === 'function';
+  const isProviderUuid = Boolean(mediaId && PROVIDER_UUID_RE.test(mediaId));
+
+  // 2. Authoritative Flow image byte capture via background worker + Flow tab MAIN world
+  //    (handles /asb/ same-origin cookies, flow-content.google CORS, off-screen tiles via as29s/Zzl0ze).
+  if (isProviderUuid && projectId && hasBridge) {
+    try {
+      const captured = await new RealGoogleFlowAdapter().captureImageBytes(
+        mediaId!,
+        projectId,
+        safeSrc || undefined,
+      );
+      if (
+        captured?.mediaId === mediaId
+        && captured.projectId === projectId
+        && captured.dataUrl?.startsWith('data:image/')
+        && isSafeMediaDisplayUrl(captured.dataUrl)
+      ) {
+        const blob = decodeSafeImageDataUrlBlob(captured.dataUrl);
+        if (blob) {
+          void saveCachedProviderMedia(projectId, mediaId, blob);
+          return { blob };
+        }
+      }
+    } catch {
+      // Fall through to status lookup below.
+    }
+  }
+
+  // 3. Verified exact-ID media status lookup (supports non-UUID IDs or mocked status bridges).
+  if (mediaId && projectId && hasBridge) {
+    try {
+      const status = await new RealGoogleFlowAdapter().waitForMedia({
+        mediaId,
+        projectId,
+        mediaType: 'IMAGE',
+      });
+      const image = status.media;
+      if (
+        status.status === 'SUCCESSFUL'
+        && image?.mediaId === mediaId
+        && image.projectId === projectId
+        && image.type === 'IMAGE'
+        && image.previewUrl
+        && isSafeHttpsUrl(image.previewUrl)
+      ) {
+        const fetchedBlob = await fetchVerifiedImageBlob(image.previewUrl);
+        if (fetchedBlob) {
+          void saveCachedProviderMedia(projectId, mediaId, fetchedBlob);
+          return { blob: fetchedBlob };
+        }
+        if (isProviderUuid && isFlowProtectedUrl(image.previewUrl) && image.previewUrl !== safeSrc) {
+          try {
+            const captured = await new RealGoogleFlowAdapter().captureImageBytes(
+              mediaId,
+              projectId,
+              image.previewUrl,
+            );
+            if (
+              captured?.mediaId === mediaId
+              && captured.projectId === projectId
+              && captured.dataUrl?.startsWith('data:image/')
+              && isSafeMediaDisplayUrl(captured.dataUrl)
+            ) {
+              const blob = decodeSafeImageDataUrlBlob(captured.dataUrl);
+              if (blob) {
+                void saveCachedProviderMedia(projectId, mediaId, blob);
+                return { blob };
+              }
+            }
+          } catch {
+            // Exact bytes unavailable; do not emit an unverified Flow URL to <img>.
+          }
+        }
+        // Last-resort direct <img> render (no-cors) when fetch/capture could not read bytes
+        // (e.g. cross-origin CDN redirect without ACAO). If <img> itself fails, onError flips to Retry.
+        cacheProviderMediaFromUrl(projectId, mediaId, image.previewUrl);
+        return { fallbackUrl: image.previewUrl };
+      }
+    } catch {
+      // Exact media preview could not be verified; do not mutate workflow state.
+    }
+  }
+
+  // 4. Last-resort direct HTTPS fallback so <img> can still attempt a no-cors load
+  //    after authenticated fetch and worker capture both failed.
+  if (safeSrc) {
+    return { fallbackUrl: safeSrc };
+  }
+
+  return {};
+}
+
+function loadProviderImage(
+  projectId: string | undefined,
+  mediaId: string | undefined,
+  src: string,
+  forceRefresh: boolean,
+): Promise<ResolvedProviderImage> {
+  if (!projectId || !mediaId || forceRefresh) {
+    return resolveProviderImageUncached(projectId, mediaId, src);
+  }
+  const key = `${projectId}:${mediaId}`;
+  const existing = inFlightProviderImageLoads.get(key);
+  if (existing) return existing;
+  const work = resolveProviderImageUncached(projectId, mediaId, src).finally(() => {
+    if (inFlightProviderImageLoads.get(key) === work) {
+      inFlightProviderImageLoads.delete(key);
+    }
+  });
+  inFlightProviderImageLoads.set(key, work);
+  return work;
 }
 
 export interface SafeImageProps {
@@ -30,6 +239,13 @@ export interface SafeImageProps {
   onAspectDetected?: (aspect: string) => void;
 }
 
+interface ResolvedImageState {
+  key: string;
+  url: string | null;
+  done: boolean;
+  fromCache: boolean;
+}
+
 function SafeImageImpl({
   src,
   alt,
@@ -37,30 +253,36 @@ function SafeImageImpl({
   projectId,
   onAspectDetected,
 }: SafeImageProps) {
-  const hasUsableInlineSrc = Boolean(
-    src && (src.startsWith('blob:') || src.startsWith('data:')) && isSafeMediaDisplayUrl(src) && !src.includes('ZHVtbXk='),
-  );
-  const [blobUrl, setBlobUrl] = React.useState<string | null>(() => (hasUsableInlineSrc ? src : null));
-  const [isLoading, setIsLoading] = React.useState(() => Boolean((src || mediaId) && !hasUsableInlineSrc && !(src && src.includes('ZHVtbXk='))));
+  const { t } = useLanguage();
   const [reloadKey, setReloadKey] = React.useState(0);
+  const isDurableArtifact = Boolean(mediaId && projectId && isImageArtifact(mediaId));
+  const isLocalBlobMedia = Boolean(mediaId && (mediaId.startsWith('local-') || mediaId.startsWith('dropped-')));
+  const hasRealMedia = Boolean(mediaId && !isLocalBlobMedia);
+  const isDummySrc = Boolean(src && src.includes('ZHVtbXk='));
+  const hasUsableInlineSrc = Boolean(
+    !isDurableArtifact
+    && (reloadKey === 0 || !hasRealMedia)
+    && src
+    && (src.startsWith('blob:') || src.startsWith('data:'))
+    && isSafeMediaDisplayUrl(src)
+    && !isDummySrc,
+  );
+  const needsAsyncResolve = Boolean(
+    !hasUsableInlineSrc
+    && (isDurableArtifact || isLocalBlobMedia || Boolean(mediaId) || (Boolean(src) && isSafeHttpsUrl(src) && !isDummySrc)),
+  );
   const currentSourceKey = `${src}|${mediaId ?? ''}|${projectId ?? ''}|${reloadKey}`;
-  const [failedSourceKey, setFailedSourceKey] = React.useState<string | null>(null);
-  const loadFailed = failedSourceKey === currentSourceKey;
+  const [resolvedState, setResolvedState] = React.useState<ResolvedImageState | null>(null);
+  const [failedState, setFailedState] = React.useState<{ key: string; url: string } | null>(null);
 
   React.useEffect(() => {
+    if (!needsAsyncResolve) return;
+
     let active = true;
     let ownedBlobUrl: string | undefined;
 
-    if (!src && !mediaId) {
-      setBlobUrl(null);
-      setIsLoading(false);
-      return;
-    }
-
-    // Durable local identity takes precedence over an expired raw Blob URL.
-    if (mediaId && projectId && isImageArtifact(mediaId)) {
-      setBlobUrl(null);
-      setIsLoading(true);
+    // 1. Durable local identity takes precedence over an expired raw Blob URL.
+    if (isDurableArtifact && mediaId && projectId) {
       let release: (() => void) | undefined;
       void acquireImageArtifactUrl(mediaId, projectId, 'workflow-image-preview')
         .then((lease) => {
@@ -69,11 +291,13 @@ function SafeImageImpl({
             return;
           }
           release = lease.release;
-          setBlobUrl(lease.url);
-          setIsLoading(false);
+          setFailedState(null);
+          setResolvedState({ key: currentSourceKey, url: lease.url, done: true, fromCache: false });
         })
         .catch(() => {
-          if (active) setIsLoading(false);
+          if (active) {
+            setResolvedState({ key: currentSourceKey, url: null, done: true, fromCache: false });
+          }
         });
       return () => {
         active = false;
@@ -81,167 +305,86 @@ function SafeImageImpl({
       };
     }
 
-    // 1. Direct valid Blob or raster Data URL (ignoring dummy sentinel payload)
-    if (src && (src.startsWith('blob:') || src.startsWith('data:')) && isSafeMediaDisplayUrl(src) && !src.includes('ZHVtbXk=')) {
-      setBlobUrl(src);
-      setIsLoading(false);
-      return;
-    }
-
-    // 2. Local dropped/uploaded image stored in IndexedDB
-    if (mediaId && (mediaId.startsWith('local-') || mediaId.startsWith('dropped-'))) {
-      setBlobUrl(null);
-      setIsLoading(true);
+    // 2. Local dropped/uploaded image stored in IndexedDB.
+    if (isLocalBlobMedia && mediaId) {
       void getMediaBlob(mediaId).then((cached) => {
-        if (active) {
-          if (cached) setBlobUrl(cached);
-          setIsLoading(false);
-        }
+        if (!active) return;
+        if (cached) setFailedState(null);
+        setResolvedState({ key: currentSourceKey, url: cached || null, done: true, fromCache: false });
       });
       return () => {
         active = false;
       };
     }
 
-    setBlobUrl(null);
-    setIsLoading(Boolean(mediaId || (src && !src.includes('ZHVtbXk='))));
+    // 3. Verified provider mediaId / remote HTTPS: LRU/IDB cache -> authenticated fetch -> worker capture -> status API.
+    const resolveImage = async () => {
+      if (reloadKey > 0 && projectId && mediaId) {
+        revokeCachedProviderMediaUrl(projectId, mediaId);
+      } else if (projectId && mediaId) {
+        const cachedImg = await readCachedProviderMediaUrl(projectId, mediaId);
+        if (cachedImg && active) {
+          setFailedState(null);
+          setResolvedState({ key: currentSourceKey, url: cachedImg, done: true, fromCache: true });
+          return;
+        }
+      }
 
-    // 3. Verified provider mediaId: resolve from LRU cache -> active Flow tab -> provider status API
-    const resolveFromDom = async () => {
-      const cachedImg = await readCachedProviderMediaUrl(projectId, mediaId);
-      if (cachedImg && active) {
-        setBlobUrl(cachedImg);
-        setIsLoading(false);
+      const resolved = await loadProviderImage(projectId, mediaId, src, reloadKey > 0);
+      if (!active) return;
+
+      if (resolved.blob) {
+        ownedBlobUrl = URL.createObjectURL(resolved.blob);
+        setFailedState(null);
+        setResolvedState({ key: currentSourceKey, url: ownedBlobUrl, done: true, fromCache: false });
         return;
       }
 
-      try {
-        if (typeof chrome !== 'undefined' && chrome.tabs && mediaId) {
-          const tabs = await chrome.tabs.query({ url: '*://flow.google.com/*' });
-          const flowTab = projectId
-            ? tabs.find((tab) => isFlowProjectTabUrl(tab.url, projectId))
-            : undefined;
-          if (flowTab?.id) {
-            const injected = await chrome.scripting.executeScript({
-              target: { tabId: flowTab.id },
-              func: (id: string) => {
-                const imgs = Array.from(document.querySelectorAll('img'));
-                const directImg = imgs.find((el) => {
-                  const attrSrc = el.getAttribute('src') || '';
-                  return attrSrc.includes(id) || el.currentSrc?.includes(id) || el.src?.includes(id);
-                });
-                const holder = Array.from(document.querySelectorAll('[data-media-id]')).find(
-                  (el) => el.getAttribute('data-media-id') === id,
-                );
-                const img = directImg || holder?.querySelector('img') || holder;
-                return img?.getAttribute('src') || (img as HTMLImageElement | null)?.currentSrc || (img as HTMLImageElement | null)?.src || null;
-              },
-              args: [mediaId],
-            });
-            const domSrc = injected?.[0]?.result;
-            if (domSrc && isSafeMediaDisplayUrl(domSrc) && (domSrc.includes('/asb/') || domSrc.includes('flow-content.google')) && active) {
-              try {
-                const res = await fetch(domSrc);
-                if (!res.ok) throw new Error('Preview request failed');
-                const blob = await res.blob();
-                if (!blob.type.startsWith('image/')) throw new Error('Not an image');
-                if (!active) return;
-                void saveCachedProviderMedia(projectId, mediaId, blob);
-                ownedBlobUrl = URL.createObjectURL(blob);
-                setBlobUrl(ownedBlobUrl);
-              } catch {
-                if (active) setBlobUrl(domSrc);
-              }
-              if (active) setIsLoading(false);
-              return;
-            }
-          }
-        }
-      } catch {
-        // Fallback to provider status lookup below.
+      if (resolved.fallbackUrl) {
+        setFailedState(null);
+        setResolvedState({ key: currentSourceKey, url: resolved.fallbackUrl, done: true, fromCache: false });
+        return;
       }
 
-      if (mediaId && projectId) {
-        try {
-          const status = await new RealGoogleFlowAdapter().waitForMedia({ mediaId, projectId, mediaType: 'IMAGE' });
-          const image = status.media;
-          if (
-            status.status === 'SUCCESSFUL'
-            && image?.mediaId === mediaId
-            && image.projectId === projectId
-            && image.type === 'IMAGE'
-            && image.previewUrl
-            && /^https:\/\//i.test(image.previewUrl)
-          ) {
-            if (active) {
-              cacheProviderMediaFromUrl(projectId, mediaId, image.previewUrl);
-              setBlobUrl(image.previewUrl);
-              setIsLoading(false);
-            }
-            return;
-          }
-        } catch {
-          // Exact media preview could not be verified; do not mutate workflow state.
-        }
-      }
-
-      if (src && !src.includes('/asb/') && isSafeHttpsUrl(src)) {
-        fetch(src)
-          .then(async (res) => {
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const blob = await res.blob();
-            if (!blob.type.startsWith('image/')) throw new Error('Not an image');
-            return blob;
-          })
-          .then((blob) => {
-            if (active) {
-              ownedBlobUrl = URL.createObjectURL(blob);
-              setBlobUrl(ownedBlobUrl);
-              setIsLoading(false);
-            }
-          })
-          .catch(() => {
-            if (active) {
-              setBlobUrl(src);
-              setIsLoading(false);
-            }
-          });
-      } else if (active) {
-        setIsLoading(false);
-      }
+      setResolvedState({ key: currentSourceKey, url: null, done: true, fromCache: false });
     };
 
-    void resolveFromDom();
+    void resolveImage();
 
     return () => {
       active = false;
       if (ownedBlobUrl) URL.revokeObjectURL(ownedBlobUrl);
     };
-  }, [src, mediaId, projectId, reloadKey]);
+  }, [currentSourceKey, needsAsyncResolve, isDurableArtifact, isLocalBlobMedia, src, mediaId, projectId, reloadKey]);
+
+  const activeResolved = resolvedState?.key === currentSourceKey ? resolvedState : null;
+  const isLoading = needsAsyncResolve && !activeResolved?.done;
+  const blobUrl = hasUsableInlineSrc ? src : (activeResolved?.url ?? null);
 
   const renderPlaceholder = () => {
-    const hasRealMedia = Boolean(mediaId && !mediaId.startsWith('local-') && !mediaId.startsWith('dropped-'));
     if (isLoading && hasRealMedia) {
       return (
         <div className="placeholder-art empty-media-well">
-          <span className="empty-media-copy">Đang tải bản xem trước…</span>
+          <span className="empty-media-copy">{t('Đang tải bản xem trước…', 'Loading preview…')}</span>
         </div>
       );
     }
     if (hasRealMedia) {
+      const retryLabel = t('Thử tải lại bản xem trước ảnh đã tạo', 'Retry loading generated image preview');
       return (
         <div className="placeholder-art empty-media-well preview-unavailable">
           <button
             type="button"
             className="empty-media-copy preview-retry-action nodrag nopan"
-            title="Thử tải lại bản xem trước ảnh đã tạo"
-            aria-label="Thử tải lại bản xem trước ảnh đã tạo"
+            title={retryLabel}
+            aria-label={retryLabel}
             onClick={(e) => {
               e.stopPropagation();
+              setFailedState(null);
               setReloadKey((k) => k + 1);
             }}
           >
-            Đã tạo · Tải lại ảnh
+            {t('Đã tạo · Tải lại ảnh', 'Generated · Reload image')}
           </button>
         </div>
       );
@@ -249,19 +392,28 @@ function SafeImageImpl({
     return (
       <div className="placeholder-art empty-media-well" aria-hidden="true">
         <div className="empty-media-glyph" />
-        <span className="empty-media-copy">Chưa có ảnh</span>
+        <span className="empty-media-copy">{t('Chưa có ảnh', 'No image yet')}</span>
       </div>
     );
   };
 
-  if (loadFailed || (!blobUrl && !src)) {
-    return renderPlaceholder();
-  }
-
-  const safeDirectSrc =
-    src && !src.includes('/asb/') && !src.includes('ZHVtbXk=') && isSafeMediaDisplayUrl(src) ? src : '';
+  const safeDirectSrc = hasUsableInlineSrc
+    ? src
+    : !isLoading
+      && src
+      && !isFlowProtectedUrl(src)
+      && !isDummySrc
+      && isSafeMediaDisplayUrl(src)
+      ? src
+      : '';
   const finalSrc = blobUrl || safeDirectSrc;
-  if (!finalSrc) {
+  const loadFailed = Boolean(
+    failedState
+    && failedState.key === currentSourceKey
+    && (!finalSrc || failedState.url === finalSrc),
+  );
+
+  if (loadFailed || !finalSrc) {
     return renderPlaceholder();
   }
 
@@ -269,7 +421,7 @@ function SafeImageImpl({
     <img
       src={finalSrc}
       alt={alt || ''}
-      loading="lazy"
+      loading={finalSrc.startsWith('blob:') || finalSrc.startsWith('data:') ? 'eager' : 'lazy'}
       decoding="async"
       onLoad={(e) => {
         const img = e.currentTarget;
@@ -278,8 +430,10 @@ function SafeImageImpl({
         }
       }}
       onError={() => {
-        setBlobUrl(null);
-        setFailedSourceKey(currentSourceKey);
+        if (activeResolved?.fromCache && projectId && mediaId) {
+          revokeCachedProviderMediaUrl(projectId, mediaId);
+        }
+        setFailedState({ key: currentSourceKey, url: finalSrc });
       }}
       style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
     />

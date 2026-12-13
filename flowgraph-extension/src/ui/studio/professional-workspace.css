@@ -1581,3 +1581,12 @@ html[data-theme*="light"] .project-folder-popover {
   }
 }
 }
+
+@layer components {
+/* While a workflow run is active, nodes are view-only: clicks/drags pass through to
+   the pane so the canvas can still be panned and zoomed, but no node control reacts. */
+.react-flow.is-run-locked .react-flow__node {
+  pointer-events: none;
+  cursor: default;
+}
+}

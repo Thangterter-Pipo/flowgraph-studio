@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { isImeComposing } from './canvasKeyboard';
 import { RUN_HISTORY_KEY, RUN_HISTORY_CHANGED, scopedRunHistory, clearScopedRunHistory, logEventStatus, safeLogText } from './workflowLog';
+import { useLanguage } from '../i18n';
 import './debugLogDrawer.css';
 
 interface NodeRunLog {
@@ -64,15 +65,24 @@ interface DebugLogDrawerProps {
   liveStatus?: string;
 }
 
-// Vietnamese labels for run status badges (was raw SUCCESS/FAILED/CANCELLED).
-const RUN_STATUS_LABELS: Record<string, string> = {
-  success: 'THÀNH CÔNG',
-  failed: 'LỖI',
-  cancelled: 'ĐÃ HỦY',
-  paused: 'TẠM DỪNG',
-};
+// Localized labels for run status badges (was raw SUCCESS/FAILED/CANCELLED).
+function runStatusLabel(status: string, t: (vi: string, en: string) => string): string {
+  switch (status) {
+    case 'success':
+      return t('THÀNH CÔNG', 'SUCCESS');
+    case 'failed':
+      return t('LỖI', 'FAILED');
+    case 'cancelled':
+      return t('ĐÃ HỦY', 'CANCELLED');
+    case 'paused':
+      return t('TẠM DỪNG', 'PAUSED');
+    default:
+      return status;
+  }
+}
 
 export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitles = {}, activeLiveEvents = [], liveStatus }: DebugLogDrawerProps) {
+  const { t, locale, isEnglish } = useLanguage();
   const [historyVersion, setHistoryVersion] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState<string>('');
   const [clearError, setClearError] = useState('');
@@ -132,9 +142,9 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
       const parsed = scopedRunHistory(localStorage.getItem(RUN_HISTORY_KEY), { projectId, workflowId }) as RunRecord[];
       return { runs: parsed, readError: '' };
     } catch {
-      return { runs: [] as RunRecord[], readError: 'Không đọc được lịch sử chạy.' };
+      return { runs: [] as RunRecord[], readError: t('Không đọc được lịch sử chạy.', 'Unable to read run history.') };
     }
-  }, [open, projectId, workflowId, historyVersion]);
+  }, [open, projectId, workflowId, historyVersion, t]);
 
   const historyError = clearError || readError;
 
@@ -187,7 +197,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
       setClearConfirmOpen(false);
       loadHistory();
     } catch {
-      setClearError('Không thể xóa lịch sử của workflow này.');
+      setClearError(t('Không thể xóa lịch sử của workflow này.', 'Unable to clear history for this workflow.'));
       setClearConfirmOpen(false);
     }
   };
@@ -218,11 +228,11 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
     <aside
       ref={drawerRef}
       className="debug-log-drawer"
-      aria-label="Nhật ký chạy workflow"
+      aria-label={t('Nhật ký chạy workflow', 'Workflow run logs')}
       style={{ '--debug-drawer-h': `${drawerHeight}px` } as React.CSSProperties}
     >
       <div className="debug-resize-grip" role="separator" tabIndex={0}
-        aria-label="Thay đổi chiều cao nhật ký" aria-orientation="horizontal"
+        aria-label={t('Thay đổi chiều cao nhật ký', 'Resize log drawer')} aria-orientation="horizontal"
         aria-valuemin={190} aria-valuemax={Math.max(190, window.innerHeight - 90)} aria-valuenow={drawerHeight}
         onPointerDown={beginResize}
         onKeyDown={event => {
@@ -235,9 +245,9 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
       <div className="debug-log-header">
         <div className="debug-header-title">
           <Terminal size={15} className="debug-header-icon" aria-hidden="true" />
-          <span className="debug-header-label">Nhật ký chạy workflow</span>
+          <span className="debug-header-label">{t('Nhật ký chạy workflow', 'Workflow run logs')}</span>
           <span className={`debug-run-count${runs.length > 0 ? ' has-runs' : ''}`}>
-            {runs.length} lượt
+            {t('{count} lượt', runs.length === 1 ? '{count} run' : '{count} runs', { count: runs.length })}
           </span>
           <div className="debug-mode-toggles">
             <button
@@ -246,7 +256,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
               aria-pressed={activeTab === 'realtime'}
               onClick={() => setActiveTab('realtime')}
             >
-              <span className={`live-dot${liveStatus === 'running' ? ' is-running' : ''}`} aria-hidden="true" /> Trực tiếp ({activeLiveEvents.length})
+              <span className={`live-dot${liveStatus === 'running' ? ' is-running' : ''}`} aria-hidden="true" /> {t('Trực tiếp ({count})', 'Live ({count})', { count: activeLiveEvents.length })}
             </button>
             <button
               type="button"
@@ -254,12 +264,12 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
               aria-pressed={activeTab === 'history'}
               onClick={() => setActiveTab('history')}
             >
-              Lịch sử ({runs.length})
+              {t('Lịch sử ({count})', 'History ({count})', { count: runs.length })}
             </button>
           </div>
         </div>
         <div className="debug-header-actions">
-          <button type="button" className="debug-icon-btn" onClick={loadHistory} title="Làm mới log" aria-label="Làm mới log">
+          <button type="button" className="debug-icon-btn" onClick={loadHistory} title={t('Làm mới log', 'Refresh logs')} aria-label={t('Làm mới log', 'Refresh logs')}>
             <RefreshCw size={13} aria-hidden="true" />
           </button>
           <button
@@ -268,12 +278,12 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
             className="debug-icon-btn"
             disabled={runs.length === 0}
             onClick={() => setClearConfirmOpen(true)}
-            title={runs.length === 0 ? 'Chưa có lịch sử chạy để xóa' : 'Xóa lịch sử'}
-            aria-label="Xóa lịch sử chạy"
+            title={runs.length === 0 ? t('Chưa có lịch sử chạy để xóa', 'No run history to clear') : t('Xóa lịch sử', 'Clear history')}
+            aria-label={t('Xóa lịch sử chạy', 'Clear run history')}
           >
             <Trash2 size={13} aria-hidden="true" />
           </button>
-          <button type="button" className="debug-close-btn" onClick={onClose} title="Đóng bảng" aria-label="Đóng bảng nhật ký">
+          <button type="button" className="debug-close-btn" onClick={onClose} title={t('Đóng bảng', 'Close panel')} aria-label={t('Đóng bảng nhật ký', 'Close log drawer')}>
             <X size={14} aria-hidden="true" />
           </button>
         </div>
@@ -284,7 +294,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
           className="debug-clear-confirm"
           role="alertdialog"
           aria-modal="true"
-          aria-label="Xác nhận xóa lịch sử chạy"
+          aria-label={t('Xác nhận xóa lịch sử chạy', 'Confirm clearing run history')}
           onKeyDown={(event) => {
             if (isImeComposing(event)) return;
             if (event.key === 'Escape') {
@@ -294,9 +304,9 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
             }
           }}
         >
-          <span>Xóa lịch sử chạy của workflow hiện tại?</span>
-          <button ref={clearCancelRef} type="button" className="fg-btn" onClick={() => setClearConfirmOpen(false)}>Hủy</button>
-          <button type="button" className="fg-btn fg-btn-danger" onClick={clearHistory}>Xóa</button>
+          <span>{t('Xóa lịch sử chạy của workflow hiện tại?', 'Clear run history for the current workflow?')}</span>
+          <button ref={clearCancelRef} type="button" className="fg-btn" onClick={() => setClearConfirmOpen(false)}>{t('Hủy', 'Cancel')}</button>
+          <button type="button" className="fg-btn fg-btn-danger" onClick={clearHistory}>{t('Xóa', 'Clear')}</button>
         </div>
       )}
 
@@ -307,31 +317,31 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
             <div className="debug-realtime-toolbar">
               <div className="debug-realtime-status">
                 <span className={`realtime-pulse ${liveStatus === 'running' ? 'active' : ''}`} aria-hidden="true" />
-                <span>Trạng thái luồng: <strong>{liveStatus === 'running' ? 'Đang chạy' : 'Sẵn sàng'}</strong></span>
+                <span>{t('Trạng thái luồng:', 'Stream status:')} <strong>{liveStatus === 'running' ? t('Đang chạy', 'Running') : t('Sẵn sàng', 'Ready')}</strong></span>
               </div>
               <div className="debug-realtime-meta">
-                <span className="debug-event-counter">Sự kiện: <strong>{activeLiveEvents.length}</strong></span>
+                <span className="debug-event-counter">{t('Sự kiện:', 'Events:')} <strong>{activeLiveEvents.length}</strong></span>
                 {activeLiveEvents.length > 0 && (
                   <button
                     type="button"
                     className="debug-copy-inline-btn"
                     onClick={() => {
                       const lines = activeLiveEvents.map((evt) => {
-                        const t = new Date(evt.timestamp || Date.now()).toISOString();
+                        const ts = new Date(evt.timestamp || Date.now()).toISOString();
                         const title = (evt.nodeId ? nodeTitles[evt.nodeId] : undefined) || evt.nodeId || 'System';
                         const detail = evt.error
                           ? `${evt.error.code}: ${evt.error.message}`
                           : evt.message || (evt.result?.mediaId ? `Media ID: ${safeLogText(evt.result.mediaId)}` : '');
-                        return safeLogText(`[${t}] [${evt.kind || evt.type || 'NODE'}] ${title} (${logEventStatus(evt)}) ${detail}`.trim());
+                        return safeLogText(`[${ts}] [${evt.kind || evt.type || 'NODE'}] ${title} (${logEventStatus(evt)}) ${detail}`.trim());
                       });
                       handleCopy(lines.join('\n'), 'realtime-all');
                     }}
-                    title="Sao chép toàn bộ log trực tiếp"
+                    title={t('Sao chép toàn bộ log trực tiếp', 'Copy all live logs')}
                   >
                     {copiedId === 'realtime-all' ? (
-                      <><Check size={12} aria-hidden="true" /> Đã chép</>
+                      <><Check size={12} aria-hidden="true" /> {t('Đã chép', 'Copied')}</>
                     ) : (
-                      <><Copy size={12} aria-hidden="true" /> Sao chép log</>
+                      <><Copy size={12} aria-hidden="true" /> {t('Sao chép log', 'Copy logs')}</>
                     )}
                   </button>
                 )}
@@ -342,9 +352,13 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                 <div className="debug-empty-detail">
                   <div className="debug-empty-card">
                     <Activity size={18} aria-hidden="true" className="debug-empty-icon" />
-                    <div className="debug-empty-title">Chưa có sự kiện trực tiếp</div>
+                    <div className="debug-empty-title">{t('Chưa có sự kiện trực tiếp', 'No live events yet')}</div>
                     <p className="debug-empty-desc">
-                      Bấm <strong>Chạy workflow</strong> để theo dõi log thời gian thực theo từng mili-giây, hoặc chuyển sang tab <strong>Lịch sử</strong> để xem các phiên chạy trước.
+                      {isEnglish ? (
+                        <>Click <strong>Run workflow</strong> to monitor real-time millisecond logs, or switch to the <strong>History</strong> tab to view previous runs.</>
+                      ) : (
+                        <>Bấm <strong>Chạy workflow</strong> để theo dõi log thời gian thực theo từng mili-giây, hoặc chuyển sang tab <strong>Lịch sử</strong> để xem các phiên chạy trước.</>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -359,7 +373,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                       <span className="realtime-time">
                         {(() => {
                           const d = new Date(evt.timestamp || Date.now());
-                          const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                          const timeStr = d.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
                           const ms = String(d.getMilliseconds()).padStart(3, '0');
                           return `${timeStr}.${ms}`;
                         })()}
@@ -399,9 +413,9 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
           <>
             {/* Cột trái: Danh sách các phiên chạy */}
             <div className="debug-runs-sidebar">
-              <div className="debug-section-label">LỊCH SỬ PHIÊN CHẠY</div>
+              <div className="debug-section-label">{t('LỊCH SỬ PHIÊN CHẠY', 'RUN HISTORY')}</div>
               {runs.length === 0 ? (
-                <div className="debug-empty">Chưa có dữ liệu phiên chạy nào. Bấm Chạy workflow để bắt đầu.</div>
+                <div className="debug-empty">{t('Chưa có dữ liệu phiên chạy nào. Bấm Chạy workflow để bắt đầu.', 'No run records yet. Click Run workflow to begin.')}</div>
               ) : (
                 <div className="debug-runs-list">
                   {runs.map((r) => {
@@ -409,7 +423,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                     const hasFail = r.status === 'failed';
                     const successCount = r.nodeRuns?.filter((n) => n.status === 'success').length || 0;
                     const totalCount = r.nodeRuns?.length || 0;
-                    const timeStr = new Date(r.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                    const timeStr = new Date(r.startedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
                     const runName = safeLogText(r.workflowName) || 'Workflow';
 
                     return (
@@ -433,8 +447,8 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                           <span className="debug-run-time">{timeStr}</span>
                         </div>
                         <div className="debug-run-stats">
-                          <span>Đạt: {successCount}/{totalCount} nodes</span>
-                          <span className={`debug-badge ${r.status}`}>{RUN_STATUS_LABELS[r.status] ?? r.status}</span>
+                          <span>{t('Đạt: {success}/{total} nodes', 'Passed: {success}/{total} nodes', { success: successCount, total: totalCount })}</span>
+                          <span className={`debug-badge ${r.status}`}>{runStatusLabel(r.status, t)}</span>
                         </div>
                       </div>
                     );
@@ -446,7 +460,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
             {/* Cột phải: Chi tiết từng node của phiên đang chọn */}
             <div className="debug-details-view">
               {!currentRun ? (
-                <div className="debug-empty-detail">Chọn một phiên chạy để xem chi tiết từng bước.</div>
+                <div className="debug-empty-detail">{t('Chọn một phiên chạy để xem chi tiết từng bước.', 'Select a run to inspect step-by-step details.')}</div>
               ) : (
                 <>
                   <div className="debug-run-banner">
@@ -454,16 +468,16 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                       <h3>{safeLogText(currentRun.workflowName)}</h3>
                       <div className="debug-banner-meta">
                         <span>ID: <code title={currentRun.runId}>{currentRun.runId.slice(0, 8)}</code></span>
-                        <span>Bắt đầu: {new Date(currentRun.startedAt).toLocaleTimeString()}</span>
-                        <span>Kết thúc: {new Date(currentRun.finishedAt).toLocaleTimeString()}</span>
+                        <span>{t('Bắt đầu:', 'Started:')} {new Date(currentRun.startedAt).toLocaleTimeString(locale)}</span>
+                        <span>{t('Kết thúc:', 'Finished:')} {new Date(currentRun.finishedAt).toLocaleTimeString(locale)}</span>
                       </div>
                     </div>
                     <div className="debug-banner-actions">
                       <div className={`debug-run-outcome ${currentRun.status}`}>
                         {currentRun.status === 'success' ? (
-                          <><CheckCircle2 size={15} aria-hidden="true" /> HOÀN THÀNH TOÀN DIỆN</>
+                          <><CheckCircle2 size={15} aria-hidden="true" /> {t('HOÀN THÀNH TOÀN DIỆN', 'ALL STEPS COMPLETED')}</>
                         ) : (
-                          <><AlertTriangle size={15} aria-hidden="true" /> {RUN_STATUS_LABELS[currentRun.status]}</>
+                          <><AlertTriangle size={15} aria-hidden="true" /> {runStatusLabel(currentRun.status, t)}</>
                         )}
                       </div>
                       <button type="button" className="debug-copy-inline-btn" onClick={() => {
@@ -489,12 +503,12 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                         anchor.download = 'workflow-run.json';
                         anchor.click();
                         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-                      }}><Download size={12} aria-hidden="true" /> Xuất nhật ký JSON</button>
+                      }}><Download size={12} aria-hidden="true" /> {t('Xuất nhật ký JSON', 'Export JSON log')}</button>
                     </div>
                   </div>
                   <div className="debug-nodes-container">
                     <div className="debug-section-label">
-                      TIẾN TRÌNH CHI TIẾT TỪNG NODE ({currentRun.nodeRuns?.length || 0} nodes)
+                      {t('TIẾN TRÌNH CHI TIẾT TỪNG NODE ({count} nodes)', 'NODE EXECUTION DETAILS ({count} nodes)', { count: currentRun.nodeRuns?.length || 0 })}
                     </div>
                     <div className="debug-node-list">
                       {currentRun.nodeRuns?.map((node, idx) => {
@@ -529,7 +543,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                             {isError && (
                               <div className="debug-error-box">
                                 <div className="debug-error-head">
-                                  <span className="debug-error-code">Mã lỗi: {safeLogText(node.errorCode) || 'RUNTIME_ERROR'}</span>
+                                  <span className="debug-error-code">{t('Mã lỗi:', 'Error code:')} {safeLogText(node.errorCode) || 'RUNTIME_ERROR'}</span>
                                   {node.diagnosticId && (
                                     <span className="debug-diag-id">
                                       Diag ID: {safeLogText(node.diagnosticId)}
@@ -537,7 +551,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                                   )}
                                 </div>
                                 <div className="debug-error-msg">
-                                  {safeLogText(node.errorMessage) || 'Không nhận được thông điệp lỗi cụ thể từ executor.'}
+                                  {safeLogText(node.errorMessage) || t('Không nhận được thông điệp lỗi cụ thể từ executor.', 'No specific error message received from the executor.')}
                                 </div>
                               </div>
                             )}
@@ -546,7 +560,7 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                             {isSuccess && node.result?.mediaId && (
                               <div className="debug-success-box">
                                 <span className="debug-media-label">
-                                  Kết quả ({node.result.type?.toUpperCase()}):
+                                  {t('Kết quả ({type}):', 'Output ({type}):', { type: node.result.type?.toUpperCase() || '' })}
                                 </span>
                                 <code className="debug-media-id" title={safeLogText(node.result.mediaId)}>
                                   {safeLogText(node.result.mediaId)}
@@ -555,8 +569,8 @@ export function DebugLogDrawer({ projectId, workflowId, open, onClose, nodeTitle
                                   type="button"
                                   className="debug-copy-btn"
                                   onClick={() => handleCopy(safeLogText(node.result!.mediaId), node.nodeId)}
-                                  title="Sao chép Media ID"
-                                  aria-label="Sao chép Media ID"
+                                  title={t('Sao chép Media ID', 'Copy Media ID')}
+                                  aria-label={t('Sao chép Media ID', 'Copy Media ID')}
                                 >
                                   {copiedId === node.nodeId ? <Check size={12} className="text-green" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                                 </button>

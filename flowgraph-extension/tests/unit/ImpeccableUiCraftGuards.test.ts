@@ -7,7 +7,6 @@ import { parse as parseCss, type Root } from 'postcss';
 import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { DeveloperModeToggle } from '../../src/ui/components/DeveloperModeToggle';
 import { CopyButton, SidepanelView } from '../../src/ui/sidepanel/Sidepanel';
 import { createSidepanelController } from '../../src/ui/sidepanel/controller';
 import { DirectorChatContent } from '../../src/ui/studio/DirectorChatContent';
@@ -756,33 +755,7 @@ describe('Impeccable UI craft & anti-regression guards', () => {
       expect(popoverDecls['font-family']).toBeUndefined();
     });
 
-    it('separates DeveloperModeToggle hint from .checkbox-row and keeps Sidepanel typography, tabular-nums & overflow guards intact', async () => {
-      vi.stubGlobal('chrome', {
-        storage: {
-          local: {
-            get: vi.fn().mockResolvedValue({}),
-            set: vi.fn().mockResolvedValue(undefined),
-          },
-          onChanged: {
-            addListener: vi.fn(),
-            removeListener: vi.fn(),
-          },
-        },
-      });
-
-      const { container } = render(React.createElement(DeveloperModeToggle));
-      const checkbox = container.querySelector('input[type="checkbox"]') as HTMLInputElement;
-      const checkboxRow = container.querySelector('.checkbox-row') as HTMLElement;
-      const hint = container.querySelector('small.input-hint') as HTMLElement;
-      expect(checkboxRow).toBeTruthy();
-      expect(hint).toBeTruthy();
-      expect(checkboxRow.contains(hint)).toBe(false);
-      expect(checkbox.getAttribute('aria-describedby')).toBe(hint.id);
-      expect(hint.style.overflowWrap).toBe('anywhere');
-      expect(hint.style.fontVariantNumeric).toBe('tabular-nums');
-
-      cleanup();
-
+    it('keeps Sidepanel typography, tabular-nums & overflow guards intact', async () => {
       const controller = createSidepanelController(
         {
           healthCheck: async () => ({ account: { state: 'CONNECTED' }, flow: { state: 'READY' } }),

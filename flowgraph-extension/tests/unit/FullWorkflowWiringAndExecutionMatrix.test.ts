@@ -580,7 +580,6 @@ describe('Exhaustive Workflow Wiring, Preflight & Execution Matrix', () => {
       setCreditsAfter: vi.fn(),
       setLiveEvents: vi.fn(),
       setConfirmRerun: vi.fn(),
-      setExperimentalGate: vi.fn(),
       creditsBefore: undefined,
       pendingRunModeRef: { current: 'continue' },
       runStartingRef: { current: false },

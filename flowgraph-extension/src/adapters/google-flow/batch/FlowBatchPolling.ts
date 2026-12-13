@@ -68,6 +68,19 @@ export class FlowBatchVideoPoller {
     try {
       direct = await this.readMedia(mediaId);
     } catch (error) {
+      if (expectedType === 'IMAGE') {
+        const imgFallback = await this.resolveImageViaListing(mediaId, projectId);
+        if (imgFallback?.image) {
+          return {
+            status: 'SUCCESSFUL',
+            projectId,
+            mediaId,
+            mediaType: 'IMAGE',
+            url: imgFallback.image,
+            posterUrl: imgFallback.image,
+          };
+        }
+      }
       const fallback = await this.resolveVideoViaListing(mediaId, projectId);
       if (fallback) {
         return {
@@ -93,15 +106,35 @@ export class FlowBatchVideoPoller {
       };
     }
 
-    if (direct.image && expectedType === 'IMAGE') {
-      return {
-        status: 'SUCCESSFUL',
-        projectId,
-        mediaId,
-        mediaType: 'IMAGE',
-        url: direct.image,
-        posterUrl: direct.image,
-      };
+    if (expectedType === 'IMAGE') {
+      const isBareUnsignedFlowImage = Boolean(
+        direct.image
+        && direct.image.startsWith('https://flow-content.google/image/')
+        && !direct.image.includes('?'),
+      );
+      if (!direct.image || isBareUnsignedFlowImage) {
+        const imgFallback = await this.resolveImageViaListing(mediaId, projectId);
+        if (imgFallback?.image) {
+          return {
+            status: 'SUCCESSFUL',
+            projectId,
+            mediaId,
+            mediaType: 'IMAGE',
+            url: imgFallback.image,
+            posterUrl: imgFallback.image,
+          };
+        }
+      }
+      if (direct.image) {
+        return {
+          status: 'SUCCESSFUL',
+          projectId,
+          mediaId,
+          mediaType: 'IMAGE',
+          url: direct.image,
+          posterUrl: direct.image,
+        };
+      }
     }
 
     return {
@@ -119,6 +152,52 @@ export class FlowBatchVideoPoller {
     );
     const payload = firstFlowBatchPayload(raw, FLOW_BATCH_RPC.MEDIA);
     return readFlowMediaUrls(payload, id);
+  }
+
+  private async resolveImageViaListing(
+    mediaId: string,
+    projectId?: string,
+  ): Promise<FlowBatchMediaUrls | undefined> {
+    if (!projectId) return undefined;
+    try {
+      const raw = await this.executor.run(
+        FLOW_BATCH_RPC.PROJECT_MEDIA,
+        buildFlowProjectMediaRequest(projectId),
+      );
+      const listing = firstFlowBatchPayload(raw, FLOW_BATCH_RPC.PROJECT_MEDIA);
+      if (!Array.isArray(listing)) return undefined;
+      const targetLower = mediaId.toLowerCase();
+      const assets = Array.isArray(listing[2]) ? listing[2] : [];
+      const exactRecord = assets.find(
+        (rec): rec is unknown[] =>
+          Array.isArray(rec)
+          && rec[1] === projectId
+          && typeof rec[0] === 'string'
+          && rec[0].toLowerCase() === targetLower,
+      );
+      if (exactRecord) {
+        // Also check if record[2] holds a distinct underlying media asset UUID for as29s.
+        const secondaryId = typeof exactRecord[2] === 'string' && /^[0-9a-f-]{36}$/i.test(exactRecord[2])
+          ? exactRecord[2]
+          : undefined;
+        if (secondaryId && secondaryId.toLowerCase() !== targetLower) {
+          const secondaryUrls = await this.readMedia(secondaryId).catch(() => undefined);
+          if (secondaryUrls?.image && (!secondaryUrls.image.startsWith('https://flow-content.google/image/') || secondaryUrls.image.includes('?'))) {
+            return { mediaId, image: secondaryUrls.image };
+          }
+        }
+        const fromRecord = readFlowMediaUrls(exactRecord, mediaId);
+        if (fromRecord.image) return fromRecord;
+      }
+      const mappedAssetId = findFlowVideoAssetId(listing, mediaId);
+      if (mappedAssetId && mappedAssetId.toLowerCase() !== targetLower) {
+        const urls = await this.readMedia(mappedAssetId).catch(() => undefined);
+        if (urls?.image) return { mediaId, image: urls.image };
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   /**

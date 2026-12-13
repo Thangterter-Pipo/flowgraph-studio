@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { AlertTriangle, RefreshCw, Trash2, X } from 'lucide-react';
 import { isImeComposing } from './canvasKeyboard';
+import { useLanguage } from '../i18n';
 
 export interface ConfirmDialogSpec {
   title: string;
@@ -20,6 +21,7 @@ interface ConfirmDialogProps {
 }
 
 export function ConfirmDialog({ spec, onCancel }: ConfirmDialogProps) {
+  const { t } = useLanguage();
   const titleId = useId();
   const descId = useId();
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -120,7 +122,7 @@ export function ConfirmDialog({ spec, onCancel }: ConfirmDialogProps) {
             type="button"
             className="fg-confirm-close"
             onClick={onCancel}
-            aria-label="Đóng hộp thoại xác nhận"
+            aria-label={t('Đóng hộp thoại xác nhận', 'Close confirmation dialog')}
           >
             <X size={15} />
           </button>
@@ -143,7 +145,7 @@ export function ConfirmDialog({ spec, onCancel }: ConfirmDialogProps) {
             className="fg-btn fg-confirm-cancel"
             onClick={onCancel}
           >
-            {spec.cancelLabel ?? 'Hủy'}
+            {spec.cancelLabel ?? t('Hủy', 'Cancel')}
           </button>
           <button
             ref={confirmBtnRef}
@@ -157,7 +159,7 @@ export function ConfirmDialog({ spec, onCancel }: ConfirmDialogProps) {
               });
             }}
           >
-            {spec.confirmLabel ?? 'Xác nhận'}
+            {spec.confirmLabel ?? t('Xác nhận', 'Confirm')}
           </button>
         </div>
       </div>

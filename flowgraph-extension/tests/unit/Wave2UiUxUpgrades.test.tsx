@@ -395,7 +395,7 @@ describe('Wave 2 — Selective Retry & 100% Vietnamese Localization', () => {
     }
   });
 
-  it('forwards qualityMode, transportPreference and flowUiPipeline in both retryFailedNodeRun branches and reports precondition errors', async () => {
+  it('forwards qualityMode and transportPreference in both retryFailedNodeRun branches and reports precondition errors', async () => {
     markBatchRefused(localStorage);
 
     // 1. Precondition failure when canvas is locked MUST surface error (never silent)
@@ -408,7 +408,7 @@ describe('Wave 2 — Selective Retry & 100% Vietnamese Localization', () => {
         edges: [],
         setNodes: vi.fn(),
         connection: { isCanvasUnlocked: false, runBlockReason: { code: 'GATE_LOCKED', message: 'Chưa mở khóa canvas' } },
-        settings: { flowUiPipeline: true },
+        settings: {},
         qualityMode: 'DRAFT',
         activeWorkflowId: 'wf-1',
         setRunStatus: setRunStatusLocked,
@@ -438,7 +438,7 @@ describe('Wave 2 — Selective Retry & 100% Vietnamese Localization', () => {
         edges,
         setNodes: vi.fn(),
         connection: { isCanvasUnlocked: true, activeProject: { projectId: 'proj-1' } },
-        settings: { flowUiPipeline: true },
+        settings: {},
         qualityMode: 'DRAFT',
         activeWorkflowId: 'wf-1',
         setRunStatus: vi.fn(),
@@ -459,7 +459,6 @@ describe('Wave 2 — Selective Retry & 100% Vietnamese Localization', () => {
       expect.objectContaining({
         qualityMode: 'DRAFT',
         transportPreference: 'FLOW_UI',
-        flowUiPipeline: true,
       }),
       expect.any(Function),
     );
@@ -469,7 +468,6 @@ describe('Wave 2 — Selective Retry & 100% Vietnamese Localization', () => {
       expect.objectContaining({
         qualityMode: 'DRAFT',
         transportPreference: 'FLOW_UI',
-        flowUiPipeline: true,
       }),
       expect.any(Function),
     );

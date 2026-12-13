@@ -8,12 +8,14 @@ import { defaultPreviewForTemplate, isLegacyStockPreviewSrc } from './templatePr
 import {
   TEMPLATE_STORAGE_KEY,
   TEMPLATE_BUNDLE_FORMAT,
+  appendTemplateNodesToGraph,
   attachSampleCharacterOutputToNodes,
   deleteCustomTemplate,
   ensureSampleCharacterOutput,
   exportTemplateToBundleJson,
   importTemplateFromBundleJson,
   inferDurationFormulaFromNodes,
+  parseClipDurationsArray,
   sanitizeTemplateNodes,
   saveCustomTemplate,
   updateCustomTemplate,
@@ -35,15 +37,18 @@ import { PRODUCTION_WORKFLOW_TEMPLATES } from './builtinTemplates/productionWork
 import { PRACTICAL_WORKFLOW_TEMPLATES } from './builtinTemplates/practicalWorkflowTemplates';
 import { DRAMA_SERIES_WORKFLOW_TEMPLATES } from './builtinTemplates/dramaSeriesWorkflowTemplates';
 import { attachBuiltinSampleMedia } from './builtinTemplates/templateSampleMedia';
+import { edge, W_IMAGE, W_PROMPT, W_VIDEO } from './builtinTemplates/templateHelpers';
 
 export {
   TEMPLATE_STORAGE_KEY,
   TEMPLATE_BUNDLE_FORMAT,
+  appendTemplateNodesToGraph,
   attachSampleCharacterOutputToNodes,
   deleteCustomTemplate,
   ensureSampleCharacterOutput,
   exportTemplateToBundleJson,
   importTemplateFromBundleJson,
+  parseClipDurationsArray,
   sanitizeTemplateNodes,
   saveCustomTemplate,
   updateCustomTemplate,
@@ -60,29 +65,6 @@ export {
   type WorkflowDurationFormulaSpec,
   type WorkflowTemplate,
 };
-
-// Edge palette — must match wire colors used across the studio.
-const W_PROMPT = { stroke: '#9a52f8' };
-const W_IMAGE = { stroke: '#4e9fff' };
-const W_VIDEO = { stroke: '#3ad39c' };
-
-const edge = (
-  id: string,
-  source: string,
-  sourceHandle: string,
-  target: string,
-  targetHandle: string,
-  style: { stroke: string },
-): FlowEdge => ({
-  id,
-  source,
-  sourceHandle,
-  target,
-  targetHandle,
-  type: 'default',
-  animated: false,
-  style,
-});
 
 export function buildTemplateNodesFromPromptTemplate(
   promptTemplate: string,

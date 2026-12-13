@@ -20,6 +20,7 @@ import {
   registerVideoElement,
   releaseVideoDecoder,
 } from './media/videoPlaybackCoordinator';
+import { useLanguage } from '../i18n';
 
 function ManagedPreviewVideo(props: React.VideoHTMLAttributes<HTMLVideoElement>) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -83,13 +84,29 @@ function useResolvedMediaPair(
   useEffect(() => {
     let active = true;
     if (src && src.startsWith('idb:')) {
-      void loadResolvedPreviewUrl(src).then((url) => {
-        if (active) setResolvedSrc({ key: src, url });
+      void loadResolvedPreviewUrl(src)
+        .then((url) => {
+          if (active) setResolvedSrc({ key: src, url });
+        })
+        .catch(() => {
+          if (active) setResolvedSrc({ key: src, url: '' });
+        });
+    } else {
+      queueMicrotask(() => {
+        if (active) setResolvedSrc((prev) => (prev ? null : prev));
       });
     }
     if (poster && poster.startsWith('idb:')) {
-      void loadResolvedPreviewUrl(poster).then((url) => {
-        if (active) setResolvedPoster({ key: poster, url });
+      void loadResolvedPreviewUrl(poster)
+        .then((url) => {
+          if (active) setResolvedPoster({ key: poster, url });
+        })
+        .catch(() => {
+          if (active) setResolvedPoster({ key: poster, url: '' });
+        });
+    } else {
+      queueMicrotask(() => {
+        if (active) setResolvedPoster((prev) => (prev ? null : prev));
       });
     }
     return () => {
@@ -125,13 +142,26 @@ function TemplateMediaPreviewImpl({
   onOpenLightbox,
   honestEmptyMessage,
 }: TemplateMediaPreviewProps) {
+  const { t } = useLanguage();
   const { mediaUrl, posterUrl, loading } = useResolvedMediaPair(preview.src, preview.poster);
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const mediaPairKey = `${preview.src ?? ''}\0${preview.poster ?? ''}`;
+  const [failedState, setFailedState] = useState<{ pairKey: string; urls: Record<string, true> }>({
+    pairKey: mediaPairKey,
+    urls: {},
+  });
+  const failedUrls = failedState.pairKey === mediaPairKey ? failedState.urls : {};
+  const markFailed = React.useCallback((url: string) => {
+    if (!url) return;
+    setFailedState((prev) => {
+      const base = prev.pairKey === mediaPairKey ? prev.urls : {};
+      return base[url] ? prev : { pairKey: mediaPairKey, urls: { ...base, [url]: true } };
+    });
+  }, [mediaPairKey]);
   const reducedMotion = React.useMemo(() => prefersReducedMotion(), []);
   const dims = aspectDimensions(preview.aspect);
   const ratioClass = aspectModifierClass(preview.aspect);
-  const effectiveMediaUrl = mediaUrl && failedUrl !== mediaUrl ? mediaUrl : '';
-  const effectivePosterUrl = posterUrl && failedUrl !== posterUrl ? posterUrl : '';
+  const effectiveMediaUrl = mediaUrl && !failedUrls[mediaUrl] ? mediaUrl : '';
+  const effectivePosterUrl = posterUrl && !failedUrls[posterUrl] ? posterUrl : '';
 
   if (variant === 'card') {
     const isVideo = preview.kind === 'video';
@@ -145,7 +175,7 @@ function TemplateMediaPreviewImpl({
             alt={preview.alt}
             loading="lazy"
             decoding="async"
-            onError={() => setFailedUrl(thumbImg)}
+            onError={() => markFailed(thumbImg)}
           />
         ) : effectiveMediaUrl ? (
           <ManagedPreviewVideo
@@ -156,28 +186,28 @@ function TemplateMediaPreviewImpl({
             height={dims.height}
             src={effectiveMediaUrl}
             aria-label={preview.alt}
-            onError={() => setFailedUrl(effectiveMediaUrl)}
+            onError={() => markFailed(effectiveMediaUrl)}
           />
         ) : loading ? (
           <div className="tpl-media-empty-state is-loading" aria-busy="true">
             <ImageIcon size={22} opacity={0.45} aria-hidden="true" />
-            <span>Đang tải mẫu...</span>
+            <span>{t('Đang tải mẫu...', 'Loading sample...')}</span>
           </div>
         ) : (
           <div className="tpl-media-empty-state">
             <ImageIcon size={24} opacity={0.55} aria-hidden="true" />
-            <span>Chưa có mẫu thực tế</span>
+            <span>{t('Chưa có mẫu thực tế', 'No live sample yet')}</span>
           </div>
         )}
         {hasVisual && (
           <span className={`tpl-media-pill is-${preview.kind}`}>
             {isVideo ? (
               <>
-                <Play size={10} aria-hidden="true" /> VIDEO MẪU
+                <Play size={10} aria-hidden="true" /> {t('VIDEO MẪU', 'SAMPLE VIDEO')}
               </>
             ) : (
               <>
-                <ImageIcon size={10} aria-hidden="true" /> ẢNH MẪU
+                <ImageIcon size={10} aria-hidden="true" /> {t('ẢNH MẪU', 'SAMPLE IMAGE')}
               </>
             )}
           </span>
@@ -207,12 +237,16 @@ function TemplateMediaPreviewImpl({
               poster={effectivePosterUrl || undefined}
               src={effectiveMediaUrl}
               aria-label={preview.alt}
-              onError={() => setFailedUrl(effectiveMediaUrl)}
+              onError={() => markFailed(effectiveMediaUrl)}
             />
           ) : (
             <div className="tpl-media-empty-state is-inspector">
               <ImageIcon size={28} opacity={0.55} aria-hidden="true" />
-              <span>{loading ? 'Đang tải video mẫu...' : 'Không thể hiển thị video mẫu này.'}</span>
+              <span>
+                {loading
+                  ? t('Đang tải video mẫu...', 'Loading sample video...')
+                  : t('Không thể hiển thị video mẫu này.', 'Unable to display this sample video.')}
+              </span>
             </div>
           )
         ) : effectiveMediaUrl ? (
@@ -220,12 +254,16 @@ function TemplateMediaPreviewImpl({
             src={effectiveMediaUrl}
             alt={preview.alt}
             decoding="async"
-            onError={() => setFailedUrl(effectiveMediaUrl)}
+            onError={() => markFailed(effectiveMediaUrl)}
           />
         ) : (
           <div className="tpl-media-empty-state is-inspector">
             <ImageIcon size={28} opacity={0.55} aria-hidden="true" />
-            <span>{loading ? 'Đang tải ảnh mẫu...' : 'Không thể hiển thị ảnh mẫu này.'}</span>
+            <span>
+              {loading
+                ? t('Đang tải ảnh mẫu...', 'Loading sample image...')
+                : t('Không thể hiển thị ảnh mẫu này.', 'Unable to display this sample image.')}
+            </span>
           </div>
         )}
       </div>
@@ -234,8 +272,12 @@ function TemplateMediaPreviewImpl({
 
   const hasInspectorVisual = Boolean(effectiveMediaUrl || effectivePosterUrl);
   const emptyCopy = loading
-    ? 'Đang tải media mẫu...'
-    : (honestEmptyMessage ?? 'Chưa có mẫu thực tế — nhấn "Sửa" để tải ảnh hoặc video mẫu riêng');
+    ? t('Đang tải media mẫu...', 'Loading sample media...')
+    : (honestEmptyMessage ??
+      t(
+        'Chưa có mẫu thực tế — nhấn "Sửa" để tải ảnh hoặc video mẫu riêng',
+        'No live sample yet — click "Edit" to upload your own sample image or video',
+      ));
 
   return (
     <div className={`tpl-inspector-media${ratioClass}`}>
@@ -253,14 +295,14 @@ function TemplateMediaPreviewImpl({
             poster={effectivePosterUrl || undefined}
             src={effectiveMediaUrl}
             aria-label={preview.alt}
-            onError={() => setFailedUrl(effectiveMediaUrl)}
+            onError={() => markFailed(effectiveMediaUrl)}
           />
         ) : effectivePosterUrl ? (
           <img
             src={effectivePosterUrl}
             alt={preview.alt}
             decoding="async"
-            onError={() => setFailedUrl(effectivePosterUrl)}
+            onError={() => markFailed(effectivePosterUrl)}
           />
         ) : (
           <div className="tpl-media-empty-state is-inspector">
@@ -273,7 +315,7 @@ function TemplateMediaPreviewImpl({
           src={effectiveMediaUrl}
           alt={preview.alt}
           decoding="async"
-          onError={() => setFailedUrl(effectiveMediaUrl)}
+          onError={() => markFailed(effectiveMediaUrl)}
         />
       ) : (
         <div className="tpl-media-empty-state is-inspector">
@@ -287,17 +329,17 @@ function TemplateMediaPreviewImpl({
           <span className={`tpl-media-pill is-${preview.kind}`}>
             {preview.kind === 'video' ? (
               <>
-                <Play size={10} aria-hidden="true" /> VIDEO MẪU
+                <Play size={10} aria-hidden="true" /> {t('VIDEO MẪU', 'SAMPLE VIDEO')}
               </>
             ) : (
               <>
-                <ImageIcon size={10} aria-hidden="true" /> ẢNH MẪU
+                <ImageIcon size={10} aria-hidden="true" /> {t('ẢNH MẪU', 'SAMPLE IMAGE')}
               </>
             )}
           </span>
           {onOpenLightbox && (
             <button type="button" className="tpl-media-zoom-btn" onClick={onOpenLightbox}>
-              <Maximize2 size={12} aria-hidden="true" /> Phóng to
+              <Maximize2 size={12} aria-hidden="true" /> {t('Phóng to', 'Zoom in')}
             </button>
           )}
         </div>
@@ -317,10 +359,26 @@ function SampleAssetTile({
   compact?: boolean;
   onOpenLightbox: (media: TemplatePreviewMedia) => void;
 }) {
-  const { mediaUrl, posterUrl } = useResolvedMediaPair(asset.media.src, asset.media.poster);
+  const { t } = useLanguage();
+  const { mediaUrl, posterUrl, loading } = useResolvedMediaPair(asset.media.src, asset.media.poster);
+  const assetPairKey = `${asset.media.src ?? ''}\0${asset.media.poster ?? ''}`;
+  const [failedState, setFailedState] = useState<{ pairKey: string; urls: Record<string, true> }>({
+    pairKey: assetPairKey,
+    urls: {},
+  });
+  const failedUrls = failedState.pairKey === assetPairKey ? failedState.urls : {};
+  const markFailed = React.useCallback((url: string) => {
+    if (!url) return;
+    setFailedState((prev) => {
+      const base = prev.pairKey === assetPairKey ? prev.urls : {};
+      return base[url] ? prev : { pairKey: assetPairKey, urls: { ...base, [url]: true } };
+    });
+  }, [assetPairKey]);
   const dims = aspectDimensions(asset.media.aspect);
   const ratioClass = aspectModifierClass(asset.media.aspect);
-  const thumbImg = asset.media.kind === 'video' ? posterUrl : mediaUrl;
+  const effMediaUrl = mediaUrl && !failedUrls[mediaUrl] ? mediaUrl : '';
+  const effPosterUrl = posterUrl && !failedUrls[posterUrl] ? posterUrl : '';
+  const thumbImg = asset.media.kind === 'video' ? effPosterUrl : effMediaUrl;
   const subParts = [
     asset.resolution,
     asset.durationSec !== undefined && asset.durationSec !== null ? `${asset.durationSec}s` : null,
@@ -330,7 +388,7 @@ function SampleAssetTile({
     <div className={`tpl-sample-asset-card${compact ? ' is-compact' : ''}`}>
       <div className={`tpl-sample-asset-media${ratioClass}`}>
         {asset.media.kind === 'video' && !compact ? (
-          mediaUrl ? (
+          effMediaUrl ? (
             <ManagedPreviewVideo
               controls
               muted
@@ -338,32 +396,56 @@ function SampleAssetTile({
               preload="metadata"
               width={dims.width}
               height={dims.height}
-              poster={posterUrl || undefined}
-              src={mediaUrl}
+              poster={effPosterUrl || undefined}
+              src={effMediaUrl}
               aria-label={asset.media.alt || asset.label}
+              onError={() => markFailed(effMediaUrl)}
             />
           ) : thumbImg ? (
-            <img src={thumbImg} alt={asset.media.alt || asset.label} loading="lazy" decoding="async" />
-          ) : null
+            <img
+              src={thumbImg}
+              alt={asset.media.alt || asset.label}
+              loading="lazy"
+              decoding="async"
+              onError={() => markFailed(thumbImg)}
+            />
+          ) : (
+            <div className="tpl-media-empty-state">
+              <ImageIcon size={20} opacity={0.5} aria-hidden="true" />
+              <span>{loading ? t('Đang tải...', 'Loading...') : t('Lỗi media', 'Media error')}</span>
+            </div>
+          )
         ) : thumbImg ? (
-          <img src={thumbImg} alt={asset.media.alt || asset.label} loading="lazy" decoding="async" />
-        ) : mediaUrl ? (
+          <img
+            src={thumbImg}
+            alt={asset.media.alt || asset.label}
+            loading="lazy"
+            decoding="async"
+            onError={() => markFailed(thumbImg)}
+          />
+        ) : effMediaUrl ? (
           <ManagedPreviewVideo
             muted
             playsInline
             preload="metadata"
             width={dims.width}
             height={dims.height}
-            src={mediaUrl}
+            src={effMediaUrl}
             aria-label={asset.media.alt || asset.label}
+            onError={() => markFailed(effMediaUrl)}
           />
-        ) : null}
+        ) : (
+          <div className="tpl-media-empty-state">
+            <ImageIcon size={20} opacity={0.5} aria-hidden="true" />
+            <span>{loading ? t('Đang tải...', 'Loading...') : t('Lỗi media', 'Media error')}</span>
+          </div>
+        )}
         <button
           type="button"
           className="tpl-sample-asset-zoom"
           onClick={() => onOpenLightbox(asset.media)}
-          aria-label={`Phóng to ${asset.label}`}
-          title={`Phóng to ${asset.label}`}
+          aria-label={t('Phóng to {label}', 'Zoom in on {label}', { label: asset.label })}
+          title={t('Phóng to {label}', 'Zoom in on {label}', { label: asset.label })}
         >
           <Maximize2 size={11} aria-hidden="true" />
         </button>
@@ -387,11 +469,19 @@ function ImageBeforeAfterCompare({
   after: TemplateSampleAsset;
   onOpenLightbox: (media: TemplatePreviewMedia) => void;
 }) {
+  const { t } = useLanguage();
   const [viewMode, setViewMode] = useState<'slider' | 'side-by-side'>('slider');
   const [splitPct, setSplitPct] = useState(50);
   const sliderId = useId();
   const { mediaUrl: beforeUrl } = useResolvedMediaPair(before.media.src, before.media.poster);
   const { mediaUrl: afterUrl } = useResolvedMediaPair(after.media.src, after.media.poster);
+  const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
+  const effBeforeUrl = beforeUrl && !failedUrls[beforeUrl] ? beforeUrl : '';
+  const effAfterUrl = afterUrl && !failedUrls[afterUrl] ? afterUrl : '';
+  const markFailed = (url: string) => {
+    if (!url) return;
+    setFailedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
   const ratioClass = aspectModifierClass(after.media.aspect ?? before.media.aspect);
 
   return (
@@ -400,14 +490,18 @@ function ImageBeforeAfterCompare({
         <strong>
           <SlidersHorizontal size={12} aria-hidden="true" /> {label}
         </strong>
-        <div className="tpl-compare-mode-toggle" role="group" aria-label="Kiểu so sánh Trước và Sau">
+        <div
+          className="tpl-compare-mode-toggle"
+          role="group"
+          aria-label={t('Kiểu so sánh Trước và Sau', 'Before and After comparison mode')}
+        >
           <button
             type="button"
             className="tpl-var-preset-btn"
             aria-pressed={viewMode === 'slider'}
             onClick={() => setViewMode('slider')}
           >
-            Trượt so sánh
+            {t('Trượt so sánh', 'Slider compare')}
           </button>
           <button
             type="button"
@@ -415,7 +509,7 @@ function ImageBeforeAfterCompare({
             aria-pressed={viewMode === 'side-by-side'}
             onClick={() => setViewMode('side-by-side')}
           >
-            <Columns2 size={11} aria-hidden="true" /> Song song
+            <Columns2 size={11} aria-hidden="true" /> {t('Song song', 'Side by side')}
           </button>
         </div>
       </div>
@@ -423,24 +517,31 @@ function ImageBeforeAfterCompare({
       {viewMode === 'slider' ? (
         <div className="tpl-ba-slider-wrap">
           <div className={`tpl-ba-stage${ratioClass}`}>
-            {afterUrl && (
+            {effAfterUrl ? (
               <img
-                src={afterUrl}
+                src={effAfterUrl}
                 alt={after.media.alt || after.label}
                 className="tpl-ba-img is-after"
                 decoding="async"
+                onError={() => markFailed(effAfterUrl)}
               />
+            ) : (
+              <div className="tpl-media-empty-state">
+                <ImageIcon size={20} opacity={0.5} aria-hidden="true" />
+                <span>{t('Không tải được ảnh đối chiếu', 'Unable to load comparison image')}</span>
+              </div>
             )}
-            {beforeUrl && (
+            {effBeforeUrl && (
               <div
                 className="tpl-ba-before-layer"
                 style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
               >
                 <img
-                  src={beforeUrl}
+                  src={effBeforeUrl}
                   alt={before.media.alt || before.label}
                   className="tpl-ba-img is-before"
                   decoding="async"
+                  onError={() => markFailed(effBeforeUrl)}
                 />
               </div>
             )}
@@ -456,7 +557,7 @@ function ImageBeforeAfterCompare({
           </div>
           <div className="tpl-ba-controls">
             <label htmlFor={sliderId} className="tpl-ba-slider-label">
-              Vị trí chia ({splitPct}%)
+              {t('Vị trí chia ({pct}%)', 'Split position ({pct}%)', { pct: splitPct })}
             </label>
             <input
               id={sliderId}
@@ -472,7 +573,7 @@ function ImageBeforeAfterCompare({
                   '--control-value': splitPct,
                 } as React.CSSProperties
               }
-              aria-label="Thanh trượt so sánh Trước và Sau"
+              aria-label={t('Thanh trượt so sánh Trước và Sau', 'Before and After comparison slider')}
               aria-valuetext={`${before.label} ${splitPct}%, ${after.label} ${100 - splitPct}%`}
               onChange={(e) => setSplitPct(Number(e.target.value))}
             />
@@ -482,14 +583,14 @@ function ImageBeforeAfterCompare({
                 className="tpl-var-preset-btn"
                 onClick={() => onOpenLightbox(before.media)}
               >
-                Xem {before.label}
+                {t('Xem {label}', 'View {label}', { label: before.label })}
               </button>
               <button
                 type="button"
                 className="tpl-var-preset-btn"
                 onClick={() => onOpenLightbox(after.media)}
               >
-                Xem {after.label}
+                {t('Xem {label}', 'View {label}', { label: after.label })}
               </button>
             </div>
           </div>
@@ -511,6 +612,7 @@ export function TemplateSampleShowcase({
   sample?: TemplateSamplePackage;
   onOpenLightbox: (media: TemplatePreviewMedia) => void;
 }) {
+  const { t } = useLanguage();
   if (!sample) return null;
 
   const { metadata, referenceAssets, compare } = sample;
@@ -518,9 +620,9 @@ export function TemplateSampleShowcase({
   const dateLabel = metadata.verifiedAt ? metadata.verifiedAt.slice(0, 10) : '';
 
   return (
-    <div className="tpl-sample-showcase" aria-label="Thông tin mẫu thực tế">
+    <div className="tpl-sample-showcase" aria-label={t('Thông tin mẫu thực tế', 'Live sample details')}>
       {/* Metadata chips */}
-      <div className="tpl-sample-meta-strip" aria-label="Thông số chạy thực tế">
+      <div className="tpl-sample-meta-strip" aria-label={t('Thông số chạy thực tế', 'Live run parameters')}>
         {metadata.models.map((model) => (
           <span key={model} className="tpl-sample-meta-chip is-model" title={`Model: ${model}`}>
             {model}
@@ -538,13 +640,20 @@ export function TemplateSampleShowcase({
         {isVerifiedCredits ? (
           <span
             className="tpl-sample-meta-chip is-verified"
-            title={`Đã xác minh từ run ${metadata.runId} (số credit thực tế có thể khác theo gói tài khoản Flow)`}
+            title={t(
+              'Đã xác minh từ run {runId} (số credit thực tế có thể khác theo gói tài khoản Flow)',
+              'Verified from run {runId} (actual credits may vary by Google Flow account tier)',
+              { runId: metadata.runId },
+            )}
           >
             <CheckCircle2 size={11} aria-hidden="true" /> {metadata.creditsUsed} credits · Verified
           </span>
         ) : (
-          <span className="tpl-sample-meta-chip is-unverified" title="Chưa đo được số credits chính xác">
-            Credits chưa xác minh
+          <span
+            className="tpl-sample-meta-chip is-unverified"
+            title={t('Chưa đo được số credits chính xác', 'Exact credit usage has not been measured yet')}
+          >
+            {t('Credits chưa xác minh', 'Credits unverified')}
           </span>
         )}
         {dateLabel && (
@@ -556,10 +665,13 @@ export function TemplateSampleShowcase({
 
       {/* Reference assets strip */}
       {referenceAssets.length > 0 && (
-        <div className="tpl-sample-section" aria-label="Tài nguyên tham chiếu">
+        <div className="tpl-sample-section" aria-label={t('Tài nguyên tham chiếu', 'Reference assets')}>
           <div className="tpl-sample-section-head">
             <strong>
-              <Layers size={12} aria-hidden="true" /> Ảnh tham chiếu &amp; thành phần ({referenceAssets.length})
+              <Layers size={12} aria-hidden="true" />{' '}
+              {t('Ảnh tham chiếu & thành phần ({count})', 'Reference images & components ({count})', {
+                count: referenceAssets.length,
+              })}
             </strong>
           </div>
           <div className="tpl-sample-refs-strip">

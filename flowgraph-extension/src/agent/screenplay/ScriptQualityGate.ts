@@ -4,6 +4,7 @@ import {
   VERB_CLASSES,
   evaluateAdaptiveActionTiming,
   isAtomicActionSpec,
+  atomicActionSpecIssues,
   type AdaptiveTimingReport,
   type AtomicActionSpec,
   type EmpiricalVerbPriorOverride,
@@ -11,7 +12,10 @@ import {
 } from './ActionDecompositionAndTiming';
 import {
   composeKeyframeInitialStateClause,
+  describeObjectLedgerEntryIssues,
+  describeObjectTransitionIssues,
   isObjectStateLedger,
+  isObjectLedgerEntry,
   isObjectTransition,
   validateObjectStateConservation,
   type ObjectConservationReport,
@@ -151,11 +155,13 @@ const txt = (v: unknown, max = 600): v is string => typeof v === 'string' && v.t
 const key = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z][A-Za-z0-9_.-]{0,79}$/.test(v);
 const strings = (v: unknown, max: number): v is string[] => Array.isArray(v) && v.length <= max && v.every((x) => txt(x));
 const exact = (v: Record<string, unknown>, keys: readonly string[]) => Object.keys(v).every((k) => keys.includes(k));
-const optional = (v: unknown, max = 600) => v === undefined || txt(v, max);
+const absent = (v: unknown): v is undefined | null | '' =>
+  v === undefined || v === null || (typeof v === 'string' && v.trim().length === 0);
+const optional = (v: unknown, max = 600) => absent(v) || txt(v, max);
 const optQuantity = (v: unknown) =>
-  v === undefined || v === 'unverified' || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100_000);
+  absent(v) || v === 'unverified' || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100_000);
 const optNonNeg = (v: unknown, max = 15) =>
-  v === undefined || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max);
+  absent(v) || (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max);
 
 const facts = (v: unknown): v is StateFact[] =>
   Array.isArray(v) &&
@@ -184,16 +190,16 @@ const changes = (v: unknown): v is StateChange[] =>
       optional(x.objectId, 100) &&
       optional(x.sourceContainer, 200) &&
       optional(x.destinationContainer, 200) &&
-      (x.quantityDelta === undefined || (typeof x.quantityDelta === 'number' && Number.isFinite(x.quantityDelta))),
+      (absent(x.quantityDelta) || (typeof x.quantityDelta === 'number' && Number.isFinite(x.quantityDelta))),
   );
 
 const norm = (s: string) => s.trim().normalize('NFC');
 
-// Tool clients may serialize an omitted optional string as an empty string or a no-jump sentinel.
-const validTimeJump = (v: unknown): v is string | undefined =>
-  v === undefined || (typeof v === 'string' && v.length <= 600);
-const hasTimeJump = (v: string | undefined) =>
-  v !== undefined && !['', 'none', 'continuous', 'no jump', 'no time jump'].includes(v.trim().toLowerCase());
+// Tool clients may serialize an omitted optional string as null, an empty string, or a no-jump sentinel.
+const validTimeJump = (v: unknown): v is string | null | undefined =>
+  v === undefined || v === null || (typeof v === 'string' && v.length <= 600);
+const hasTimeJump = (v: string | null | undefined) =>
+  typeof v === 'string' && !['', 'none', 'continuous', 'no jump', 'no time jump'].includes(v.trim().toLowerCase());
 
 const actionBeats = (v: unknown): v is ActionBeat[] =>
   Array.isArray(v) &&
@@ -217,7 +223,7 @@ const actionBeats = (v: unknown): v is ActionBeat[] =>
       Number.isFinite(b.minimumSeconds) &&
       b.minimumSeconds >= 0.25 &&
       b.minimumSeconds <= 15 &&
-      ((b.repetitions === undefined && b.secondsPerRepetition === undefined) ||
+      ((absent(b.repetitions) && absent(b.secondsPerRepetition)) ||
         (typeof b.repetitions === 'number' &&
           Number.isInteger(b.repetitions) &&
           b.repetitions >= 1 &&
@@ -226,17 +232,42 @@ const actionBeats = (v: unknown): v is ActionBeat[] =>
           Number.isFinite(b.secondsPerRepetition) &&
           b.secondsPerRepetition >= 0.25 &&
           b.secondsPerRepetition <= 15)) &&
-      (b.verbClass === undefined || (VERB_CLASSES as readonly unknown[]).includes(b.verbClass)) &&
+      (absent(b.verbClass) || (VERB_CLASSES as readonly unknown[]).includes(b.verbClass)) &&
       optNonNeg(b.setupSeconds, 15) &&
       optNonNeg(b.transitionSeconds, 15) &&
       optNonNeg(b.resultHoldSeconds, 15),
   );
 
+const SHOT_SCALE_ALIASES: Readonly<Record<string, (typeof SHOT_SCALES)[number]>> = {
+  'extreme wide': 'extreme wide', extreme_wide: 'extreme wide', 'extreme-wide': 'extreme wide', ews: 'extreme wide',
+  wide: 'wide', wide_shot: 'wide', 'wide shot': 'wide', ws: 'wide', establishing: 'wide',
+  'medium full': 'medium full', medium_full: 'medium full', 'medium-full': 'medium full',
+  medium: 'medium', medium_shot: 'medium', 'medium shot': 'medium', 'medium-shot': 'medium', ms: 'medium',
+  'medium close-up': 'medium close-up', medium_close_up: 'medium close-up', 'medium close up': 'medium close-up', 'medium-close-up': 'medium close-up', mcu: 'medium close-up',
+  'close-up': 'close-up', close_up: 'close-up', 'close up': 'close-up', closeup: 'close-up', cu: 'close-up',
+  'extreme close-up': 'extreme close-up', extreme_close_up: 'extreme close-up', 'extreme close up': 'extreme close-up', 'extreme-close-up': 'extreme close-up', ecu: 'extreme close-up', macro: 'extreme close-up',
+  insert: 'insert', detail: 'insert', detail_shot: 'insert', 'detail shot': 'insert',
+};
+const CAMERA_MOVE_ALIASES: Readonly<Record<string, (typeof CAMERA_MOVES)[number]>> = {
+  static: 'static', locked_off: 'static', 'locked-off': 'static', 'locked off': 'static', fixed: 'static', still: 'static',
+  pan: 'pan', slow_pan: 'pan', 'slow pan': 'pan',
+  tilt: 'tilt', slow_tilt: 'tilt', 'slow tilt': 'tilt',
+  'dolly in': 'dolly in', dolly_in: 'dolly in', 'dolly-in': 'dolly in', push_in: 'dolly in', 'push-in': 'dolly in', 'push in': 'dolly in',
+  'dolly out': 'dolly out', dolly_out: 'dolly out', 'dolly-out': 'dolly out', pull_out: 'dolly out', 'pull-out': 'dolly out', 'pull out': 'dolly out', pull_back: 'dolly out', 'pull-back': 'dolly out', 'pull back': 'dolly out',
+  tracking: 'tracking', track: 'tracking', follow: 'tracking',
+  orbit: 'orbit', arc: 'orbit',
+  crane: 'crane', jib: 'crane',
+  handheld: 'handheld', 'hand-held': 'handheld', hand_held: 'handheld',
+  zoom: 'zoom', zoom_in: 'zoom', zoom_out: 'zoom',
+};
+const validScale = (v: unknown): boolean => typeof v === 'string' && Boolean(SHOT_SCALE_ALIASES[v.trim().toLowerCase()]);
+const validMove = (v: unknown): boolean => typeof v === 'string' && Boolean(CAMERA_MOVE_ALIASES[v.trim().toLowerCase()]);
+
 const cinema = (v: unknown): v is Cinematography =>
   rec(v) &&
   exact(v, ['scale', 'movement', 'angle', 'framing', 'focus', 'lighting']) &&
-  (SHOT_SCALES as readonly unknown[]).includes(v.scale) &&
-  (CAMERA_MOVES as readonly unknown[]).includes(v.movement) &&
+  validScale(v.scale) &&
+  validMove(v.movement) &&
   ['angle', 'framing', 'focus', 'lighting'].every((k) => optional(v[k], 200));
 
 const validGenrePolicy = (v: unknown): v is GenreTimingPolicy => {
@@ -299,6 +330,13 @@ export function evaluateScript(
   const add = (code: string, detail: string, shotId?: string, severity: 'error' | 'warning' = 'error') =>
     issues.push({ code, detail, severity, ...(shotId ? { shotId } : {}) });
 
+  const describeAtomicIssues = (value: unknown, path: string, max: number): string => {
+    if (!Array.isArray(value)) return path + ' must be an array of AtomicActionSpec objects.';
+    if (value.length > max) return path + ' exceeds maxItems=' + max + '.';
+    const invalid = value.flatMap((action, index) => atomicActionSpecIssues(action).map(field => path + '[' + index + '].' + field));
+    return 'Correct invalid/missing fields: ' + invalid.slice(0, 32).join(', ') + '. Follow AtomicActionSpec schema, not ActionBeat; preserve physical timing and state evidence.';
+  };
+
   const finish = (status?: ScriptReport['status']): ScriptReport => ({
     status: status ?? (issues.some((x) => x.severity === 'error') ? 'BLOCKED' : issues.length ? 'REVIEW_REQUIRED' : 'PASS'),
     issues,
@@ -309,58 +347,92 @@ export function evaluateScript(
     ...(keyframeInitialClauses ? { keyframeInitialClauses } : {}),
   });
 
-  if (input === undefined && !story) return finish('UNVERIFIED');
+  if ((input === undefined || input === null) && !story) return finish('UNVERIFIED');
 
-  if (
-    !rec(input) ||
-    !exact(input, [
-      'version',
-      'brief',
-      'audience',
-      'message',
-      'initialState',
-      'finalState',
-      'shots',
-      'atomicActions',
-      'objectLedger',
-      'genrePolicy',
-      'stitchTrimSeconds',
-    ]) ||
-    JSON.stringify(input).length > 120000 ||
-    input.version !== 1 ||
-    !txt(input.brief, 2000) ||
-    !txt(input.audience) ||
-    !txt(input.message) ||
-    !facts(input.initialState) ||
-    !facts(input.finalState) ||
-    !Array.isArray(input.shots) ||
-    input.shots.length !== intent.shots.length
-  ) {
-    add('INVALID_SCREENPLAY', 'Provide version 1, brief, audience, message, initial/final facts and one specification per shot.');
+  if (!rec(input)) {
+    add('INVALID_SCREENPLAY', 'screenplay: expected a JSON object.');
     return finish();
   }
+  const screenplayKeys = [
+    'version', 'brief', 'audience', 'message', 'initialState', 'finalState', 'shots',
+    'atomicActions', 'objectLedger', 'genrePolicy', 'stitchTrimSeconds',
+  ];
+  const invalid = (path: string, rule: string) => add('INVALID_SCREENPLAY', path + ': ' + rule);
+  if (!exact(input, screenplayKeys)) invalid('screenplay', 'unknown key(s): ' + Object.keys(input).filter(k => !screenplayKeys.includes(k)).slice(0, 12).join(', ') + '; allowed: ' + screenplayKeys.join(', '));
+  if (JSON.stringify(input).length > 120000) invalid('screenplay', 'serialized JSON exceeds 120000 characters.');
+  if (input.version !== 1) invalid('screenplay.version', 'must be numeric 1.');
+  for (const [field, max] of [['brief', 2000], ['audience', 600], ['message', 600]] as const) {
+    if (!txt(input[field], max)) invalid('screenplay.' + field, 'non-empty string, max ' + max + ' characters.');
+  }
+  for (const field of ['initialState', 'finalState'] as const) {
+    const value = input[field];
+    const path = 'screenplay.' + field;
+    if (facts(value)) continue;
+    if (!Array.isArray(value) || value.length > 80) {
+      invalid(path, 'array of 0..80 fact objects.');
+      continue;
+    }
+    value.forEach((fact, index) => {
+      if (facts([fact])) return;
+      const at = path + '[' + index + ']';
+      if (!rec(fact)) { invalid(at, 'expected a fact object.'); return; }
+      if (!exact(fact, ['key', 'value', 'objectId', 'container', 'quantity'])) invalid(at, 'allowed keys: key, value, objectId, container, quantity.');
+      if (!key(fact.key)) invalid(at + '.key', 'ASCII identifier starting with a letter, max 80 characters.');
+      if (!txt(fact.value)) invalid(at + '.value', 'non-empty string, max 600 characters.');
+      if (!optional(fact.objectId, 100)) invalid(at + '.objectId', 'omit or use non-empty string, max 100 characters.');
+      if (!optional(fact.container, 200)) invalid(at + '.container', 'omit or use non-empty string, max 200 characters.');
+      if (!optQuantity(fact.quantity)) invalid(at + '.quantity', 'omit, use "unverified", or finite number 0..100000.');
+    });
+  }
+  if (!Array.isArray(input.shots)) invalid('screenplay.shots', 'expected an array.');
+  else if (input.shots.length !== intent.shots.length) invalid('screenplay.shots', 'expected ' + intent.shots.length + ' specifications, got ' + input.shots.length + '; match intent shot IDs and count.');
+  if (issues.length || !facts(input.initialState) || !facts(input.finalState) || !Array.isArray(input.shots)) return finish();
 
   if (
     input.atomicActions !== undefined &&
+    input.atomicActions !== null &&
     (!Array.isArray(input.atomicActions) ||
       input.atomicActions.length > 120 ||
       !input.atomicActions.every((a) => isAtomicActionSpec(a)))
   ) {
-    add('INVALID_ATOMIC_ACTIONS', 'Top-level atomicActions must be valid AtomicActionSpec entries.');
+    add('INVALID_ATOMIC_ACTIONS', describeAtomicIssues(input.atomicActions, 'screenplay.atomicActions', 120));
     return finish();
   }
 
-  if (input.objectLedger !== undefined && !isObjectStateLedger(input.objectLedger)) {
-    add('INVALID_OBJECT_LEDGER', 'objectLedger must provide valid initialObjects and optional transitions/shots.');
+  if (input.objectLedger !== undefined && input.objectLedger !== null && !isObjectStateLedger(input.objectLedger)) {
+    const ledger = input.objectLedger;
+    const problems: string[] = [];
+    if (!rec(ledger)) {
+      problems.push('screenplay.objectLedger: expected object {initialObjects, transitions?, shots?}, not an array');
+    } else {
+      if (!exact(ledger, ['initialObjects', 'transitions', 'shots'])) problems.push('screenplay.objectLedger: only initialObjects, transitions, shots are allowed');
+      if (!Array.isArray(ledger.initialObjects) || ledger.initialObjects.length > 80) problems.push('screenplay.objectLedger.initialObjects: required array (0..80)');
+      else ledger.initialObjects.forEach((entry, i) => {
+        if (!isObjectLedgerEntry(entry)) problems.push('screenplay.objectLedger.initialObjects[' + i + ']: ' + describeObjectLedgerEntryIssues(entry));
+      });
+      if (ledger.transitions !== undefined && ledger.transitions !== null) {
+        if (!Array.isArray(ledger.transitions) || ledger.transitions.length > 200) problems.push('screenplay.objectLedger.transitions: optional array (0..200)');
+        else ledger.transitions.forEach((entry, i) => {
+          if (!isObjectTransition(entry)) problems.push('screenplay.objectLedger.transitions[' + i + ']: ' + describeObjectTransitionIssues(entry));
+        });
+      }
+      if (ledger.shots !== undefined) {
+        if (!Array.isArray(ledger.shots) || ledger.shots.length > 48) problems.push('screenplay.objectLedger.shots: optional array (0..48)');
+        else ledger.shots.forEach((entry, i) => {
+          if (!isObjectStateLedger({initialObjects: [], shots: [entry]})) problems.push('screenplay.objectLedger.shots[' + i + ']: requires shotId, transitions array, optional observedAfterShot; check nested fields');
+        });
+      }
+    }
+    add('INVALID_OBJECT_LEDGER', problems.slice(0, 8).join('; ') || 'screenplay.objectLedger: invalid object ledger schema.');
     return finish();
   }
 
-  if (input.genrePolicy !== undefined && !validGenrePolicy(input.genrePolicy)) {
+  if (input.genrePolicy !== undefined && input.genrePolicy !== null && !validGenrePolicy(input.genrePolicy)) {
     add('INVALID_GENRE_POLICY', 'genrePolicy contains unsupported fields or invalid prior values.');
     return finish();
   }
 
-  if (input.stitchTrimSeconds !== undefined && !optNonNeg(input.stitchTrimSeconds, 5)) {
+  if (!optNonNeg(input.stitchTrimSeconds, 5)) {
     add('INVALID_STITCH_TRIM', 'stitchTrimSeconds must be a finite number between 0 and 5.');
     return finish();
   }
@@ -403,62 +475,60 @@ export function evaluateScript(
   const perShotObjectTransitions: Array<{ shotId: string; transitions: ObjectTransition[] }> = [];
 
   const topAtomicActions: readonly AtomicActionSpec[] = [
-    ...((input.atomicActions as AtomicActionSpec[] | undefined) ?? []),
+    ...((Array.isArray(input.atomicActions) ? (input.atomicActions as AtomicActionSpec[]) : undefined) ?? []),
     ...(options?.atomicActions ?? []),
   ];
 
   let hasAdvancedTimingInputs =
     topAtomicActions.length > 0 ||
     options?.genrePolicy !== undefined ||
-    input.genrePolicy !== undefined ||
+    (input.genrePolicy !== undefined && input.genrePolicy !== null) ||
     options?.stitchTrimSeconds !== undefined ||
-    input.stitchTrimSeconds !== undefined;
+    (typeof input.stitchTrimSeconds === 'number');
 
   for (const [i, raw] of input.shots.entries()) {
     const shot = intent.shots[i];
-    if (
-      !rec(raw) ||
-      !exact(raw, [
-        'shotId',
-        'sceneId',
-        'beatIds',
-        'purpose',
-        'preconditions',
-        'changes',
-        'acceptanceCriteria',
-        'timeJump',
-        'emotionalPurpose',
-        'visualStart',
-        'visualEnd',
-        'cinematography',
-        'actionBeats',
-        'atomicActions',
-        'objectTransitions',
-        'initialContainment',
-      ]) ||
-      !optional(raw.visualStart, 240) ||
-      !optional(raw.visualEnd, 240) ||
-      !optional(raw.initialContainment, 600) ||
-      (raw.cinematography !== undefined && !cinema(raw.cinematography)) ||
-      raw.shotId !== shot.id ||
-      !key(raw.sceneId) ||
-      !strings(raw.beatIds, 24) ||
-      !txt(raw.purpose) ||
-      !facts(raw.preconditions) ||
-      !changes(raw.changes) ||
-      !strings(raw.acceptanceCriteria, 12) ||
-      !raw.acceptanceCriteria.length ||
-      !validTimeJump(raw.timeJump) ||
-      (raw.emotionalPurpose !== undefined && !txt(raw.emotionalPurpose))
-    ) {
-      add('INVALID_SHOT_SPEC', 'Match ordered shot IDs and supply scene, purpose, facts and acceptance criteria.', shot.id);
+    const problems: string[] = [];
+    if (!rec(raw)) {
+      add('INVALID_SHOT_SPEC', 'Expected a shot JSON object.', shot.id);
       continue;
     }
+    const allowedKeys = [
+      'shotId', 'sceneId', 'beatIds', 'purpose', 'preconditions', 'changes',
+      'acceptanceCriteria', 'timeJump', 'emotionalPurpose', 'visualStart',
+      'visualEnd', 'cinematography', 'actionBeats', 'atomicActions',
+      'objectTransitions', 'initialContainment',
+    ];
+    const lengthOrType = (value: unknown) => typeof value === 'string' ? value.length + ' chars' : typeof value;
+    if (raw.shotId !== shot.id) problems.push('shotId must equal ' + JSON.stringify(shot.id) + ' (got ' + (key(raw.shotId) ? raw.shotId : lengthOrType(raw.shotId)) + ')');
+    if (!exact(raw, allowedKeys)) problems.push('unknown keys: [' + Object.keys(raw).filter(k => !allowedKeys.includes(k)).slice(0, 12).join(', ') + ']; allowed: [' + allowedKeys.join(', ') + ']');
+    if (!key(raw.sceneId)) problems.push('sceneId must match /^[A-Za-z][A-Za-z0-9_.-]{0,79}$/ (got ' + lengthOrType(raw.sceneId) + '); example: scene1');
+    if (!strings(raw.beatIds, 24)) problems.push('beatIds: array of 0..24 non-empty strings, each up to 600 chars');
+    if (!txt(raw.purpose)) problems.push('purpose: non-empty string up to 600 chars');
+    if (!facts(raw.preconditions)) problems.push('preconditions: array of 0..80 facts {key,value,objectId?,container?,quantity?}; key must match /^[A-Za-z][A-Za-z0-9_.-]{0,79}$/, value 1..600 chars, objectId 1..100, container 1..200, quantity 0..100000 or "unverified"');
+    if (!changes(raw.changes)) problems.push('changes: array of 0..40 {key,before,after,objectId?,sourceContainer?,destinationContainer?,quantityDelta?}; key must be an ASCII identifier, before/after 1..600 chars, objectId 1..100, containers 1..200, quantityDelta finite');
+    if (!strings(raw.acceptanceCriteria, 12) || !raw.acceptanceCriteria.length) problems.push('acceptanceCriteria: array of 1..12 non-empty strings, each up to 600 chars');
+    if (!optional(raw.visualStart, 240)) problems.push('visualStart: omit or use non-empty string up to 240 chars (got ' + lengthOrType(raw.visualStart) + ')');
+    if (!optional(raw.visualEnd, 240)) problems.push('visualEnd: omit or use non-empty string up to 240 chars (got ' + lengthOrType(raw.visualEnd) + ')');
+    if (!optional(raw.initialContainment, 600)) problems.push('initialContainment: omit or use non-empty string up to 600 chars');
+    if (raw.cinematography !== undefined && raw.cinematography !== null && !cinema(raw.cinematography)) problems.push('cinematography: scale must be one of [' + SHOT_SCALES.join(', ') + ']; movement one of [' + CAMERA_MOVES.join(', ') + ']; check optional angle, framing, focus, lighting and unknown keys');
+    if (!validTimeJump(raw.timeJump)) problems.push('timeJump: omit or use string up to 600 chars');
+    if (!optional(raw.emotionalPurpose, 600)) problems.push('emotionalPurpose: omit or use non-empty string up to 600 chars');
+    if (problems.length > 0) {
+      add('INVALID_SHOT_SPEC', problems.slice(0, 6).join('; '), shot.id);
+      continue;
+    }
+    // Preserve TypeScript narrowing for the validated fields below.
+    const cleanVisualStart = typeof raw.visualStart === 'string' && raw.visualStart.trim() ? raw.visualStart : undefined;
+    const cleanVisualEnd = typeof raw.visualEnd === 'string' && raw.visualEnd.trim() ? raw.visualEnd : undefined;
+    if (!facts(raw.preconditions) || !changes(raw.changes) || !strings(raw.beatIds, 24) ||
+        !strings(raw.acceptanceCriteria, 12) || !key(raw.sceneId) || !txt(raw.purpose) ||
+        !validTimeJump(raw.timeJump)) continue;
 
     coverage.shots++;
 
     let validActionBeats: ActionBeat[] | undefined;
-    if (raw.actionBeats !== undefined) {
+    if (raw.actionBeats !== undefined && raw.actionBeats !== null) {
       if (!actionBeats(raw.actionBeats)) {
         add('INVALID_ACTION_BEATS', 'Declare sequential visible actions and positive minimum seconds.', shot.id);
       } else {
@@ -467,14 +537,14 @@ export function evaluateScript(
     }
 
     let validShotAtomic: AtomicActionSpec[] = [];
-    if (raw.atomicActions !== undefined) {
+    if (raw.atomicActions !== undefined && raw.atomicActions !== null) {
       hasAdvancedTimingInputs = true;
       if (
         !Array.isArray(raw.atomicActions) ||
         raw.atomicActions.length > 24 ||
         !raw.atomicActions.every((a) => isAtomicActionSpec(a))
       ) {
-        add('INVALID_ATOMIC_ACTIONS', 'Declare valid AtomicActionSpec entries on shot.', shot.id);
+        add('INVALID_ATOMIC_ACTIONS', describeAtomicIssues(raw.atomicActions, 'screenplay.shots[' + i + '].atomicActions', 24), shot.id);
       } else {
         validShotAtomic = raw.atomicActions;
       }
@@ -485,7 +555,7 @@ export function evaluateScript(
     );
     const combinedAtomic = [...validShotAtomic, ...matchedTopAtomic];
 
-    if (raw.objectTransitions !== undefined) {
+    if (raw.objectTransitions !== undefined && raw.objectTransitions !== null) {
       if (
         !Array.isArray(raw.objectTransitions) ||
         raw.objectTransitions.length > 40 ||
@@ -503,8 +573,8 @@ export function evaluateScript(
       boundary: shot.boundary,
       action: shot.action,
       purpose: raw.purpose,
-      visualStart: raw.visualStart,
-      visualEnd: raw.visualEnd,
+      visualStart: cleanVisualStart,
+      visualEnd: cleanVisualEnd,
       actionBeats: validActionBeats,
       atomicActions: combinedAtomic.length > 0 ? combinedAtomic : undefined,
       stateChangeKeys: raw.changes.map((c) => c.key),
@@ -544,9 +614,10 @@ export function evaluateScript(
       if (required.has(f.key)) add('DUPLICATE_PRECONDITION', f.key, shot.id);
       required.add(f.key);
       if (state.get(f.key) !== norm(f.value)) {
+        const actual = state.get(f.key);
         add(
           'STATE_PRECONDITION_FAILED',
-          f.key + ': expected ' + f.value + ', actual ' + (state.get(f.key) ?? '(undeclared)'),
+          f.key + ': expected ' + f.value + ', actual ' + (actual ?? '(undeclared — declare key in screenplay.initialState first)') + ' (exact string match required; copy actual value verbatim or use short canonical tokens)',
           shot.id,
         );
       }
@@ -560,9 +631,10 @@ export function evaluateScript(
       }
       touched.add(c.key);
       if (state.get(c.key) !== norm(c.before)) {
+        const actual = state.get(c.key);
         add(
           'STATE_TRANSITION_FAILED',
-          c.key + ': expected ' + c.before + ', actual ' + (state.get(c.key) ?? '(undeclared)'),
+          c.key + ': expected ' + c.before + ', actual ' + (actual ?? '(undeclared — declare key in screenplay.initialState first)') + ' (exact string match required; copy actual value verbatim or use short canonical tokens)',
           shot.id,
         );
         continue;
@@ -608,7 +680,7 @@ export function evaluateScript(
   }
 
   // Object State Ledger & Physical Conservation Validation (Section 10)
-  const effectiveLedger = options?.objectLedger ?? (input.objectLedger as ObjectStateLedger | undefined);
+  const effectiveLedger = options?.objectLedger ?? ((input.objectLedger ?? undefined) as ObjectStateLedger | undefined);
   if (effectiveLedger) {
     const mergedLedger: ObjectStateLedger =
       perShotObjectTransitions.length > 0
@@ -635,7 +707,7 @@ export function evaluateScript(
   coverage.beats = seen.size;
 
   if (story) {
-    for (const id of order.keys()) if (!seen.has(id)) add('UNCOVERED_STORY_BEAT', id);
+    for (const id of order.keys()) if (!seen.has(id)) add('UNCOVERED_STORY_BEAT', 'Saved beat ' + id + ' is not covered. Add an appropriate shot or link it in screenplay.shots[].beatIds, preserving beat order and visible action.');
     if (bindings) {
       for (const beat of story.structure.beats) {
         for (const ref of beat.characterIds ?? []) {
@@ -657,9 +729,12 @@ export function evaluateScript(
   for (const f of input.finalState) {
     if (finalKeys.has(f.key)) add('DUPLICATE_FINAL_FACT', f.key);
     finalKeys.add(f.key);
-    if (state.get(f.key) !== norm(f.value)) add('FINAL_STATE_MISMATCH', f.key + ': expected ' + f.value);
+    if (state.get(f.key) !== norm(f.value)) {
+      const actual = state.get(f.key);
+      add('FINAL_STATE_MISMATCH', f.key + ': expected ' + f.value + ', actual ' + (actual ?? '(undeclared)') + ' (must match final state after all shot changes verbatim)');
+    }
   }
-  for (const k of changedKeys) if (!finalKeys.has(k)) add('MISSING_FINAL_STATE', k);
+  for (const k of changedKeys) if (!finalKeys.has(k)) add('MISSING_FINAL_STATE', k + ' (expected value: ' + (state.get(k) ?? '') + ')');
   if (intent.shots.length > 1 && !input.initialState.length) {
     add('NO_DECLARED_CONTINUITY_STATE', 'Declare invariant or changing facts.', undefined, 'warning');
   }

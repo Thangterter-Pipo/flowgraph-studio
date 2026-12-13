@@ -37,6 +37,16 @@ describe('classifyFlowFailure', () => {
     expect(classifyFlowFailure('reCAPTCHA verification failed')).toBe('SESSION');
     expect(classifyFlowFailure('', 'UNAUTHENTICATED')).toBe('SESSION');
     expect(classifyFlowFailure('Vui lòng đăng nhập lại')).toBe('SESSION');
+    expect(
+      classifyFlowFailure(
+        'Không thành công Chúng tôi nhận thấy có hoạt động bất thường nào đó. Xin lưu ý rằng các tiện ích trình duyệt sửa đổi trang có thể gây ra vấn đề. Bạn sẽ được hoàn tiền cho lượt tạo này.',
+      ),
+    ).toBe('SESSION');
+    expect(
+      classifyFlowFailure(
+        'Failed We noticed some unusual activity. Please note that browser extensions modifying the page can cause issues.',
+      ),
+    ).toBe('SESSION');
   });
   it('recognises timeouts', () => {
     expect(classifyFlowFailure('', 'DEADLINE_EXCEEDED')).toBe('TIMEOUT');

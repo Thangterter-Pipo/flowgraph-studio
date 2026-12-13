@@ -453,16 +453,23 @@ export function firstFlowBatchPayload(text: string, rpcId: string): unknown {
 }
 
 export function readFlowGeneratedImages(payload: unknown): FlowBatchGeneratedImage[] {
-  const seen = new Set<string>();
+  const indexById = new Map<string, number>();
   const result: FlowBatchGeneratedImage[] = [];
 
   for (const value of walkStrings(payload)) {
     const marker = `${FLOW_BATCH_MEDIA_HOST}/image/`;
     if (!value.startsWith('https://') || !value.includes(marker)) continue;
-    const mediaId = value.split(marker, 2)[1]?.split(/[?#]/, 1)[0];
-    if (!mediaId || seen.has(mediaId)) continue;
-    seen.add(mediaId);
-    result.push({ mediaId, url: value });
+    const rawTail = value.split(marker, 2)[1]?.split(/[?#]/, 1)[0];
+    const mediaId = rawTail?.split('=', 1)[0];
+    if (!mediaId) continue;
+    const existingIdx = indexById.get(mediaId);
+    if (existingIdx === undefined) {
+      indexById.set(mediaId, result.length);
+      result.push({ mediaId, url: value });
+    } else if (!result[existingIdx].url.includes('?') && value.includes('?')) {
+      // Bare flow-content.google/image/<id> returns GCS 403; prefer signed query URL.
+      result[existingIdx] = { mediaId, url: value };
+    }
   }
 
   return result;
@@ -548,10 +555,35 @@ export function findFlowMediaIdInText(text: string, operationId: string): string
 
 export function readFlowMediaUrls(payload: unknown, mediaId: string): FlowBatchMediaUrls {
   const result: FlowBatchMediaUrls = { mediaId };
+  let asbFallback: string | undefined;
+  let cdnFallback: string | undefined;
   for (const value of walkStrings(payload)) {
+    if (/^\/(?:u\/\d+\/)?asb\/\S+/i.test(value)) {
+      if (!asbFallback) asbFallback = `https://flow.google.com${value}`;
+      continue;
+    }
     if (!value.startsWith('https://')) continue;
-    if (!result.video && value.includes(`${FLOW_BATCH_MEDIA_HOST}/video/`)) result.video = value;
-    else if (!result.image && value.includes(`${FLOW_BATCH_MEDIA_HOST}/image/`)) result.image = value;
+    if (value.includes(`${FLOW_BATCH_MEDIA_HOST}/video/`)) {
+      if (!result.video || (!result.video.includes('?') && value.includes('?'))) {
+        result.video = value;
+      }
+    } else if (value.includes(`${FLOW_BATCH_MEDIA_HOST}/image/`)) {
+      if (!result.image || (!result.image.includes('?') && value.includes('?'))) {
+        result.image = value;
+      }
+    } else if (!asbFallback && /^https:\/\/(?:flow\.google\.com|[a-z0-9-]+\.googleusercontent\.com)\/(?:u\/\d+\/)?asb\/\S+/i.test(value)) {
+      asbFallback = value;
+    } else if (
+      !cdnFallback
+      && /^https:\/\/(?:[a-z0-9-]+\.googleusercontent\.com|storage\.googleapis\.com)\/\S+/i.test(value)
+      && !/\/video\//i.test(value)
+    ) {
+      cdnFallback = value;
+    }
+  }
+  const preferredFallback = asbFallback ?? cdnFallback;
+  if (preferredFallback && (!result.image || !result.image.includes('?'))) {
+    result.image = preferredFallback;
   }
   return result;
 }

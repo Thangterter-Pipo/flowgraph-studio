@@ -516,7 +516,7 @@ describe('Autonomous AI Director Wave 1B End-to-End Integration', () => {
           hardConstraints: ['green apron', 'clear glass bowl'],
           durationSeconds: 6,
           aspectRatio: '9:16',
-          atomicActions: [{ id: 'a1', verbClass: 'pour_liquid' }],
+          atomicActions: [{ actionId: 'a1', shotId: 'S1', verbClass: 'pour_stream', actor: 'Chef', targetObject: 'amber sauce', initialState: 'Sauce in jug', intermediateStates: ['Visible stream into bowl'], finalState: 'Sauce in bowl', requiredRepetitions: 1, requiredVisibleEvidence: ['Continuous sauce stream'] }],
           objectLedger: { initialObjects: [{ id: 'chicken', container: 'clear glass bowl' }] },
           entities: [],
           shots: [
@@ -526,7 +526,7 @@ describe('Autonomous AI Director Wave 1B End-to-End Integration', () => {
               initialContainment: 'Every raw diced chicken piece is inside clear glass bowl',
               mediumLock: '3D anime',
               hardConstraints: ['no human hands'],
-              atomicActions: [{ id: 'a1', verbClass: 'pour_liquid' }],
+              atomicActions: [{ actionId: 'a1', shotId: 'S1', verbClass: 'pour_stream', actor: 'Chef', targetObject: 'amber sauce', initialState: 'Sauce in jug', intermediateStates: ['Visible stream into bowl'], finalState: 'Sauce in bowl', requiredRepetitions: 1, requiredVisibleEvidence: ['Continuous sauce stream'] }],
               objectLedger: [{ id: 'chicken', container: 'clear glass bowl' }],
               durationSeconds: 6,
               entityIds: [],

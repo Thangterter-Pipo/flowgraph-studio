@@ -1,4 +1,5 @@
 /** Stage policy on top of topological readiness. Does not change GraphPlanner. */
+import { compareNodeVisualOrder, type OrderableNodeMeta } from './GraphPlanner';
 
 const STAGE_0 = new Set([
   'prompt',
@@ -7,20 +8,18 @@ const STAGE_0 = new Set([
   'uploadImage',
   'mediaInput',
   'videoInput',
-  'creationAgent',
 ]);
 
 const STAGE_1 = new Set([
   't2i',
   'imageSelect',
-  'characterAssign',
   'imageUpscale',
   'imageWatermarkRemove',
-  'imageTransform',
   'storyboardSplit',
 ]);
 
 const STAGE_2 = new Set([
+  'videoLastFrame',
   'i2v',
   't2v',
   'interpolation',
@@ -28,7 +27,7 @@ const STAGE_2 = new Set([
   'reference',
 ]);
 
-const STAGE_3 = new Set(['videoUpscale', 'videoWatermarkRemove', 'videoConcat', 'videoLastFrame']);
+const STAGE_3 = new Set(['videoUpscale', 'videoWatermarkRemove', 'videoConcat']);
 
 const STAGE_4 = new Set(['download']);
 
@@ -43,7 +42,7 @@ export function executionStage(kind: string): number {
 
 export function selectReadyStage(
   ready: readonly string[],
-  byId: ReadonlyMap<string, { kind: string }>,
+  byId: ReadonlyMap<string, OrderableNodeMeta & { kind: string }>,
 ): string[] {
   if (!ready.length) return [];
   let minStage = Infinity;
@@ -53,10 +52,28 @@ export function selectReadyStage(
     minStage = Math.min(minStage, executionStage(node.kind));
   }
   if (!Number.isFinite(minStage)) return [];
-  return ready.filter((id) => {
-    const node = byId.get(id);
-    return node !== undefined && executionStage(node.kind) === minStage;
+  const filtered = ready
+    .map((id, rank) => ({ id, node: byId.get(id), rank }))
+    .filter((entry): entry is { id: string; node: OrderableNodeMeta & { kind: string }; rank: number } =>
+      entry.node !== undefined && executionStage(entry.node.kind) === minStage,
+    );
+  filtered.sort((left, right) => {
+    // Local 0-credit videoLastFrame bridges take <0.3s and immediately unlock the
+    // dependent continuous i2v scene so story scenes execute S01 -> S02 -> ... -> S12
+    // without jumping to future scenes first.
+    if (minStage === 2) {
+      const leftBridge = left.node.kind === 'videoLastFrame' ? 0 : 1;
+      const rightBridge = right.node.kind === 'videoLastFrame' ? 0 : 1;
+      if (leftBridge !== rightBridge) return leftBridge - rightBridge;
+    }
+    return compareNodeVisualOrder(
+      { id: left.id, ...left.node },
+      { id: right.id, ...right.node },
+      left.rank,
+      right.rank,
+    );
   });
+  return filtered.map((entry) => entry.id);
 }
 
 export const VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT = 1;
@@ -68,18 +85,16 @@ export function isProviderIndependent(kind: string): boolean {
   return PROVIDER_INDEPENDENT.has(kind);
 }
 
-/** Stage budgets apply only to provider-independent batches. */
+/** Strictly sequential node execution across every stage (peak concurrency = 1). */
 export function resolveEffectiveConcurrencyForStage(
   stage: number,
   requested?: number,
   options?: { allowBurst?: boolean; maxBurst?: number },
 ): number {
-  // Retain the public options shape, never a transport/quality bypass.
+  // Retain the public signature while enforcing strict one-node-at-a-time execution
+  // across all stages: the next node never starts until the previous node finishes.
+  void stage;
+  void requested;
   void options;
-  const fallback = stage === 0 ? 4 : stage === 4 ? 2 : 1;
-  const count = requested === undefined ? fallback
-    : Number.isFinite(requested) ? Math.max(1, Math.floor(requested)) : 1;
-  if (stage === 0) return Math.min(count, 8);
-  if (stage === 4) return Math.min(count, 4);
   return VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT;
 }

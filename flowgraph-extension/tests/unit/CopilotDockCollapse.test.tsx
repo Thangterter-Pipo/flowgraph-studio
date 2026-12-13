@@ -23,7 +23,6 @@ function renderDock() {
       setNodes={vi.fn()}
       setEdges={vi.fn()}
       activeProject={undefined}
-      onApplyTemplate={vi.fn()}
       onFitView={vi.fn()}
       isCanvasLocked={false}
       onRunWorkflow={vi.fn()}

@@ -1,5 +1,6 @@
 import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdapter';
 import type { AccountStatus, CreditsData, FlowStatus, ProjectInfo } from '../../shared/bridge';
+import { formatTime, t } from '../i18n/i18n';
 import { formatFlowgraphRuntimeEvent, type FlowgraphRuntimeEventMessage } from './runtimeEventLog';
 
 interface SidepanelLogEntry {
@@ -166,7 +167,9 @@ export function createSidepanelController(
       try {
         const data = await adapter.listProjects();
         if (disposed || version !== revision) return;
-        if (!data || !Array.isArray(data.projects)) throw new Error('Danh sách dự án không đúng định dạng.');
+        if (!data || !Array.isArray(data.projects)) {
+          throw new Error(t('Danh sách dự án không đúng định dạng.', 'Invalid project list format.'));
+        }
         const projects = data.projects.filter((p) => p && typeof p.projectId === 'string' && typeof p.projectTitle === 'string');
         // The provider list comes from the active Flow tab; do not union it
         // with projects cached under a different Google login.
@@ -175,9 +178,12 @@ export function createSidepanelController(
           projectsLoaded: true,
           projects,
           projectsError: data.error || (data.source === 'fallback'
-            ? 'Chỉ có danh sách dự phòng; thử tải lại.'
+            ? t('Chỉ có danh sách dự phòng; thử tải lại.', 'Only a fallback list is available; try reloading.')
             : (data.source === 'flow-dom' || data.partial)
-              ? 'Chỉ hiển thị dự án đang tải ở trang Flow; đây chưa phải toàn bộ lịch sử dự án.'
+              ? t(
+                  'Chỉ hiển thị dự án đang tải ở trang Flow; đây chưa phải toàn bộ lịch sử dự án.',
+                  'Showing only projects currently loaded on the Flow page; this is not the full project history.',
+                )
               : undefined),
         });
       } catch (error) {
@@ -201,7 +207,12 @@ export function createSidepanelController(
     if (disposed) return Promise.resolve();
     if (selectionWork) return selectionWork;
     if (!state.projects.some((p) => p.projectId === projectId) || state.running || state.selecting) {
-      publish({ projectsError: 'Không thể đổi dự án khi đang chạy, đang chọn hoặc dự án không hợp lệ.' });
+      publish({
+        projectsError: t(
+          'Không thể đổi dự án khi đang chạy, đang chọn hoặc dự án không hợp lệ.',
+          'Cannot switch projects while running, selecting, or when the project is invalid.',
+        ),
+      });
       return Promise.resolve();
     }
     publish({ selecting: true, projectsError: undefined, runtimeError: undefined });
@@ -214,13 +225,23 @@ export function createSidepanelController(
         publish({ studioOpen });
         if (disposed) return;
         if (state.running || version !== revision || runVersion !== runtimeRevision) {
-          throw new Error('Lượt chạy hoặc dự án đã thay đổi. Kiểm tra Google Flow rồi thử lại.');
+          throw new Error(t(
+            'Lượt chạy hoặc dự án đã thay đổi. Kiểm tra Google Flow rồi thử lại.',
+            'The active run or project changed. Check Google Flow and try again.',
+          ));
         }
         const selected = await adapter.selectProject(projectId);
         if (disposed) return;
         // ponytail: observation only; worker/Studio must share an atomic lock to prevent dispatch races.
-        if (state.running || runVersion !== runtimeRevision) throw new Error('Lượt chạy đã thay đổi trong khi chọn. Dự án có thể đã đổi; kiểm tra Flow rồi thử lại.');
-        if (selected.projectId !== projectId) throw new Error('Phản hồi chọn dự án không khớp.');
+        if (state.running || runVersion !== runtimeRevision) {
+          throw new Error(t(
+            'Lượt chạy đã thay đổi trong khi chọn. Dự án có thể đã đổi; kiểm tra Flow rồi thử lại.',
+            'The run changed during selection. The active project may have changed; check Flow and try again.',
+          ));
+        }
+        if (selected.projectId !== projectId) {
+          throw new Error(t('Phản hồi chọn dự án không khớp.', 'Project selection response did not match.'));
+        }
         revision++;
         publish({ flow: { state: 'CHECKING' }, credits: undefined });
         // Google Flow navigation and content bridge hydration are asynchronous.
@@ -229,7 +250,10 @@ export function createSidepanelController(
         let confirmed = false;
         for (let attempt = 0; attempt < 8; attempt++) {
           if (disposed || state.running || runVersion !== runtimeRevision) {
-            throw new Error('Lượt chạy hoặc phiên kết nối đã thay đổi khi xác nhận dự án.');
+            throw new Error(t(
+              'Lượt chạy hoặc phiên kết nối đã thay đổi khi xác nhận dự án.',
+              'The run or session changed while confirming the project.',
+            ));
           }
           if (healthWork) { queued = true; await healthWork; }
           else await refresh();
@@ -240,7 +264,10 @@ export function createSidepanelController(
           if (attempt < 7) await new Promise(resolve => setTimeout(resolve, 250));
         }
         if (!confirmed) {
-          throw new Error('Google Flow chưa xác nhận dự án đã chọn. Kiểm tra tab Flow đã mở đúng dự án rồi thử lại.');
+          throw new Error(t(
+            'Google Flow chưa xác nhận dự án đã chọn. Kiểm tra tab Flow đã mở đúng dự án rồi thử lại.',
+            'Google Flow has not confirmed the selected project. Make sure the Flow tab opened the right project and try again.',
+          ));
         }
         if (state.pendingCreated?.projectId === projectId) publish({ pendingCreated: undefined });
         const selectedProject = state.projects.find((project) => project.projectId === projectId);
@@ -253,11 +280,16 @@ export function createSidepanelController(
     if (disposed || state.running || state.selecting) return;
     if (state.pendingCreated) return selectProject(state.pendingCreated.projectId);
     if (title.length > 100) {
-      publish({ projectsError: 'Tên dự án không được vượt quá 100 ký tự.' });
+      publish({
+        projectsError: t(
+          'Tên dự án không được vượt quá 100 ký tự.',
+          'Project name cannot exceed 100 characters.',
+        ),
+      });
       return;
     }
     // ponytail: worker requires a title; prompt-based renaming needs a Studio/backend contract.
-    const cleanTitle = title.trim() || 'Dự án chưa đặt tên';
+    const cleanTitle = title.trim() || t('Dự án chưa đặt tên', 'Untitled project');
     const consumeDeferredFlow = (): FlowStatus | undefined => { const next = deferredFlow; deferredFlow = undefined; return next; };
     publish({ selecting: true, projectsError: undefined });
     creatingProject = true;
@@ -266,21 +298,34 @@ export function createSidepanelController(
       const runVersion = runtimeRevision;
       const startAccountRevision = accountRevision;
       if (typeof adapter.createProject !== 'function') {
-        throw new Error('Chức năng tạo dự án không khả dụng trên adapter hiện tại.');
+        throw new Error(t(
+          'Chức năng tạo dự án không khả dụng trên adapter hiện tại.',
+          'Project creation is unavailable on the current adapter.',
+        ));
       }
       const created = await adapter.createProject(cleanTitle);
       if (disposed) return;
       if (startAccountRevision !== accountRevision || state.account.state === 'DISCONNECTED' || state.account.state === 'SESSION_EXPIRED') {
-        throw new Error('Tài khoản đã thay đổi khi đang tạo dự án. Hãy tải lại danh sách hiện tại.');
+        throw new Error(t(
+          'Tài khoản đã thay đổi khi đang tạo dự án. Hãy tải lại danh sách hiện tại.',
+          'The account changed while creating the project. Reload the current project list.',
+        ));
       }
-      if (!created?.projectId) throw new Error('Không nhận được ID dự án từ máy chủ.');
+      if (!created?.projectId) {
+        throw new Error(t('Không nhận được ID dự án từ máy chủ.', 'Did not receive a project ID from the server.'));
+      }
       const newProj = { projectId: created.projectId, projectTitle: created.projectTitle || cleanTitle };
       publish({
         pendingCreated: newProj,
         projects: [newProj, ...state.projects.filter((p) => p.projectId !== created.projectId)],
         projectsLoaded: true,
       });
-      if (state.running || runVersion !== runtimeRevision) throw new Error('Đã tạo dự án nhưng lượt chạy đã thay đổi. Thử chọn lại dự án đã tạo, không cần tạo mới.');
+      if (state.running || runVersion !== runtimeRevision) {
+        throw new Error(t(
+          'Đã tạo dự án nhưng lượt chạy đã thay đổi. Thử chọn lại dự án đã tạo, không cần tạo mới.',
+          'Project was created, but the active run changed. Retry selecting the created project without creating another.',
+        ));
+      }
       deferredFlow = undefined;
       creatingProject = false;
       publish({ selecting: false });
@@ -303,7 +348,7 @@ export function createSidepanelController(
     if (disposed || state.running || state.selecting) return;
     const cleanId = extractProjectId(projectIdOrUrl);
     if (!cleanId) {
-      publish({ projectsError: 'ID dự án hoặc URL không hợp lệ.' });
+      publish({ projectsError: t('ID dự án hoặc URL không hợp lệ.', 'Invalid project ID or URL.') });
       return;
     }
     const existing = state.projects.find((p) => p.projectId === cleanId);
@@ -330,7 +375,7 @@ export function createSidepanelController(
     }
     const entry: SidepanelLogEntry = {
       id: ++logId,
-      time: new Date().toLocaleTimeString('vi-VN'),
+      time: formatTime(new Date()),
       text: formatFlowgraphRuntimeEvent(message),
       error: Boolean(message.error) || message.kind === 'run:error' || message.status === 'failed',
     };

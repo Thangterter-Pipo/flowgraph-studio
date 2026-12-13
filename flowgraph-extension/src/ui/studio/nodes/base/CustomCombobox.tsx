@@ -1,6 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
+import { useLanguage } from '../../../i18n';
 import { isImeComposing } from '../../canvasKeyboard';
 
 export interface CustomComboboxProps {
@@ -28,6 +29,7 @@ function CustomComboboxImpl({
   title = '',
   label = '',
 }: CustomComboboxProps) {
+  const { t } = useLanguage();
   const open = activeId === id;
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
   const dropRef = React.useRef<HTMLDivElement | null>(null);
@@ -131,7 +133,7 @@ function CustomComboboxImpl({
       title={title}
       role="combobox"
       tabIndex={0}
-      aria-label={label || title || 'Chọn tùy chọn'}
+      aria-label={label || title || t('Chọn tùy chọn', 'Select option')}
       aria-haspopup="listbox"
       aria-expanded={open}
       aria-controls={`${id}-listbox`}
@@ -203,7 +205,7 @@ function CustomComboboxImpl({
           ref={dropRef}
           id={`${id}-listbox`}
           role="listbox"
-          aria-label={label || title || 'Tùy chọn'}
+          aria-label={label || title || t('Tùy chọn', 'Options')}
           tabIndex={-1}
           className="custom-combobox-dropdown flowgraph-combobox-portal nodrag nopan nowheel"
           style={{

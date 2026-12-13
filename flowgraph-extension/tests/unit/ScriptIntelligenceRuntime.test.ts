@@ -22,6 +22,31 @@ describe('Authoring runtime and continuity gate',()=>{
   const p=await s.runner.executeTool('plan_video_workflow',{storyDnaId:d.dna.id});expect(p.success).toBe(true);expect(p.buildable).toBe(false);expect(p.compiledIntent.shots.map((x:{id:string})=>x.id)).toEqual(['a','b']);
   expect((await s.runner.executeTool('build_planned_video',{planId:p.planId})).error).toBe('SCRIPT_QUALITY_GATE_BLOCKED');expect(s.mutation).not.toHaveBeenCalled();expect(s.nodes).toEqual([]);
  });
+ it('normalizes JSON-encoded intent and screenplay then builds a validated graph without rendering',async()=>{
+  const s=setup();const saved=await s.runner.executeTool('save_story_dna',story());expect(saved.success).toBe(true);
+  const intent=compileStoryDnaToVideoIntent(saved.dna);
+  const p=await s.runner.executeTool('plan_video_workflow',{storyDnaId:saved.dna.id,intent:JSON.stringify({...intent,shots:JSON.stringify(intent.shots)}),screenplay:JSON.stringify(script())});
+  expect(p.success,JSON.stringify(p)).toBe(true);expect(p.normalizedCount).toBe(3);expect(p.scriptReport.status,JSON.stringify(p.scriptReport)).toBe('PASS');
+  const b=await s.runner.executeTool('build_planned_video',{planId:p.planId});expect(b.success,JSON.stringify(b)).toBe(true);
+  expect((await s.runner.executeTool('validate_graph',{})).valid).toBe(true);expect(s.approval).not.toHaveBeenCalled();expect(s.render).not.toHaveBeenCalled();
+ });
+ it('rejects malformed explicit intent even with saved DNA and invalidates prior plan',async()=>{
+  const s=setup();await s.runner.executeTool('save_story_dna',story());const p=await s.runner.executeTool('plan_video_workflow',{screenplay:script()});expect(p.buildable).toBe(true);
+  const invalid=await s.runner.executeTool('plan_video_workflow',{intent:'not JSON',screenplay:script()});
+  expect(invalid).toMatchObject({success:false,error:'INVALID_TOOL_ARGUMENT_TYPE',argumentPath:'arguments.intent',expectedType:'object'});
+  expect((await s.runner.executeTool('build_planned_video',{planId:p.planId})).success).toBe(false);expect(s.nodes).toEqual([]);expect(s.render).not.toHaveBeenCalled();
+ });
+ it('returns exact AtomicActionSpec field diagnostics rather than a generic quality error',async()=>{
+  const s=setup();await s.runner.executeTool('save_story_dna',story());
+  const invalid={...script(),atomicActions:[{action:'Shape clay',minimumSeconds:2}]};
+  const p=await s.runner.executeTool('plan_video_workflow',{screenplay:invalid});
+  expect(p.buildable).toBe(false);
+  const issue=p.scriptReport.issues.find((issue:{code:string})=>issue.code==='INVALID_ATOMIC_ACTIONS');
+  expect(issue.detail).toContain('screenplay.atomicActions[0].actionId');
+  expect(issue.detail).toContain('screenplay.atomicActions[0].requiredVisibleEvidence');
+  expect(issue.detail).toContain('screenplay.atomicActions[0].unknownFields');
+  expect(s.nodes).toEqual([]);expect(s.render).not.toHaveBeenCalled();
+ });
  it('does not clear invalid structured plans after three passes or dropping the screenplay',async()=>{
   const s=setup();await s.runner.executeTool('save_story_dna',story());const invalid=script();invalid.shots[1].changes[0].before='wet';
   for(let i=0;i<3;i++){const p=await s.runner.executeTool('plan_video_workflow',{screenplay:invalid});expect(p.buildable).toBe(false);expect(p.selfReviewRequired).toBe(true);expect((await s.runner.executeTool('build_planned_video',{planId:p.planId})).success).toBe(false);}

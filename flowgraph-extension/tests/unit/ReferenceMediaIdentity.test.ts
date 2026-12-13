@@ -57,4 +57,38 @@ describe('Reference Media: exact source identity', () => {
     expect(scope).toContain('if(scroller.scrollTop<=before&&before>0)scroller.scrollTop=0;');
     expect(scope).toContain('Exact Reference Media thumbnail missing from picker (id=');
   });
+
+  it('guards multi-reference picker commits against exiting overlays, descendant edit buttons, stale row-0 confirm races, and accidental /edit/ navigation', () => {
+    const source = requireSource();
+    const scope = source.slice(
+      source.indexOf('async function bindRealtimeReferenceMedia('),
+      source.indexOf('async function bindRealtimeMode('),
+    );
+    expect(scope).toContain("cls.includes('exit-animation')");
+    expect(scope).toContain("row.scrollIntoView?.({block:'center',inline:'center'})");
+    expect(scope).toContain("const clickTarget=row.closest?.('button')||row;");
+    expect(scope).not.toContain("const innerBtn=row.querySelector('button,[role=\"button\"]')");
+    expect(scope).toContain('FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC');
+    expect(scope).toContain('staleDetailFps = selection.wasActive ? [] : (selection.priorDetailFps ?? [])');
+    expect(scope).toContain('if(selection.matchedFp)recordUnambiguousAsbFp(mediaId, selection.matchedFp);');
+    expect(scope).toContain('for (let bindAttempt = 0; bindAttempt < 2 && !directCommit && !confirmClicked; bindAttempt += 1)');
+    expect(scope).toContain('await ensureProjectGalleryRoute();');
+    expect(scope).toContain("if (lastApplied.includes('__unverified__') && !refreshedRpcForUnverified)");
+    expect(scope).toContain('Flow Add to prompt unavailable and no exact media chip was committed (ref=');
+    expect(scope).toContain('Flow did not commit the exact media ID in its reference chip (ref=');
+  });
+
+  it('tries direct gallery tile more_vert -> Add to prompt with virtual-grid scrolling before falling back to the picker', () => {
+    const source = requireSource();
+    const scope = source.slice(
+      source.indexOf('async function bindRealtimeReferenceMedia('),
+      source.indexOf('async function bindRealtimeMode('),
+    );
+    expect(scope).toContain('const tryBindReferenceFromGalleryTile = async ()');
+    expect(scope).toContain('FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC');
+    expect(scope).toContain('FLOW_SCROLL_GALLERY_STEP_SRC');
+    expect(scope).toContain('FLOW_FIND_TILE_MORE_BUTTON_SRC');
+    expect(scope).toContain('FLOW_FIND_ADD_TO_PROMPT_MENU_ITEM_SRC');
+    expect(scope).toContain('if (await tryBindReferenceFromGalleryTile()) {');
+  });
 });

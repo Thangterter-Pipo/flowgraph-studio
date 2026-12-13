@@ -1,6 +1,7 @@
 import { node, type FlowEdge, type FlowNode } from '../model';
 import { deriveRegistryConfig } from '../flowModelRegistry';
 import type { WorkflowTemplate } from '../workflowTemplates';
+import { edge, promptNode, STUDIO_DEFAULT_TIER, t2iConfig, W_IMAGE, W_PROMPT, W_VIDEO } from './templateHelpers';
 
 /**
  * Built-in 12-Scene 9:16 Vietnamese Reality Drama Series Workflow Template
@@ -34,39 +35,9 @@ export interface VnRealityDramaOptions {
   secondsPerShot?: 8 | 10;
 }
 
-const W_PROMPT = { stroke: '#9a52f8' };
-const W_IMAGE = { stroke: '#4e9fff' };
-const W_VIDEO = { stroke: '#3ad39c' };
-
-const TIER = 'SERVICE_TIER_INTERMEDIATE';
 const ASPECT = '9:16';
 
-const edge = (
-  id: string,
-  source: string,
-  sourceHandle: string,
-  target: string,
-  targetHandle: string,
-  style: { stroke: string },
-): FlowEdge => ({
-  id,
-  source,
-  sourceHandle,
-  target,
-  targetHandle,
-  type: 'default',
-  animated: false,
-  style,
-});
-
-const heroT2iConfig = (): Record<string, string> =>
-  deriveRegistryConfig('t2i', {
-    model: '🍌 Nano Banana 2',
-    serviceTier: TIER,
-    aspectRatio: ASPECT,
-    batchCount: '1',
-    promptSource: 'Input',
-  });
+const heroT2iConfig = (): Record<string, string> => t2iConfig(ASPECT);
 
 const videoNodeConfig = (
   kind: 'i2v' | 'reference',
@@ -75,7 +46,7 @@ const videoNodeConfig = (
 ): Record<string, string> =>
   deriveRegistryConfig(kind, {
     model,
-    serviceTier: TIER,
+    serviceTier: STUDIO_DEFAULT_TIER,
     aspectRatio: ASPECT,
     duration: `${secondsPerShot} seconds`,
     targetResolution: '720p',
@@ -83,15 +54,6 @@ const videoNodeConfig = (
     promptSource: 'Input',
     ...(kind === 'i2v' ? { mode: 'Khung hình' } : {}),
   });
-
-const promptNode = (
-  id: string,
-  x: number,
-  y: number,
-  title: string,
-  subtitle: string,
-  prompt: string,
-): FlowNode => node(id, 'prompt', x, y, { title, subtitle, config: { prompt } });
 
 type CastCode = 'p' | 'a' | 'c';
 
@@ -131,9 +93,9 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     keyframeTitle: 'S01 · Keyframe quán phở buổi sáng',
     keyframeSubtitle: 'Nano Banana 2 · Khóa bối cảnh và nhân vật P',
     keyframePrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 naturalistic cinematic still frame, 35mm lens, shallow depth of field. {nhân_vật} stands calmly behind a steaming stainless steel noodle counter in {bối_cảnh}, ladling clear golden beef broth into a plain white ceramic bowl. Warm morning sunlight streams through the open doorway with soft indoor ceiling fill, clean realistic steam, zero logos, zero menus with readable words. Theme: {chủ_đề}. {phong_cách_hình_ảnh}.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, naturalistic cinematic still frame, 35mm lens, shallow depth of field. {nhân_vật} stands calmly behind a steaming stainless steel noodle counter in {bối_cảnh}, ladling clear golden beef broth into a plain white ceramic bowl. Warm morning sunlight streams through the open doorway with soft indoor ceiling fill, clean realistic steam, zero logos, zero menus with readable words. Theme: {chủ_đề}. {phong_cách_hình_ảnh}.',
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 naturalistic medium shot, 35mm lens, warm morning sunlight in {bối_cảnh}. {nhân_vật} ladles steaming broth into a plain ceramic bowl with gentle pride, looks warmly toward waiting diners, and speaks in calm Northern Vietnamese: "Nước dùng hầm xương từ sớm mới ngọt thanh, mời bà con dùng bữa nhé!" One gentle push-in toward his warm smile. Natural kitchen steam, light clink of ceramic spoon, and morning street tone only, no background music, no voiceover, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, naturalistic medium shot, 35mm lens, warm morning sunlight in {bối_cảnh}. {nhân_vật} ladles steaming broth into a plain ceramic bowl with gentle pride, looks warmly toward waiting diners, and speaks in calm Northern Vietnamese: "Nước dùng hầm xương từ sớm mới ngọt thanh, mời bà con dùng bữa nhé!" One gentle push-in toward a warm smile. Natural kitchen steam, light clink of ceramic spoon, and morning street tone only, no background music, no voiceover, no subtitles.',
   },
   {
     code: 's02',
@@ -143,7 +105,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'reference',
     refs: ['a', 'p'],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 medium two-shot, 35mm lens, morning doorway light in {bối_cảnh}. {nhân_vật_phụ} strides past seated diners, taps a stainless table, glares at {nhân_vật}, and barks in arrogant Vietnamese: "Quán cóc lụp xụp thế này mà bắt tôi xếp hàng chờ bát phở sao?!" Ông Minh stays silent beside the counter with closed lips. Conflict: {xung_đột}. Static locked-off shot. Palm tap on metal and dining murmur only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, medium two-shot, 35mm lens, morning doorway light in {bối_cảnh}. {nhân_vật_phụ} strides past seated diners, taps a stainless table, glares at {nhân_vật}, and barks in arrogant Vietnamese: "Quán cóc lụp xụp thế này mà bắt tôi xếp hàng chờ bát phở sao?!" The owner stays silent beside the counter with closed lips. Conflict: {xung_đột}. Static locked-off shot. Palm tap on metal and dining murmur only, no background music, no subtitles.',
   },
   {
     code: 's03',
@@ -153,7 +115,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'reference',
     refs: ['p', 'a'],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 over-the-shoulder medium close-up, 50mm lens, warm morning light in {bối_cảnh}. {nhân_vật} gestures politely toward an empty wooden stool with steady dignity and speaks in gentle firm Vietnamese: "Mời anh ngồi đợi chút, khách đến trước tôi làm trước cho công bằng nhé!" In the foreground edge, {nhân_vật_phụ} listens silently with tight closed mouth and irritated brow. Static locked-off shot. Soft wooden stool scrape, boiling broth simmer, and room tone only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, over-the-shoulder medium close-up, 50mm lens, warm morning light in {bối_cảnh}. {nhân_vật} gestures politely toward an empty wooden stool with steady dignity and speaks in gentle firm Vietnamese: "Mời anh ngồi đợi chút, khách đến trước tôi làm trước cho công bằng nhé!" In the foreground edge, {nhân_vật_phụ} listens silently with tight closed mouth and irritated brow. Static locked-off shot. Soft wooden stool scrape, boiling broth simmer, and room tone only, no background music, no subtitles.',
   },
   {
     code: 's04',
@@ -163,7 +125,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'reference',
     refs: ['a', 'p'],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 tight medium close-up, 50mm lens, bright morning window light inside the noodle shop. {nhân_vật_phụ} leans forward across the stainless table, taps his plain silver wristwatch sharply, and snaps in condescending Vietnamese: "Tôi trả gấp đôi tiền, ông bưng ngay ra đây chứ đừng bày đặt nữa!" In the soft background, {nhân_vật} listens silently with closed lips and steady eyes. Conflict: {xung_đột}. One subtle push-in on the scoffing face. Crisp finger tap and tense room silence only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, tight medium close-up, 50mm lens, bright morning window light inside the noodle shop. {nhân_vật_phụ} leans forward across the stainless table, taps a plain silver wristwatch sharply, and snaps in condescending Vietnamese: "Tôi trả gấp đôi tiền, ông bưng ngay ra đây chứ đừng bày đặt nữa!" In the soft background, {nhân_vật} listens silently with closed lips and steady eyes. Conflict: {xung_đột}. One subtle push-in on the scoffing face. Crisp finger tap and tense room silence only, no background music, no subtitles.',
   },
 
   // -------------------------------------------------------------------------
@@ -177,7 +139,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'reference',
     refs: ['a'],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 close-up portrait, 85mm lens, warm morning cross-light in {bối_cảnh}. {nhân_vật_phụ} glances down disdainfully at the wooden stools and tiled walls, lets out a cold smirk, and sneers in mocking Vietnamese: "Tôi đi khắp nơi chưa thấy quán vỉa hè nào nhỏ bé mà làm cao thế!" Story beat: {câu_chuyện}. Static locked-off shot. Soft scornful exhale, distant motorbike hum outside, and quiet room tone only, no background music, no voiceover, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, close-up portrait, 85mm lens, warm morning cross-light in {bối_cảnh}. {nhân_vật_phụ} glances down disdainfully at the wooden stools and tiled walls, lets out a cold smirk, and sneers in mocking Vietnamese: "Tôi đi khắp nơi chưa thấy quán vỉa hè nào nhỏ bé mà làm cao thế!" Story beat: {câu_chuyện}. Static locked-off shot. Soft scornful exhale, distant motorbike hum outside, and quiet room tone only, no background music, no voiceover, no subtitles.',
   },
   {
     code: 's06',
@@ -187,7 +149,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'reference',
     refs: ['p', 'a'],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 medium close-up, 50mm lens, warm morning sunlight inside the noodle shop. {nhân_vật} wipes his hands calmly on a clean towel beside the steaming pot, meets the gaze of {nhân_vật_phụ}, and says in clear resolute Vietnamese: "Quán tôi tuy nhỏ nhưng bán bằng tâm, anh đừng nên coi thường người khác!" Thành stands across the aisle silently with lips pressed shut and jaw clenched. Conflict: {xung_đột}. Static locked-off shot. Gentle broth simmer and steady breathing only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, medium close-up, 50mm lens, warm morning sunlight inside the noodle shop. {nhân_vật} wipes both hands calmly on a clean towel beside the steaming pot, meets the gaze of {nhân_vật_phụ}, and says in clear resolute Vietnamese: "Quán tôi tuy nhỏ nhưng bán bằng tâm, anh đừng nên coi thường người khác!" The guest stands across the aisle silently with lips pressed shut and jaw clenched. Conflict: {xung_đột}. Static locked-off shot. Gentle broth simmer and steady breathing only, no background music, no subtitles.',
   },
   {
     code: 's07',
@@ -197,7 +159,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'reference',
     refs: ['a', 'p'],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 tense medium two-shot, 50mm lens, bright morning window light inside the noodle shop. {nhân_vật_phụ} pulls a folded plain cyan-blue Vietnamese paper banknote from an unbranded dark leather wallet, holds it up arrogantly toward {nhân_vật}, and taunts in loud Vietnamese: "Ông bán cả đời chắc gì cầm nổi năm trăm nghìn tôi đang có đây?!" Ông Minh listens silently with closed lips and unshaken eyes. Story beat: {câu_chuyện}. Static locked-off shot. Crisp paper rustle and hushed dining silence only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, tense medium two-shot, 50mm lens, bright morning window light inside the noodle shop. {nhân_vật_phụ} pulls a folded plain cyan-blue Vietnamese paper banknote from an unbranded dark leather wallet, holds it up arrogantly toward {nhân_vật}, and taunts in loud Vietnamese: "Ông bán cả đời chắc gì cầm nổi năm trăm nghìn tôi đang có đây?!" The owner listens silently with closed lips and unshaken eyes. Story beat: {câu_chuyện}. Static locked-off shot. Crisp paper rustle and hushed dining silence only, no background music, no subtitles.',
   },
   {
     code: 's08',
@@ -209,9 +171,9 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     keyframeTitle: 'S08 · Keyframe đập tờ tiền lên bàn inox',
     keyframeSubtitle: 'Nano Banana 2 · Khóa đạo cụ tờ tiền và bố cục 2 người',
     keyframePrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 dramatic medium shot, 35mm lens, morning sunlight in {bối_cảnh}. {nhân_vật_phụ} leans over a stainless steel table pressing a single plain cyan-blue paper banknote flat on the tabletop with arrogant posture, while {nhân_vật} stands calmly on the opposite side with composed eyes and closed mouth. Zero brand logos, zero readable print on the paper note, crisp naturalistic skin and fabric detail.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, dramatic medium shot, 35mm lens, morning sunlight in {bối_cảnh}. {nhân_vật_phụ} leans over a stainless steel table pressing a single plain cyan-blue paper banknote flat on the tabletop with arrogant posture, while {nhân_vật} stands calmly on the opposite side with composed eyes and closed mouth. Zero brand logos, zero readable print on the paper note, crisp naturalistic skin and fabric detail.',
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 tense medium shot, 35mm lens, warm morning light inside the sunlit noodle shop. {nhân_vật_phụ} slaps a single plain cyan-blue paper banknote flat onto the stainless table, raises his chin toward {nhân_vật}, and shouts in smug Vietnamese: "Cầm tờ năm trăm nghìn này đi, tôi mua cả bàn khỏi ai ngồi cạnh!" Ông Minh watches silently with closed lips. Climax: {cao_trào}. One subtle push-in toward the banknote and faces. Sharp slap on metal and stunned hush only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, tense medium shot, 35mm lens, warm morning light inside the sunlit noodle shop. {nhân_vật_phụ} slaps a single plain cyan-blue paper banknote flat onto the stainless table, raises chin defiantly toward {nhân_vật}, and shouts in smug Vietnamese: "Cầm tờ năm trăm nghìn này đi, tôi mua cả bàn khỏi ai ngồi cạnh!" The owner watches silently with closed lips. Climax: {cao_trào}. One subtle push-in toward the banknote and faces. Sharp slap on metal and stunned hush only, no background music, no subtitles.',
   },
 
   // -------------------------------------------------------------------------
@@ -227,9 +189,9 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     keyframeTitle: 'S09 · Keyframe 3 nhân vật đối diện Trái-Giữa-Phải',
     keyframeSubtitle: 'Nano Banana 2 · Khóa vị trí C (trái), A (giữa), P (phải)',
     keyframePrompt:
-      `NO TEXT IN THE IMAGE. Vertical 9:16 naturalistic three-shot blocking, 35mm lens, warm morning sunlight in {bối_cảnh}. Left foreground: ${WITNESS_SHORT}, standing upright with righteous expression facing right. Center: {nhân_vật_phụ}, startled and frozen beside the stainless table. Right background: {nhân_vật}, standing quietly beside the noodle counter with closed lips. Clear visual separation, zero logos, authentic documentary realism.`,
+      `NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, naturalistic three-shot blocking, 35mm lens, warm morning sunlight in {bối_cảnh}. Left foreground: ${WITNESS_SHORT}, standing upright with righteous expression facing right. Center: {nhân_vật_phụ}, startled and frozen beside the stainless table. Right background: {nhân_vật}, standing quietly beside the noodle counter with closed lips. Clear visual separation, zero logos, authentic documentary realism.`,
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 medium three-shot, 35mm lens, warm morning light inside the sunlit noodle shop. On the left, Chị Hương in her sage-green blouse steps forward toward {nhân_vật_phụ} in the center and speaks in crisp courageous Vietnamese: "Anh đừng xúc phạm bác Minh, tôi chứng kiến quán phát cơm cho người nghèo!" Thành freezes silently with closed mouth, and {nhân_vật} on the right stays silent with closed lips. Turn: {cao_trào}. Static locked-off shot. Firm footsteps and sudden dining quiet only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, medium three-shot, 35mm lens, warm morning light inside the sunlit noodle shop. On the left, Chị Hương in her sage-green blouse steps forward toward {nhân_vật_phụ} in the center and speaks in crisp courageous Vietnamese: "Anh đừng xúc phạm bác Minh, tôi chứng kiến quán phát cơm cho người nghèo!" The guest freezes silently with closed mouth, and {nhân_vật} on the right stays silent with closed lips. Turn: {cao_trào}. Static locked-off shot. Firm footsteps and sudden dining quiet only, no background music, no subtitles.',
   },
   {
     code: 's10',
@@ -239,7 +201,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'reference',
     refs: ['p', 'a', 'c'],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 medium three-shot, 50mm lens, warm morning sunlight inside the noodle shop. {nhân_vật} calmly lifts the plain cyan-blue paper banknote from the stainless table, slides it back toward {nhân_vật_phụ}, and declares in dignified Vietnamese: "Anh cầm lại tiền đi, quán tôi không bán phở cho người thiếu tôn trọng!" Thành lowers his eyes silently with closed lips while Chị Hương in her sage-green blouse watches silently with closed mouth. Turn: {cao_trào}. Static locked-off shot. Paper slide on metal and hushed ambience only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, medium three-shot, 50mm lens, warm morning sunlight inside the noodle shop. {nhân_vật} calmly lifts the plain cyan-blue paper banknote from the stainless table, slides it back toward {nhân_vật_phụ}, and declares in dignified Vietnamese: "Anh cầm lại tiền đi, quán tôi không bán phở cho người thiếu tôn trọng!" The guest lowers both eyes silently with closed lips while Chị Hương in her sage-green blouse watches silently with closed mouth. Turn: {cao_trào}. Static locked-off shot. Paper slide on metal and hushed ambience only, no background music, no subtitles.',
   },
   {
     code: 's11',
@@ -249,7 +211,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'continuous',
     refs: [],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 medium shot, 50mm lens, warm morning sunlight inside the noodle shop. Flushing with embarrassment, {nhân_vật_phụ} quickly grabs the plain cyan-blue paper banknote off the stainless table, glances awkwardly around at quiet diners, bows his head toward {nhân_vật}, and mutters in flustered Vietnamese: "Mọi người đang nhìn sang đây, tôi lỡ lời xin lỗi bác cho tôi về!" Ông Minh stands silently with closed lips and calm eyes. Resolution: {kết_thúc}. One slow pull-back as Thành turns toward the sunlit doorway. Hurried footsteps and quiet room tone only, no background music, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, medium shot, 50mm lens, warm morning sunlight inside the noodle shop. Flushing with embarrassment, {nhân_vật_phụ} quickly grabs the plain cyan-blue paper banknote off the stainless table, glances awkwardly around at quiet diners, bows respectfully toward {nhân_vật}, and mutters in flustered Vietnamese: "Mọi người đang nhìn sang đây, tôi lỡ lời xin lỗi bác cho tôi về!" The owner stands silently with closed lips and calm eyes. Resolution: {kết_thúc}. One slow pull-back as the guest turns toward the sunlit doorway. Hurried footsteps and quiet room tone only, no background music, no subtitles.',
   },
   {
     code: 's12',
@@ -259,7 +221,7 @@ const DRAMA_SCENES: readonly DramaSceneSpec[] = [
     mode: 'reference',
     refs: ['p'],
     videoPrompt:
-      'NO TEXT IN THE IMAGE. Vertical 9:16 intimate close-up portrait, 85mm lens, soft golden morning sunlight inside the noodle shop. {nhân_vật} wipes the stainless counter cleanly, then looks straight into the lens with serene wisdom and speaks in warm resonant Vietnamese: "Tiền bạc có thể mua bữa ăn ngon, nhưng không bao giờ mua được nhân cách!" Theme: {chủ_đề}. Ending: {kết_thúc}. {phong_cách_hình_ảnh}. One gentle push-in toward his calm eyes. Soft morning street breeze and quiet kitchen tone only, no background music, no voiceover, no subtitles.',
+      'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, intimate close-up portrait, 85mm lens, soft golden morning sunlight inside the noodle shop. {nhân_vật} wipes the stainless counter cleanly, then looks straight into the lens with serene wisdom and speaks in warm resonant Vietnamese: "Tiền bạc có thể mua bữa ăn ngon, nhưng không bao giờ mua được nhân cách!" Theme: {chủ_đề}. Ending: {kết_thúc}. {phong_cách_hình_ảnh}. One gentle push-in toward calm eyes. Soft morning street breeze and quiet kitchen tone only, no background music, no voiceover, no subtitles.',
   },
 ];
 
@@ -297,7 +259,7 @@ export function buildVnRealityDrama12Scene(options: VnRealityDramaOptions = {}):
       refTitle: '01 · Hero Ref P (Nano Banana 2)',
       refSubtitle: 'Ảnh gốc 9:16 · Ông Minh',
       prompt:
-        'NO TEXT IN THE IMAGE. Vertical 9:16 clean studio-natural waist-up character reference portrait, 85mm lens, even soft morning daylight against a plain warm-cream plaster wall. Single person only: {nhân_vật}. Natural relaxed posture facing forward, genuine gentle expression, zero text, zero watermarks, zero logos, zero extra people. {phong_cách_hình_ảnh}.',
+        'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, clean studio-natural waist-up character reference portrait, 85mm lens, even soft morning daylight against a plain warm-cream plaster wall. Single person only: {nhân_vật}. Natural relaxed posture facing forward, genuine gentle expression, zero text, zero watermarks, zero logos, zero extra people. {phong_cách_hình_ảnh}.',
     },
     {
       code: 'a',
@@ -307,7 +269,7 @@ export function buildVnRealityDrama12Scene(options: VnRealityDramaOptions = {}):
       refTitle: '02 · Hero Ref A (Nano Banana 2)',
       refSubtitle: 'Ảnh gốc 9:16 · Thành',
       prompt:
-        'NO TEXT IN THE IMAGE. Vertical 9:16 clean studio-natural waist-up character reference portrait, 85mm lens, even soft morning daylight against a plain neutral light-gray wall. Single person only: {nhân_vật_phụ}. Confident slightly haughty posture facing forward, crisp unbranded tailored fabric, zero logos, zero text, zero extra people. {phong_cách_hình_ảnh}.',
+        'NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, clean studio-natural waist-up character reference portrait, 85mm lens, even soft morning daylight against a plain neutral light-gray wall. Single person only: {nhân_vật_phụ}. Confident slightly haughty posture facing forward, crisp unbranded tailored fabric, zero logos, zero text, zero extra people. {phong_cách_hình_ảnh}.',
     },
     {
       code: 'c',
@@ -317,7 +279,7 @@ export function buildVnRealityDrama12Scene(options: VnRealityDramaOptions = {}):
       refTitle: '03 · Hero Ref C (Nano Banana 2)',
       refSubtitle: 'Ảnh gốc 9:16 · Chị Hương',
       prompt:
-        `NO TEXT IN THE IMAGE. Vertical 9:16 clean studio-natural waist-up character reference portrait, 85mm lens, even soft morning daylight in softly blurred {bối_cảnh}. Single person only: ${WITNESS_SHORT}, shoulder-length black hair tied low, honest warm expression facing forward. Zero logos, zero text, zero extra people. {phong_cách_hình_ảnh}.`,
+        `NO TEXT IN THE IMAGE. Framing {tỷ_lệ}, clean studio-natural waist-up character reference portrait, 85mm lens, even soft morning daylight in softly blurred {bối_cảnh}. Single person only: ${WITNESS_SHORT}, shoulder-length black hair tied low, honest warm expression facing forward. Zero logos, zero text, zero extra people. {phong_cách_hình_ảnh}.`,
     },
   ];
 
@@ -455,7 +417,8 @@ export function buildVnRealityDrama12Scene(options: VnRealityDramaOptions = {}):
         expectedDurationSeconds: String(totalSeconds),
         audioCrossfadeSeconds: '0.2',
         normalizeAudioLoudness: 'true',
-        outputName: `VN_Reality_Drama_12Scene_9x16_${totalSeconds}s.webm`,
+        outputFormat: 'mp4',
+        outputName: `VN_Reality_Drama_12Scene_9x16_${totalSeconds}s.mp4`,
       },
     }),
   );
@@ -465,7 +428,7 @@ export function buildVnRealityDrama12Scene(options: VnRealityDramaOptions = {}):
       subtitle: 'Master 720p dọc · Không phụ đề · Không nhạc nền',
       config: {
         format: 'Original media',
-        fileName: `vn-reality-drama-12scene-9x16-${totalSeconds}s.webm`,
+        fileName: `vn-reality-drama-12scene-9x16-${totalSeconds}s.mp4`,
       },
     }),
   );

@@ -14,6 +14,22 @@ const toStream = (s: string) =>
   });
 const sse = (obj: unknown) => `data: ${JSON.stringify(obj)}\n\n`;
 
+describe('parseChatSSE overload suppression', () => {
+  it('hides split error prefixes but preserves completion for retry classification', async () => {
+    const snapshots = vi.fn();
+    const result = await parseChatSSE(toStream(
+      sse({ choices: [{ delta: { content: '[Er' } }] }) +
+      sse({ choices: [{ delta: { content: 'ror] overloaded' }, finish_reason: 'stop' }] }),
+    ), undefined, snapshots);
+    expect(result.message.content).toBe('[Error] overloaded');
+    expect(snapshots.mock.calls.every(([snapshot]) => snapshot.text === '')).toBe(true);
+  });
+  it('preserves upstream error detail', async () => {
+    await expect(parseChatSSE(toStream(sse({ error: { message: 'servers overloaded' } }))))
+      .rejects.toThrow('EVAL_SSE_INVALID_EVENT: servers overloaded');
+  });
+});
+
 describe('parseChatSSE — Gemini & OpenAI-compatible proxy tool_calls compatibility', () => {
   it('accepts tool_calls when index is omitted, null, or -1 (Gemini OpenAI-compat stream)', async () => {
     const payload =

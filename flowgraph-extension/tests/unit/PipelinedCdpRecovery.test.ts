@@ -18,19 +18,24 @@ describe('Pipelined CDP contention and reference modal recovery contracts', () =
     expect(netBlock).toContain("chrome.debugger.sendCommand(target, 'Network.getResponseBody'");
     expect(netBlock).toContain("chrome.debugger.sendCommand(target, 'Network.getRequestPostData'");
 
-    const yieldStart = sw.indexOf('const pipelined = payload.flowUiPipeline === true');
+    const yieldStart = sw.indexOf('const pipelined = false;');
+    expect(yieldStart).toBeGreaterThan(-1);
     const yieldBlock = sw.slice(yieldStart, yieldStart + 500);
     expect(yieldBlock).toContain('networkCaptureOpen = false;');
     expect(yieldBlock).toContain('chrome.debugger.onEvent.removeListener(onGenerateNetwork);');
-    expect(yieldBlock).toContain('await chrome.debugger.detach(target).catch(() => {});');
+    expect(yieldBlock).toContain('await releaseFlowDebuggerSession(target, debuggerOwned);');
   });
 
   it('handles already-attached debugger during pipelined re-acquire instead of spinning attach-busy-retry', () => {
-    const start = sw.indexOf("if (/already attached/i.test(msg))", sw.indexOf('ensureFlowProjectComposerReady(currentTab, payload.projectId)'));
-    expect(start).toBeGreaterThan(-1);
-    const block = sw.slice(start - 260, start + 420);
+    const reacquireStart = sw.indexOf('ensureFlowProjectComposerReady(currentTab, payload.projectId)');
+    expect(reacquireStart).toBeGreaterThan(-1);
+    const block = sw.slice(reacquireStart, reacquireStart + 700);
+    expect(block).toContain('acquireFlowDebuggerSession(target)');
     expect(block).toContain('await ensureInputReachable(target);');
     expect(block).toContain("submitTrace.push('attach-busy-retry');");
+    const cdpSrc = readFileSync(resolve(__dirname, '../../src/background/handlers/cdpDebugger.ts'), 'utf8');
+    expect(cdpSrc).toContain('if (/already attached/i.test(message))');
+    expect(cdpSrc).toContain('await chrome.debugger.detach(target).catch(() => undefined);');
   });
 
   it('uses scripting diagnostics instead of debugger eval when a pipelined node times out detached', () => {
@@ -111,12 +116,9 @@ describe('Pipelined CDP contention and reference modal recovery contracts', () =
     expect(body).toContain('openedDisprovedPosterTokens.add(tok);');
   });
 
-  it('waits briefly for responseHintIds before pipelined detach and attributes videos via findFlowVideoAssetId', () => {
-    const waitStart = sw.indexOf('const hintWaitStart = Date.now();');
-    const detachIdx = sw.indexOf('const pipelined = payload.flowUiPipeline === true', waitStart);
-    expect(waitStart).toBeGreaterThan(-1);
-    expect(detachIdx).toBeGreaterThan(waitStart);
-    expect(sw.slice(waitStart, detachIdx)).toContain('responseHintIds.length === 0');
+  it('enforces serialized pipelined=false mode and attributes videos via findFlowVideoAssetId', () => {
+    const detachIdx = sw.indexOf('const pipelined = false;');
+    expect(detachIdx).toBeGreaterThan(-1);
 
     const inspectStart = sw.indexOf('const inspectProjectMediaRpc = async ()');
     const inspectEnd = sw.indexOf('const tryFastPipelinedVideoRpc = async ()', inspectStart);

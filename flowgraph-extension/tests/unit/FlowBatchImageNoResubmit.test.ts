@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FlowBatchRpcError } from '../../src/adapters/google-flow/batch/FlowBatchProtocol';
 import { FlowBatchPageTransportError } from '../../src/background/FlowBatchPageTransport';
+import { FlowGeneratePacer, PACE_CALM_MS, PACE_MOLASSES_MS } from '../../src/background/flowGeneratePacer';
 import { toFlowBatchBridgeError } from '../../src/background/swBatchGenerate';
 import { mayFallbackFromBatch } from '../../src/adapters/google-flow/FlowCapabilityRouter';
 import { markGenerationAborted, resetGenerationAbortState } from '../../src/shared/generationAbort';
@@ -223,5 +224,45 @@ describe('batch image RPC outcome', () => {
     expect(await settled).toBeInstanceOf(FlowBatchRpcError);
     expect(rpc).toHaveBeenCalledTimes(1);
     expect(completeGenerate).not.toHaveBeenCalled();
+  });
+
+  it('paces batch variants through FlowGeneratePacer and rejects work queued before a PUBLIC_ERROR_UNUSUAL_ACTIVITY refusal', async () => {
+    let clock = 10_000;
+    const pacer = new FlowGeneratePacer({
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+    });
+    const submitTimes: number[] = [];
+    const ids = ['aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee', 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff'];
+    for (const id of ids) {
+      const chunk = JSON.stringify([['wrb.fr', 'ogiZ0b', JSON.stringify([[`https://flow-content.google/image/${id}`]])]]);
+      rpc.mockImplementationOnce(async () => {
+        submitTimes.push(clock);
+        return { status: 200, text: `)]}'\n${chunk.length}\n${chunk}\n` };
+      });
+    }
+    const batch = createFlowBatchGenerate({
+      findFlowTab: async () => ({ id: 7, url: `https://flow.google.com/project/${PROJECT}` }) as chrome.tabs.Tab,
+      recaptchaToken: async () => 'synthetic-test-token',
+      completeGenerate: vi.fn(),
+      emitGenerateProgress: vi.fn(),
+      pacer,
+    });
+    const results = await batch.generateT2iBatchVariants({
+      kind: 't2i', projectId: PROJECT, prompt: 'paced batch', modelKey: 'NARWHAL', batchCount: 2,
+    });
+    expect(results.map((r) => r.mediaId)).toEqual(ids);
+    expect(submitTimes).toHaveLength(2);
+    expect(submitTimes[1] - submitTimes[0]).toBeGreaterThanOrEqual(PACE_CALM_MS);
+
+    const unusualChunk = JSON.stringify([['wrb.fr', 'ogiZ0b', null, null, null, [7, null, [['type.googleapis.com/google.rpc.ErrorInfo', ['PUBLIC_ERROR_UNUSUAL_ACTIVITY']]]]]]);
+    rpc.mockResolvedValueOnce({ status: 200, text: `)]}'\n${unusualChunk.length}\n${unusualChunk}\n` });
+    clock += 10_000;
+    const admittedBeforeRefusal = pacer.admissionCheck();
+    await expect(batch.generateT2iBatchVariants({
+      kind: 't2i', projectId: PROJECT, prompt: 'unusual refusal', modelKey: 'NARWHAL', batchCount: 1,
+    })).rejects.toBeInstanceOf(FlowBatchRpcError);
+    expect(() => admittedBeforeRefusal()).toThrow('LOCAL_GENERATION_HOLD');
+    expect(pacer.currentGapMs()).toBe(PACE_MOLASSES_MS);
   });
 });

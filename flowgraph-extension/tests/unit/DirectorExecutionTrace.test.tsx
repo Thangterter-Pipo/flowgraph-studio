@@ -33,6 +33,13 @@ describe('Director execution conversation surface',()=>{
   expect(publicToolFields({success:true,buildable:false,scriptReport:{status:'BLOCKED',issues:[{code:'CONTINUOUS_TIME_JUMP',detail:'PRIVATE_PROMPT'}]}})).toEqual({success:true,buildable:false,scriptGate:'BLOCKED',scriptIssueCount:1,scriptIssueCodes:['CONTINUOUS_TIME_JUMP']});
  expect(publicToolFields({intent:{entities:[{description:'PRIVATE_PROMPT'}],shots:[{}]}})).toEqual({entityCount:1,shotCount:1});
  });
+ it('retains bounded planner blocker codes and known paths, never raw diagnostic text',()=>{
+  const result=publicToolFields({success:false,error:'INVALID_ENTITY_DNA',message:'entities[0].dna.face: PRIVATE_PROMPT https://example.invalid/SECRET_FIXTURE',blockingIssues:['INVALID_SCREENPLAY: screenplay.initialState[0].key: PRIVATE_PROMPT','INVALID_ENTITY_DNA@cat: SECRET_FIXTURE']});
+  expect(result.diagnosticPaths).toEqual(['entities[0].dna.face','screenplay.initialState[0].key']);
+  expect(result.blockingIssues).toEqual(['INVALID_SCREENPLAY','INVALID_ENTITY_DNA']);
+  expect(JSON.stringify(result)).not.toMatch(/PRIVATE_PROMPT|SECRET_FIXTURE|https:/);
+  expect(publicToolFields(result)).toEqual(result);
+ });
  it('retains safe coded errors and error codes across trace sanitization',()=>{
   const output=publicToolFields({success:false,error:'UNVERIFIED_REFERENCE:cat',errors:[{code:'MISSING_REQUIRED_INPUT',message:'PRIVATE_PROMPT'}]});
   expect(output.error).toBe('UNVERIFIED_REFERENCE');

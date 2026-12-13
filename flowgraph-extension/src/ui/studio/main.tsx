@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { formatProjectDisplayName } from '../projectNameFormat';
-import { installDiagnostics } from '../../shared/devDiagnostics';
 import { hydrateSecrets } from '../../shared/secretStore';
-installDiagnostics('studio');
 import { createPortal } from 'react-dom';
 import {
   addEdge,
@@ -61,8 +59,43 @@ import {
   isLightTheme,
   THEME_SETTINGS_STORAGE_KEY,
 } from '../themeSystem';
+import {
+  applyDocumentLanguage,
+  LanguageToggle,
+  useLanguage,
+} from '../i18n';
 
 applyStoredTheme();
+applyDocumentLanguage();
+
+const CHUNK_RELOAD_GUARD_KEY = 'flowgraph.chunkReloadAt';
+function tryRecoverStaleChunk(reason: unknown): boolean {
+  const msg = reason instanceof Error ? reason.message : String(reason ?? '');
+  if (!/Failed to fetch dynamically imported module|Importing a module script failed/i.test(msg)) {
+    return false;
+  }
+  try {
+    const last = Number(sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY) || 0);
+    const now = Date.now();
+    if (now - last < 10_000) return false;
+    sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(now));
+  } catch {
+    // ignore storage errors
+  }
+  window.location.reload();
+  return true;
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    tryRecoverStaleChunk((event as Event & { payload?: unknown })?.payload ?? 'Failed to fetch dynamically imported module');
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    if (tryRecoverStaleChunk(event.reason)) {
+      event.preventDefault();
+    }
+  });
+}
 import { ConfirmDialog, type ConfirmDialogSpec } from './ConfirmDialog';
 import { FlowGraphLogo } from '../FlowGraphLogo';
 
@@ -73,6 +106,7 @@ import { CanvasDirectorActivity } from './CanvasDirectorActivity';
 
 const FloatingCopilotDock = React.lazy(() => import('./FloatingCopilotDock').then((m) => ({ default: m.FloatingCopilotDock })));
 import {
+  appendTemplateNodesToGraph,
   sanitizeTemplateNodes,
   type WorkflowTemplate,
 } from './customTemplateStorage';
@@ -80,7 +114,7 @@ import '../theme.css';
 import './professional-workspace.css';
 import './studio-motion.css';
 import './flowgraph-light.css';
-import WorkflowNode, { NodeIcon } from './WorkflowNode';
+import WorkflowNode from './WorkflowNode';
 import { resolveSpawnConnection } from './spawnAndConnect';
 import { restoreWorkflow } from './workflowPersistence';
 import { useWorkflowPersistence } from './useRunHistory';
@@ -184,9 +218,13 @@ import { RealGoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAdap
 import type { WorkflowRuntime } from '../../runtime/WorkflowRuntime';
 import { FlowSyncController } from '../../shared/sync/FlowSyncController';
 import { STUDIO_SUPPORTED_KINDS, validateWorkflowGraph } from './studioGraphValidation';
-import type {
-  NodeErrorInfo,
-  RunWorkflowExecutionContext,
+import { sortConcatVideoEdges } from '../../runtime/GraphPlanner';
+import {
+  executeRunWorkflow,
+  retryFailedNodeRun,
+  stopWorkflowRun,
+  type NodeErrorInfo,
+  type RunWorkflowExecutionContext,
 } from './runWorkflowExecution';
 import {
   isAuthoritativeFlowToStudioEvent,
@@ -230,6 +268,7 @@ function releaseProjectLegacyArtifactUrls(
 }
 
 function Studio() {
+  const { t, isEnglish } = useLanguage();
   // FG-1102 — restore a saved workflow once on mount (lazy initializer avoids
   // parsing localStorage and deriving registry configs on every re-render).
   const [initialGraph] = useState(() => ({
@@ -259,7 +298,6 @@ function Studio() {
   const pendingRunModeRef = useRef<WorkflowRunMode>('continue');
   const runStartingRef = useRef(false);
 
-  const [experimentalGate, setExperimentalGate] = useState<{ open: boolean; failureMode: boolean }>({ open: false, failureMode: false });
   const [reactFlow, setReactFlow] = useState<ReactFlowInstance<FlowNode, FlowEdge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
   const [validationIssues, setValidationIssues] = useState<string[]>([]);
@@ -319,8 +357,8 @@ function Studio() {
         prev.aiModel === latest.aiModel &&
           prev.directorFullAutopilot === latest.directorFullAutopilot &&
           prev.pauseAfterImageStage === latest.pauseAfterImageStage &&
-          prev.flowUiPipeline === latest.flowUiPipeline &&
-          prev.theme === latest.theme
+          prev.theme === latest.theme &&
+          prev.language === latest.language
           ? prev
           : latest
       ));
@@ -340,15 +378,17 @@ function Studio() {
 
   const cancelRef = useRef(false);
   const runtimeRef = useRef<WorkflowRuntime | null>(null);
-  const runExecutionModuleRef = useRef<typeof import('./runWorkflowExecution') | null>(null);
-  const loadRunExecutionModule = useCallback(async () => {
-    if (runExecutionModuleRef.current) return runExecutionModuleRef.current;
-    const mod = await import('./runWorkflowExecution');
-    runExecutionModuleRef.current = mod;
-    return mod;
-  }, []);
   const connection = useStudioConnection();
   const isGraphEditable = connection.isCanvasUnlocked;
+  const runStatusRef = useRef(runStatus);
+  const isGraphEditableRef = useRef(isGraphEditable);
+  useLayoutEffect(() => {
+    runStatusRef.current = runStatus;
+    isGraphEditableRef.current = isGraphEditable;
+    if (isSemanticMutationLocked(runStatus) || runStartingRef.current) {
+      queueMicrotask(() => setConfirmSpec(null));
+    }
+  }, [runStatus, isGraphEditable]);
   const [hydratedProjectId, setHydratedProjectId] = useState<string | undefined>(undefined);
 
   // Provider entitlements are account-scoped, not node-scoped. Older saved
@@ -549,12 +589,16 @@ function Studio() {
       }
       setRecentUploads((current) => [accepted.item, ...current.filter((item) => item.id !== accepted.item.id)].slice(0, 8));
       setProjectUploadState('success');
-      setProjectUploadMessage(accepted.visibleInCurrentProject ? 'Đã tải lên' : 'Đã tải lên dự án trước đó');
+      setProjectUploadMessage(
+        accepted.visibleInCurrentProject
+          ? t('Đã tải lên', 'Uploaded')
+          : t('Đã tải lên dự án trước đó', 'Uploaded to previous project'),
+      );
     } catch (error) {
       setProjectUploadState('error');
       setProjectUploadMessage(friendlyUploadError(error));
     }
-  }, [connection.activeProject?.projectId, connection.isCanvasUnlocked, runStatus]);
+  }, [connection.activeProject?.projectId, connection.isCanvasUnlocked, runStatus, t]);
 
   const handleProjectDropFiles = useCallback((files: File[]) => {
     const video = files.find((file) => classifyProjectUploadFile(file) === 'video');
@@ -562,11 +606,11 @@ function Studio() {
     if (video && !image) {
       setProjectUploadState('error');
       setProjectUploadFileName(video.name);
-      setProjectUploadMessage(PROJECT_UPLOAD_VIDEO_DISABLED);
+      setProjectUploadMessage(t(PROJECT_UPLOAD_VIDEO_DISABLED, 'Video upload is not runtime-verified yet'));
       return;
     }
     if (image) void handleProjectImageFile(image);
-  }, [handleProjectImageFile]);
+  }, [handleProjectImageFile, t]);
 
   const handleAddRecentUploadToCanvas = useCallback((
     item: RecentProjectUpload,
@@ -1259,7 +1303,6 @@ const runExecutionCtx = useCallback((): RunWorkflowExecutionContext => ({
   setCreditsBefore,
   setLiveEvents,
   setConfirmRerun,
-  setExperimentalGate,
   creditsBefore,
   pendingRunModeRef,
   runStartingRef,
@@ -1293,19 +1336,28 @@ const resetWorkflow = useCallback(() => {
   if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
   if (nodes.length || edges.length) {
     setConfirmSpec({
-      title: 'Làm trống canvas hiện tại?',
-      description: 'Toàn bộ node và dây nối đang có trên vùng làm việc sẽ bị xóa khỏi canvas.',
-      metaChips: [`${nodes.length} node`, `${edges.length} dây nối`],
-      hint: 'Thay đổi chưa lưu có thể mất nếu đóng Studio. Bạn có thể hoàn tác ngay bằng Ctrl+Z.',
-      confirmLabel: 'Làm trống canvas',
-      cancelLabel: 'Hủy',
+      title: t('Làm trống canvas hiện tại?', 'Clear current canvas?'),
+      description: t(
+        'Toàn bộ node và dây nối đang có trên vùng làm việc sẽ bị xóa khỏi canvas.',
+        'All nodes and connections currently in the workspace will be removed from the canvas.',
+      ),
+      metaChips: [
+        t('{count} node', nodes.length === 1 ? '{count} node' : '{count} nodes', { count: nodes.length }),
+        t('{count} dây nối', edges.length === 1 ? '{count} connection' : '{count} connections', { count: edges.length }),
+      ],
+      hint: t(
+        'Thay đổi chưa lưu có thể mất nếu đóng Studio. Bạn có thể hoàn tác ngay bằng Ctrl+Z.',
+        'Unsaved changes may be lost if you close Studio. You can undo immediately with Ctrl+Z.',
+      ),
+      confirmLabel: t('Làm trống canvas', 'Clear canvas'),
+      cancelLabel: t('Hủy', 'Cancel'),
       tone: 'danger',
       onConfirm: () => performResetWorkflow(),
     });
     return;
   }
   performResetWorkflow();
-}, [isGraphEditable, nodes.length, edges.length, performResetWorkflow, runStatus]);
+}, [isGraphEditable, nodes.length, edges.length, performResetWorkflow, runStatus, t]);
 
 const validate = useCallback((nodesToValidate: FlowNode[] = nodes) => {
   return validateWorkflowGraph(nodesToValidate, edges, connection.activeProject?.projectId);
@@ -1318,24 +1370,12 @@ const runWorkflow = useCallback(async (
   mode: WorkflowRunMode = 'continue',
   forceTransport?: 'BATCH_RPC' | 'FLOW_UI',
 ) => {
-  const { executeRunWorkflow } = await loadRunExecutionModule();
   await executeRunWorkflow(runExecutionCtx(), failureMode, allowExperimental, restartConfirmed, mode, forceTransport);
-}, [loadRunExecutionModule, runExecutionCtx]);
+}, [runExecutionCtx]);
 
 const stopWorkflow = useCallback(() => {
-  if (runExecutionModuleRef.current) {
-    runExecutionModuleRef.current.stopWorkflowRun(runExecutionCtx());
-    return;
-  }
-  cancelRef.current = true;
-  if (runtimeRef.current || runStartingRef.current) {
-    void loadRunExecutionModule().then((mod) => {
-      mod.stopWorkflowRun(runExecutionCtx());
-    });
-  } else {
-    setRunStatus('ready');
-  }
-}, [loadRunExecutionModule, runExecutionCtx]);
+  stopWorkflowRun(runExecutionCtx());
+}, [runExecutionCtx]);
 
 const handleAgentBusyChange = useCallback((busy: boolean) => {
   agentBusyRef.current = busy;
@@ -1364,7 +1404,7 @@ const handleCancelRunEvent = () => {
 };
 
 const runtimeGateModalRef = useRef<HTMLDivElement | null>(null);
-const runtimeGateOpen = confirmRerun.length > 0 || experimentalGate.open;
+const runtimeGateOpen = confirmRerun.length > 0;
 
 useEffect(() => {
   if (!runtimeGateOpen) return;
@@ -1379,8 +1419,7 @@ useEffect(() => {
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      if (experimentalGate.open) setExperimentalGate({ open: false, failureMode: false });
-      else if (confirmRerun.length > 0) setConfirmRerun([]);
+      if (confirmRerun.length > 0) setConfirmRerun([]);
       return;
     }
     if (event.key !== 'Tab' || !dialog) return;
@@ -1407,12 +1446,11 @@ useEffect(() => {
     window.removeEventListener('keydown', onKeyDown);
     if (prevActive && prevActive.isConnected) prevActive.focus();
   };
-}, [confirmRerun.length, experimentalGate.open, runtimeGateOpen]);
+}, [confirmRerun.length, runtimeGateOpen]);
 
 const retryFailedNode = useCallback(async (nodeId: string) => {
-  const { retryFailedNodeRun } = await loadRunExecutionModule();
   await retryFailedNodeRun(runExecutionCtx(), nodeId);
-}, [loadRunExecutionModule, runExecutionCtx]);
+}, [runExecutionCtx]);
 
 const handleRetryNodeEvent = (event: Event) => {
   const detail = (event as CustomEvent<{ nodeId: string }>).detail;
@@ -1530,7 +1568,11 @@ const onConnect = useCallback((candidate: Connection) => {
     sourceHandle: checked.sourceHandle,
     targetHandle: checked.targetHandle,
   };
-  setEdges((current) => addEdge({ ...normalized, type: 'default', style: { stroke: colorForTone(source?.data.tone ?? 'purple') } }, current));
+  setEdges((current) => {
+    const added = addEdge({ ...normalized, type: 'default', style: { stroke: colorForTone(source?.data.tone ?? 'purple') } }, current);
+    const metaById = new Map(nodes.map((n) => [n.id, { id: n.id, kind: n.data.kind, title: n.data.title, position: n.position, config: n.data.config }]));
+    return sortConcatVideoEdges(added, metaById);
+  });
 }, [isGraphEditable, nodes, edges, pushHistory, setEdges, invalidateFromTargets, runStatus]);
 
 const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) => {
@@ -1546,11 +1588,15 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     sourceHandle: checked.sourceHandle,
     targetHandle: checked.targetHandle,
   };
-  setEdges((current) => reconnectEdge(
-    { ...oldEdge, style: { stroke: colorForTone(source?.data.tone ?? 'purple') } },
-    normalized,
-    current,
-  ));
+  setEdges((current) => {
+    const reconnected = reconnectEdge(
+      { ...oldEdge, style: { stroke: colorForTone(source?.data.tone ?? 'purple') } },
+      normalized,
+      current,
+    );
+    const metaById = new Map(nodes.map((n) => [n.id, { id: n.id, kind: n.data.kind, title: n.data.title, position: n.position, config: n.data.config }]));
+    return sortConcatVideoEdges(reconnected, metaById);
+  });
 }, [isGraphEditable, runStatus, nodes, edges, pushHistory, invalidateFromTargets, setEdges]);
 
   const handleNodeDropMedia = (e: Event) => {
@@ -1641,7 +1687,12 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     }));
     if (invalidDropEdges.size > 0) {
       setEdges((current) => current.filter((edge) => !invalidDropEdges.has(edge.id)));
-      setRunFeedback('Đã tự ngắt dây nối không còn tương thích với ảnh cục bộ vừa thả vào.');
+      setRunFeedback(
+        t(
+          'Đã tự ngắt dây nối không còn tương thích với ảnh cục bộ vừa thả vào.',
+          'Disconnected edges that are no longer compatible with the dropped local image.',
+        ),
+      );
     }
   };
 
@@ -1719,7 +1770,11 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         projectId: detail.projectId,
         activeProjectId: connection.activeProject?.projectId ?? '',
       })
-      : { ok: false as const, code: 'INVALID_INPUT', message: 'Không tìm thấy node đích hợp lệ để liên kết media.' };
+      : {
+        ok: false as const,
+        code: 'INVALID_INPUT',
+        message: t('Không tìm thấy node đích hợp lệ để liên kết media.', 'No valid target node found to bind media.'),
+      };
     if (!bound.ok) {
       window.dispatchEvent(new CustomEvent('flowgraph:provider-media-bind-result', {
         detail: { nodeId: detail.nodeId, ok: false, message: bound.message },
@@ -1762,7 +1817,12 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     }));
     if (invalidBindEdges.size > 0) {
       setEdges((current) => current.filter((edge) => !invalidBindEdges.has(edge.id)));
-      setRunFeedback('Đã tự ngắt dây nối không còn tương thích với nguồn media vừa chọn.');
+      setRunFeedback(
+        t(
+          'Đã tự ngắt dây nối không còn tương thích với nguồn media vừa chọn.',
+          'Disconnected edges that are no longer compatible with the selected media source.',
+        ),
+      );
     }
   };
 
@@ -1784,11 +1844,14 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
 
   const handleSpawnAndConnect = (e: Event) => {
     if (!isGraphEditable) {
-      setRunFeedback(connection.runBlockReason?.message || 'Hãy mở một dự án Google Flow ở tab Flow để thêm và nối node.');
+      setRunFeedback(
+        connection.runBlockReason?.message
+          || t('Hãy mở một dự án Google Flow ở tab Flow để thêm và nối node.', 'Open a Google Flow project in the Flow tab to add and connect nodes.'),
+      );
       return;
     }
     if (isSemanticMutationLocked(runStatus)) {
-      setRunFeedback('Workflow đang chạy, chưa thể thêm node mới.');
+      setRunFeedback(t('Workflow đang chạy, chưa thể thêm node mới.', 'Workflow is running; cannot add a new node right now.'));
       return;
     }
     const detail = (e as CustomEvent<{ kind: string; source?: string; sourceHandle?: string; target?: string; targetHandle?: string }>).detail;
@@ -1906,7 +1969,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
             data: {
               ...hydrateNodeData(spec),
               title: file.name.length > 20 ? `${file.name.slice(0, 18)}…` : file.name,
-              subtitle: canAutoUploadToFlow ? 'Đang tải lên Google Flow…' : 'Ảnh cục bộ',
+              subtitle: canAutoUploadToFlow ? t('Đang tải lên Google Flow…', 'Uploading to Google Flow…') : t('Ảnh cục bộ', 'Local Image'),
               tone: 'blue',
               config: { source: file.name, fileName: file.name, mediaId: initialMediaId, mediaType: 'IMAGE', projectId: connection.activeProject?.projectId ?? '' },
               status: 'idle',
@@ -1950,7 +2013,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                             ...n,
                             data: {
                               ...n.data,
-                              subtitle: 'Đã đồng bộ Flow',
+                              subtitle: t('Đã đồng bộ Flow', 'Synced to Flow'),
                               status: 'success',
                               config: {
                                 ...n.data.config,
@@ -1989,7 +2052,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                   setNodes((current) =>
                     current.map((n) =>
                       n.id === fileId
-                        ? { ...n, data: { ...n.data, subtitle: 'Ảnh cục bộ (chưa đồng bộ Flow)' } }
+                        ? { ...n, data: { ...n.data, subtitle: t('Ảnh cục bộ (chưa đồng bộ Flow)', 'Local Image (not synced to Flow)') } }
                         : n,
                     ),
                   );
@@ -2059,7 +2122,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     pushHistory(nodes, edges);
     setNodes((current) => [...current, newNode]);
     setSelectedNodeId(id);
-  }, [isGraphEditable, connection.isCanvasUnlocked, connection.activeProject, reactFlow, nodes, edges, pushHistory, setNodes, runStatus, handleAddRecentUploadToCanvas]);
+  }, [isGraphEditable, connection.isCanvasUnlocked, connection.activeProject, reactFlow, nodes, edges, pushHistory, setNodes, runStatus, handleAddRecentUploadToCanvas, t]);
 
   const updateConfigBatch = (updates: Record<string, string>, targetNodeId?: string) => {
     if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return;
@@ -2086,9 +2149,9 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       if (entries.some(([k]) => constraintKeys.includes(k))) {
         const labels: Record<string, string> = {
           model: 'Model',
-          duration: 'Thời lượng',
-          resolution: 'Độ phân giải',
-          aspectRatio: 'Tỷ lệ',
+          duration: t('Thời lượng', 'Duration'),
+          resolution: t('Độ phân giải', 'Resolution'),
+          aspectRatio: t('Tỷ lệ', 'Aspect Ratio'),
         };
         const displayConfigValue = (field: string, rawValue: string) => {
           if (field === 'duration') return rawValue.replace(/\s*seconds?$/i, 's');
@@ -2100,7 +2163,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
           .filter((field) => !editedSet.has(field) && derivedNextConfig![field] !== requestedConfig[field])
           .map((field) => `${labels[field]} → ${displayConfigValue(field, derivedNextConfig![field])}`);
         if (adjustments.length > 0) {
-          setRunFeedback(`Đã tự điều chỉnh ${adjustments.join(', ')} để phù hợp với cấu hình đã chọn.`);
+          setRunFeedback(
+            t(
+              'Đã tự điều chỉnh {adjustments} để phù hợp với cấu hình đã chọn.',
+              'Auto-adjusted {adjustments} to match the selected configuration.',
+              { adjustments: adjustments.join(', ') },
+            ),
+          );
         }
       }
 
@@ -2279,7 +2348,15 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     }
 
     setRunFeedback(
-      `Đã mở dự án từ ${result.folderName}: giữ nguyên ${result.frozenVideoCount} cảnh video (0 credit), ${result.stagedImageCount} ảnh sẵn sàng upload.`,
+      t(
+        'Đã mở dự án từ {folderName}: giữ nguyên {frozenVideoCount} cảnh video (0 credit), {stagedImageCount} ảnh sẵn sàng upload.',
+        'Opened project from {folderName}: kept {frozenVideoCount} video clips (0 credits), {stagedImageCount} images ready to upload.',
+        {
+          folderName: result.folderName,
+          frozenVideoCount: result.frozenVideoCount,
+          stagedImageCount: result.stagedImageCount,
+        },
+      ),
     );
   }, [
     nodes,
@@ -2291,11 +2368,12 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     fitWorkflowView,
     connection.isCanvasUnlocked,
     connection.activeProject?.projectId,
+    t,
   ]);
 
   const saveCurrent = () => {
     const saved = save();
-    if (saved) setRunFeedback('Đã lưu dự án.');
+    if (saved) setRunFeedback(t('Đã lưu dự án.', 'Project saved.'));
     syncBoundProjectFolderInBackground();
   };
   const exportCurrent = () => exportJson();
@@ -2420,7 +2498,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
   }, [edges, nodeStatusMap, runStatus, settings.edgeType, hoveredNodeId, hoveredEdgeId]);
 
   const performApplyTemplate = useCallback((template: WorkflowTemplate, mode: 'replace' | 'append' = 'replace'): boolean => {
-    if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return false;
+    if (!isGraphEditableRef.current || isSemanticMutationLocked(runStatusRef.current) || runStartingRef.current) return false;
     const liveNodes = preflightGraphRef.current.nodes;
     const liveEdges = preflightGraphRef.current.edges;
     pushHistory(liveNodes, liveEdges);
@@ -2447,48 +2525,24 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         },
       };
     });
+    if (preparedNodes.length === 0) return false;
     const preparedEdges = cloneFlowEdges(template.edges);
+    const hasUploadPlaceholder = preparedNodes.some((n) => n.data.kind === 'uploadImage' && !n.data.config?.mediaId);
 
     if (mode === 'append' && liveNodes.length > 0) {
-      const existingNodeIds = new Set(liveNodes.map((n) => n.id));
-      const existingEdgeIds = new Set(liveEdges.map((e) => e.id));
-      const maxX = Math.max(...liveNodes.map((n) => n.position.x));
-      const minTplX = Math.min(...preparedNodes.map((n) => n.position.x));
-      const offsetX = maxX + 480 - minTplX;
-      const suffix = Date.now().toString(36).slice(-4);
-      const idMap = new Map<string, string>();
-      const appendedNodes = preparedNodes.map((n) => {
-        let nextId = existingNodeIds.has(n.id) ? `${n.id}_${suffix}` : n.id;
-        let counter = 2;
-        while (existingNodeIds.has(nextId)) {
-          nextId = `${n.id}_${suffix}_${counter++}`;
-        }
-        existingNodeIds.add(nextId);
-        idMap.set(n.id, nextId);
-        return {
-          ...n,
-          id: nextId,
-          position: { x: Math.round(n.position.x + offsetX), y: n.position.y },
-        };
-      });
-      const appendedEdges = preparedEdges.map((e) => {
-        let nextEdgeId = existingEdgeIds.has(e.id) ? `${e.id}_${suffix}` : e.id;
-        let counter = 2;
-        while (existingEdgeIds.has(nextEdgeId)) {
-          nextEdgeId = `${e.id}_${suffix}_${counter++}`;
-        }
-        existingEdgeIds.add(nextEdgeId);
-        return {
-          ...e,
-          id: nextEdgeId,
-          source: idMap.get(e.source) ?? e.source,
-          target: idMap.get(e.target) ?? e.target,
-        };
-      });
-      setNodes([...liveNodes.map((n) => ({ ...n, selected: false })), ...appendedNodes]);
-      setEdges([...liveEdges, ...appendedEdges]);
+      const appended = appendTemplateNodesToGraph(liveNodes, liveEdges, preparedNodes, preparedEdges);
+      setNodes([...liveNodes.map((n) => ({ ...n, selected: false })), ...appended.nodes]);
+      setEdges([...liveEdges, ...appended.edges]);
+      if (hasUploadPlaceholder) {
+        setRunFeedback(
+          t(
+            'Mẫu đã thêm có node ảnh tải lên — hãy chọn tệp ảnh cho node trước khi chạy.',
+            'Appended template includes an image upload node — select an image file before running.',
+          ),
+        );
+      }
       window.requestAnimationFrame(() => {
-        updateNodeInternals(appendedNodes.map((n) => n.id));
+        updateNodeInternals(appended.appendedNodeIds);
         window.requestAnimationFrame(() => fitWorkflowView(300));
       });
       return true;
@@ -2498,6 +2552,14 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     setNodes(preparedNodes);
     setEdges(preparedEdges);
     setWorkflowName(template.title || 'Workflow');
+    if (hasUploadPlaceholder) {
+      setRunFeedback(
+        t(
+          'Mẫu đã nạp có node ảnh tải lên — hãy chọn tệp ảnh cho node trước khi chạy.',
+          'Loaded template includes an image upload node — select an image file before running.',
+        ),
+      );
+    }
     // React Flow v12 keeps newly replaced nodes hidden until their DOM bounds
     // are measured. A 50ms fitView race left template nodes at
     // visibility:hidden and the edge layer empty. Re-measure all fresh nodes
@@ -2507,10 +2569,10 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       window.requestAnimationFrame(() => fitWorkflowView(300));
     });
     return true;
-  }, [connection.activeProject?.projectId, isGraphEditable, runStatus, pushHistory, fitWorkflowView, setEdges, setNodes, updateNodeInternals]);
+  }, [connection.activeProject?.projectId, pushHistory, fitWorkflowView, setEdges, setNodes, setRunFeedback, updateNodeInternals, t]);
 
   const applyTemplate = useCallback((template: WorkflowTemplate, options?: { mode?: 'replace' | 'append' }): boolean => {
-    if (!isGraphEditable || isSemanticMutationLocked(runStatus)) return false;
+    if (!isGraphEditableRef.current || isSemanticMutationLocked(runStatusRef.current) || runStartingRef.current) return false;
     const mode = options?.mode === 'append' ? 'append' : 'replace';
     if (mode === 'append') {
       return performApplyTemplate(template, 'append');
@@ -2522,12 +2584,25 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     // persistent dirty-state cannot be inferred from nodes alone.
     if (liveNodes.length || liveEdges.length) {
       setConfirmSpec({
-        title: `Thay thế canvas bằng mẫu “${template.title || 'Mẫu quy trình'}”?`,
-        description: 'Toàn bộ bố cục trên Studio sẽ được thay thế bằng mẫu đã chọn.',
-        metaChips: [`${liveNodes.length} node hiện có`, `${liveEdges.length} dây nối`],
-        hint: 'Thay đổi chưa lưu có thể mất nếu đóng Studio. Bạn có thể hoàn tác ngay bằng Ctrl+Z.',
-        confirmLabel: 'Thay thế canvas',
-        cancelLabel: 'Hủy',
+        title: t(
+          'Thay thế canvas bằng mẫu “{title}”?',
+          'Replace canvas with template “{title}”?',
+          { title: template.title || t('Mẫu quy trình', 'Workflow template') },
+        ),
+        description: t(
+          'Toàn bộ bố cục trên Studio sẽ được thay thế bằng mẫu đã chọn.',
+          'The entire Studio workspace layout will be replaced by the selected template.',
+        ),
+        metaChips: [
+          t('{count} node hiện có', liveNodes.length === 1 ? '{count} existing node' : '{count} existing nodes', { count: liveNodes.length }),
+          t('{count} dây nối', liveEdges.length === 1 ? '{count} connection' : '{count} connections', { count: liveEdges.length }),
+        ],
+        hint: t(
+          'Thay đổi chưa lưu có thể mất nếu đóng Studio. Bạn có thể hoàn tác ngay bằng Ctrl+Z.',
+          'Unsaved changes may be lost if you close Studio. You can undo immediately with Ctrl+Z.',
+        ),
+        confirmLabel: t('Thay thế canvas', 'Replace canvas'),
+        cancelLabel: t('Hủy', 'Cancel'),
         tone: 'warning',
         onConfirm: () => {
           if (performApplyTemplate(template, 'replace')) {
@@ -2538,7 +2613,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
       return false;
     }
     return performApplyTemplate(template, 'replace');
-  }, [isGraphEditable, performApplyTemplate, runStatus]);
+  }, [performApplyTemplate, t]);
 
   // Hook listener — single stable ref-backed registration so 19+ window listeners
   // never detach & re-attach on every graph/render tick.
@@ -2554,7 +2629,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     if (tpl && Array.isArray(tpl.nodes) && Array.isArray(tpl.edges)) {
       const normalizedTpl: WorkflowTemplate = {
         ...tpl,
-        title: typeof tpl.title === 'string' && tpl.title.trim() ? tpl.title : 'Mẫu quy trình',
+        title: typeof tpl.title === 'string' && tpl.title.trim() ? tpl.title : t('Mẫu quy trình', 'Workflow template'),
       };
       applyTemplate(normalizedTpl, detail?.mode === 'append' ? { mode: 'append' } : undefined);
     }
@@ -2750,7 +2825,9 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
           />
           {/* Nút chuyển đổi nhanh Light/Dark trong cùng một theme family. */}
           {(() => {
-            const themeToggleLabel = `Chuyển sang FlowGraph ${isLightTheme(settings.theme) ? 'Dark' : 'Light'}`;
+            const themeToggleLabel = t('Chuyển sang FlowGraph {mode}', 'Switch to FlowGraph {mode}', {
+              mode: isLightTheme(settings.theme) ? 'Dark' : 'Light',
+            });
             return (
               <button
                 type="button"
@@ -2768,6 +2845,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
               </button>
             );
           })()}
+          <LanguageToggle compact />
           <RunModeControl running={runStatus === 'running'} disabled={!connection.isCanvasUnlocked}
             menuOpen={runMenuOpen} onMenuChange={setRunMenuOpen}
             onContinue={() => void runWorkflow(false)}
@@ -2785,11 +2863,17 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
         const fe = runError?.message ? friendlyError(runError.message, runError.code) : undefined;
         const bannerText = fe?.message || runError?.message || validationIssues[0];
         const showFlowUi = fe?.action?.kind === 'FLOW_UI';
+        const showRetry = !showFlowUi && (
+          fe?.action?.kind === 'RETRY'
+          || fe?.secondaryAction?.kind === 'RETRY'
+          || Boolean(runError?.retryable)
+        );
         return (
           <div role="alert" className="validation-alert-banner nodrag nopan">
             <span>⚠️ {bannerText}</span>
             {showFlowUi && (
               <button
+                type="button"
                 className="validation-alert-flowui"
                 onClick={() => {
                   setValidationIssues([]);
@@ -2799,17 +2883,31 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                   }));
                 }}
               >
-                Chạy qua Flow UI
+                {t('Chạy qua Flow UI', 'Run via Flow UI')}
+              </button>
+            )}
+            {showRetry && (
+              <button
+                type="button"
+                className="validation-alert-retry"
+                onClick={() => {
+                  setValidationIssues([]);
+                  setRunError(undefined);
+                  void runWorkflow(false, false, false, 'continue');
+                }}
+              >
+                {t('Thử lại', 'Retry')}
               </button>
             )}
             <button
+              type="button"
               className="validation-alert-close"
               onClick={() => {
                 setValidationIssues([]);
                 setRunError(undefined);
               }}
-              title="Đóng thông báo"
-              aria-label="Đóng thông báo"
+              title={t('Đóng thông báo', 'Dismiss notice')}
+              aria-label={t('Đóng thông báo', 'Dismiss notice')}
             >
               ✕
             </button>
@@ -2819,7 +2917,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
 
       <main className={`studio-main ${sidebarOpen ? 'has-sidebar' : 'collapsed-sidebar'}`}>
         {/* Navigation Dock Rail ngoài cùng bên trái */}
-        <nav className="studio-nav-dock" aria-label="Điều hướng Studio">
+        <nav className="studio-nav-dock" aria-label={t('Điều hướng Studio', 'Studio Navigation')}>
           <div className="dock-top-items">
             <button
               type="button"
@@ -2833,42 +2931,63 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                   setSidebarOpen(true);
                 }
               }}
-              title="Thư viện Node"
-              aria-label="Thư viện Node"
+              title={t('Thư viện Node', 'Node Library')}
+              aria-label={t('Thư viện Node', 'Node Library')}
             >
               <Layers size={18} aria-hidden="true" />
-              <span>Node</span>
+              <span>{t('Node', 'Nodes')}</span>
             </button>
 
-            <button
-              type="button"
-              className={`dock-tab-btn ${activeDockTab === 'media' && sidebarOpen && !templatesModalOpen && !debugLogOpen ? 'active' : ''}`}
-              aria-pressed={activeDockTab === 'media' && sidebarOpen && !templatesModalOpen && !debugLogOpen}
-              onClick={() => {
-                if (activeDockTab === 'media') {
-                  setSidebarOpen(!sidebarOpen);
-                } else {
-                  setActiveDockTab('media');
-                  setSidebarOpen(true);
-                }
-              }}
-              title="Kho Media"
-              aria-label="Kho Media"
-            >
-              <Images size={18} aria-hidden="true" />
-              <span>Media</span>
-            </button>
+            {isEnglish ? (
+              <button
+                type="button"
+                className={`dock-tab-btn ${activeDockTab === 'media' && sidebarOpen && !templatesModalOpen && !debugLogOpen ? 'active' : ''}`}
+                aria-pressed={activeDockTab === 'media' && sidebarOpen && !templatesModalOpen && !debugLogOpen}
+                onClick={() => {
+                  if (activeDockTab === 'media') {
+                    setSidebarOpen(!sidebarOpen);
+                  } else {
+                    setActiveDockTab('media');
+                    setSidebarOpen(true);
+                  }
+                }}
+                title="Media Library"
+                aria-label="Media Library"
+              >
+                <Images size={18} aria-hidden="true" />
+                <span>Media</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`dock-tab-btn ${activeDockTab === 'media' && sidebarOpen && !templatesModalOpen && !debugLogOpen ? 'active' : ''}`}
+                aria-pressed={activeDockTab === 'media' && sidebarOpen && !templatesModalOpen && !debugLogOpen}
+                onClick={() => {
+                  if (activeDockTab === 'media') {
+                    setSidebarOpen(!sidebarOpen);
+                  } else {
+                    setActiveDockTab('media');
+                    setSidebarOpen(true);
+                  }
+                }}
+                title="Kho Media"
+                aria-label="Kho Media"
+              >
+                <Images size={18} aria-hidden="true" />
+                <span>Media</span>
+              </button>
+            )}
 
             <button
               type="button"
               className={`dock-tab-btn open-templates-btn ${templatesModalOpen ? 'active' : ''}`}
               aria-pressed={templatesModalOpen}
               onClick={() => setTemplatesModalOpen(true)}
-              title="Mẫu quy trình"
-              aria-label="Mẫu quy trình"
+              title={t('Mẫu quy trình', 'Workflow Templates')}
+              aria-label={t('Mẫu quy trình', 'Workflow Templates')}
             >
               <LayoutTemplate size={18} aria-hidden="true" />
-              <span>Mẫu</span>
+              <span>{t('Mẫu', 'Templates')}</span>
             </button>
 
             <button
@@ -2876,11 +2995,11 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
               className={`dock-tab-btn ${debugLogOpen ? 'active' : ''}`}
               aria-pressed={debugLogOpen}
               onClick={() => setDebugLogOpen(!debugLogOpen)}
-              title="Nhật ký workflow"
-              aria-label="Nhật ký workflow"
+              title={t('Nhật ký workflow', 'Workflow Logs')}
+              aria-label={t('Nhật ký workflow', 'Workflow Logs')}
             >
               <Terminal size={18} aria-hidden="true" />
-              <span>Nhật ký</span>
+              <span>{t('Nhật ký', 'Logs')}</span>
             </button>
           </div>
 
@@ -2890,11 +3009,11 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
               className="dock-tab-btn"
               aria-pressed={settingsModalOpen}
               onClick={() => setSettingsModalOpen(true)}
-              title="Cài đặt hệ thống"
-              aria-label="Cài đặt hệ thống"
+              title={t('Cài đặt hệ thống', 'System Settings')}
+              aria-label={t('Cài đặt hệ thống', 'System Settings')}
             >
               <SettingsIcon size={18} aria-hidden="true" />
-              <span>Cài đặt</span>
+              <span>{t('Cài đặt', 'Settings')}</span>
             </button>
           </div>
         </nav>
@@ -2904,20 +3023,31 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
             <div className="canvas-wrap copilot-workspace" data-copilot-dock="right">
               <div className="copilot-canvas-stage" onDrop={onDrop} onDragOver={onDragOver}>
                 <CanvasDirectorActivity nodes={nodes} runStatus={runStatus} />
-                <div className="copilot-canvas-actions" aria-label="Công cụ canvas">
-                  <button type="button" className="fg-btn" onClick={handleUndo} disabled={!isGraphEditable || historyCounts.past === 0 || runStatus === 'running'} title="Hoàn tác" aria-label="Hoàn tác"><Undo2 size={15} aria-hidden="true" /></button>
-                  <button type="button" className="fg-btn" onClick={handleRedo} disabled={!isGraphEditable || historyCounts.future === 0 || runStatus === 'running'} title="Làm lại" aria-label="Làm lại"><Redo2 size={15} aria-hidden="true" /></button>
-                  <button type="button" className="fg-btn" onClick={handleAutoLayout} disabled={!isGraphEditable || isSemanticMutationLocked(runStatus)} title="Sắp xếp" aria-label="Sắp xếp node"><LayoutGrid size={15} aria-hidden="true" /></button>
-                  <button type="button" className="fg-btn" onClick={() => fitWorkflowView(300)} title="Vừa khung" aria-label="Vừa khung canvas"><Maximize2 size={15} aria-hidden="true" /></button>
+                <div className="copilot-canvas-actions" aria-label={t('Công cụ canvas', 'Canvas tools')}>
+                  {isEnglish ? (
+                    <>
+                      <button type="button" className="fg-btn" onClick={handleUndo} disabled={!isGraphEditable || historyCounts.past === 0 || runStatus === 'running'} title="Undo" aria-label="Undo"><Undo2 size={15} aria-hidden="true" /></button>
+                      <button type="button" className="fg-btn" onClick={handleRedo} disabled={!isGraphEditable || historyCounts.future === 0 || runStatus === 'running'} title="Redo" aria-label="Redo"><Redo2 size={15} aria-hidden="true" /></button>
+                      <button type="button" className="fg-btn" onClick={handleAutoLayout} disabled={!isGraphEditable || isSemanticMutationLocked(runStatus)} title="Auto-layout" aria-label="Auto-layout nodes"><LayoutGrid size={15} aria-hidden="true" /></button>
+                      <button type="button" className="fg-btn" onClick={() => fitWorkflowView(300)} title="Fit view" aria-label="Fit canvas view"><Maximize2 size={15} aria-hidden="true" /></button>
+                    </>
+                  ) : (
+                    <>
+                      <button type="button" className="fg-btn" onClick={handleUndo} disabled={!isGraphEditable || historyCounts.past === 0 || runStatus === 'running'} title="Hoàn tác" aria-label="Hoàn tác"><Undo2 size={15} aria-hidden="true" /></button>
+                      <button type="button" className="fg-btn" onClick={handleRedo} disabled={!isGraphEditable || historyCounts.future === 0 || runStatus === 'running'} title="Làm lại" aria-label="Làm lại"><Redo2 size={15} aria-hidden="true" /></button>
+                      <button type="button" className="fg-btn" onClick={handleAutoLayout} disabled={!isGraphEditable || isSemanticMutationLocked(runStatus)} title="Sắp xếp" aria-label="Sắp xếp node"><LayoutGrid size={15} aria-hidden="true" /></button>
+                      <button type="button" className="fg-btn" onClick={() => fitWorkflowView(300)} title="Vừa khung" aria-label="Vừa khung canvas"><Maximize2 size={15} aria-hidden="true" /></button>
+                    </>
+                  )}
                   <details>
-                    <summary aria-label="Thêm công cụ">⋯</summary>
+                    <summary aria-label={t('Thêm công cụ', 'More tools')}>⋯</summary>
                     <button
                       type="button"
                       className="fg-btn fg-btn-danger"
                       disabled={!isGraphEditable || isSemanticMutationLocked(runStatus) || (nodes.length === 0 && edges.length === 0)}
                       onClick={() => resetWorkflow()}
                     >
-                      Làm trống canvas
+                      {t('Làm trống canvas', 'Clear canvas')}
                     </button>
                   </details>
                 </div>
@@ -2952,6 +3082,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                 )}
 
                 <ReactFlow<FlowNode, FlowEdge>
+                  className={isSemanticMutationLocked(runStatus) ? 'is-run-locked' : undefined}
                   nodes={nodes}
                   edges={computedEdges}
                   nodeTypes={nodeTypes}
@@ -2962,12 +3093,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                   onEdgesChange={isGraphEditable ? onEdgesChange : undefined}
                   onConnect={onConnect}
                   onReconnect={onReconnect}
+                  nodesDraggable={!isSemanticMutationLocked(runStatus)}
                   nodesConnectable={isGraphEditable && !isSemanticMutationLocked(runStatus)}
                   edgesReconnectable={isGraphEditable && !isSemanticMutationLocked(runStatus)}
-                  elementsSelectable
+                  elementsSelectable={!isSemanticMutationLocked(runStatus)}
                   isValidConnection={isValidConnection}
                   onInit={setReactFlow}
-                  onNodeClick={(_, node) => { if (isGraphEditable) setSelectedNodeId(node.id); }}
+                  onNodeClick={(_, node) => { if (isGraphEditable && !isSemanticMutationLocked(runStatus)) setSelectedNodeId(node.id); }}
                   onNodeMouseEnter={(_, node) => setHoveredNodeId(node.id)}
                   onNodeMouseLeave={() => setHoveredNodeId('')}
                   onEdgeClick={(event, edge) => {
@@ -2996,13 +3128,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                 {edgeDisconnectMenu && edges.some((edge) => edge.id === edgeDisconnectMenu.id) && isGraphEditable && !isSemanticMutationLocked(runStatus) && (
                   <button
                     type="button"
-                    aria-label="Ngắt kết nối dây đã chọn"
-                    title="Ngắt dây nối này (Ctrl+Z để hoàn tác)"
+                    aria-label={t('Ngắt kết nối dây đã chọn', 'Disconnect selected edge')}
+                    title={t('Ngắt dây nối này (Ctrl+Z để hoàn tác)', 'Disconnect this edge (Ctrl+Z to undo)')}
                     className="fg-btn fg-btn-danger nodrag nopan"
                     style={{ position: 'fixed', left: edgeDisconnectMenu.x, top: edgeDisconnectMenu.y, zIndex: 1100, padding: '6px 10px', fontSize: 12 }}
                     onClick={() => disconnectEdge(edgeDisconnectMenu.id)}
                   >
-                    Ngắt kết nối
+                    {t('Ngắt kết nối', 'Disconnect')}
                   </button>
                 )}
                 {nodes.length === 0 && (
@@ -3016,9 +3148,13 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                     zIndex: 2,
                   }}>
                     <div style={{ fontSize: 26, marginBottom: 8, opacity: 0.5 }}>✦</div>
-                    <h4 style={{ margin: '0 0 6px 0', fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>Dự án mới · Canvas trống</h4>
+                    <h4 style={{ margin: '0 0 6px 0', fontSize: 14, fontWeight: 600, color: 'var(--text)' }}>{t('Dự án mới · Canvas trống', 'New project · Empty canvas')}</h4>
                     <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)', maxWidth: 320, lineHeight: 1.5 }}>
-                      Kéo thả node từ thanh công cụ bên trái hoặc chọn <strong>Mẫu</strong> ở góc trên để bắt đầu quy trình sáng tạo.
+                      {isEnglish ? (
+                        <>Drag and drop nodes from the left sidebar or open <strong>Templates</strong> to start building your workflow.</>
+                      ) : (
+                        <>Kéo thả node từ thanh công cụ bên trái hoặc chọn <strong>Mẫu</strong> ở góc trên để bắt đầu quy trình sáng tạo.</>
+                      )}
                     </p>
                   </div>
                 )}
@@ -3031,6 +3167,7 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
                   setEdges={setEdges}
                   activeProject={connection.activeProject}
                   effectiveServiceTier={effectiveServiceTier}
+                  onWorkflowTitleChange={setWorkflowName}
                   onFitView={handleFitView350}
                   isCanvasLocked={!isGraphEditable}
                   onRunWorkflow={handleRunFromCopilot}
@@ -3057,58 +3194,42 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
             <div ref={runtimeGateModalRef} className="experimental-modal" tabIndex={-1}>
               <div className="experimental-modal-icon" aria-hidden="true">⚡</div>
               <div className="experimental-modal-copy">
-                <span className="capability-badge credit-warning">CẢNH BÁO CREDIT</span>
-                <h3 id="confirm-rerun-title">Chạy lại từ đầu?</h3>
+                <span className="capability-badge credit-warning">{t('CẢNH BÁO CREDIT', 'CREDIT WARNING')}</span>
+                <h3 id="confirm-rerun-title">{t('Chạy lại từ đầu?', 'Restart from beginning?')}</h3>
                 <p>
-                  Có <strong>{rerunTitles.length}</strong> bước trong phạm vi đầu ra sẽ chạy lại, không dùng cache và có thể tiêu tốn credit:
+                  {isEnglish ? (
+                    <><strong>{rerunTitles.length}</strong> steps in the output scope will re-run without cache and may consume credits:</>
+                  ) : (
+                    <>Có <strong>{rerunTitles.length}</strong> bước trong phạm vi đầu ra sẽ chạy lại, không dùng cache và có thể tiêu tốn credit:</>
+                  )}
                 </p>
-                <div className="experimental-rerun-list" aria-label="Danh sách bước sẽ chạy lại">
+                <div className="experimental-rerun-list" aria-label={t('Danh sách bước sẽ chạy lại', 'Steps to be re-run')}>
                   {visibleTitles.map((title, idx) => (
                     <span key={`${confirmRerun[idx]}-${idx}`} className="experimental-rerun-chip" title={title}>
                       {title}
                     </span>
                   ))}
                   {hiddenCount > 0 && (
-                    <span className="experimental-rerun-chip is-more">+{hiddenCount} bước khác</span>
+                    <span className="experimental-rerun-chip is-more">
+                      {t('+{count} bước khác', hiddenCount === 1 ? '+{count} more step' : '+{count} more steps', { count: hiddenCount })}
+                    </span>
                   )}
                 </div>
-                <p className="experimental-policy">Giữ nguyên lịch sử, dữ liệu đầu vào và cấu hình. Không bỏ qua giới hạn quota, thanh toán hoặc bảo mật của nhà cung cấp.</p>
+                <p className="experimental-policy">
+                  {t(
+                    'Giữ nguyên lịch sử, dữ liệu đầu vào và cấu hình. Không bỏ qua giới hạn quota, thanh toán hoặc bảo mật của nhà cung cấp.',
+                    'Preserves history, inputs, and configuration. Does not bypass provider quota, billing, or security limits.',
+                  )}
+                </p>
               </div>
               <div className="experimental-modal-actions">
-                <button type="button" className="fg-btn" onClick={() => setConfirmRerun([])}>Hủy</button>
-                <button type="button" className="fg-btn fg-btn-primary" disabled={runStatus === 'running'} onClick={() => { setConfirmRerun([]); void runWorkflow(false, true, true, pendingRunModeRef.current); }}><Play size={13} aria-hidden="true" /> Xác nhận chạy lại</button>
+                <button type="button" className="fg-btn" onClick={() => setConfirmRerun([])}>{t('Hủy', 'Cancel')}</button>
+                <button type="button" className="fg-btn fg-btn-primary" disabled={runStatus === 'running'} onClick={() => { setConfirmRerun([]); void runWorkflow(false, true, true, pendingRunModeRef.current); }}><Play size={13} aria-hidden="true" /> {t('Xác nhận chạy lại', 'Confirm restart')}</button>
               </div>
             </div>
           </div>
         );
       })()}
-
-      {experimentalGate.open && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="experimental-gate-title">
-          <div ref={runtimeGateModalRef} className="experimental-modal" tabIndex={-1}>
-            <div className="experimental-modal-icon" aria-hidden="true">!</div>
-            <div className="experimental-modal-copy">
-              <span className="capability-badge experimental">Thử nghiệm</span>
-              <h3 id="experimental-gate-title">Tính năng Google Flow đang thử nghiệm</h3>
-              <p>Quy trình này có những tính năng chưa ổn định trên runtime. Cấu trúc yêu cầu có thể đã biết, nhưng không đảm bảo chạy trọn vẹn trên phiên Google Flow hiện tại.</p>
-              <div className="experimental-node-list">
-                {nodes.filter((node) => node.data.experimental).map((node) => (
-                  <div key={node.id}><NodeIcon kind={node.data.kind} size={13} /><span>{node.data.title}</span><strong>{node.data.capabilityLabel}</strong></div>
-                ))}
-              </div>
-              <p className="experimental-policy">FlowGraph sẽ không vượt qua reCAPTCHA, xác thực, hạn mức, thanh toán hay các cơ chế bảo mật của nhà cung cấp.</p>
-            </div>
-            <div className="experimental-modal-actions">
-              <button type="button" className="fg-btn" onClick={() => setExperimentalGate({ open: false, failureMode: false })}>Hủy</button>
-              <button type="button" className="fg-btn fg-btn-primary" onClick={() => {
-                const failureMode = experimentalGate.failureMode;
-                setExperimentalGate({ open: false, failureMode: false });
-                void runWorkflow(failureMode, true, false, pendingRunModeRef.current);
-              }}><Play size={13} aria-hidden="true" /> Vẫn chạy</button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Pop-up Khung Lớn Toàn Màn Hình: My Library Templates */}
       <React.Suspense fallback={null}>

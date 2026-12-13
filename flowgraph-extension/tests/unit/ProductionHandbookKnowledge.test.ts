@@ -349,6 +349,23 @@ describe('get_production_handbook tool wiring', () => {
     expect(planned.success, JSON.stringify(planned)).toBe(true);
     expect(planned.actionableWarnings.some((w: string) => w.startsWith('CAPABILITY_UNAVAILABLE:S2'))).toBe(true);
     expect(planned.selfReviewRequired).toBe(true);
+    expect(planned.buildable).toBe(false);
+    const blockedBuild = await agentRunner.executeTool('build_planned_video', { planId: planned.planId, mode: 'replace' });
+    expect(blockedBuild.success).toBe(false);
+    expect(blockedBuild.error).toBe('CAPABILITY_UNAVAILABLE');
+
+    // Blank/null storyDnaId must be treated as omitted instead of failing INVALID_STORY_DNA_ID.
+    const blankStoryPlan = await agentRunner.executeTool('plan_video_workflow', {
+      storyDnaId: '',
+      intent: {
+        genre: 'product',
+        durationSeconds: 5,
+        aspectRatio: '9:16',
+        entities: [{ id: 'coffee', description: 'Vietnamese iced coffee glass', consistency: 'strict' }],
+        shots: [{ id: 'S1', action: 'Coffee drips slowly onto ice', durationSeconds: 5, entityIds: ['coffee'], boundary: 'initial' }],
+      },
+    });
+    expect(blankStoryPlan.success, JSON.stringify(blankStoryPlan)).toBe(true);
 
     // Omni 1.2 Flash Edit Video passes render preflight & validate_graph without CAPABILITY_UNAVAILABLE
     nodes[3] = studioNode('ext1', 'extend', 400, 0, {
@@ -359,6 +376,45 @@ describe('get_production_handbook tool wiring', () => {
     const omniApproval = await agentRunner.executeTool('request_render_approval', { mode: 'continue', title: 'Edit', summary: 'Omni Edit' });
     expect(omniApproval.approved).toBe(true);
     expect(onRequestApproval).toHaveBeenCalledOnce();
+
+    // 120s (8 x 15s) Omni 1.2 Flash workflow with 14s actionBeats must infer modelFamily='omni' (15s ceiling), never false-blocking on Veo's 8s ceiling.
+    const longOmniPlan = await agentRunner.executeTool('plan_video_workflow', {
+      intent: {
+        genre: 'cinematic_story',
+        durationSeconds: 120,
+        aspectRatio: '16:9',
+        entities: [{ id: 'an', description: 'Young watchmaker in brown vest', consistency: 'strict' }],
+        shots: Array.from({ length: 8 }, (_, i) => ({
+          id: `s${i + 1}`,
+          action: `An carefully repairs pocket watch gear stage ${i + 1} under warm workshop lamp`,
+          durationSeconds: 15,
+          entityIds: ['an'],
+          boundary: i === 0 ? 'initial' : 'hard_cut',
+        })),
+      },
+      screenplay: {
+        version: 1,
+        brief: 'Watchmaker restores antique pocket watch over one night',
+        audience: 'General cinema viewers',
+        message: 'Patience restores cherished memories',
+        initialState: [{ key: 'watch', value: 'stopped' }],
+        finalState: [{ key: 'watch', value: 'stage_8' }],
+        shots: Array.from({ length: 8 }, (_, i) => ({
+          shotId: `s${i + 1}`,
+          sceneId: 'workshop',
+          beatIds: [`b${i + 1}`],
+          purpose: `Repair stage ${i + 1}`,
+          preconditions: [{ key: 'watch', value: i === 0 ? 'stopped' : `stage_${i}` }],
+          changes: [{ key: 'watch', before: i === 0 ? 'stopped' : `stage_${i}`, after: `stage_${i + 1}` }],
+          acceptanceCriteria: [`Stage ${i + 1} visible`],
+          actionBeats: [{ action: `Adjust mechanism stage ${i + 1}`, minimumSeconds: 14 }],
+        })),
+      },
+    });
+    expect(longOmniPlan.success, JSON.stringify(longOmniPlan)).toBe(true);
+    expect((longOmniPlan.scriptReport as { status?: string; issues?: Array<{ code: string }> })?.issues?.some((x) => x.code === 'SINGLE_CLIP_CEILING_EXCEEDED')).toBe(false);
+    expect((longOmniPlan.scriptReport as { status?: string })?.status).toBe('PASS');
+    expect(longOmniPlan.buildable).toBe(true);
 
     // 3. Single-node retry fails closed without touching runtime.retryNode
     const retryNode = vi.fn();

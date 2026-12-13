@@ -1079,6 +1079,11 @@ html[data-theme="modern-minimal-light"] .tpl-lightbox-backdrop {
   flex: 1 1 200px;
 }
 
+.tpl-editor-upload-actions:has(#tpl-editor-file-upload:focus-visible) label.fg-btn {
+  outline: 2px solid var(--accent, #508bff);
+  outline-offset: 2px;
+}
+
 .tpl-sr-only {
   position: absolute;
   width: 1px;
@@ -1331,13 +1336,6 @@ html[data-theme="modern-minimal-light"] .tpl-lightbox-backdrop {
   background: rgba(53, 201, 151, 0.14);
   color: var(--green, #35c997);
   white-space: nowrap;
-}
-
-.tpl-inspector-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 12px;
 }
 
 .tpl-inspector-tab {

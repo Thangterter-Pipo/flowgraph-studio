@@ -122,6 +122,20 @@ describe('P1 scoped Film Bible',()=>{
     expect(messages.some(m=>m.content.includes('Short black hair, green jacket'))).toBe(true);
     expect(nodes).toHaveLength(0);
   });
+  it('reports exact Film Bible voice, reference and DNA limits without writing invalid data',async()=>{
+    const runner=new FlowGraphAgentToolRunner({
+      getNodes:()=>[],setNodes:vi.fn(),getEdges:()=>[],setEdges:vi.fn(),
+      getActiveProject:()=>({projectId:'project-text'}),onRequestApproval:vi.fn(),
+    });
+    const result=await runner.executeTool('update_film_bible',{
+      section:'characters',expectedRevision:0,id:'cat',fields:{
+        name:'Cat',description:'Chef',voice:'x'.repeat(301),referenceMediaId:'x'.repeat(151),dna:{face:'a\u0001b'},
+      },
+    });
+    expect(result.error).toBe('INVALID_BIBLE_TEXT');
+    expect(result.problems).toEqual(expect.arrayContaining(['voice: 301 chars > 300','referenceMediaId: 151 chars > 150','dna.face: disallowed control character']));
+    expect(readFilmBible('project-text').revision).toBe(0);
+  });
   it('returns actionable allowedFields and currentRevision hints on update_film_bible errors',async()=>{
     const tool=new FlowGraphAgentToolRunner({
       getNodes:()=>[],setNodes:vi.fn(),getEdges:()=>[],setEdges:vi.fn(),
@@ -141,5 +155,42 @@ describe('P1 scoped Film Bible',()=>{
     expect(stale.success).toBe(false);
     expect(stale.error).toBe('STALE_FILM_BIBLE_REVISION');
     expect(stale.currentRevision).toBe(0);
+  });
+  it('commits multiple Film Bible sections atomically via patches[] under one expectedRevision and exposes revision in context',async()=>{
+    const tool=new FlowGraphAgentToolRunner({
+      getNodes:()=>[],setNodes:vi.fn(),getEdges:()=>[],setEdges:vi.fn(),
+      getActiveProject:()=>({projectId:'project-batch'}),onRequestApproval:vi.fn().mockResolvedValue(false),
+    });
+    const res=await tool.executeTool('update_film_bible',{
+      expectedRevision:0,
+      patches:[
+        {section:'project',fields:{title:'Rain Cafe',genre:'Drama',targetDuration:'32s',aspectRatio:'9:16'}},
+        {section:'style',fields:{visual:'Warm cinema',lighting:'Rainy dusk glow'}},
+        {section:'characters',id:'lan',fields:{name:'Lan',description:'Cream shirt, low ponytail'}},
+        {section:'characters',id:'minh',fields:{name:'Minh',description:'Navy jacket, short hair'}},
+        {section:'locations',id:'cafe',fields:{name:'Rain Cafe',description:'Small wooden corner coffee shop'}},
+      ],
+    });
+    expect(res.success).toBe(true);
+    expect(res.revision).toBe(1);
+    expect(res.appliedCount).toBe(5);
+    const stored=readFilmBible('project-batch');
+    expect(stored.revision).toBe(1);
+    expect(stored.project.title).toBe('Rain Cafe');
+    expect(stored.characters).toHaveLength(2);
+    expect(stored.locations).toHaveLength(1);
+    expect(directorBibleContext(stored)).toContain('"revision":1');
+
+    // Atomicity: a batch containing an invalid patch must not partially advance revision
+    const badBatch=await tool.executeTool('update_film_bible',{
+      expectedRevision:1,
+      patches:[
+        {section:'project',fields:{title:'Should Not Commit'}},
+        {section:'style',fields:{invalidKey:'boom'}},
+      ],
+    });
+    expect(badBatch.success).toBe(false);
+    expect(readFilmBible('project-batch').revision).toBe(1);
+    expect(readFilmBible('project-batch').project.title).toBe('Rain Cafe');
   });
 });

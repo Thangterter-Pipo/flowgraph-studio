@@ -19,7 +19,8 @@ import {
   Square,
   Copy,
 } from 'lucide-react';
-import type { FlowNode, FlowNodeData } from './model';
+import { getNodeDisplayTitle, type FlowNode, type FlowNodeData } from './model';
+import { useLanguage, type AppLanguage } from '../i18n';
 import { capabilityFor } from './capabilities';
 import {
   modelFamilyOptions,
@@ -37,7 +38,12 @@ import { createEphemeralBlobUrl, createTrackedBlobUrl } from './media/tempBlobRe
 import { isSafeMediaDisplayUrl } from '../../shared/security';
 import { isImeComposing } from './canvasKeyboard';
 
-import { getPresentationSpec, isVideoPresentationNode } from './nodePresentationSpec';
+import {
+  getPresentationSpec,
+  isVideoPresentationNode,
+  localizePortLabel,
+  localizePortNote,
+} from './nodePresentationSpec';
 import {
   VIDEO_DURATION_OPTIONS,
   VIDEO_UPSCALE_RESOLUTIONS,
@@ -152,60 +158,166 @@ const TABULAR_ELLIPSIS_STYLE: React.CSSProperties = {
 
 type NodeVisualState = 'running' | 'success' | 'cache' | 'queued' | 'skipped' | 'error';
 
-const NODE_STATUS_META: Record<NodeVisualState, { label: string; title: string; badgeClass: string }> = {
-  running: { label: 'Đang tạo', title: 'Đang tạo media', badgeClass: 'running status-running' },
-  success: { label: 'Hoàn tất', title: 'Đã hoàn tất', badgeClass: 'completed status-success' },
-  cache: { label: 'Cache', title: 'Dùng kết quả từ Cache', badgeClass: 'cache status-cache' },
-  queued: { label: 'Đang chờ', title: 'Đang chờ tới lượt', badgeClass: 'queued status-queued' },
-  skipped: { label: 'Bỏ qua', title: 'Đã bỏ qua bước này', badgeClass: 'skipped status-skipped' },
-  error: { label: 'Lỗi', title: 'Gặp lỗi khi chạy', badgeClass: 'failed status-error' },
-};
+function getNodeStatusMeta(lang: AppLanguage): Record<NodeVisualState, { label: string; title: string; badgeClass: string }> {
+  if (lang === 'en') {
+    return {
+      running: { label: 'Running', title: 'Generating media', badgeClass: 'running status-running' },
+      success: { label: 'Done', title: 'Completed', badgeClass: 'completed status-success' },
+      cache: { label: 'Cache', title: 'Reused cached result', badgeClass: 'cache status-cache' },
+      queued: { label: 'Queued', title: 'Queued for execution', badgeClass: 'queued status-queued' },
+      skipped: { label: 'Skipped', title: 'Step skipped', badgeClass: 'skipped status-skipped' },
+      error: { label: 'Error', title: 'Failed during execution', badgeClass: 'failed status-error' },
+    };
+  }
+  return {
+    running: { label: 'Đang tạo', title: 'Đang tạo media', badgeClass: 'running status-running' },
+    success: { label: 'Hoàn tất', title: 'Đã hoàn tất', badgeClass: 'completed status-success' },
+    cache: { label: 'Cache', title: 'Dùng kết quả từ Cache', badgeClass: 'cache status-cache' },
+    queued: { label: 'Đang chờ', title: 'Đang chờ tới lượt', badgeClass: 'queued status-queued' },
+    skipped: { label: 'Bỏ qua', title: 'Đã bỏ qua bước này', badgeClass: 'skipped status-skipped' },
+    error: { label: 'Lỗi', title: 'Gặp lỗi khi chạy', badgeClass: 'failed status-error' },
+  };
+}
 
 const DEFAULT_VIDEO_MODELS = ['Omni 1.2 Flash', 'Veo 3.1 - Lite'];
-const DEFAULT_IMAGE_MODELS = ['🍌 Nano Banana Pro', '🍌 Nano Banana 2', '🍌 Nano Banana 2 Lite'];
+const DEFAULT_IMAGE_MODELS = ['🍌 Nano Banana 2', '🍌 Nano Banana 2 Lite', '🍌 Nano Banana Pro'];
 const DEFAULT_VIDEO_RATIOS = ['16:9', '9:16'];
 const DEFAULT_IMAGE_RATIOS = ['16:9', '4:3', '1:1', '3:4', '9:16'];
 const DEFAULT_VIDEO_RESOLUTIONS = ['720p', '360p'];
 const AVAILABLE_BATCH_OPTIONS = ['1', '2', '3', '4'].map((b) => ({ value: b, label: `x${b}` }));
-const IMAGE_INDEX_OPTIONS = [0, 1, 2, 3].map((index) => ({ value: String(index), label: `Ảnh ${index + 1}` }));
-const GEMINI_STYLE_OPTIONS = [
-  { value: 'AUTO', label: 'Tự động' },
-  { value: 'CINEMATIC', label: 'Điện ảnh' },
-  { value: 'ANIME', label: 'Anime / Manga' },
-  { value: 'PHOTOREALISTIC', label: 'Ảnh chụp thật' },
-];
-const CONCAT_FPS_OPTIONS = [24, 25, 30, 60].map(fps => ({ value: String(fps), label: fps + ' FPS' }));
-const CONCAT_TRANSITION_OPTIONS = [
-  { value: 'crossfade', label: 'Mờ chồng (0.5s)' },
-  { value: 'crossfade_1s', label: 'Mờ chồng (1.0s)' },
-  { value: 'cut', label: 'Cắt thẳng' },
-];
-const STORYBOARD_GRID_OPTIONS = [
-  { value: '3x3', label: 'Cửu cung (3x3 · 9 cảnh)' },
-  { value: '2x2', label: 'Lưới 4 ô (2x2 · 4 cảnh)' },
-];
-const CLEAN_BORDERS_OPTIONS = [
-  { value: 'true', label: 'Bật khử viền' },
-  { value: 'false', label: 'Giữ nguyên viền' },
-];
-const VIDEO_UPSCALE_OPTIONS = VIDEO_UPSCALE_RESOLUTIONS.map((value) => ({
-  value,
-  label: value === '4K' ? '4K UHD (Ultra)' : value === '1080p' ? '1080p FHD' : value === '720p' ? '720p (Bản gốc)' : '270p GIF',
-}));
-const IMAGE_UPSCALE_OPTIONS = [
-  { value: '1K', label: '1K (Bản gốc)' },
-  { value: '2K', label: 'Nâng cấp 2K' },
-  { value: '4K', label: 'Nâng cấp 4K (Ultra)' },
-];
+const CONCAT_FPS_OPTIONS = [24, 25, 30, 60].map((fps) => ({ value: String(fps), label: `${fps} FPS` }));
+
+function getImageIndexOptions(lang: AppLanguage) {
+  return [0, 1, 2, 3].map((index) => ({
+    value: String(index),
+    label: lang === 'en' ? `Image ${index + 1}` : `Ảnh ${index + 1}`,
+  }));
+}
+
+function getGeminiStyleOptions(lang: AppLanguage) {
+  return lang === 'en'
+    ? [
+      { value: 'AUTO', label: 'Auto' },
+      { value: 'CINEMATIC', label: 'Cinematic' },
+      { value: 'ANIME', label: 'Anime / Manga' },
+      { value: 'PHOTOREALISTIC', label: 'Photorealistic' },
+    ]
+    : [
+      { value: 'AUTO', label: 'Tự động' },
+      { value: 'CINEMATIC', label: 'Điện ảnh' },
+      { value: 'ANIME', label: 'Anime / Manga' },
+      { value: 'PHOTOREALISTIC', label: 'Ảnh chụp thật' },
+    ];
+}
+
+function getConcatTransitionOptions(lang: AppLanguage) {
+  return lang === 'en'
+    ? [
+      { value: 'crossfade', label: 'Crossfade (0.5s)' },
+      { value: 'crossfade_1s', label: 'Crossfade (1.0s)' },
+      { value: 'cut', label: 'Hard Cut' },
+    ]
+    : [
+      { value: 'crossfade', label: 'Mờ chồng (0.5s)' },
+      { value: 'crossfade_1s', label: 'Mờ chồng (1.0s)' },
+      { value: 'cut', label: 'Cắt thẳng' },
+    ];
+}
+
+function getStoryboardGridOptions(lang: AppLanguage) {
+  return lang === 'en'
+    ? [
+      { value: '3x3', label: '3x3 Grid (9 shots)' },
+      { value: '2x2', label: '2x2 Grid (4 shots)' },
+    ]
+    : [
+      { value: '3x3', label: 'Cửu cung (3x3 · 9 cảnh)' },
+      { value: '2x2', label: 'Lưới 4 ô (2x2 · 4 cảnh)' },
+    ];
+}
+
+function getCleanBordersOptions(lang: AppLanguage) {
+  return lang === 'en'
+    ? [
+      { value: 'true', label: 'Remove borders' },
+      { value: 'false', label: 'Keep borders' },
+    ]
+    : [
+      { value: 'true', label: 'Bật khử viền' },
+      { value: 'false', label: 'Giữ nguyên viền' },
+    ];
+}
+
+function getVideoUpscaleOptions(lang: AppLanguage) {
+  return VIDEO_UPSCALE_RESOLUTIONS.map((value) => ({
+    value,
+    label: value === '4K'
+      ? '4K UHD (Ultra)'
+      : value === '1080p'
+        ? '1080p FHD'
+        : value === '720p'
+          ? (lang === 'en' ? '720p (Original)' : '720p (Bản gốc)')
+          : '270p GIF',
+  }));
+}
+
+function getImageUpscaleOptions(lang: AppLanguage) {
+  return lang === 'en'
+    ? [
+      { value: '1K', label: '1K (Original)' },
+      { value: '2K', label: 'Upscale 2K' },
+      { value: '4K', label: 'Upscale 4K (Ultra)' },
+    ]
+    : [
+      { value: '1K', label: '1K (Bản gốc)' },
+      { value: '2K', label: 'Nâng cấp 2K' },
+      { value: '4K', label: 'Nâng cấp 4K (Ultra)' },
+    ];
+}
+
+const MEDIA_SETTINGS_LABEL_EN: Record<string, string> = {
+  'Nguồn': 'Source',
+  'Trạng thái': 'Status',
+  'Thao tác': 'Action',
+  'Tệp': 'File',
+  'Media': 'Media',
+  'Dự án': 'Project',
+  'Loại': 'Type',
+  'Nguồn gốc': 'Provenance',
+};
+
+const MEDIA_SETTINGS_VALUE_EN: Record<string, string> = {
+  'Trống': 'Empty',
+  'Kéo ảnh vào đây / Chọn tệp': 'Drop image here / Choose file',
+  'Tệp cục bộ': 'Local file',
+  'Sẵn sàng tải lên': 'Ready to upload',
+  'Media nhà cung cấp': 'Provider media',
+  'Đã tải lên': 'Uploaded',
+  'Chưa gán': 'Unassigned',
+  'Chọn media Flow có sẵn': 'Choose existing Flow media',
+  'Media Flow có sẵn': 'Existing Flow media',
+  'Chưa tin cậy': 'Untrusted',
+};
+
+const MANUAL_MEDIA_ERROR_EN: Record<string, string> = {
+  'Nhập mediaId của ảnh hoặc video Google Flow trước khi liên kết.': 'Enter the Google Flow image or video mediaId before linking.',
+  'Nhập projectId gốc của media trước khi liên kết.': 'Enter the source projectId of the media before linking.',
+  'Không thể liên kết media.': 'Could not link media.',
+};
 
 function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
+  const { lang, t } = useLanguage();
   const result = React.useMemo(() => inferredResult(data), [data]);
   const mediaMetaSummary = React.useMemo(() => {
     if (!['uploadImage', 'imageInput', 'videoInput', 'mediaInput'].includes(data.kind)) return '';
     return mediaNodeSettingsRows({ kind: data.kind, status: data.status, config: data.config, result })
-      .map((row) => `${row.label}: ${row.value}`)
+      .map((row) => {
+        const label = lang === 'en' ? (MEDIA_SETTINGS_LABEL_EN[row.label] ?? row.label) : row.label;
+        const value = lang === 'en' ? (MEDIA_SETTINGS_VALUE_EN[row.value] ?? row.value) : row.value;
+        return `${label}: ${value}`;
+      })
       .join(' · ');
-  }, [data.kind, data.status, data.config, result]);
+  }, [data.kind, data.status, data.config, result, lang]);
   const expectedBatchCount = data.kind === 't2i' ? parseBatchCount(data.config.batchCount) : 1;
   const rawBatchImages = (data.runReceipt as { outputs?: { images?: unknown } } | undefined)?.outputs?.images;
   const batchImages = data.kind === 't2i' && data.status === 'success' && expectedBatchCount > 1
@@ -686,7 +798,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               : shouldShowProviderSuccessBadge({ status: data.status, mediaId: result?.mediaId })
                 ? 'success'
                 : null;
-  const nodeStatusMeta = NODE_STATUS_META;
+  const nodeStatusMeta = React.useMemo(() => getNodeStatusMeta(lang), [lang]);
   const configuredPreviewAspect = (shortAspect(data.config.aspectRatio) || '16:9').replace(':', ' / ');
   const [detectedAspect, setDetectedAspect] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -702,20 +814,20 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     && !['videoInput', 'mediaInput', 'download'].includes(data.kind);
   const hasConfiguredMedia = Boolean(data.config.mediaId || result?.mediaId);
   const emptyMediaCopy = result?.type === 'video' && result?.mediaId
-    ? 'Video đã tạo'
+    ? t('Video đã tạo', 'Video generated')
     : data.kind === 'videoInput'
-      ? (hasConfiguredMedia ? 'Đã chọn video' : 'Chưa chọn video')
+      ? (hasConfiguredMedia ? t('Đã chọn video', 'Video selected') : t('Chưa chọn video', 'No video selected'))
       : data.kind === 'imageInput'
-        ? (hasConfiguredMedia ? 'Đã chọn ảnh' : 'Chưa chọn ảnh')
+        ? (hasConfiguredMedia ? t('Đã chọn ảnh', 'Image selected') : t('Chưa chọn ảnh', 'No image selected'))
         : ['download', 'mediaInput'].includes(data.kind)
-          ? (hasConfiguredMedia ? 'Đã chọn media' : 'Chưa có media')
+          ? (hasConfiguredMedia ? t('Đã chọn media', 'Media selected') : t('Chưa có media', 'No media yet'))
           : isGeneratingMedia
             ? isVideoNode
-              ? 'Đang tạo video… (có thể mất vài phút)'
-              : 'Đang tạo ảnh…'
+              ? t('Đang tạo video… (có thể mất vài phút)', 'Generating video… (may take a few minutes)')
+              : t('Đang tạo ảnh…', 'Generating image…')
             : isVideoNode
-              ? 'Chưa có video'
-              : 'Chưa có ảnh';
+              ? t('Chưa có video', 'No video yet')
+              : t('Chưa có ảnh', 'No image yet');
   const portTop = (index: number, count: number): string => {
     if (count <= 1) return '50%';
     if (isCollapsed) {
@@ -940,12 +1052,14 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
             }));
           }}
         >
-          {PROVIDER_MEDIA_CTA}
+          {t(PROVIDER_MEDIA_CTA, 'Choose existing Flow media')}
         </button>
         {mediaPickerOpen ? (
           <div className="provider-media-picker" onMouseDown={(e) => e.stopPropagation()}>
             {verifiedMedia.length === 0 ? (
-              <span className="provider-media-empty">Chưa có media Flow đã xác minh trên graph này.</span>
+              <span className="provider-media-empty">
+                {t('Chưa có media Flow đã xác minh trên graph này.', 'No verified Flow media on this graph yet.')}
+              </span>
             ) : verifiedMedia.map((item) => (
               <button
                 key={`${item.sourceNodeId}-${item.mediaId}`}
@@ -975,14 +1089,14 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
             ))}
             <input
               className="provider-media-field"
-              aria-label="Mã media"
+              aria-label={t('Mã media', 'Media ID')}
               placeholder="mediaId"
               value={manualMediaId}
               onChange={(e) => { setManualMediaId(e.target.value); setManualMediaError(''); }}
             />
             <input
               className="provider-media-field"
-              aria-label="Mã dự án Google Flow"
+              aria-label={t('Mã dự án Google Flow', 'Google Flow Project ID')}
               placeholder="projectId"
               value={manualProjectId}
               onChange={(e) => { setManualProjectId(e.target.value); setManualMediaError(''); }}
@@ -998,9 +1112,13 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               className="provider-media-cta"
               onClick={(e) => { e.stopPropagation(); submitManualProviderMedia(); }}
             >
-              Liên kết media
+              {t('Liên kết media', 'Link media')}
             </button>
-            {manualMediaError ? <p className="provider-media-bind-error" role="alert">{manualMediaError}</p> : null}
+            {manualMediaError ? (
+              <p className="provider-media-bind-error" role="alert">
+                {lang === 'en' ? (MANUAL_MEDIA_ERROR_EN[manualMediaError] ?? manualMediaError) : manualMediaError}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -1032,8 +1150,14 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           </span>
           {(() => {
             const cardTitle = data.kind === 'download'
-              ? (result?.type === 'image' ? 'Xuất ảnh' : result?.type === 'video' ? 'Xuất video' : 'Xuất media')
-              : (data.title || data.kind);
+              ? (
+                result?.type === 'image'
+                  ? t('Xuất ảnh', 'Export Image')
+                  : result?.type === 'video'
+                    ? t('Xuất video', 'Export Video')
+                    : t('Xuất media', 'Export Media')
+              )
+              : getNodeDisplayTitle(data.kind, data.title, lang);
             return (
               <strong className="card-title" title={cardTitle} style={ELLIPSIS_TRUNCATE_STYLE}>
                 {cardTitle}
@@ -1043,13 +1167,24 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           {(data.kind === 'imageWatermarkRemove' || data.kind === 'videoWatermarkRemove') && result?.watermarkStatus === 'unchanged' ? (
             <span
               className="node-experimental-badge"
-              title={result.watermarkReason || (data.kind === 'videoWatermarkRemove' ? 'Video gốc không thay đổi' : 'Ảnh gốc không thay đổi')}
+              title={
+                result.watermarkReason || (
+                  data.kind === 'videoWatermarkRemove'
+                    ? t('Video gốc không thay đổi', 'Original video unchanged')
+                    : t('Ảnh gốc không thay đổi', 'Original image unchanged')
+                )
+              }
             >
-              {data.kind === 'videoWatermarkRemove' ? 'Giữ video gốc' : 'Giữ ảnh gốc'}
+              {data.kind === 'videoWatermarkRemove' ? t('Giữ video gốc', 'Original kept') : t('Giữ ảnh gốc', 'Original kept')}
             </span>
           ) : null}
           {capabilityFor(data.kind).experimental ? (
-            <span className="node-experimental-badge" title="Chưa xác minh hoàn chỉnh trên runtime thực tế">Thử nghiệm</span>
+            <span
+              className="node-experimental-badge"
+              title={t('Chưa xác minh hoàn chỉnh trên runtime thực tế', 'Not fully verified on live runtime')}
+            >
+              {t('Thử nghiệm', 'Experimental')}
+            </span>
           ) : null}
         </div>
 
@@ -1058,7 +1193,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
             <span
               className={`badge-stitch ${nodeStatusMeta[nodeVisualState].badgeClass}`}
               title={nodeStatusMeta[nodeVisualState].title}
-              aria-label={`Trạng thái: ${nodeStatusMeta[nodeVisualState].label}`}
+              aria-label={t('Trạng thái: {label}', 'Status: {label}', { label: nodeStatusMeta[nodeVisualState].label })}
             >
               {nodeVisualState === 'running' ? <Loader2 size={11} className="node-status-spin" aria-hidden="true" /> : null}
               {nodeVisualState === 'success' ? <CheckCircle2 size={11} aria-hidden="true" /> : null}
@@ -1078,8 +1213,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               e.stopPropagation();
               setIsCollapsed((prev) => !prev);
             }}
-            title={isCollapsed ? 'Mở rộng cấu hình' : 'Thu gọn node'}
-            aria-label={isCollapsed ? 'Mở rộng cấu hình' : 'Thu gọn node'}
+            title={isCollapsed ? t('Mở rộng cấu hình', 'Expand settings') : t('Thu gọn node', 'Collapse node')}
+            aria-label={isCollapsed ? t('Mở rộng cấu hình', 'Expand settings') : t('Thu gọn node', 'Collapse node')}
             aria-expanded={!isCollapsed}
           >
             <ChevronDown size={11} className={`collapse-arrow ${isCollapsed ? 'is-collapsed' : ''}`} aria-hidden="true" />
@@ -1089,19 +1224,30 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
       </div>
 
       {/* Dedicated drag contact kept outside clipped top chrome so its hit target stays intact. */}
-      <div className="node-drag-point" title="Kéo để di chuyển node" aria-label="Kéo để di chuyển node" />
+      <div
+        className="node-drag-point"
+        title={t('Kéo để di chuyển node', 'Drag to move node')}
+        aria-label={t('Kéo để di chuyển node', 'Drag to move node')}
+      />
 
       {/* Dòng lỗi thân thiện: hiện khi node thất bại (ẩn gọn khi thẻ ở chế độ thu gọn Compact). */}
-      {!isCollapsed && data.status === 'failed' && (data.errorMessage || data.errorCode) ? (() => {
+      {!isCollapsed && data.status === 'failed' ? (() => {
         const fe = friendlyError(data.errorMessage, data.errorCode);
         return (
-          <div className="node-error-banner nodrag nopan" role="alert">
+          <div
+            className="node-error-banner nodrag nopan"
+            role="alert"
+            onMouseDown={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
             <span className="node-error-text">{fe.message}</span>
             <div className="node-error-actions">
               {fe.action && fe.actionLabel ? (
                 <button
                   type="button"
                   className="node-error-action nodrag nopan"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     runErrorAction(fe.action!);
@@ -1114,6 +1260,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 <button
                   type="button"
                   className="node-error-action is-secondary nodrag nopan"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     runErrorAction(fe.secondaryAction!);
@@ -1125,16 +1273,18 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               <button
                 type="button"
                 className="node-error-detail-toggle nodrag nopan"
+                onMouseDown={(e) => e.stopPropagation()}
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={(e) => { e.stopPropagation(); setShowErrorDetail((v) => !v); }}
                 aria-expanded={showErrorDetail}
               >
-                {showErrorDetail ? 'Ẩn chi tiết' : 'Chi tiết'}
+                {showErrorDetail ? t('Ẩn chi tiết', 'Hide details') : t('Chi tiết', 'Details')}
               </button>
             </div>
             {showErrorDetail ? (
               <pre className="node-error-raw">
                 {fe.raw}
-                {data.diagnosticId ? `\nMã chẩn đoán: ${data.diagnosticId}` : ''}
+                {data.diagnosticId ? `\n${t('Mã chẩn đoán', 'Diagnostic ID')}: ${data.diagnosticId}` : ''}
               </pre>
             ) : null}
           </div>
@@ -1147,12 +1297,15 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           isEditingPrompt ? (
             <textarea
               ref={promptInputRef}
-              aria-label="Nội dung prompt"
+              aria-label={t('Nội dung prompt', 'Prompt content')}
               className="prompt-textarea nodrag nopan"
               autoFocus
               rows={3}
               value={promptDraft}
-              placeholder="Nhập nội dung mô tả prompt tại đây (hỗ trợ tự chỉnh cấu hình: 16:9, 9:16, 8s, 4K, x2, Veo Lite...)"
+              placeholder={t(
+                'Nhập nội dung mô tả prompt tại đây (hỗ trợ tự chỉnh cấu hình: 16:9, 9:16, 8s, 4K, x2, Veo Lite...)',
+                'Enter your prompt here (auto-parses settings: 16:9, 9:16, 8s, 4K, x2, Veo Lite...)',
+              )}
               onChange={(e) => {
                 const newPrompt = e.target.value;
                 setPromptDraft(newPrompt);
@@ -1178,14 +1331,17 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 }
               }}
               onMouseDown={(e) => e.stopPropagation()}
-              title="Nhập prompt sáng tạo (Bấm ra ngoài hoặc Esc để kết thúc nhập)"
+              title={t(
+                'Nhập prompt sáng tạo (Bấm ra ngoài hoặc Esc để kết thúc nhập)',
+                'Enter creative prompt (click outside or press Esc to finish)',
+              )}
             />
           ) : (
             <div
               className="prompt-display-view"
               role="button"
               tabIndex={0}
-              aria-label="Chỉnh sửa nội dung prompt"
+              aria-label={t('Chỉnh sửa nội dung prompt', 'Edit prompt content')}
               onKeyDown={(e) => {
                 if (isImeComposing(e)) return;
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -1202,7 +1358,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 e.stopPropagation();
                 setIsEditingPrompt(true);
               }}
-              title="Click hoặc Double-click để chỉnh sửa prompt. Kéo thả để di chuyển node."
+              title={t(
+                'Click hoặc Double-click để chỉnh sửa prompt. Kéo thả để di chuyển node.',
+                'Click or double-click to edit prompt. Drag to move node.',
+              )}
               style={{
                 minHeight: '68px',
                 maxHeight: '120px',
@@ -1224,7 +1383,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 <span>{data.config.prompt}</span>
               ) : (
                 <span style={{ opacity: 0.45, fontStyle: 'italic' }}>
-                  Nhấp vào đây để soạn thảo câu lệnh prompt...
+                  {t('Nhấp vào đây để soạn thảo câu lệnh prompt...', 'Click here to write your prompt...')}
                 </span>
               )}
             </div>
@@ -1233,7 +1392,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           /* Specialized UI cho Gemini Enhance: Text Box hiển thị prompt điện ảnh đã mở rộng (Read-only output) */
           <div className="gemini-enhance-body">
             <div className="gemini-text-header">
-              <span className="gemini-badge">Prompt Điện Ảnh (8K)</span>
+              <span className="gemini-badge">{t('Prompt Điện Ảnh (8K)', 'Cinematic Prompt (8K)')}</span>
               {(data.result as any)?.text && (
                 <button
                   type="button"
@@ -1242,15 +1401,18 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     e.stopPropagation();
                     void navigator.clipboard?.writeText((data.result as any).text || '').catch(() => {});
                   }}
-                  title="Sao chép prompt đã mở rộng"
+                  title={t('Sao chép prompt đã mở rộng', 'Copy enhanced prompt')}
                 >
-                  <Copy size={11} aria-hidden="true" /> Sao chép
+                  <Copy size={11} aria-hidden="true" /> {t('Sao chép', 'Copy')}
                 </button>
               )}
             </div>
             <div
               className="gemini-display-view"
-              title="Kéo thả để di chuyển node. Bấm Sao chép để sao chép prompt đã mở rộng."
+              title={t(
+                'Kéo thả để di chuyển node. Bấm Sao chép để sao chép prompt đã mở rộng.',
+                'Drag to move node. Click Copy to copy the enhanced prompt.',
+              )}
               style={{
                 minHeight: '68px',
                 maxHeight: '120px',
@@ -1274,7 +1436,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 <span>{data.config.prompt}</span>
               ) : (
                 <span style={{ opacity: 0.45, fontStyle: 'italic' }}>
-                  Đang đợi input prompt từ node trước để viết lại...
+                  {t('Đang đợi input prompt từ node trước để viết lại...', 'Waiting for input prompt from upstream node to enhance...')}
                 </span>
               )}
             </div>
@@ -1294,7 +1456,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               ) : (
                 <div className="placeholder-art empty-media-well" aria-hidden="true">
                   <div className="empty-media-glyph" />
-                  <span className="empty-media-copy">Chưa có ảnh</span>
+                  <span className="empty-media-copy">{t('Chưa có ảnh', 'No image yet')}</span>
                 </div>
               )}
               {data.config.characterId ? (
@@ -1321,10 +1483,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   activeId={activeComboboxId}
                   onToggle={setGlobalComboboxId}
                   wrapClass="res-wrap"
-                  title="Chọn ảnh trong lô"
-                  label="Thứ tự ảnh"
+                  title={t('Chọn ảnh trong lô', 'Select image from batch')}
+                  label={t('Thứ tự ảnh', 'Image Index')}
                   value={data.config.index ?? '0'}
-                  options={IMAGE_INDEX_OPTIONS}
+                  options={getImageIndexOptions(lang)}
                   onChange={(value) => dispatchUpdate('index', value)}
                 />
               </div>
@@ -1335,7 +1497,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 </span>
                 <input
                   type="number"
-                  aria-label="Thời gian chờ (giây)"
+                  aria-label={t('Thời gian chờ (giây)', 'Delay duration (seconds)')}
                   step="0.5"
                   min="0"
                   className="delay-input-box nodrag nopan"
@@ -1359,16 +1521,16 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     setIsEditingDelay(false);
                     commitDelayDraft(delayDraftRef.current);
                   }}
-                  title="Thời gian chờ (giây)"
+                  title={t('Thời gian chờ (giây)', 'Delay duration (seconds)')}
                 />
                 <span className="delay-unit" style={{ flexShrink: 0, ...TABULAR_NUMS_STYLE }}>s</span>
               </div>
             ) : data.kind === 'note' ? (
               <div className="compact-note-body">
                 <textarea
-                  aria-label="Nội dung ghi chú"
+                  aria-label={t('Nội dung ghi chú', 'Note content')}
                   className="note-text-area nodrag nopan"
-                  placeholder="Ghi chú công việc..."
+                  placeholder={t('Ghi chú công việc...', 'Workflow notes...')}
                   value={displayedNote}
                   onFocus={() => {
                     const current = data.config.note ?? '';
@@ -1409,7 +1571,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 <button
                   type="button"
                   className="cancel-action-btn"
-                  title="Hủy bỏ tác vụ sinh đang chạy"
+                  title={t('Hủy bỏ tác vụ sinh đang chạy', 'Cancel running generation task')}
                   onClick={() => {
                     try {
                       if (typeof (window as any).studioRuntime?.cancel === 'function') {
@@ -1419,12 +1581,12 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     } catch { }
                   }}
                 >
-                  <span>Hủy tác vụ</span>
+                  <span>{t('Hủy tác vụ', 'Cancel task')}</span>
                 </button>
               </div>
             ) : (
               <div className="compact-utility-body">
-                <span className="utility-label">{data.title || data.kind}</span>
+                <span className="utility-label">{getNodeDisplayTitle(data.kind, data.title, lang)}</span>
               </div>
             )}
           </div>
@@ -1481,7 +1643,13 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 {recoveredVideoUrl || result?.previewUrl ? (
                   <div className={`player-overlay ${isPlaying ? 'is-playing' : ''}`} onClick={togglePlay}>
                     {!isPlaying && (
-                      <button type="button" className="play-button-glass" onClick={togglePlay} title="Phát video" aria-label="Phát video">
+                      <button
+                        type="button"
+                        className="play-button-glass"
+                        onClick={togglePlay}
+                        title={t('Phát video', 'Play video')}
+                        aria-label={t('Phát video', 'Play video')}
+                      >
                         <Play size={18} fill="white" aria-hidden="true" />
                       </button>
                     )}
@@ -1489,8 +1657,13 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                       <span className="timestamp" role="status" style={TABULAR_NUMS_STYLE}>
                         {formatPlayerTimestamp(playbackClock.current, playbackClock.duration)}
                       </span>
-                      <button type="button" className="expand-icon nodrag nopan" onClick={handleOpenClick}
-                        title="Toàn màn hình" aria-label="Mở video toàn màn hình">
+                      <button
+                        type="button"
+                        className="expand-icon nodrag nopan"
+                        onClick={handleOpenClick}
+                        title={t('Toàn màn hình', 'Fullscreen')}
+                        aria-label={t('Mở video toàn màn hình', 'Open video fullscreen')}
+                      >
                         <Maximize2 size={11} aria-hidden="true" />
                       </button>
                     </div>
@@ -1504,7 +1677,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                       disabled={recoveryStatus === 'recovering'}
                       onClick={(e) => { e.stopPropagation(); void recoverPlayback(true); }}
                     >
-                      {recoveryStatus === 'recovering' ? 'Đang tải video…' : 'Xem video'}
+                      {recoveryStatus === 'recovering' ? t('Đang tải video…', 'Loading video…') : t('Xem video', 'View video')}
                     </button>
                   </div>
                 ) : null}
@@ -1537,8 +1710,12 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 }}
               >
                 {hasValidBatchImages ? (
-                  <div className="batch-image-result nodrag nopan" aria-label={`${batchImages.length} ảnh đã tạo`} style={{ minWidth: 0, ...TABULAR_NUMS_STYLE }}>
-                    <strong>{batchImages.length} ảnh</strong>
+                  <div
+                    className="batch-image-result nodrag nopan"
+                    aria-label={t('{count} ảnh đã tạo', '{count} generated images', { count: batchImages.length })}
+                    style={{ minWidth: 0, ...TABULAR_NUMS_STYLE }}
+                  >
+                    <strong>{t('{count} ảnh', '{count} images', { count: batchImages.length })}</strong>
                     {batchImages.map((item, index) => (
                       <div
                         key={`${item.value!.mediaId}-${index}`}
@@ -1549,7 +1726,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                         Image {index + 1} · {item.value!.mediaId!.slice(0, 8)}…
                       </div>
                     ))}
-                    <span>Nối cổng Images với Select Image để chọn ảnh.</span>
+                    <span>{t('Nối cổng Images với Select Image để chọn ảnh.', 'Connect the Images port to Select Image to pick one.')}</span>
                   </div>
                 ) : data.kind === 'storyboardSplit' && result?.shotPreviews && result.shotPreviews.length > 1 ? (
                   <div className="storyboard-shot-grid-shell nodrag nopan">
@@ -1578,7 +1755,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                       ))}
                     </div>
                     <span className="storyboard-shot-grid-caption">
-                      {result.shotPreviews.length} khung cảnh đã tách · lưới {data.config.gridFormat || '3x3'}
+                      {t('{count} khung cảnh đã tách · lưới {grid}', '{count} shots split · {grid} grid', {
+                        count: result.shotPreviews.length,
+                        grid: data.config.gridFormat || '3x3',
+                      })}
                     </span>
                   </div>
                 ) : result?.previewUrl || result?.mediaId ? (
@@ -1586,14 +1766,14 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     src={result.previewUrl || ''}
                     mediaId={result.mediaId}
                     projectId={result.projectId || data.config.projectId}
-                    alt="Ảnh xem trước"
+                    alt={t('Ảnh xem trước', 'Preview image')}
                     onAspectDetected={setDetectedAspect}
                   />
                 ) : (
                   <div className="placeholder-art empty-media-well">
                     {isUploadImage ? (
                       <div className="upload-drop-cta nodrag nopan">
-                        <span className="empty-media-copy">{UPLOAD_DROP_COPY}</span>
+                        <span className="empty-media-copy">{t(UPLOAD_DROP_COPY, 'Drop image here')}</span>
                         <button
                           type="button"
                           className="upload-browse-btn"
@@ -1602,7 +1782,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                             fileInputRef.current?.click();
                           }}
                         >
-                          {UPLOAD_BROWSE_COPY}
+                          {t(UPLOAD_BROWSE_COPY, 'Choose file')}
                         </button>
                       </div>
                     ) : (
@@ -1619,7 +1799,9 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                     >
                       {data.config.fileName || result?.fileName || 'image'}
                     </span>
-                    <span className="upload-ready-status" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>{UPLOAD_READY_COPY}</span>
+                    <span className="upload-ready-status" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                      {t(UPLOAD_READY_COPY, 'Ready to upload')}
+                    </span>
                   </div>
                 ) : null}
                 {renderProviderMediaHud()}
@@ -1658,10 +1840,10 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           {isDownload ? (
             <div className="download-actions-toolbar">
               <button type="button" className="btn-stitch-primary" onClick={handleDownloadClick}>
-                <Download size={13} aria-hidden="true" /> Tải xuống
+                <Download size={13} aria-hidden="true" /> {t('Tải xuống', 'Download')}
               </button>
               <button type="button" className="btn-stitch-secondary" onClick={handleOpenClick}>
-                <ExternalLink size={12} aria-hidden="true" /> Mở
+                <ExternalLink size={12} aria-hidden="true" /> {t('Mở', 'Open')}
               </button>
             </div>
           ) : isGemini ? (
@@ -1672,7 +1854,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 activeId={activeComboboxId}
                 onToggle={setGlobalComboboxId}
                 wrapClass="model-wrap"
-                title="Chọn Model AI Gateway"
+                title={t('Chọn Model AI Gateway', 'Select AI Gateway model')}
                 label="Model"
                 icon={<Box size={11} className="model-icon" aria-hidden="true" />}
                 value={data.config.model || 'cx/gpt-5.6-luna'}
@@ -1686,11 +1868,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 activeId={activeComboboxId}
                 onToggle={setGlobalComboboxId}
                 wrapClass="aspect-wrap"
-                title="Phong cách AI"
-                label="Phong cách"
+                title={t('Phong cách AI', 'AI Style')}
+                label={t('Phong cách', 'Style')}
                 icon={<Sparkles size={10} aria-hidden="true" />}
                 value={data.config.style || 'AUTO'}
-                options={GEMINI_STYLE_OPTIONS}
+                options={getGeminiStyleOptions(lang)}
                 onChange={(val) => dispatchUpdate('style', val)}
               />
             </div>
@@ -1702,11 +1884,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 activeId={activeComboboxId}
                 onToggle={setGlobalComboboxId}
                 wrapClass="res-wrap"
-                title="Kiểu chuyển cảnh giữa các clip"
-                label="Chuyển cảnh"
+                title={t('Kiểu chuyển cảnh giữa các clip', 'Transition between clips')}
+                label={t('Chuyển cảnh', 'Transition')}
                 icon={<Maximize2 size={10} aria-hidden="true" />}
                 value={data.config.transition || 'crossfade'}
-                options={CONCAT_TRANSITION_OPTIONS}
+                options={getConcatTransitionOptions(lang)}
                 onChange={(val) => dispatchUpdate('transition', val)}
               />
               <CustomCombobox
@@ -1714,8 +1896,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 activeId={activeComboboxId}
                 onToggle={setGlobalComboboxId}
                 wrapClass="res-wrap"
-                title="Tốc độ khung hình xuất trong Chrome; 60 FPS lấy mẫu lại khung hình nguồn, không nội suy AI"
-                label="FPS đầu ra"
+                title={t(
+                  'Tốc độ khung hình xuất trong Chrome; 60 FPS lấy mẫu lại khung hình nguồn, không nội suy AI',
+                  'Export frame rate in Chrome; 60 FPS resamples source frames without AI interpolation',
+                )}
+                label={t('FPS đầu ra', 'Output FPS')}
                 icon={<Maximize2 size={10} aria-hidden="true" />}
                 value={String(data.config.fps || '30')}
                 options={CONCAT_FPS_OPTIONS}
@@ -1730,11 +1915,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 activeId={activeComboboxId}
                 onToggle={setGlobalComboboxId}
                 wrapClass="res-wrap"
-                title="Định dạng lưới cửu cung"
-                label="Lưới"
+                title={t('Định dạng lưới cửu cung', 'Storyboard grid format')}
+                label={t('Lưới', 'Grid')}
                 icon={<Crop size={10} aria-hidden="true" />}
                 value={data.config.gridFormat || '3x3'}
-                options={STORYBOARD_GRID_OPTIONS}
+                options={getStoryboardGridOptions(lang)}
                 onChange={(val) => dispatchUpdate('gridFormat', val)}
               />
               <CustomCombobox
@@ -1742,11 +1927,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 activeId={activeComboboxId}
                 onToggle={setGlobalComboboxId}
                 wrapClass="res-wrap"
-                title="Tự động lọc viền chia ô"
-                label="Khử viền"
+                title={t('Tự động lọc viền chia ô', 'Auto-remove grid divider borders')}
+                label={t('Khử viền', 'Clean borders')}
                 icon={<Maximize2 size={10} aria-hidden="true" />}
                 value={data.config.cleanBorders || 'true'}
-                options={CLEAN_BORDERS_OPTIONS}
+                options={getCleanBordersOptions(lang)}
                 onChange={(val) => dispatchUpdate('cleanBorders', val)}
               />
             </div>
@@ -1758,11 +1943,11 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 activeId={activeComboboxId}
                 onToggle={setGlobalComboboxId}
                 wrapClass="res-wrap"
-                title="Độ phân giải mục tiêu"
-                label="Độ phân giải"
+                title={t('Độ phân giải mục tiêu', 'Target resolution')}
+                label={t('Độ phân giải', 'Resolution')}
                 icon={<Maximize2 size={10} aria-hidden="true" />}
                 value={data.config.targetResolution || (data.kind === 'videoUpscale' ? '1080p' : '2K')}
-                options={data.kind === 'videoUpscale' ? VIDEO_UPSCALE_OPTIONS : IMAGE_UPSCALE_OPTIONS}
+                options={data.kind === 'videoUpscale' ? getVideoUpscaleOptions(lang) : getImageUpscaleOptions(lang)}
                 onChange={(val) => dispatchUpdate('targetResolution', val)}
               />
             </div>
@@ -1775,7 +1960,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   activeId={activeComboboxId}
                   onToggle={setGlobalComboboxId}
                   wrapClass="model-wrap"
-                  title="Chọn Model AI"
+                  title={t('Chọn Model AI', 'Select AI Model')}
                   label="Model"
                   icon={<Box size={11} className="model-icon" aria-hidden="true" />}
                   value={data.config.model || (data.kind === 't2i' ? '🍌 Nano Banana 2' : 'Omni 1.2 Flash')}
@@ -1790,8 +1975,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   activeId={activeComboboxId}
                   onToggle={setGlobalComboboxId}
                   wrapClass="duration-wrap"
-                  title="Thời lượng video"
-                  label="Thời lượng"
+                  title={t('Thời lượng video', 'Video duration')}
+                  label={t('Thời lượng', 'Duration')}
                   icon={<Clock3 size={10} aria-hidden="true" />}
                   value={data.config.duration || '8 seconds'}
                   options={availableDurations.map((d) => ({ value: d, label: d.replace(' seconds', 's') }))}
@@ -1805,8 +1990,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   activeId={activeComboboxId}
                   onToggle={setGlobalComboboxId}
                   wrapClass="res-wrap"
-                  title="Độ phân giải"
-                  label="Độ phân giải"
+                  title={t('Độ phân giải', 'Resolution')}
+                  label={t('Độ phân giải', 'Resolution')}
                   value={data.config.resolution || '720p'}
                   options={availableResolutions.map((res) => ({ value: res, label: res }))}
                   onChange={(val) => dispatchUpdate('resolution', val)}
@@ -1819,8 +2004,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   activeId={activeComboboxId}
                   onToggle={setGlobalComboboxId}
                   wrapClass="aspect-wrap"
-                  title="Tỷ lệ khung hình"
-                  label="Tỷ lệ"
+                  title={t('Tỷ lệ khung hình', 'Aspect ratio')}
+                  label={t('Tỷ lệ', 'Aspect Ratio')}
                   icon={<Square size={10} aria-hidden="true" />}
                   value={shortAspect(data.config.aspectRatio) || '16:9'}
                   options={availableRatios.map((r) => ({ value: r, label: r }))}
@@ -1834,8 +2019,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   activeId={activeComboboxId}
                   onToggle={setGlobalComboboxId}
                   wrapClass="batch-wrap"
-                  title="Số lượng tạo"
-                  label="Số lượng"
+                  title={t('Số lượng tạo', 'Batch count')}
+                  label={t('Số lượng', 'Count')}
                   value={data.config.batchCount || '1'}
                   options={AVAILABLE_BATCH_OPTIONS}
                   onChange={(val) => dispatchUpdate('batchCount', val)}
@@ -1853,7 +2038,13 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         {visibleInputs.map((port, index) => {
           const top = portTop(index, visibleInputs.length);
           const isPortActive = activePortMenu?.side === 'in' && activePortMenu?.portId === port.id;
-          const portTooltip = `Cổng vào: ${port.label} — ${port.note} (${port.type}) · Kéo để nối dây, nhấn để mở gợi ý`;
+          const portLabel = localizePortLabel(port.label, lang);
+          const portNote = localizePortNote(port.note, lang);
+          const portTooltip = t(
+            'Cổng vào: {label} — {note} ({type}) · Kéo để nối dây, nhấn để mở gợi ý',
+            'Input port: {label} — {note} ({type}) · Drag to connect, click for suggestions',
+            { label: portLabel, note: portNote, type: port.type },
+          );
           return (
             <div
               key={`in-${port.id}`}
@@ -1889,12 +2080,12 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   openPortMenu('in', port.id, e.currentTarget.getBoundingClientRect());
                 }}
                 title={portTooltip}
-                aria-label={`Cổng vào ${port.label} (${port.note})`}
+                aria-label={t('Cổng vào {label} ({note})', 'Input port {label} ({note})', { label: portLabel, note: portNote })}
               >
                 <span className="single-port-center-dot in" />
               </button>
-              <span className="single-port-pill-tag in" title={`${port.label}: ${port.note}`}>
-                {port.label}
+              <span className="single-port-pill-tag in" title={`${portLabel}: ${portNote}`}>
+                {portLabel}
               </span>
             </div>
           );
@@ -1903,7 +2094,13 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         {visibleOutputs.map((port, index) => {
           const top = portTop(index, visibleOutputs.length);
           const isPortActive = activePortMenu?.side === 'out' && activePortMenu?.portId === port.id;
-          const portTooltip = `Cổng ra: ${port.label} — ${port.note} (${port.type}) · Kéo để nối dây, nhấn để mở gợi ý`;
+          const portLabel = localizePortLabel(port.label, lang);
+          const portNote = localizePortNote(port.note, lang);
+          const portTooltip = t(
+            'Cổng ra: {label} — {note} ({type}) · Kéo để nối dây, nhấn để mở gợi ý',
+            'Output port: {label} — {note} ({type}) · Drag to connect, click for suggestions',
+            { label: portLabel, note: portNote, type: port.type },
+          );
           return (
             <div
               key={`out-${port.id}`}
@@ -1914,8 +2111,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
               data-port-type={port.type}
               style={{ top }}
             >
-              <span className="single-port-pill-tag out" title={`${port.label}: ${port.note}`}>
-                {port.label}
+              <span className="single-port-pill-tag out" title={`${portLabel}: ${portNote}`}>
+                {portLabel}
               </span>
               <button
                 type="button"
@@ -1925,7 +2122,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   openPortMenu('out', port.id, e.currentTarget.getBoundingClientRect());
                 }}
                 title={portTooltip}
-                aria-label={`Cổng ra ${port.label} (${port.note})`}
+                aria-label={t('Cổng ra {label} ({note})', 'Output port {label} ({note})', { label: portLabel, note: portNote })}
               >
                 <span className="single-port-center-dot out" />
               </button>
@@ -1958,7 +2155,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
           portId={activePortMenu.portId}
           nodeId={id}
           nodeKind={data.kind}
-          nodeTitle={data.title || data.kind}
+          nodeTitle={getNodeDisplayTitle(data.kind, data.title, lang)}
           position={portMenuPos}
           onClose={() => setActivePortMenu(null)}
           onConnect={(source, sourceHandle, target, targetHandle) => {

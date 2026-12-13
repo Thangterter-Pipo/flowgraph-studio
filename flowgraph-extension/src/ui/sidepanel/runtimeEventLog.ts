@@ -1,3 +1,4 @@
+import { t } from '../i18n/i18n';
 import { runStatusText } from './state';
 
 export type FlowgraphRuntimeEventMessage = {
@@ -11,22 +12,22 @@ export type FlowgraphRuntimeEventMessage = {
 export function formatFlowgraphRuntimeEvent(message: FlowgraphRuntimeEventMessage): string {
   const kind = message.kind ?? '';
   if (kind === 'node:status') {
-    const base = `Nút [${message.nodeId || '?'}]: ${runStatusText(message.status)}`;
+    const base = `${t('Nút', 'Node')} [${message.nodeId || '?'}]: ${runStatusText(message.status)}`;
     if (message.error?.message) {
       return `${base} — ${message.error.message}`;
     }
     return base;
   }
   if (kind === 'node:result') {
-    return `Nút [${message.nodeId || '?'}]: Thành công`;
+    return `${t('Nút', 'Node')} [${message.nodeId || '?'}]: ${t('Thành công', 'Succeeded')}`;
   }
   if (kind === 'run:state') {
-    return `Lượt chạy [${(message.runId || '?').slice(0, 8)}]: ${runStatusText(message.status)}${message.error?.message ? ` — ${message.error.message}` : ''}`;
+    return `${t('Lượt chạy', 'Run')} [${(message.runId || '?').slice(0, 8)}]: ${runStatusText(message.status)}${message.error?.message ? ` — ${message.error.message}` : ''}`;
   }
   if (kind === 'run:error') {
-    return `Lỗi lượt chạy: ${message.error?.message || 'Không có chi tiết lỗi'}`;
+    return `${t('Lỗi lượt chạy', 'Run error')}: ${message.error?.message || t('Không có chi tiết lỗi', 'No error details')}`;
   }
-  return `Sự kiện thực thi: ${kind || 'chưa xác định'}`;
+  return `${t('Sự kiện thực thi', 'Execution event')}: ${kind || t('chưa xác định', 'unknown')}`;
 }
 
 export function shouldRefreshLastRun(message: FlowgraphRuntimeEventMessage): boolean {

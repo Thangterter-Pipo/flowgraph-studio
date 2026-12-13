@@ -46,6 +46,7 @@ function jsonSchemaNodeToZod(node: JsonSchemaNode): z.ZodTypeAny {
         let s = z.string();
         if (node.minLength !== undefined) s = s.min(node.minLength);
         if (node.maxLength !== undefined) s = s.max(node.maxLength);
+        if (node.pattern !== undefined) s = s.regex(new RegExp(node.pattern));
         schema = s;
         break;
       }

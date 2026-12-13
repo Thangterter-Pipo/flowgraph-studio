@@ -1,4 +1,6 @@
 import type { FlowEdge, FlowNode } from './model';
+import { isSafeMediaDisplayUrl } from '../../shared/security';
+import { t } from '../i18n/i18n';
 import type {
   TemplateBlueprintSection,
   VideoTemplateValues,
@@ -119,14 +121,35 @@ const TRANSIENT_TEMPLATE_CONFIG_KEYS = [
 export function sanitizeTemplateNodes(nodes: readonly FlowNode[]): FlowNode[] {
   const cloned: FlowNode[] = JSON.parse(JSON.stringify(nodes));
   return cloned
-    .filter((n) => n && typeof n === 'object' && n.data?.kind !== 'preview')
+    .filter(
+      (n) =>
+        Boolean(n) &&
+        typeof n === 'object' &&
+        typeof n.id === 'string' &&
+        n.id.trim().length > 0 &&
+        Boolean(n.data) &&
+        typeof n.data === 'object' &&
+        typeof n.data.kind === 'string' &&
+        n.data.kind.trim().length > 0 &&
+        n.data.kind !== 'preview',
+    )
     .map((n) => {
       const config = { ...(n.data?.config || {}) };
       for (const key of TRANSIENT_TEMPLATE_CONFIG_KEYS) {
         delete config[key];
       }
+      const pos =
+        n.position &&
+        typeof n.position === 'object' &&
+        typeof n.position.x === 'number' &&
+        Number.isFinite(n.position.x) &&
+        typeof n.position.y === 'number' &&
+        Number.isFinite(n.position.y)
+          ? n.position
+          : { x: 80, y: 160 };
       const nextNode = {
         ...n,
+        position: pos,
         data: {
           ...n.data,
           config,
@@ -143,6 +166,61 @@ export function sanitizeTemplateNodes(nodes: readonly FlowNode[]): FlowNode[] {
       delete (nextNode as { selected?: boolean }).selected;
       return nextNode;
     });
+}
+
+export function appendTemplateNodesToGraph(
+  existingNodes: readonly FlowNode[],
+  existingEdges: readonly FlowEdge[],
+  templateNodes: readonly FlowNode[],
+  templateEdges: readonly FlowEdge[],
+): { nodes: FlowNode[]; edges: FlowEdge[]; appendedNodeIds: string[] } {
+  if (existingNodes.length === 0) {
+    return {
+      nodes: [...templateNodes],
+      edges: [...templateEdges],
+      appendedNodeIds: templateNodes.map((n) => n.id),
+    };
+  }
+  const existingNodeIds = new Set(existingNodes.map((n) => n.id));
+  const existingEdgeIds = new Set(existingEdges.map((e) => e.id));
+  const maxX = Math.max(...existingNodes.map((n) => n.position.x));
+  const minTplX = templateNodes.length > 0 ? Math.min(...templateNodes.map((n) => n.position.x)) : 0;
+  const offsetX = maxX + 480 - minTplX;
+  const suffix = Date.now().toString(36).slice(-4);
+  const idMap = new Map<string, string>();
+  const appendedNodes = templateNodes.map((n) => {
+    let nextId = existingNodeIds.has(n.id) ? `${n.id}_${suffix}` : n.id;
+    let counter = 2;
+    while (existingNodeIds.has(nextId)) {
+      nextId = `${n.id}_${suffix}_${counter++}`;
+    }
+    existingNodeIds.add(nextId);
+    idMap.set(n.id, nextId);
+    return {
+      ...n,
+      id: nextId,
+      position: { x: Math.round(n.position.x + offsetX), y: n.position.y },
+    };
+  });
+  const appendedEdges = templateEdges.map((e) => {
+    let nextEdgeId = existingEdgeIds.has(e.id) ? `${e.id}_${suffix}` : e.id;
+    let counter = 2;
+    while (existingEdgeIds.has(nextEdgeId)) {
+      nextEdgeId = `${e.id}_${suffix}_${counter++}`;
+    }
+    existingEdgeIds.add(nextEdgeId);
+    return {
+      ...e,
+      id: nextEdgeId,
+      source: idMap.get(e.source) ?? e.source,
+      target: idMap.get(e.target) ?? e.target,
+    };
+  });
+  return {
+    nodes: appendedNodes,
+    edges: appendedEdges,
+    appendedNodeIds: appendedNodes.map((n) => n.id),
+  };
 }
 
 function sanitizeTemplateEdges(nodes: readonly FlowNode[], edges: readonly FlowEdge[]): FlowEdge[] {
@@ -198,11 +276,13 @@ function findPreferredCharacterOutputNodeId(nodes: readonly FlowNode[], preferre
 export function formatSampleCharacterOutputSummary(sample: SampleCharacterOutputSpec): string {
   const paletteText = sample.colorPalette.slice(0, 5).join(', ');
   return [
-    `Nhân vật mẫu: ${sample.characterName}`,
-    sample.roleSummary ? `Vai trò: ${sample.roleSummary}` : '',
-    sample.visualAppearance ? `Ngoại hình: ${sample.visualAppearance}` : '',
-    sample.outputFormat ? `Đầu ra: ${sample.outputFormat}` : '',
-    paletteText ? `Bảng màu: ${paletteText}` : '',
+    t('Nhân vật mẫu: {name}', 'Sample character: {name}', { name: sample.characterName }),
+    sample.roleSummary ? t('Vai trò: {role}', 'Role: {role}', { role: sample.roleSummary }) : '',
+    sample.visualAppearance
+      ? t('Ngoại hình: {appearance}', 'Appearance: {appearance}', { appearance: sample.visualAppearance })
+      : '',
+    sample.outputFormat ? t('Đầu ra: {format}', 'Output: {format}', { format: sample.outputFormat }) : '',
+    paletteText ? t('Bảng màu: {palette}', 'Color palette: {palette}', { palette: paletteText }) : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -249,28 +329,35 @@ export function ensureSampleCharacterOutput(
       existing?.characterName?.trim() ||
       template.defaultValues?.['nhân_vật']?.trim() ||
       template.title?.trim() ||
-      'Nhân vật mẫu tùy chỉnh',
+      t('Nhân vật mẫu tùy chỉnh', 'Custom sample character'),
     roleSummary:
       existing?.roleSummary?.trim() ||
       template.defaultValues?.['tính_cách']?.trim() ||
       template.description?.trim() ||
-      'Công thức tạo nhân vật đồng nhất đa góc nhìn',
+      t('Công thức tạo nhân vật đồng nhất đa góc nhìn', 'Multi-angle consistent character recipe'),
     visualAppearance:
       existing?.visualAppearance?.trim() ||
       template.defaultValues?.['ngoại_hình']?.trim() ||
-      'Khóa nhận diện khuôn mặt, kiểu tóc, bảng màu và trang phục đặc trưng',
+      t(
+        'Khóa nhận diện khuôn mặt, kiểu tóc, bảng màu và trang phục đặc trưng',
+        'Locks face identity, hairstyle, color palette, and signature wardrobe',
+      ),
     colorPalette:
       existing?.colorPalette && existing.colorPalette.length >= 3
         ? [...existing.colorPalette]
         : [...DEFAULT_CHARACTER_PALETTE],
     outputFormat:
-      existing?.outputFormat?.trim() || 'Bảng Nhân vật mẫu (Character Sheet / Ref 16:9)',
+      existing?.outputFormat?.trim() ||
+      t('Bảng Nhân vật mẫu (Character Sheet / Ref 16:9)', 'Sample Character Sheet (Character Sheet / Ref 16:9)'),
     preview: basePreview,
     ...(outputNodeId ? { outputNodeId } : {}),
     highlights:
       existing?.highlights && existing.highlights.length >= 2
         ? [...existing.highlights]
-        : ['Khóa khuôn mặt & trang phục', 'Ảnh nhân vật mẫu đầu ra'],
+        : [
+            t('Khóa khuôn mặt & trang phục', 'Locks face & wardrobe'),
+            t('Ảnh nhân vật mẫu đầu ra', 'Sample character output image'),
+          ],
   };
 }
 
@@ -282,7 +369,10 @@ export function attachSampleCharacterOutputToNodes(
   const targetId = findPreferredCharacterOutputNodeId(nodes, sample.outputNodeId);
   if (!targetId) return nodes.map((n) => n);
   const summary = formatSampleCharacterOutputSummary(sample);
-  const subtitle = `Đầu ra nhân vật mẫu: ${sample.characterName} · ${sample.outputFormat}`;
+  const subtitle = t('Đầu ra nhân vật mẫu: {name} · {format}', 'Sample character output: {name} · {format}', {
+    name: sample.characterName,
+    format: sample.outputFormat,
+  });
   return nodes.map((n) => {
     if (n.id !== targetId) return n;
     return {
@@ -354,6 +444,43 @@ function notifyCustomTemplatesUpdated(): void {
 
 const VIDEO_SHOT_NODE_KINDS = new Set(['t2v', 'i2v', 'interpolation', 'reference']);
 
+export function parseClipDurationsArray(
+  raw: unknown,
+  maxClipSec = 15,
+  expectedCount?: number,
+): number[] | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  let items: unknown[] | null = null;
+  if (trimmed.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      items = Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return undefined;
+    }
+  } else {
+    items = trimmed.split(',').map((s) => s.trim());
+  }
+  if (!items || items.length === 0) return undefined;
+  if (expectedCount !== undefined && Number.isFinite(expectedCount) && expectedCount > 0 && items.length !== expectedCount) {
+    return undefined;
+  }
+  const nums: number[] = [];
+  for (const item of items) {
+    const sec =
+      typeof item === 'number'
+        ? item
+        : typeof item === 'string' && item.trim() !== ''
+          ? Number(item)
+          : Number.NaN;
+    if (!Number.isFinite(sec) || sec < 0.5 || sec > maxClipSec) return undefined;
+    nums.push(sec);
+  }
+  return nums;
+}
+
 export function inferDurationFormulaFromNodes(
   nodes: readonly FlowNode[],
 ): WorkflowDurationFormulaSpec | undefined {
@@ -369,13 +496,11 @@ export function inferDurationFormulaFromNodes(
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 8;
   };
   const concatNode = nodes.find((n) => n.data?.kind === 'videoConcat');
-  const clipTrimRaw = String(concatNode?.data?.config?.clipDurationsSeconds ?? '').trim();
-  const clipTrims = clipTrimRaw
-    ? clipTrimRaw
-        .split(',')
-        .map((s) => Number.parseFloat(s.trim()))
-        .filter((v) => Number.isFinite(v) && v > 0)
-    : [];
+  const clipTrims = parseClipDurationsArray(
+    concatNode?.data?.config?.clipDurationsSeconds,
+    15,
+    shotNodes.length,
+  ) ?? [];
 
   const baseSeconds = shotNodes.reduce((sum, n) => sum + parseSec(n), 0);
   const extendSeconds = extendNodes.length * 4;
@@ -401,10 +526,26 @@ export function inferDurationFormulaFromNodes(
 
   const formulaLabel =
     clipTrims.length > 0 && clipTrims.length === shotNodes.length
-      ? `${effectiveShots} cảnh (cắt thông minh) = ${totalSeconds}s`
+      ? t('{shots} cảnh (cắt thông minh) = {total}s', '{shots} scenes (smart trim) = {total}s', {
+          shots: effectiveShots,
+          total: totalSeconds,
+        })
       : extendNodes.length > 0 && shotCount > 0
-        ? `${shotCount} gốc (${baseSeconds}s) + ${extendNodes.length} extend × 4s = ${totalSeconds}s`
-        : `${effectiveShots} cảnh × ${secondsPerShot}s = ${totalSeconds}s`;
+        ? t(
+            '{shots} gốc ({base}s) + {ext} extend × 4s = {total}s',
+            '{shots} base ({base}s) + {ext} extend × 4s = {total}s',
+            {
+              shots: shotCount,
+              base: baseSeconds,
+              ext: extendNodes.length,
+              total: totalSeconds,
+            },
+          )
+        : t('{shots} cảnh × {per}s = {total}s', '{shots} scenes × {per}s = {total}s', {
+            shots: effectiveShots,
+            per: secondsPerShot,
+            total: totalSeconds,
+          });
 
   return {
     mode,
@@ -418,33 +559,45 @@ export function inferDurationFormulaFromNodes(
 
 const MAX_INLINE_PREVIEW_DATA_URL_CHARS = 64_000;
 
-function isTransientRemoteUrl(url?: string): boolean {
-  return Boolean(url && /^https?:\/\//i.test(url.trim()));
+function isSafeStoredPreviewUrl(url: string | undefined, allowIdb: boolean): boolean {
+  const trimmed = typeof url === 'string' ? url.trim() : '';
+  if (!trimmed) return false;
+  if (trimmed.startsWith('idb:')) {
+    return allowIdb && trimmed.length > 4 && !/\s/.test(trimmed);
+  }
+  if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('blob:')) return false;
+  if (trimmed.startsWith('data:')) return isSafeMediaDisplayUrl(trimmed);
+  return (
+    trimmed.startsWith('./') ||
+    (trimmed.startsWith('/') && !trimmed.startsWith('//') && isSafeMediaDisplayUrl(trimmed)) ||
+    (/^[a-z0-9_./-]+$/i.test(trimmed) && !trimmed.includes('..'))
+  );
 }
 
 function isOversizedInlinePreview(preview?: TemplatePreviewMedia): boolean {
-  const srcOversized = Boolean(
-    preview?.src &&
-      preview.src.startsWith('data:') &&
-      preview.src.length > MAX_INLINE_PREVIEW_DATA_URL_CHARS,
-  );
-  const posterOversized = Boolean(
-    preview?.poster &&
-      preview.poster.startsWith('data:') &&
-      preview.poster.length > MAX_INLINE_PREVIEW_DATA_URL_CHARS,
-  );
-  return srcOversized || posterOversized;
+  const srcLen = preview?.src && preview.src.startsWith('data:') ? preview.src.length : 0;
+  const posterLen = preview?.poster && preview.poster.startsWith('data:') ? preview.poster.length : 0;
+  return srcLen + posterLen > MAX_INLINE_PREVIEW_DATA_URL_CHARS;
 }
 
-function sanitizePreviewForPersistence(preview?: TemplatePreviewMedia): TemplatePreviewMedia | undefined {
-  if (!preview) return undefined;
-  const cleanSrc = isTransientRemoteUrl(preview.src) ? '' : preview.src;
-  const cleanPoster = isTransientRemoteUrl(preview.poster) ? undefined : preview.poster;
+function sanitizePreviewForPersistence(
+  preview?: TemplatePreviewMedia,
+  allowIdb = true,
+): TemplatePreviewMedia | undefined {
+  if (!preview || typeof preview !== 'object') return undefined;
+  const cleanSrc = isSafeStoredPreviewUrl(preview.src, allowIdb) ? preview.src.trim() : '';
   if (!cleanSrc) return undefined;
+  const cleanPoster = isSafeStoredPreviewUrl(preview.poster, allowIdb)
+    ? preview.poster!.trim()
+    : undefined;
   return {
-    ...preview,
+    kind: preview.kind === 'video' ? 'video' : 'image',
     src: cleanSrc,
-    ...(cleanPoster ? { poster: cleanPoster } : { poster: undefined }),
+    ...(cleanPoster ? { poster: cleanPoster } : {}),
+    alt: typeof preview.alt === 'string' ? preview.alt : '',
+    ...(preview.aspect === '16/9' || preview.aspect === '9/16' || preview.aspect === '1/1'
+      ? { aspect: preview.aspect }
+      : {}),
   };
 }
 
@@ -482,7 +635,12 @@ export function saveCustomTemplate(
 ): WorkflowTemplate {
   const s = getStorage(storage);
   if (!s) {
-    throw new Error('Không thể lưu mẫu quy trình: bộ nhớ lưu trữ không khả dụng.');
+    throw new Error(
+      t(
+        'Không thể lưu mẫu quy trình: bộ nhớ lưu trữ không khả dụng.',
+        'Unable to save workflow template: local storage is unavailable.',
+      ),
+    );
   }
   const id = `custom-tpl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const captureEpoch = bumpCaptureEpoch(id);
@@ -532,6 +690,7 @@ export function saveCustomTemplate(
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(custom));
     notifyCustomTemplatesUpdated();
   } catch (err) {
+    captureEpochById.delete(id);
     console.warn('Failed to save custom template:', err);
     throw err instanceof Error ? err : new Error(String(err));
   }
@@ -632,7 +791,7 @@ export function updateCustomTemplate(
       }
     }
 
-    if (hasExplicitPreviewUpdate) {
+    if (hasExplicitPreviewUpdate || updates.nodes || updates.edges) {
       bumpCaptureEpoch(id);
     }
 
@@ -701,7 +860,7 @@ export function deleteCustomTemplate(
     const custom = readCustomTemplatesSafe(s);
     const removed = custom.find((t) => t.id === id);
     if (!removed) return false;
-    bumpCaptureEpoch(id);
+    captureEpochById.delete(id);
     const filtered = custom.filter((t) => t.id !== id);
     s.setItem(TEMPLATE_STORAGE_KEY, JSON.stringify(filtered));
     notifyCustomTemplatesUpdated();
@@ -726,10 +885,12 @@ export interface ExportedTemplateBundle {
 export function exportTemplateToBundleJson(template: WorkflowTemplate): string {
   const sanitizedNodes = sanitizeTemplateNodes(template.nodes);
   const sanitizedEdges = sanitizeTemplateEdges(sanitizedNodes, template.edges);
-  const portablePreview =
-    template.preview && !template.preview.src?.startsWith('idb:') && !isTransientRemoteUrl(template.preview.src)
-      ? template.preview
-      : undefined;
+  const portablePreview = sanitizePreviewForPersistence(template.preview, false);
+  const portableSamplePreview = template.sampleCharacterOutput
+    ? sanitizePreviewForPersistence(template.sampleCharacterOutput.preview, false) ??
+      portablePreview ??
+      defaultPreviewForTemplate(template)
+    : undefined;
   const bundle: ExportedTemplateBundle = {
     format: TEMPLATE_BUNDLE_FORMAT,
     exportedAt: new Date().toISOString(),
@@ -746,11 +907,11 @@ export function exportTemplateToBundleJson(template: WorkflowTemplate): string {
       ...(template.variables ? { variables: [...template.variables] } : {}),
       ...(template.defaultValues ? { defaultValues: { ...template.defaultValues } } : {}),
       ...(template.promptTemplate ? { promptTemplate: template.promptTemplate } : {}),
-      ...(template.sampleCharacterOutput
+      ...(template.sampleCharacterOutput && portableSamplePreview
         ? {
             sampleCharacterOutput: {
               ...template.sampleCharacterOutput,
-              preview: portablePreview ?? defaultPreviewForTemplate(template),
+              preview: portableSamplePreview,
             },
           }
         : {}),
@@ -761,6 +922,102 @@ export function exportTemplateToBundleJson(template: WorkflowTemplate): string {
   return JSON.stringify(bundle, null, 2);
 }
 
+function validateImportedDurationSpec(raw: unknown): StandardFlowDurationSpec | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.seconds !== 'number' ||
+    !Number.isFinite(obj.seconds) ||
+    typeof obj.maxSeconds !== 'number' ||
+    !Number.isFinite(obj.maxSeconds) ||
+    typeof obj.label !== 'string'
+  ) {
+    return undefined;
+  }
+  return {
+    seconds: obj.seconds,
+    maxSeconds: obj.maxSeconds,
+    extended: false,
+    label: obj.label,
+  };
+}
+
+function validateImportedDurationFormula(raw: unknown): WorkflowDurationFormulaSpec | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const mode =
+    obj.mode === 'multi-scene-concat' ||
+    obj.mode === 'extend-chain' ||
+    obj.mode === 'storyboard-grid' ||
+    obj.mode === 'hybrid'
+      ? obj.mode
+      : null;
+  if (
+    !mode ||
+    typeof obj.shotCount !== 'number' ||
+    !Number.isFinite(obj.shotCount) ||
+    typeof obj.secondsPerShot !== 'number' ||
+    !Number.isFinite(obj.secondsPerShot) ||
+    typeof obj.totalSeconds !== 'number' ||
+    !Number.isFinite(obj.totalSeconds) ||
+    typeof obj.formulaLabel !== 'string'
+  ) {
+    return undefined;
+  }
+  const presets = Array.isArray(obj.presets)
+    ? obj.presets.filter(
+        (p): p is WorkflowDurationFormulaPreset =>
+          Boolean(p) &&
+          typeof p === 'object' &&
+          !Array.isArray(p) &&
+          typeof (p as WorkflowDurationFormulaPreset).label === 'string' &&
+          typeof (p as WorkflowDurationFormulaPreset).totalDuration === 'string' &&
+          typeof (p as WorkflowDurationFormulaPreset).formula === 'string',
+      )
+    : undefined;
+  return {
+    mode,
+    shotCount: obj.shotCount,
+    secondsPerShot: obj.secondsPerShot,
+    totalSeconds: obj.totalSeconds,
+    ...(typeof obj.extendStages === 'number' && Number.isFinite(obj.extendStages)
+      ? { extendStages: obj.extendStages }
+      : {}),
+    formulaLabel: obj.formulaLabel,
+    ...(presets && presets.length > 0 ? { presets } : {}),
+  };
+}
+
+function sanitizeImportedSampleCharacterOutput(
+  raw: unknown,
+  fallbackPreview?: TemplatePreviewMedia,
+): SampleCharacterOutputSpec | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const characterName = typeof obj.characterName === 'string' ? obj.characterName.trim() : '';
+  if (!characterName) return undefined;
+  const safeColors = Array.isArray(obj.colorPalette)
+    ? obj.colorPalette.filter((c): c is string => typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c.trim()))
+    : [];
+  const samplePreview =
+    sanitizePreviewForPersistence(obj.preview as TemplatePreviewMedia | undefined, false) ?? fallbackPreview;
+  if (!samplePreview) return undefined;
+  return {
+    characterName,
+    roleSummary: typeof obj.roleSummary === 'string' ? obj.roleSummary : '',
+    visualAppearance: typeof obj.visualAppearance === 'string' ? obj.visualAppearance : '',
+    colorPalette: safeColors.length > 0 ? safeColors : DEFAULT_CHARACTER_PALETTE,
+    outputFormat: typeof obj.outputFormat === 'string' ? obj.outputFormat : '',
+    preview: samplePreview,
+    ...(typeof obj.outputNodeId === 'string' && obj.outputNodeId.trim()
+      ? { outputNodeId: obj.outputNodeId.trim() }
+      : {}),
+    highlights: Array.isArray(obj.highlights)
+      ? obj.highlights.filter((h): h is string => typeof h === 'string' && h.trim().length > 0)
+      : [],
+  };
+}
+
 export function importTemplateFromBundleJson(
   rawJson: string,
   storage?: Pick<Storage, 'getItem' | 'setItem'>,
@@ -769,10 +1026,10 @@ export function importTemplateFromBundleJson(
   try {
     parsed = JSON.parse(rawJson);
   } catch {
-    throw new Error('Tệp mẫu không đúng định dạng JSON hợp lệ.');
+    throw new Error(t('Tệp mẫu không đúng định dạng JSON hợp lệ.', 'Template file is not valid JSON.'));
   }
   if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Nội dung tệp mẫu không hợp lệ.');
+    throw new Error(t('Nội dung tệp mẫu không hợp lệ.', 'Invalid template file contents.'));
   }
   const envelope = parsed as Partial<ExportedTemplateBundle> & Partial<WorkflowTemplate>;
   const candidate =
@@ -782,14 +1039,19 @@ export function importTemplateFromBundleJson(
 
   const title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
   if (!title) {
-    throw new Error('Tệp mẫu thiếu tên mẫu (title).');
+    throw new Error(t('Tệp mẫu thiếu tên mẫu (title).', 'Template file is missing a title.'));
   }
   if (!Array.isArray(candidate.nodes) || candidate.nodes.length === 0) {
-    throw new Error('Tệp mẫu phải chứa ít nhất 1 node hợp lệ.');
+    throw new Error(t('Tệp mẫu phải chứa ít nhất 1 node hợp lệ.', 'Template file must contain at least 1 valid node.'));
   }
   const nodes = sanitizeTemplateNodes(candidate.nodes as FlowNode[]);
   if (nodes.length === 0) {
-    throw new Error('Không tìm thấy node hợp lệ sau khi chuẩn hóa tệp mẫu.');
+    throw new Error(
+      t(
+        'Không tìm thấy node hợp lệ sau khi chuẩn hóa tệp mẫu.',
+        'No valid nodes found after sanitizing the template file.',
+      ),
+    );
   }
   const edges = sanitizeTemplateEdges(nodes, Array.isArray(candidate.edges) ? (candidate.edges as FlowEdge[]) : []);
   const rawDefaults =
@@ -807,6 +1069,24 @@ export function importTemplateFromBundleJson(
           : 'workflow'
         : 'workflow';
 
+  const safePreview = sanitizePreviewForPersistence(candidate.preview, false);
+  const safeBlueprintSections = Array.isArray(candidate.blueprintSections)
+    ? candidate.blueprintSections.filter(
+        (s): s is TemplateBlueprintSection =>
+          Boolean(s) &&
+          typeof s === 'object' &&
+          !Array.isArray(s) &&
+          typeof s.title === 'string' &&
+          typeof s.detail === 'string',
+      )
+    : undefined;
+  const safeSampleCharacter = sanitizeImportedSampleCharacterOutput(
+    candidate.sampleCharacterOutput,
+    safePreview ?? defaultPreviewForTemplate({ title, templateKind: kind, nodes }),
+  );
+  const safeDurationSpec = validateImportedDurationSpec(candidate.durationSpec);
+  const safeDurationFormula = validateImportedDurationFormula(candidate.durationFormula);
+
   return saveCustomTemplate(
     {
       title,
@@ -818,6 +1098,10 @@ export function importTemplateFromBundleJson(
         : ['Imported'],
       nodes,
       edges,
+      ...(safePreview ? { preview: safePreview } : {}),
+      ...(safeBlueprintSections && safeBlueprintSections.length > 0
+        ? { blueprintSections: safeBlueprintSections }
+        : {}),
       ...(Array.isArray(candidate.variables)
         ? {
             variables: candidate.variables.filter(
@@ -829,8 +1113,9 @@ export function importTemplateFromBundleJson(
       ...(typeof candidate.promptTemplate === 'string' && candidate.promptTemplate.trim()
         ? { promptTemplate: candidate.promptTemplate }
         : {}),
-      ...(candidate.durationSpec ? { durationSpec: candidate.durationSpec } : {}),
-      ...(candidate.durationFormula ? { durationFormula: candidate.durationFormula } : {}),
+      ...(safeSampleCharacter ? { sampleCharacterOutput: safeSampleCharacter } : {}),
+      ...(safeDurationSpec ? { durationSpec: safeDurationSpec } : {}),
+      ...(safeDurationFormula ? { durationFormula: safeDurationFormula } : {}),
     },
     storage,
   );

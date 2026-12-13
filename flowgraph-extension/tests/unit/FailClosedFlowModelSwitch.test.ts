@@ -166,7 +166,7 @@ describe('fail-closed Flow model switch', () => {
     ]);
     expect(harness.clicks()).toBe(1);
     expect(harness.sendCommand.mock.calls.filter(([, method, params]) =>
-      method === 'Runtime.evaluate' && String(params.expression).includes("b.click();return true"))).toHaveLength(1);
+      method === 'Input.dispatchMouseEvent' && params.type === 'mouseReleased' && params.x === 10 && params.y === 10)).toHaveLength(1);
   });
 
   it.each(['Nano Banana Pro', 'Nano Banana 2 Lite', 'Veo 3.1 - Fast', 'Omni Flash', '']) (
@@ -272,7 +272,23 @@ describe('fail-closed Flow model switch', () => {
     expect(flowModelOptionMatchesRequested('🍌 Nano Banana 2 Lite', 'Nano Banana 2')).toBe(false);
     expect(flowModelOptionMatchesRequested('🍌 Nano Banana Pro', 'Nano Banana 2')).toBe(false);
     expect(flowModelOptionMatchesRequested('🍌 Nano Banana 2', 'Nano Banana 2')).toBe(true);
+    expect(flowModelOptionMatchesRequested('🍌 Nano Banana 3', 'Nano Banana 3')).toBe(true);
+    expect(flowModelOptionMatchesRequested('🍌 Nano Banana 3', 'Nano Banana 2')).toBe(false);
     expect(flowModelOptionMatchesRequested('🍌 Nano Banana 2 arrow_drop_down', '🍌 Nano Banana 2')).toBe(true);
+  });
+
+  it('gracefully substitutes Nano Banana 2 when retiring/Ultra-only Nano Banana Pro is not offered by the account', async () => {
+    vi.useFakeTimers();
+    const harness = switchHarness(() => 'Nano Banana 2');
+    await Promise.all([
+      expect(harness.bind({ id: 1 }, 'Nano Banana Pro')).resolves.toEqual({
+        ok: true,
+        model: 'Nano Banana 2',
+        substituted: true,
+      }),
+      vi.runAllTimersAsync(),
+    ]);
+    expect(harness.detach).toHaveBeenCalledOnce();
   });
 
   it('matches the live settings chip against the exact requested variant', () => {

@@ -3,8 +3,15 @@
 // Shows categorized draggable node types, search, filter pills.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, X } from 'lucide-react';
+import { useLanguage } from '../i18n';
 import { NodeIcon } from './WorkflowNode';
-import { palette, type PaletteSpec } from './model';
+import {
+  getPaletteDisplaySubtitle,
+  getPaletteDisplayTitle,
+  palette,
+  type PaletteSpec,
+} from './model';
+import { getPresentationCategoryLabel, type NodePresentationSpec } from './nodePresentationSpec';
 
 export interface NodeLibraryProps {
   search: string;
@@ -15,23 +22,23 @@ export interface NodeLibraryProps {
   onClose?: () => void;
 }
 
-// 8 standard categories aligned with semantic UX architecture
-const CATEGORIES = [
-  { id: 'input',     name: 'ĐẦU VÀO',          kinds: ['prompt', 'imageInput', 'videoInput'] },
-  { id: 'ai',        name: 'AI & TĂNG CƯỜNG',  kinds: ['gemini', 'creationAgent'] },
-  { id: 'image',     name: 'ẢNH',              kinds: ['t2i', 'imageSelect', 'imageUpscale', 'imageWatermarkRemove', 'storyboardSplit', 'imageTransform'] },
-  { id: 'video',     name: 'VIDEO',            kinds: ['t2v', 'i2v', 'interpolation', 'extend', 'videoWatermarkRemove', 'videoUpscale', 'videoLastFrame', 'videoConcat'] },
-  { id: 'character', name: 'NHÂN VẬT',         kinds: ['characterAssign', 'likenessCheck', 'likenessList'] },
-  { id: 'output',    name: 'ĐẦU RA',           kinds: ['download'] },
-  { id: 'logic',     name: 'LOGIC & ĐIỀU KHIỂN', kinds: ['condition', 'delay', 'note', 'cancelGeneration'] },
+// 7 standard categories aligned with semantic UX architecture
+const CATEGORIES: Array<{ id: string; category: NodePresentationSpec['category']; kinds: string[] }> = [
+  { id: 'input',     category: 'INPUT',     kinds: ['prompt', 'imageInput', 'videoInput'] },
+  { id: 'ai',        category: 'AI',        kinds: ['gemini', 'creationAgent'] },
+  { id: 'image',     category: 'IMAGE',     kinds: ['t2i', 'imageSelect', 'imageUpscale', 'imageWatermarkRemove', 'storyboardSplit'] },
+  { id: 'video',     category: 'VIDEO',     kinds: ['t2v', 'i2v', 'reference', 'interpolation', 'extend', 'videoWatermarkRemove', 'videoUpscale', 'videoLastFrame', 'videoConcat'] },
+  { id: 'character', category: 'CHARACTER', kinds: ['likenessCheck', 'likenessList'] },
+  { id: 'output',    category: 'OUTPUT',    kinds: ['download'] },
+  { id: 'logic',     category: 'LOGIC',     kinds: ['condition', 'delay', 'note'] },
 ];
 
-// Filter keys stay as logic values; these are the Vietnamese display labels.
-const FILTER_LABELS: Record<'All' | 'Image' | 'Video' | 'Utility', string> = {
-  All: 'Tất cả',
-  Image: 'Ảnh',
-  Video: 'Video',
-  Utility: 'Tiện ích',
+// Filter keys stay as logic values; labels localize live via active language.
+const FILTER_LABELS: Record<'All' | 'Image' | 'Video' | 'Utility', { vi: string; en: string }> = {
+  All: { vi: 'Tất cả', en: 'All' },
+  Image: { vi: 'Ảnh', en: 'Image' },
+  Video: { vi: 'Video', en: 'Video' },
+  Utility: { vi: 'Tiện ích', en: 'Utility' },
 };
 
 function NodeLibraryImpl({
@@ -41,6 +48,7 @@ function NodeLibraryImpl({
   onAddNode,
   onClose,
 }: NodeLibraryProps) {
+  const { lang, t, isEnglish } = useLanguage();
   const [activeFilter, setActiveFilter] = useState<'All' | 'Image' | 'Video' | 'Utility'>('All');
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -58,7 +66,9 @@ function NodeLibraryImpl({
   const categoryGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
     const matches = (node: PaletteSpec): boolean => {
-      const matchesSearch = !q || `${node.title} ${node.subtitle} ${node.kind}`.toLowerCase().includes(q);
+      const displayTitle = getPaletteDisplayTitle(node, lang);
+      const displaySubtitle = getPaletteDisplaySubtitle(node, lang);
+      const matchesSearch = !q || `${node.title} ${node.subtitle} ${displayTitle} ${displaySubtitle} ${node.kind}`.toLowerCase().includes(q);
       if (!matchesSearch) return false;
       if (activeFilter === 'All') return true;
       if (activeFilter === 'Image') return node.group === 'Image' || node.kind.toLowerCase().includes('image') || node.kind === 't2i';
@@ -69,10 +79,11 @@ function NodeLibraryImpl({
     return CATEGORIES
       .map((cat) => ({
         ...cat,
+        name: getPresentationCategoryLabel(cat.category, lang),
         nodes: palette.filter((node) => cat.kinds.includes(node.kind) && matches(node)),
       }))
       .filter((cat) => cat.nodes.length > 0);
-  }, [search, activeFilter]);
+  }, [search, activeFilter, lang]);
 
   const dragStart = (event: React.DragEvent, spec: PaletteSpec): void => {
     event.dataTransfer.effectAllowed = 'all';
@@ -84,12 +95,18 @@ function NodeLibraryImpl({
   };
 
   return (
-    <aside className={`node-library modern-sidebar ${locked ? 'node-library-locked' : ''}`} aria-label="Thư viện Node">
+    <aside className={`node-library modern-sidebar ${locked ? 'node-library-locked' : ''}`} aria-label={t('Thư viện Node', 'Node Library')}>
       {/* Header: title + close button */}
       <div className="sidebar-modern-header">
         <span className="sidebar-modern-title">Nodes</span>
         {onClose && (
-          <button type="button" className="sidebar-close-btn" onClick={onClose} title="Thu gọn danh sách Nodes" aria-label="Thu gọn Node Library">
+          <button
+            type="button"
+            className="sidebar-close-btn"
+            onClick={onClose}
+            title={t('Thu gọn danh sách Nodes', 'Collapse node list')}
+            aria-label={t('Thu gọn Node Library', 'Collapse Node Library')}
+          >
             <X size={15} aria-hidden="true" />
           </button>
         )}
@@ -102,16 +119,20 @@ function NodeLibraryImpl({
           ref={searchRef}
           id="sidebar-node-search"
           type="text"
-          placeholder="Tìm kiếm node..."
-          aria-label="Tìm kiếm Node trong thư viện"
+          placeholder={t('Tìm kiếm node...', 'Search nodes...')}
+          aria-label={t('Tìm kiếm Node trong thư viện', 'Search nodes in library')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        {search && <button type="button" className="sidebar-search-clear" title="Xóa tìm kiếm" aria-label="Xóa tìm kiếm node" onClick={() => { setSearch(''); searchRef.current?.focus(); }}><X size={13} aria-hidden="true" /></button>}
+        {search && (isEnglish ? (
+          <button type="button" className="sidebar-search-clear" title="Clear search" aria-label="Clear node search" onClick={() => { setSearch(''); searchRef.current?.focus(); }}><X size={13} aria-hidden="true" /></button>
+        ) : (
+          <button type="button" className="sidebar-search-clear" title="Xóa tìm kiếm" aria-label="Xóa tìm kiếm node" onClick={() => { setSearch(''); searchRef.current?.focus(); }}><X size={13} aria-hidden="true" /></button>
+        ))}
       </div>
 
       {/* Filter pills */}
-      <div className="sidebar-filter-pills" role="group" aria-label="Lọc loại node">
+      <div className="sidebar-filter-pills" role="group" aria-label={t('Lọc loại node', 'Filter node types')}>
         {(['All', 'Image', 'Video', 'Utility'] as const).map((filter) => {
           const isDisabled = filter === 'Utility';
           return (
@@ -119,12 +140,12 @@ function NodeLibraryImpl({
               key={filter}
               type="button"
               disabled={isDisabled}
-              title={isDisabled ? 'Tạm vô hiệu hóa' : undefined}
+              title={isDisabled ? t('Tạm vô hiệu hóa', 'Temporarily disabled') : undefined}
               aria-pressed={activeFilter === filter}
               className={`filter-pill-btn ${activeFilter === filter ? 'active' : ''}`}
               onClick={() => { if (!isDisabled) setActiveFilter(filter); }}
             >
-              {FILTER_LABELS[filter]}
+              {t(FILTER_LABELS[filter].vi, FILTER_LABELS[filter].en)}
             </button>
           );
         })}
@@ -148,7 +169,7 @@ function NodeLibraryImpl({
               lineHeight: 1.45,
             }}
           >
-            <span>Không tìm thấy node phù hợp.</span>
+            <span>{t('Không tìm thấy node phù hợp.', 'No matching nodes found.')}</span>
             {(search || activeFilter !== 'All') && (
               <button
                 type="button"
@@ -160,7 +181,7 @@ function NodeLibraryImpl({
                   searchRef.current?.focus();
                 }}
               >
-                Xóa bộ lọc
+                {t('Xóa bộ lọc', 'Clear filters')}
               </button>
             )}
           </div>
@@ -174,6 +195,8 @@ function NodeLibraryImpl({
                 <div className="sidebar-category-items">
                   {categoryNodes.map((node) => {
                     const disabled = locked || Boolean(node.paletteDisabled);
+                    const displayTitle = getPaletteDisplayTitle(node, lang);
+                    const displaySubtitle = getPaletteDisplaySubtitle(node, lang);
                     return (
                       <button
                         type="button"
@@ -190,8 +213,12 @@ function NodeLibraryImpl({
                         }}
                         title={
                           node.paletteDisabled
-                            ? `${node.title} — ${node.subtitle}`
-                            : `${node.title} — ${node.subtitle} (Kéo vào Canvas, Click đúp hoặc nhấn Enter để thêm)`
+                            ? `${displayTitle} — ${displaySubtitle}`
+                            : t(
+                              '{title} — {subtitle} (Kéo vào Canvas, Click đúp hoặc nhấn Enter để thêm)',
+                              '{title} — {subtitle} (Drag to Canvas, double-click, or press Enter to add)',
+                              { title: displayTitle, subtitle: displaySubtitle },
+                            )
                         }
                         aria-disabled={disabled}
                         tabIndex={disabled ? -1 : 0}
@@ -199,9 +226,14 @@ function NodeLibraryImpl({
                         <span className={`palette-icon ${node.tone}`} aria-hidden="true">
                           <NodeIcon kind={node.kind} size={15} />
                         </span>
-                        <span className="palette-node-title" style={{ minWidth: 0, overflowWrap: 'anywhere', textAlign: 'left' }}>{node.title}</span>
+                        <span className="palette-node-title" style={{ minWidth: 0, overflowWrap: 'anywhere', textAlign: 'left' }}>{displayTitle}</span>
                         {node.experimental ? (
-                          <span className="palette-experimental-badge" title="Tính năng thử nghiệm, có thể bị nhà cung cấp chặn">Thử nghiệm</span>
+                          <span
+                            className="palette-experimental-badge"
+                            title={t('Tính năng thử nghiệm, có thể bị nhà cung cấp chặn', 'Experimental feature, may be blocked by the provider')}
+                          >
+                            {t('Thử nghiệm', 'Experimental')}
+                          </span>
                         ) : null}
                       </button>
                     );

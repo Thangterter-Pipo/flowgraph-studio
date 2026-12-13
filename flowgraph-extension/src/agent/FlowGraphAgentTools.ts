@@ -13,7 +13,7 @@ import {
 import { STUDIO_SUPPORTED_KINDS } from '../ui/studio/studioGraphValidation';
 import { validateGraph, type NodeSpecForValidation, type ValidationReport } from '../runtime/GraphValidator';
 import { estimateCreditConsumption } from '../engine/WorkflowPreflightEngine';
-import { checkDocumentedNodeCapability } from './knowledge/flowCapabilitySnapshot';
+import { checkDocumentedNodeCapability, isRetiredFlowModel } from './knowledge/flowCapabilitySnapshot';
 import { APPROVAL_TTL_MS } from '../shared/approval-types';
 import { deriveRegistryConfig } from '../ui/studio/flowModelRegistry';
 import { calculateAutoLayout, calculateAutoLayoutResult } from '../ui/studio/autoLayout';
@@ -27,6 +27,7 @@ import { collectDownstreamNodeIds, resetRuntimeStateForNodes } from '../ui/studi
 import type { SkillId } from './skills/registry';
 import { compileVideoIntent, type CompiledPromptContradiction } from './planner/WorkflowPlanner';
 import { parseVideoIntent, type Intent } from './planner/workflowIntentParser';
+import { lockedTotalDurationSeconds, reconcileTimelineDuration } from './planner/timelineReconcile';
 import { detectPromptContradictions } from './planner/PromptContradictionDetector';
 import { optimizeWorkflowCandidates, type WorkflowQualityScores } from './planner/WorkflowConfigOptimizer';
 import { resolveGenreProfile } from './genre/GenreIntelligence';
@@ -59,11 +60,13 @@ import { ensureGatewayHostPermission, loadSettings } from '../ui/studio/Settings
 import { explicitMasterSignoff, hasCompleteReviewEvidence } from './MasterSignoff';
 import { MASTER_TOOL_DEFS, executeMasterTool } from './tools/masterTools';
 import { BIBLE_TOOL_DEFS, executeBibleTool } from './tools/bibleTools';
+import { FilmBibleTransaction } from './tools/FilmBibleTransaction';
+import { normalizeToolArguments } from './tools/ToolArgumentNormalizer';
 import { QC_REPAIR_TOOL_DEFS, executeQcRepairTool, type QcRepairState } from './tools/qcRepairTools';
 import { GRAPH_TOOL_DEFS } from './tools/graphTools';
 import { RENDER_TOOL_DEFS } from './tools/renderTools';
-import { loadAllTemplates, sanitizeTemplateNodes } from '../ui/studio/workflowTemplates';
-import { resolveTemplateWithVariables, type VideoTemplateValues } from '../ui/studio/videoTemplateVariables';
+import { appendTemplateNodesToGraph, loadAllTemplates, sanitizeTemplateNodes } from '../ui/studio/workflowTemplates';
+import { resolveTemplateWithVariables, substituteTemplateString, type VideoTemplateValues } from '../ui/studio/videoTemplateVariables';
 
 export { MASTER_TOOL_DEFS, BIBLE_TOOL_DEFS, QC_REPAIR_TOOL_DEFS, GRAPH_TOOL_DEFS, RENDER_TOOL_DEFS };
 
@@ -102,6 +105,7 @@ export interface ToolExecutionContext {
   getRunStatus?: () => string;
   getRunFeedback?: () => string;
   onCancelRun?: () => void;
+  onWorkflowTitleChange?: (title: string) => void;
 }
 
 function parsePositiveDurationSeconds(value: unknown): number | undefined {
@@ -567,6 +571,7 @@ export class FlowGraphAgentToolRunner {
   } | null = null;
   private renderDispatchInFlight = false;
   private directorSkills = new Set<SkillId>();
+  private readonly bibleTransaction = new FilmBibleTransaction();
   private directorSkillChars = 0;
   private directorPlan?: { id: string; graph: string; plan: ReturnType<typeof compileVideoIntent>; scriptReport: ScriptReport; storyIdentity?: {id:string;snapshot:string;updatedAt:string}; bibleRevision:number; screenplay?:Screenplay; departments:CreativeDepartmentReport; effectiveIntent: Intent; promptContradictions: CompiledPromptContradiction[]; overrideIntentLock?: boolean };
   private qcState: QcRepairState = { qcInFlight: false, qcRequested: 0, directorPlanSequence: 0 };
@@ -608,6 +613,7 @@ export class FlowGraphAgentToolRunner {
   }
 
   public beginDirectorContext(ids: readonly SkillId[], chars: number): void {
+    this.bibleTransaction.reset();
     this.directorSkills = new Set(ids);
     this.directorSkillChars = chars;
     this.directorPlan = undefined;
@@ -674,6 +680,24 @@ export class FlowGraphAgentToolRunner {
     }
   }
 
+  public getCompactStudioSnapshot(): string {
+    const nodes = this.ctx.getNodes();
+    const edges = this.ctx.getEdges();
+    const tier = this.getValidEffectiveServiceTier() ?? 'default';
+    const runnableKinds = palette
+      .filter((spec) => !spec.paletteDisabled && runtimeCapabilityMatrix.some((r) => r.kind === spec.kind && r.executor))
+      .map((spec) => spec.kind);
+    const canvasLine = nodes.length === 0
+      ? 'Canvas: EMPTY (0 nodes, 0 edges — ready for buildMode="replace").'
+      : `Canvas: ${nodes.length} nodes, ${edges.length} edges — ${nodes.slice(0, 16).map((n) => `${n.id}:${n.data.kind}[${n.data.status}]`).join(', ')}${nodes.length > 16 ? ', ...' : ''}.`;
+    return [
+      'LIVE STUDIO SNAPSHOT (authoritative live state — do NOT redundantly call get_current_graph, get_available_nodes, get_film_bible, get_production_state, or get_production_handbook when this snapshot already suffices):',
+      canvasLine,
+      `Runnable node kinds: ${runnableKinds.join(', ')}.`,
+      `Active Flow models (tier=${tier}): t2i=Nano Banana 2 (default universal) / Nano Banana 2 Lite; video=Omni 1.2 Flash (3-15s, exact duration) & Veo 3.1 - Lite (4/6/8s, no Extend); retired models forbidden.`,
+    ].join('\n');
+  }
+
   public getProductionContext(): string {
     const projectId = this.getActiveProjectId();
     if (!projectId || projectId !== this.initialProjectId) return '';
@@ -732,8 +756,20 @@ export class FlowGraphAgentToolRunner {
    * Dynamic tool JSON-RPC dispatcher. Uses `Promise<any>` at this boundary
    * because legacy unit tests access variant fields directly without narrowing.
    */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Legacy RPC result variants are intentionally dynamic at this boundary.
   public async executeTool(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<any> {
     if (signal?.aborted) return { success: false, error: 'AGENT_ABORTED' };
+    const normalized = normalizeToolArguments(AGENT_TOOLS.find(tool => tool.function.name === name), args);
+    if (!normalized.success) {
+      if (name === 'plan_video_workflow') {
+        this.planAttempted = true;
+        this.planFailure = normalized.error;
+        this.directorPlan = undefined;
+        this.appliedPlan = undefined;
+      }
+      return normalized;
+    }
+    args = normalized.args;
     if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'apply_workflow_template', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
     if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'apply_workflow_template', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
     if (this.planAttempted && ['add_node', 'import_chat_image', 'generate_reference_image', 'upload_media_to_canvas', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
@@ -773,7 +809,33 @@ export class FlowGraphAgentToolRunner {
       case 'get_film_bible':
       case 'update_film_bible':
         {
-          const result = await executeBibleTool(name, args, { getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), directorSkills: this.directorSkills, getDirectorSkillChars: () => this.directorSkillChars, addDirectorSkillChars: (d) => { this.directorSkillChars += d; }, signal });
+          const pid = this.getActiveProjectId();
+          const effectiveArgs = name === 'update_film_bible' && pid && pid === this.initialProjectId
+            ? this.bibleTransaction.prepare(pid, args) : args;
+          const pendingResult = executeBibleTool(name, effectiveArgs, { getActiveProjectId: () => this.getActiveProjectId(), initialProjectId: this.initialProjectId, getNodes: () => this.ctx.getNodes(), getEdges: () => this.ctx.getEdges(), directorSkills: this.directorSkills, getDirectorSkillChars: () => this.directorSkillChars, addDirectorSkillChars: (d) => { this.directorSkillChars += d; }, signal });
+          // Bible reads/writes are synchronous: journal the receipt before yielding to another call.
+          if ((name === 'get_film_bible' || name === 'update_film_bible') && pendingResult?.success && pendingResult.bible) {
+            this.bibleTransaction.observe(pendingResult.bible, name === 'update_film_bible');
+            if (name === 'update_film_bible') this.bibleTransaction.rememberId(args, effectiveArgs);
+          }
+          const result = await pendingResult;
+          if (result?.success && normalized.normalizedCount) {
+            result.normalizedCount = normalized.normalizedCount;
+            result.recovery = 'TOOL_ARGUMENT_JSON_NORMALIZED';
+          }
+          if (name === 'update_film_bible' && result?.success) {
+            if (effectiveArgs.expectedRevision !== args.expectedRevision) {
+              result.recovery = 'FILM_BIBLE_SAFE_REBASE';
+              result.originalRevision = args.expectedRevision;
+            }
+            if (effectiveArgs.id !== args.id) {
+              result.idRecovery = 'FILM_BIBLE_SAFE_ID';
+              result.recovery ??= 'FILM_BIBLE_SAFE_ID';
+              result.canonicalId = effectiveArgs.id;
+              result.originalId = args.id;
+              result.message = 'Use canonicalId for all subsequent references; localized text belongs in fields.name.';
+            }
+          }
           if(result?.success && (name==='save_story_dna'||name==='clone_story_variation')){
             this.authoredScreenplayRequired=true;
             this.selectedStoryId=typeof result.dna?.id==='string'?result.dna.id:undefined;
@@ -794,8 +856,12 @@ export class FlowGraphAgentToolRunner {
         if (!projectId || projectId !== this.initialProjectId) return { success: false, error: 'PROJECT_REQUIRED_OR_CHANGED' };
         try {
           const effectiveTier = this.getValidEffectiveServiceTier();
-          if(args.storyDnaId!==undefined||args.screenplay!==undefined)this.authoredScreenplayRequired=true;
-          const storyId = args.storyDnaId ?? this.selectedStoryId;
+          const normalizedStoryDnaArg = args.storyDnaId === undefined || args.storyDnaId === null
+            || (typeof args.storyDnaId === 'string' && !args.storyDnaId.trim())
+            ? undefined
+            : args.storyDnaId;
+          if(normalizedStoryDnaArg!==undefined||args.screenplay!==undefined)this.authoredScreenplayRequired=true;
+          const storyId = normalizedStoryDnaArg ?? this.selectedStoryId;
           if(this.authoredScreenplayRequired&&args.screenplay===undefined&&storyId===undefined)throw new Error('AUTHORED_SCREENPLAY_REQUIRED');
           if(this.selectedStoryId&&storyId!==this.selectedStoryId)throw new Error('STORY_DNA_SELECTION_CHANGED');
           if(storyId===undefined&&this.authoredScreenplayRequired&&args.screenplay===undefined)throw new Error('STORY_DNA_SELECTION_REQUIRED');
@@ -803,15 +869,24 @@ export class FlowGraphAgentToolRunner {
           const story = storyId === undefined ? undefined : loadStoryDnas(projectId).find(d => d.id === storyId && d.projectId === projectId);
           if (storyId !== undefined && !story) throw new Error('STORY_DNA_NOT_FOUND_IN_PROJECT');
           const sourceIntent = args.intent ?? (story ? compileStoryDnaToVideoIntent(story) : undefined);
-          const planIntent = effectiveTier && isPlainObject(sourceIntent) && !sourceIntent.serviceTier
+          if (!isPlainObject(sourceIntent)) {
+            this.planFailure = 'INVALID_INTENT';
+            return { success: false, error: 'INVALID_INTENT', argumentPath: 'arguments.intent', expectedType: 'object',
+              actualType: sourceIntent === undefined ? 'undefined' : Array.isArray(sourceIntent) ? 'array' : typeof sourceIntent,
+              message: 'Provide a structured intent object with genre, durationSeconds, aspectRatio, entities and shots, or omit intent and provide a valid saved storyDnaId. A saved Story DNA still requires an authored screenplay for build.' };
+          }
+          const planIntent = effectiveTier && !sourceIntent.serviceTier
             ? { ...sourceIntent, serviceTier: effectiveTier }
             : sourceIntent;
-          const parsedIntent = parseVideoIntent(planIntent);
           const overrideLock = args.overrideIntentLock === true;
           const activeBible = readFilmBible(projectId);
           const activeLock: CreativeBriefLock | null = overrideLock
             ? null
             : (readCreativeBriefLock(projectId) ?? activeBible.creativeBriefLock ?? null);
+          // Align an AI arithmetic slip in intent.durationSeconds with sum(shots) - crossfade
+          // overlap, but never override a user-locked total duration.
+          const timeline = reconcileTimelineDuration(planIntent, lockedTotalDurationSeconds(activeLock));
+          const parsedIntent = parseVideoIntent(timeline.intent);
           if (activeLock) {
             const lockCheck = validateCanonAgainstIntentLock(activeLock, {
               entities: parsedIntent.entities,
@@ -835,7 +910,8 @@ export class FlowGraphAgentToolRunner {
               };
             }
           }
-          const draftReport=evaluateScript(parsedIntent,args.screenplay,story);
+          const draftOmni = parsedIntent.shots.some((s) => s.durationSeconds > 8) && parsedIntent.qualityTarget !== 'master';
+          const draftReport=evaluateScript(parsedIntent,args.screenplay,story,undefined,draftOmni?{genrePolicy:{modelFamily:'omni'}}:undefined);
           const screenplay=draftReport.status==='PASS'||draftReport.status==='REVIEW_REQUIRED'?structuredClone(args.screenplay as Screenplay):undefined;
           const visuals=new Map(screenplay?.shots.map(s=>[s.shotId,{visualStart:s.visualStart,visualEnd:s.visualEnd}]));
           const injectedHardConstraints = [...new Set([
@@ -870,6 +946,9 @@ export class FlowGraphAgentToolRunner {
             shotVisuals: visuals,
             creativeBriefLock: activeLock,
           });
+          if (timeline.reconciled) {
+            plan.warnings.push(`TIMELINE_DURATION_AUTO_RECONCILED: declared ${timeline.reconciled.declaredSeconds}s aligned to computed ${timeline.reconciled.computedSeconds}s (sum of shot durations minus crossfade overlap; no user-locked total).`);
+          }
           const resolvedGenre = plan.genreProfile ?? resolveGenreProfile({
             genre: effectiveIntent.genreId ?? activeLock?.genreId ?? effectiveIntent.genre,
             prompt: `${effectiveIntent.genre} ${effectiveIntent.style ?? ''} ${effectiveIntent.shots.map((s) => s.action).join(' ')}`,
@@ -886,11 +965,7 @@ export class FlowGraphAgentToolRunner {
                 : /(?:_dnap|^anchor\d+p)$/.test(pNode.alias)
                   ? 'reference'
                   : 'video';
-            const checkText =
-              checkRole === 'video' && /\bOpening visible state:/i.test(pNode.config.prompt) && /\bEnding visible state:/i.test(pNode.config.prompt)
-                ? pNode.config.prompt.replace(/\bEnding visible state:\s*[^.]+/gi, '')
-                : pNode.config.prompt;
-            const found = detectPromptContradictions(checkText, {
+            const found = detectPromptContradictions(pNode.config.prompt, {
               promptRole: checkRole,
               isStillKeyframe: isKeyframePrompt,
               hardConstraints: effectiveIntent.hardConstraints,
@@ -911,14 +986,33 @@ export class FlowGraphAgentToolRunner {
               actionableWarnings.push(label);
             }
           }
+          const plannedVideoModels = plan.nodes
+            .filter((n) => ['t2v', 'i2v', 'reference', 'interpolation', 'extend'].includes(n.kind))
+            .map((n) => String(n.config?.model ?? '').toLowerCase());
+          const inferredModelFamily: 'veo' | 'omni' | undefined =
+            plannedVideoModels.length > 0 && plannedVideoModels.every((m) => m.includes('omni'))
+              ? 'omni'
+              : plannedVideoModels.length > 0 && plannedVideoModels.every((m) => m.includes('veo'))
+                ? 'veo'
+                : plannedVideoModels.some((m) => m.includes('omni'))
+                  ? 'omni'
+                  : undefined;
+          const authoredGenrePolicy = isPlainObject(args.screenplay) && isPlainObject(args.screenplay.genrePolicy)
+            ? (args.screenplay.genrePolicy as { genreAllowsEllipsis?: boolean; strictPhysicalProcess?: boolean; modelFamily?: 'veo' | 'omni' | 'auto'; empiricalPriors?: Record<string, { setupSeconds?: number; secondsPerRepetition?: number; transitionSeconds?: number; resultHoldSeconds?: number }> })
+            : undefined;
           const scriptReport = evaluateScript(effectiveIntent, args.screenplay, story, actionableWarnings, {
             genrePolicy: {
-              genreAllowsEllipsis: resolvedGenre.pacingPolicy.allowsEllipsis,
-              strictPhysicalProcess: resolvedGenre.actionComplexityPolicy === 'strict_atomic_physical',
+              genreAllowsEllipsis: authoredGenrePolicy?.genreAllowsEllipsis ?? resolvedGenre.pacingPolicy.allowsEllipsis,
+              strictPhysicalProcess: authoredGenrePolicy?.strictPhysicalProcess ?? (resolvedGenre.actionComplexityPolicy === 'strict_atomic_physical'),
+              ...(authoredGenrePolicy?.modelFamily ?? inferredModelFamily
+                ? { modelFamily: authoredGenrePolicy?.modelFamily ?? inferredModelFamily }
+                : {}),
+              ...(authoredGenrePolicy?.empiricalPriors ? { empiricalPriors: authoredGenrePolicy.empiricalPriors } : {}),
             },
           });
           const departments=reviewCreativeDepartments(effectiveIntent,screenplay,scriptReport,story);
-          const buildable=(scriptReport.status==='PASS'||scriptReport.status==='UNVERIFIED') && blockingContradictions.length === 0;
+          const capabilityBlockers = actionableWarnings.filter((w) => w.startsWith('CAPABILITY_UNAVAILABLE:'));
+          const buildable=(scriptReport.status==='PASS'||scriptReport.status==='UNVERIFIED') && blockingContradictions.length === 0 && capabilityBlockers.length === 0;
           const selfReviewRequired = scriptReport.status === 'BLOCKED' || scriptReport.status === 'REVIEW_REQUIRED' || actionableWarnings.length > 0 || blockingContradictions.length > 0;
           const genreProfileSummary = {
             id: resolvedGenre.id,
@@ -940,6 +1034,7 @@ export class FlowGraphAgentToolRunner {
             totalScore: number;
             scores: WorkflowQualityScores;
             knownCredits: number;
+            creditEstimateStatus?: 'known' | 'unverified';
             totalTrimWasteSeconds: number;
             hardConstraintsPreserved: boolean;
             candidateCount: number;
@@ -956,6 +1051,7 @@ export class FlowGraphAgentToolRunner {
               totalScore: opt.recommended.totalScore,
               scores: opt.recommended.scores,
               knownCredits: opt.recommended.knownCredits,
+              creditEstimateStatus: opt.recommended.knownCredits > 0 ? 'known' : 'unverified',
               totalTrimWasteSeconds: opt.recommended.totalTrimWasteSeconds,
               hardConstraintsPreserved: opt.recommended.hardConstraintsPreserved,
               candidateCount: opt.candidates.length,
@@ -973,8 +1069,82 @@ export class FlowGraphAgentToolRunner {
             : selfReviewRequired
             ? `PLANNED (draft pass ${this.planPassCount}/3) with ${actionableWarnings.length} actionable quality warning(s). Run a professional Director/DOP self-review pass (hook & emotional arc, Character DNA & continuity, shot-scale variety & pacing, lip-sync/voice/audio hygiene, transitions), fix every actionable warning, and re-call plan_video_workflow (max 2 refinement passes, 0 credits) BEFORE calling build_planned_video(planId, mode) + validate_graph.`
             : 'PLANNED and passed pre-commit checks. For open-ended AI-authored prompts, if you spot any remaining creative/continuity gap on pass 1 you may run 1 optional refinement pass; otherwise immediately call build_planned_video(planId, mode) in one atomic step, then validate_graph, and include a brief professional self-review summary in your reply. Do NOT call update_node_config or add_node in this turn.';
+          const blockingIssues = [
+            ...capabilityBlockers.map((w) => String(w).slice(0, 260)),
+            ...scriptReport.issues
+              .filter((issue) => issue.severity === 'error' || scriptReport.status === 'REVIEW_REQUIRED')
+              .map((issue) => `${issue.code}${issue.shotId ? `@${issue.shotId}` : ''}: ${String(issue.detail).slice(0, 220)}`),
+            ...blockingContradictions.map((c) => `${c.contradiction.code}@${c.shotId ?? c.nodeAlias}: ${String(c.contradiction.message).slice(0, 220)}`),
+          ].slice(0, 12);
+          const blockedFixNote = buildable
+            ? undefined
+            : `BLOCKED (draft pass ${this.planPassCount}): fix ONLY the blockingIssues below in the screenplay/intent, keep the rest unchanged, then re-call plan_video_workflow with the corrected full payload. Preserve any saved Story DNA and required screenplay; never omit them to evade a quality gate. Do NOT call build_planned_video until buildable=true.`;
+          const wantAutoBuild = args.autoBuild === true;
+          if (wantAutoBuild && buildable) {
+            const requestedBuildMode = args.buildMode;
+            if (requestedBuildMode !== undefined && requestedBuildMode !== 'reconcile' && requestedBuildMode !== 'append' && requestedBuildMode !== 'replace') {
+              return { success: false, error: 'INVALID_BUILD_MODE' };
+            }
+            const planUsesExistingRefs = plan.edges.some((e) => e.source.startsWith('existing:') || e.target.startsWith('existing:'));
+            const requestedOrDefaultBuildMode = requestedBuildMode ?? (this.ctx.getNodes().length === 0 ? 'replace' : 'reconcile');
+            const effectiveBuildMode =
+              requestedOrDefaultBuildMode === 'replace' && planUsesExistingRefs
+                ? 'reconcile'
+                : requestedOrDefaultBuildMode;
+            const buildResult = await this.executeTool('build_planned_video', { planId: id, mode: effectiveBuildMode }, signal);
+            if (buildResult.success === true && buildResult.changed === true) {
+              const validationResult = this.toolValidateGraph();
+              const valid = validationResult.valid === true;
+              return {
+                success: true,
+                ...(normalized.normalizedCount ? { normalizedCount: normalized.normalizedCount, recovery: 'TOOL_ARGUMENT_JSON_NORMALIZED' } : {}),
+                planId: id,
+                planPass: this.planPassCount,
+                shotCount: plan.shotCount,
+                methods: plan.methods,
+                nodeCount: plan.nodes.length,
+                edgeCount: plan.edges.length,
+                targetDurationSeconds: plan.targetDurationSeconds,
+                warnings: plan.warnings,
+                actionableWarnings,
+                promptContradictions,
+                genreProfile: genreProfileSummary,
+                ...(optimizerSummary ? { optimizerSummary } : {}),
+                selfReviewRequired: false,
+                scriptReport,
+                buildable: true,
+                departments,
+                ...(story ? { storyDnaId: story.id, storyUpdatedAt: story.updatedAt, compiledIntent: effectiveIntent } : {}),
+                graph: plan,
+                atomic: plan.atomic,
+                autoBuilt: true,
+                buildMode: effectiveBuildMode,
+                buildResult: {
+                  success: true,
+                  changed: true,
+                  validated: buildResult.validated === true,
+                  mode: effectiveBuildMode,
+                  addedNodes: buildResult.addedNodes,
+                  addedEdges: buildResult.addedEdges,
+                  autoWiredRefCount: buildResult.autoWiredRefCount ?? 0,
+                },
+                validationResult,
+                note: valid
+                  ? 'PLANNED, BUILT, and VALIDATED in one atomic step (0 credits spent; no render started). Do NOT call build_planned_video, auto_layout, or validate_graph again — present a concise Vietnamese summary now.'
+                  : 'PLANNED and BUILT, but validate_graph reported issues; inspect validationResult and repair.',
+              };
+            }
+            return {
+              success: false,
+              error: String(buildResult.error ?? 'AUTO_BUILD_FAILED'),
+              planId: id,
+              buildResult,
+              message: typeof buildResult.message === 'string' ? buildResult.message : 'Auto-build failed; call build_planned_video separately or adjust buildMode.',
+            };
+          }
           return {
             success: true,
+            ...(normalized.normalizedCount ? { normalizedCount: normalized.normalizedCount, recovery: 'TOOL_ARGUMENT_JSON_NORMALIZED' } : {}),
             planId: id,
             planPass: this.planPassCount,
             shotCount: plan.shotCount,
@@ -989,16 +1159,25 @@ export class FlowGraphAgentToolRunner {
             ...(optimizerSummary ? { optimizerSummary } : {}),
             selfReviewRequired,
             scriptReport,buildable,departments,
+            ...(buildable ? {} : { blockingIssues, fixInstruction: blockedFixNote }),
             ...(story ? {storyDnaId:story.id,storyUpdatedAt:story.updatedAt,compiledIntent:effectiveIntent} : {}),
-            graph: plan,
+            // A blocked plan can never be built, so omit the large compiled graph to keep the
+            // recovery context small and focused on the blocking issues.
+            ...(buildable ? { graph: plan } : {}),
             atomic: plan.atomic,
             note,
           };
         } catch (error) {
           const raw = error instanceof Error ? error.message : 'PLANNER_FAILED';
-          const sep = raw.indexOf(' — ');
+          let sep = raw.indexOf(' — ');
+          let sepLen = 3;
+          // Some planner errors use "CODE: detail" instead of "CODE — detail"; keep that detail too.
+          if (sep < 0) {
+            const colon = /^[A-Z][A-Z0-9_]{2,}:\s/.exec(raw);
+            if (colon) { sep = colon[0].indexOf(':'); sepLen = colon[0].length - sep; }
+          }
           const code = sep >= 0 ? raw.slice(0, sep) : raw;
-          const detail = sep >= 0 ? raw.slice(sep + 3) : undefined;
+          const detail = sep >= 0 ? raw.slice(sep + sepLen).trim() : undefined;
           this.planFailure = code;
           return { success: false, error: code, ...(detail ? { message: detail } : {}) };
         }
@@ -1044,6 +1223,15 @@ export class FlowGraphAgentToolRunner {
             message: highSeverityContradictions
               .map((c) => `${c.nodeAlias} [${c.contradiction.code}]: ${c.contradiction.message}`)
               .join(' | '),
+          };
+        }
+        const capabilityBlockers = saved.plan.warnings.filter((w) => w.startsWith('CAPABILITY_UNAVAILABLE:'));
+        if (capabilityBlockers.length > 0) {
+          return {
+            success: false,
+            error: 'CAPABILITY_UNAVAILABLE',
+            blockingIssues: capabilityBlockers,
+            message: capabilityBlockers.join(' | '),
           };
         }
         if (saved.scriptReport.status === 'BLOCKED' || saved.scriptReport.status === 'REVIEW_REQUIRED')
@@ -1502,14 +1690,63 @@ export class FlowGraphAgentToolRunner {
         : {};
 
     const resolved = resolveTemplateWithVariables(tpl, rawVars);
+    const PROMPT_OVERRIDE_GEN_KINDS = new Set(['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend']);
+    const preTierIssues: Array<{ code: string; message: string; nodeIds: string[] }> = [];
     const sanitized = sanitizeTemplateNodes(resolved.nodes).map((n) => {
-      const override = n.data.kind === 'prompt' ? promptOverrides[n.id] : undefined;
-      const withPrompt =
-        typeof override === 'string' && override.trim()
-          ? { ...n, data: { ...n.data, config: { ...n.data.config, prompt: override.trim() } } }
-          : n;
-      return this.applyEffectiveServiceTier(withPrompt);
+      const override = promptOverrides[n.id];
+      let nextNode = n;
+      if (typeof override === 'string' && override.trim()) {
+        const substituted = substituteTemplateString(override.trim(), rawVars, tpl.defaultValues);
+        const safeText = sanitizeNodeConfig({ prompt: substituted }, false, n.id);
+        if (safeText.ok) {
+          if (n.data.kind === 'prompt') {
+            nextNode = { ...n, data: { ...n.data, config: { ...n.data.config, prompt: safeText.config.prompt } } };
+          } else if (PROMPT_OVERRIDE_GEN_KINDS.has(n.data.kind) && n.data.config?.promptSource === 'Custom') {
+            nextNode = { ...n, data: { ...n.data, config: { ...n.data.config, customPrompt: safeText.config.prompt } } };
+          }
+        }
+      }
+      const capBlock = checkDocumentedNodeCapability({ kind: nextNode.data.kind, config: nextNode.data.config });
+      if (capBlock) {
+        preTierIssues.push({ code: capBlock.code, message: capBlock.message, nodeIds: [nextNode.id] });
+      } else if (nextNode.data.config?.model) {
+        if (isRetiredFlowModel(nextNode.data.config.model)) {
+          preTierIssues.push({
+            code: 'RETIRED_MODEL',
+            message: `Model "${nextNode.data.config.model}" đã ngừng hoạt động.`,
+            nodeIds: [nextNode.id],
+          });
+        } else {
+          const checkConfig: Record<string, string> = { ...nextNode.data.config };
+          delete checkConfig.usageKey;
+          const portSpec = nodePortCatalog[nextNode.data.kind] || { inputs: [], outputs: [] };
+          const modelCheck = registryModelResolver({
+            id: nextNode.id,
+            kind: nextNode.data.kind,
+            inputs: portSpec.inputs,
+            outputs: portSpec.outputs,
+            config: checkConfig,
+          });
+          if (!modelCheck.valid) {
+            preTierIssues.push({
+              code: 'UNSUPPORTED_MODEL',
+              message: modelCheck.reason || `Model "${nextNode.data.config.model}" không hợp lệ.`,
+              nodeIds: [nextNode.id],
+            });
+          }
+        }
+      }
+      return this.applyEffectiveServiceTier(nextNode);
     });
+    if (preTierIssues.length > 0) {
+      return {
+        success: false,
+        validated: false,
+        error: 'WORKFLOW_VALIDATION_FAILED',
+        errors: preTierIssues,
+        warnings: [],
+      };
+    }
     const templateEdges: FlowEdge[] = JSON.parse(JSON.stringify(resolved.edges));
 
     const previousNodes = this.ctx.getNodes();
@@ -1521,44 +1758,10 @@ export class FlowGraphAgentToolRunner {
     let appliedNodeIds: string[];
 
     if (mode === 'append' && previousNodes.length > 0) {
-      const existingIds = new Set(previousNodes.map((n) => n.id));
-      const existingEdgeIds = new Set(previousEdges.map((e) => e.id));
-      const maxX = Math.max(...previousNodes.map((n) => n.position.x));
-      const minTplX = Math.min(...sanitized.map((n) => n.position.x));
-      const offsetX = maxX + 480 - minTplX;
-      const suffix = `${Date.now().toString(36).slice(-4)}`;
-      const idMap = new Map<string, string>();
-      const remappedNodes = sanitized.map((n) => {
-        let nextId = existingIds.has(n.id) ? `${n.id}_${suffix}` : n.id;
-        let counter = 2;
-        while (existingIds.has(nextId)) {
-          nextId = `${n.id}_${suffix}_${counter++}`;
-        }
-        existingIds.add(nextId);
-        idMap.set(n.id, nextId);
-        return {
-          ...n,
-          id: nextId,
-          position: { x: Math.round(n.position.x + offsetX), y: n.position.y },
-        };
-      });
-      const remappedEdges = templateEdges.map((e) => {
-        let nextEdgeId = existingEdgeIds.has(e.id) ? `${e.id}_${suffix}` : e.id;
-        let counter = 2;
-        while (existingEdgeIds.has(nextEdgeId)) {
-          nextEdgeId = `${e.id}_${suffix}_${counter++}`;
-        }
-        existingEdgeIds.add(nextEdgeId);
-        return {
-          ...e,
-          id: nextEdgeId,
-          source: idMap.get(e.source) ?? e.source,
-          target: idMap.get(e.target) ?? e.target,
-        };
-      });
-      candidateNodes = [...previousNodes, ...remappedNodes];
-      candidateEdges = [...previousEdges, ...remappedEdges];
-      appliedNodeIds = remappedNodes.map((n) => n.id);
+      const appended = appendTemplateNodesToGraph(previousNodes, previousEdges, sanitized, templateEdges);
+      candidateNodes = [...previousNodes, ...appended.nodes];
+      candidateEdges = [...previousEdges, ...appended.edges];
+      appliedNodeIds = appended.appendedNodeIds;
     } else {
       candidateNodes = sanitized;
       candidateEdges = templateEdges;
@@ -1569,6 +1772,7 @@ export class FlowGraphAgentToolRunner {
     const report = validateGraph(this.buildNodeSpecsForValidation(candidateNodes), candidateEdges, {
       activeProject: activeProject ?? { projectId: 'template-preview' },
       supportedKinds: STUDIO_SUPPORTED_KINDS,
+      modelResolver: registryModelResolver,
     });
     if (!report.valid) {
       return {
@@ -1613,6 +1817,17 @@ export class FlowGraphAgentToolRunner {
     } else {
       this.ctx.setNodes(() => candidateNodes);
       this.ctx.setEdges(() => candidateEdges);
+    }
+    const maxNumericId = candidateNodes.reduce((max, n) => {
+      if (!/^\d+$/.test(n.id)) return max;
+      const parsed = Number.parseInt(n.id, 10);
+      return Number.isFinite(parsed) && parsed > max ? parsed : max;
+    }, 0);
+    if (maxNumericId >= this.nextNodeIdCounter) {
+      this.nextNodeIdCounter = maxNumericId + 1;
+    }
+    if (mode === 'replace') {
+      this.ctx.onWorkflowTitleChange?.(tpl.title || 'Workflow');
     }
 
     return {
@@ -2055,11 +2270,79 @@ export class FlowGraphAgentToolRunner {
       return { success: false, error: 'IMAGE_PROMPT_REQUIRED', message: 'Cần cung cấp prompt mô tả ảnh tham chiếu.' };
     }
     const settings = loadSettings();
-    if ((settings.aiRefImageSource ?? 'google_flow') !== 'ai_gateway') {
+    if ((settings.aiRefImageSource ?? 'google_flow') === 'google_flow') {
+      const currentNodes = this.ctx.getNodes();
+      const targetNodeId = typeof args.targetNodeId === 'string' ? args.targetNodeId.trim() : '';
+      const existingTarget = currentNodes.find(n => n.id === targetNodeId);
+      if (targetNodeId && !existingTarget) {
+        return { success: false, error: 'NODE_NOT_FOUND', message: 'Không tìm thấy node đích.' };
+      }
+      const aspectRatio = typeof args.aspectRatio === 'string' && args.aspectRatio.trim()
+        ? args.aspectRatio.trim() : settings.defaultAspectRatio || '16:9';
+      const model = (settings.defaultImageModel || 'IMAGE_MODEL_NANO_BANANA_2')
+        .replace(/^IMAGE_MODEL_/, '').replace(/_/g, ' ');
+      const tier = this.getValidEffectiveServiceTier() ?? 'SERVICE_TIER_INTERMEDIATE';
+      const config = deriveRegistryConfig('t2i', {
+        model, aspectRatio, serviceTier: tier, batchCount: '1', promptSource: 'Input',
+      });
+      const hasCoords = typeof args.x === 'number' && Number.isFinite(args.x)
+        && typeof args.y === 'number' && Number.isFinite(args.y);
+      const x = hasCoords ? args.x as number : existingTarget ? existingTarget.position.x - 320 : 400 + (currentNodes.length % 4) * 640;
+      const y = hasCoords ? args.y as number : existingTarget ? existingTarget.position.y : 120 + Math.floor(currentNodes.length / 4) * 260;
+      const promptNode = node(String(this.nextNodeIdCounter++), 'prompt', x - 320, y, {
+        config: { prompt }, createdBy: 'ai',
+      });
+      const imageNode = this.applyEffectiveServiceTier(node(String(this.nextNodeIdCounter++), 't2i', x, y, {
+        title: typeof args.title === 'string' && args.title.trim() ? args.title.trim().slice(0, 120) : 'AI Ref · Nano Banana',
+        config, createdBy: 'ai',
+      }));
+      const candidateNodes = [...currentNodes, promptNode, imageNode];
+      const candidateEdges = [...this.ctx.getEdges()];
+      const nodesById = new Map<string, NodeLike>(candidateNodes.map(n => [n.id, { id: n.id, kind: n.data.kind, config: n.data.config }]));
+      const appendEdge = (source: FlowNode, target: FlowNode, sourceHandle: string, targetHandle: string) => {
+        const checked = evaluateEdgeConnection({
+          sourceNode: nodesById.get(source.id)!, targetNode: nodesById.get(target.id)!,
+          sourceHandle, targetHandle, edges: candidateEdges, supportedKinds: STUDIO_SUPPORTED_KINDS, nodesById,
+        });
+        if (!checked.ok) return { success: false as const, error: checked.code, message: checked.reason };
+        candidateEdges.push({
+          id: `e_${source.id}_${checked.sourceHandle}__${target.id}_${checked.targetHandle}`,
+          source: source.id, target: target.id, sourceHandle: checked.sourceHandle, targetHandle: checked.targetHandle,
+          type: 'default', animated: false, style: { stroke: sourceHandle === 'prompt' ? '#9a52f8' : '#4e9fff' },
+        });
+      };
+      const promptEdgeError = appendEdge(promptNode, imageNode, 'prompt', 'prompt');
+      if (promptEdgeError) return promptEdgeError;
+      let connectedTo: { nodeId: string; handle: string } | undefined;
+      if (existingTarget) {
+        const incoming = candidateEdges.filter(e => e.target === existingTarget.id);
+        const kind = existingTarget.data.kind;
+        const handle = typeof args.targetHandle === 'string' && args.targetHandle.trim() ? args.targetHandle.trim()
+          : kind === 't2i' || kind === 'reference' ? 'references'
+          : kind === 'i2v' ? (incoming.some(e => e.targetHandle === 'references') ? 'references' : 'image')
+          : kind === 'interpolation' ? (incoming.some(e => e.targetHandle === 'startImage') ? 'endImage' : 'startImage')
+          : nodePortCatalog[kind]?.inputs.find(p => p.type === 'IMAGE' || p.type === 'MEDIA')?.id;
+        if (!handle) return { success: false, error: 'PORT_SPEC_NOT_FOUND', message: 'Node đích không có cổng ảnh phù hợp.' };
+        const targetEdgeError = appendEdge(imageNode, existingTarget, 'image', handle);
+        if (targetEdgeError) return targetEdgeError;
+        connectedTo = { nodeId: existingTarget.id, handle };
+      }
+      const nextNodes = existingTarget
+        ? resetRuntimeStateForNodes(candidateNodes, collectDownstreamNodeIds([existingTarget.id], candidateEdges))
+        : candidateNodes;
+      this.ctx.onBeforeGraphMutation?.('generate_reference_image');
+      if (this.ctx.commitGraph) {
+        if (!this.ctx.commitGraph(nextNodes, candidateEdges)) {
+          return { success: false, error: 'GRAPH_COMMIT_FAILED', message: 'Không thể cập nhật Canvas.' };
+        }
+      } else {
+        this.ctx.setNodes(() => nextNodes);
+        this.ctx.setEdges(() => candidateEdges);
+      }
       return {
-        success: false,
-        error: 'GATEWAY_IMAGE_SOURCE_DISABLED',
-        message: 'Cài đặt hiện đang dùng Google Flow (t2i Nano Banana). Hãy dựng node prompt -> t2i trên Canvas, hoặc bật nguồn "AI Gateway (9Router)" trong Cài đặt → Google Flow & AI Gateway.',
+        success: true, provider: 'google_flow', promptNodeId: promptNode.id, nodeId: imageNode.id,
+        kind: 't2i', requiresRender: true, ...(connectedTo ? { connectedTo } : {}),
+        message: 'Đã dựng node ảnh tham chiếu Google Flow. Ảnh chưa được render; cần chạy workflow qua cơ chế duyệt render hiện có.',
       };
     }
     const baseUrl = (settings.aiGatewayUrl || '').trim();

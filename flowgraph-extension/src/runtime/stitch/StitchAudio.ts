@@ -124,7 +124,7 @@ export async function mixStitchPcm(
   const first = Math.ceil(timelineStart * STITCH_SAMPLE_RATE - 1e-8);
   const end = Math.min(output[0].length, output[1].length, Math.ceil((timelineStart + clipDuration) * STITCH_SAMPLE_RATE - 1e-8));
   for (let destination = first; destination < end; destination += 1) {
-    if (destination > first && (destination - first) % 2048 === 0) await stitchYield(signal);
+    if (destination > first && (destination - first) % 8192 === 0) await stitchYield(signal);
     if ((destination & 2047) === 0 && signal?.aborted) throw new RuntimeError('CANCELLED', 'Stitch was cancelled.');
     const local = Math.max(0, destination / STITCH_SAMPLE_RATE - timelineStart);
     const sourcePosition = local * sourceRate;

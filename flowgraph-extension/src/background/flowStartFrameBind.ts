@@ -53,21 +53,32 @@ export const FLOW_EXACT_TILE_READY_SRC = `function (mediaId) {
  * Scrolls the exact media tile into view and nudges its scrollable ancestor when
  * the tile would otherwise sit behind the floating `flow-prompt-box` composer.
  */
-export const FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC = `function (mediaId) {
-  if (!mediaId) return { ok: false, reason: 'no-media-id' };
-  var lowId = String(mediaId).toLowerCase();
+export const FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC = `function (mediaId, expectedFp) {
+  if (!mediaId && !expectedFp) return { ok: false, reason: 'no-media-id' };
+  var lowId = String(mediaId || '').toLowerCase();
+  var fp = String(expectedFp || '').trim();
+  var asbRe = /\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/;
   var matches = Array.prototype.slice.call(document.querySelectorAll('img, video, a, [data-media-id]'))
     .filter(function (el) {
-      if (el.closest && el.closest('flow-prompt-box, .cdk-overlay-pane')) return false;
-      var vals = [
+      if (el.closest && el.closest('flow-prompt-box, flow-base-prompt-box, .cdk-overlay-pane, .mobile-overlay, [role="dialog"]')) return false;
+      var rawVals = [
         el.getAttribute && el.getAttribute('data-media-id'),
+        el.getAttribute && el.getAttribute('data-asset-id'),
         el.getAttribute && el.getAttribute('src'),
         el.getAttribute && el.getAttribute('href'),
         el.currentSrc,
         el.src,
         el.href,
-      ].filter(Boolean).map(function (v) { return String(v).toLowerCase(); });
-      return vals.some(function (v) { return v === lowId || v.indexOf(lowId) >= 0; });
+      ].filter(Boolean).map(function (v) { return String(v); });
+      return rawVals.some(function (v) {
+        var low = v.toLowerCase();
+        if (lowId && (low === lowId || low.indexOf(lowId) >= 0)) return true;
+        if (fp) {
+          var m = v.match(asbRe);
+          if (m && m[1] === fp) return true;
+        }
+        return false;
+      });
     })
     .map(function (el) { return { el: el, rect: el.getBoundingClientRect() }; })
     .filter(function (entry) { return entry.rect.width > 0 && entry.rect.height > 0; })
@@ -111,21 +122,32 @@ export const FLOW_SCROLL_TILE_CLEAR_OF_COMPOSER_SRC = `function (mediaId) {
  * to `/edit/`). Instead invoke semantic `button.click()` when hidden/occluded or
  * when `forceDomClick` is true.
  */
-export const FLOW_FIND_TILE_MORE_BUTTON_SRC = `function (mediaId, forceDomClick) {
-  if (!mediaId) return { ok: false, reason: 'no-media-id' };
-  var lowId = String(mediaId).toLowerCase();
+export const FLOW_FIND_TILE_MORE_BUTTON_SRC = `function (mediaId, forceDomClick, expectedFp) {
+  if (!mediaId && !expectedFp) return { ok: false, reason: 'no-media-id' };
+  var lowId = String(mediaId || '').toLowerCase();
+  var fp = String(expectedFp || '').trim();
+  var asbRe = /\\/asb\\/([A-Za-z0-9_-]{20,})(?:[=?&#/]|$)/;
   var matches = Array.prototype.slice.call(document.querySelectorAll('img, video, a, [data-media-id]'))
     .filter(function (el) {
-      if (el.closest && el.closest('flow-prompt-box, .cdk-overlay-pane')) return false;
-      var vals = [
+      if (el.closest && el.closest('flow-prompt-box, flow-base-prompt-box, .cdk-overlay-pane, .mobile-overlay, [role="dialog"]')) return false;
+      var rawVals = [
         el.getAttribute && el.getAttribute('data-media-id'),
+        el.getAttribute && el.getAttribute('data-asset-id'),
         el.getAttribute && el.getAttribute('src'),
         el.getAttribute && el.getAttribute('href'),
         el.currentSrc,
         el.src,
         el.href,
-      ].filter(Boolean).map(function (v) { return String(v).toLowerCase(); });
-      return vals.some(function (v) { return v === lowId || v.indexOf(lowId) >= 0; });
+      ].filter(Boolean).map(function (v) { return String(v); });
+      return rawVals.some(function (v) {
+        var low = v.toLowerCase();
+        if (lowId && (low === lowId || low.indexOf(lowId) >= 0)) return true;
+        if (fp) {
+          var m = v.match(asbRe);
+          if (m && m[1] === fp) return true;
+        }
+        return false;
+      });
     })
     .map(function (el) { return { el: el, rect: el.getBoundingClientRect() }; })
     .filter(function (entry) { return entry.rect.width > 0 && entry.rect.height > 0; })
@@ -249,6 +271,125 @@ export const FLOW_FIND_ANIMATE_MENU_ITEM_SRC = `function (forceDomClick) {
 }`;
 
 /**
+ * Page-side function source: `(${FLOW_FIND_ADD_TO_PROMPT_MENU_ITEM_SRC})(forceDomClick)`.
+ * Locates the exact "Add to prompt" / "Thêm vào câu lệnh" item inside a gallery
+ * tile's open `more_vert` context menu (never matching an asset picker dialog,
+ * Settings popover, or destructive/navigation menu actions).
+ */
+export const FLOW_FIND_ADD_TO_PROMPT_MENU_ITEM_SRC = `function (forceDomClick) {
+  var menus = Array.prototype.slice.call(document.querySelectorAll(
+    '[role="menu"][data-state="open"], [data-radix-menu-content], .mat-mdc-menu-panel, mat-menu-panel, .cdk-overlay-pane'
+  ));
+  var cleanLabel = function (el) {
+    var clone = el.cloneNode(true);
+    if (clone.querySelectorAll) {
+      Array.prototype.slice.call(clone.querySelectorAll('mat-icon, i.google-symbols, .google-symbols, i.material-icons')).forEach(function (ic) {
+        if (ic.parentNode) ic.parentNode.removeChild(ic);
+      });
+    }
+    return String(clone.textContent || el.innerText || '').normalize('NFC').replace(/\\s+/g, ' ').trim();
+  };
+  var isAddToPrompt = function (el) {
+    if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    var label = cleanLabel(el);
+    var aria = String(el.getAttribute('aria-label') || '').normalize('NFC').replace(/\\s+/g, ' ').trim();
+    var combined = (label + ' ' + aria).trim();
+    if (!combined) return false;
+    if (/\\b(?:animate|edit|delete|remove|download|share|rename)\\b|tạo ảnh động|chỉnh sửa|xóa|tải xuống|chia sẻ|đổi tên/i.test(combined)) return false;
+    return /^(?:Thêm vào câu lệnh|Thêm vào lời nhắc|Add to prompt|Use as ingredient|Add as ingredient|Dùng làm thành phần)$/i.test(label)
+      || /^(?:Thêm vào câu lệnh|Thêm vào lời nhắc|Add to prompt|Use as ingredient|Add as ingredient|Dùng làm thành phần)$/i.test(aria);
+  };
+  for (var m = menus.length - 1; m >= 0; m -= 1) {
+    var menu = menus[m];
+    if (String(menu.className || '').indexOf('exit-animation') >= 0) continue;
+    if (menu.querySelector('flow-add-menu-popover-content, flow-add-menu-asset-item, flow-toggles')) continue;
+    var mr = menu.getBoundingClientRect();
+    var ms = getComputedStyle(menu);
+    if (!mr.width || !mr.height || ms.display === 'none' || ms.visibility === 'hidden' || ms.pointerEvents === 'none' || parseFloat(ms.opacity || '1') <= 0.05) continue;
+    var items = Array.prototype.slice.call(menu.querySelectorAll(
+      'flow-menu-item button.flow-internal-menu-item, [role="menuitem"], [role="option"], button'
+    ));
+    var item = items.find(isAddToPrompt);
+    if (!item) continue;
+    var rect = item.getBoundingClientRect();
+    var cx = rect.left + rect.width / 2;
+    var cy = rect.top + rect.height / 2;
+    var host = (item.closest && item.closest('flow-menu-item')) || item;
+    var inViewport = rect.width > 0 && rect.height > 0 && cx >= 0 && cy >= 0 && cx <= window.innerWidth && cy <= window.innerHeight;
+    var hitOk = false;
+    if (inViewport) {
+      if (typeof document.elementFromPoint === 'function') {
+        var hit = document.elementFromPoint(cx, cy);
+        hitOk = !hit || hit === item || item.contains(hit) || (host && host.contains(hit));
+      } else {
+        hitOk = true;
+      }
+    }
+    if (!forceDomClick && inViewport && hitOk) {
+      return { ok: true, x: cx, y: cy, pointerReady: true };
+    }
+    item.click();
+    return { ok: true, clickedDirectly: true, pointerReady: false };
+  }
+  return { ok: false, reason: 'tile-add-to-prompt-item-not-found' };
+}`;
+
+/**
+ * Page-side function source: `(${FLOW_SCROLL_GALLERY_STEP_SRC})(direction)`.
+ * Scrolls Flow's virtualized main gallery viewport (`top` or `down`) so older
+ * off-screen tiles render into the DOM for direct context-menu binding.
+ */
+export const FLOW_SCROLL_GALLERY_STEP_SRC = `function (direction) {
+  var inOverlay = function (el) {
+    return Boolean(el && el.closest && el.closest('flow-prompt-box, flow-base-prompt-box, .cdk-overlay-pane, .mobile-overlay, [role="dialog"]'));
+  };
+  var scroller = null;
+  var virtualViewports = Array.prototype.slice.call(document.querySelectorAll('cdk-virtual-scroll-viewport, .cdk-virtual-scroll-viewport'))
+    .filter(function (el) {
+      if (inOverlay(el)) return false;
+      var r = el.getBoundingClientRect();
+      return r.width > 200 && r.height > 150 && el.scrollHeight > el.clientHeight + 8;
+    });
+  if (virtualViewports.length > 0) {
+    virtualViewports.sort(function (a, b) {
+      var ra = a.getBoundingClientRect();
+      var rb = b.getBoundingClientRect();
+      return rb.width * rb.height - ra.width * ra.height;
+    });
+    scroller = virtualViewports[0];
+  }
+  if (!scroller) {
+    var tile = document.querySelector('flow-grid-tile-container, flow-image-tile, flow-tile-container');
+    var cur = tile && tile.parentElement;
+    while (cur && cur !== document.body) {
+      if (!inOverlay(cur) && cur.scrollHeight > cur.clientHeight + 8) {
+        var st = getComputedStyle(cur);
+        if (/(?:auto|scroll|overlay)/.test(String(st.overflowY || st.overflow || ''))) {
+          scroller = cur;
+          break;
+        }
+      }
+      cur = cur.parentElement;
+    }
+  }
+  if (!scroller && document.scrollingElement && document.scrollingElement.scrollHeight > document.scrollingElement.clientHeight + 8) {
+    scroller = document.scrollingElement;
+  }
+  if (!scroller) return { ok: false, moved: false, atBottom: true, scrollTop: 0 };
+  var before = scroller.scrollTop || 0;
+  if (direction === 'top') {
+    scroller.scrollTop = 0;
+  } else {
+    var step = Math.max(360, Math.floor((scroller.clientHeight || 600) * 0.78));
+    scroller.scrollTop = before + step;
+  }
+  scroller.dispatchEvent(new Event('scroll'));
+  var after = scroller.scrollTop || 0;
+  var atBottom = after + (scroller.clientHeight || 0) >= (scroller.scrollHeight || 0) - 8;
+  return { ok: true, moved: Math.abs(after - before) > 2, atBottom: atBottom, scrollTop: after };
+}`;
+
+/**
  * Shared JS snippet (matching bindRealtimeReferenceMedia commit 245588d9) for
  * locating Flow's `<flow-add-menu-popover-content>` / `.mobile-overlay` asset picker
  * and its virtualized `<flow-add-menu-asset-item>` rows.
@@ -258,8 +399,18 @@ export const FLOW_ASSET_PICKER_SEARCH_SELECTOR = 'input.search-input,input[aria-
 
 export const FLOW_FRAME_PICKER_RESOLVER_JS = `
   const visible = (e) => {
+    if (!e || !e.isConnected) return false;
     const r = e.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden';
+    if (r.width <= 0 || r.height <= 0 || getComputedStyle(e).visibility === 'hidden') return false;
+    let cur = e;
+    for (let d = 0; d < 8 && cur && cur !== document.body; d += 1) {
+      const cls = String(cur.className || '');
+      if (cls.includes('exit-animation') || cls.includes('ng-animating-leave')) return false;
+      const st = getComputedStyle(cur);
+      if (st.pointerEvents === 'none' || parseFloat(st.opacity || '1') <= 0.05) return false;
+      cur = cur.parentElement;
+    }
+    return true;
   };
   const findPickerRoot = () => {
     const primary = [...document.querySelectorAll(${JSON.stringify(FLOW_ASSET_PICKER_ROOT_SELECTOR)})].filter(visible);
@@ -374,11 +525,17 @@ export const FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC = `function (id, fp, projectId,
   ${FLOW_FRAME_PICKER_RESOLVER_JS}
   const root = findPickerRoot();
   if (!root) return { state: 'closed' };
+  const cleanBtnText = (b) => {
+    const clone = b.cloneNode(true);
+    clone.querySelectorAll?.('mat-icon,i.google-symbols,.google-symbols,i.material-icons').forEach((el) => el.remove());
+    return (clone.textContent || b.innerText || '').normalize('NFC').replace(/\\s+/g, ' ').trim();
+  };
   const buttons = [...root.querySelectorAll('button')].filter((b) =>
     visible(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
     && (
       b.classList.contains('detail-add-to-prompt-btn')
-      || /^(Thêm vào câu lệnh|Add to prompt|Xác nhận|Confirm|Chọn|Select)$/i.test((b.innerText || '').trim())
+      || /^(Thêm vào câu lệnh|Add to prompt|Xác nhận|Confirm|Chọn|Select)$/i.test(cleanBtnText(b))
+      || /^(Thêm vào câu lệnh|Add to prompt)$/i.test((b.getAttribute('aria-label') || '').normalize('NFC').replace(/\\s+/g, ' ').trim())
     ),
   );
   if (buttons.length !== 1) return { state: 'no-confirm-button' };
@@ -444,7 +601,7 @@ export const FLOW_FRAME_PICKER_CONFIRM_EXACT_SRC = `function (id, fp, projectId,
   // identity only when: the single active row names the exact UUID, the preview
   // shows exactly one token, that token was not the preview shown before our
   // selection (stale row 0), and no mounted gallery tile of another asset owns it.
-  const freshDetailFp = activeMatched && matchesTargetStrong(activeRows[0]) && detailFps.length === 1
+  const freshDetailFp = activeMatched && (matchesTargetStrong(activeRows[0]) || Boolean(fp)) && detailFps.length === 1
     && !stale.includes(detailFps[0])
     && !ownedByOtherRow(detailFps[0])
     && !galleryOwners(detailFps[0]).some((owner) => owner !== targetId)

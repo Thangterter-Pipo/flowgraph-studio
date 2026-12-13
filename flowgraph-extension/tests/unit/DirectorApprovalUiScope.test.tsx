@@ -18,7 +18,7 @@ describe('Approval UI must only resolve approval; dispatch belongs to tool runne
  beforeEach(()=>{localStorage.clear();state.accepted.mockClear();state.dispatch.mockClear();});
  it.each(['repair','render','destructive'])('does not dispatch workflow on %s approval',async(kind)=>{
   state.kind=kind;
-  render(<FloatingCopilotDock nodes={[]} edges={[]} setNodes={vi.fn()} setEdges={vi.fn()} activeProject={undefined} onApplyTemplate={vi.fn()} onFitView={vi.fn()} isCanvasLocked={false} onRunWorkflow={state.dispatch} onCancelRun={vi.fn()}/>);
+  render(<FloatingCopilotDock nodes={[]} edges={[]} setNodes={vi.fn()} setEdges={vi.fn()} activeProject={undefined} onFitView={vi.fn()} isCanvasLocked={false} onRunWorkflow={state.dispatch} onCancelRun={vi.fn()}/>);
   fireEvent.change(screen.getByLabelText('Nhập yêu cầu cho AI Director'),{target:{value:'Test approval'}});
   fireEvent.keyDown(screen.getByLabelText('Nhập yêu cầu cho AI Director'),{key:'Enter'});
   const button=await screen.findByRole('button',{name:kind==='repair'?'Duyệt sửa prompt':kind==='render'?'Duyệt & Chạy':'Xóa canvas'});

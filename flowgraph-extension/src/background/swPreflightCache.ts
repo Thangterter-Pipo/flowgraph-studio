@@ -21,10 +21,10 @@ export function resetBatchRouteCircuit(): void {
 }
 
 // A model switch costs ~1-8s because the compact chip hides the model name and
-// Settings must be opened to read it. Within one generation the model is
-// verified in preflight and again right before Generate; reuse a very recent
-// proof for the same tab, model and URL. Mode switches clear it.
-export const MODEL_PROOF_TTL_MS = 20_000;
+// Settings must be opened to read it. Within a run on the same tab, mode and URL,
+// reuse recent model proof so consecutive nodes do not reopen Settings every 15s.
+// Actual mode switches clear it immediately.
+export const MODEL_PROOF_TTL_MS = 90_000;
 type ModelProof = { tabId: number; model: string; url: string; at: number };
 let modelProof: ModelProof | null = null;
 

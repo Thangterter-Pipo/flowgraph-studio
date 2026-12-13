@@ -1,10 +1,9 @@
 import { node, type FlowNode, type FlowEdge } from '../model';
 import { sanitizeTemplateNodes, type WorkflowTemplate } from '../customTemplateStorage';
+import { edge, W_IMAGE, W_PROMPT, W_VIDEO } from './templateHelpers';
 
-const wire = (id: string, source: string, sourceHandle: string, target: string, targetHandle: string): FlowEdge => ({
-  id, source, sourceHandle, target, targetHandle, type: 'default', animated: false,
-  style: { stroke: sourceHandle === 'prompt' ? '#9a52f8' : sourceHandle === 'video' ? '#3ad39c' : '#4e9fff' },
-});
+const wire = (id: string, source: string, sourceHandle: string, target: string, targetHandle: string): FlowEdge =>
+  edge(id, source, sourceHandle, target, targetHandle, sourceHandle === 'prompt' ? W_PROMPT : sourceHandle === 'video' ? W_VIDEO : W_IMAGE);
 const prompt = (id: string, x: number, y: number, title: string, text: string): FlowNode =>
   node(id, 'prompt', x, y, { title, config: { prompt: text } });
 const image = (id: string, x: number, y: number, title: string, batchCount = '1'): FlowNode =>

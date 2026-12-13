@@ -192,6 +192,7 @@ export function flowModelOptionMatchesRequested(optionText: string, requested: s
     if (!req.includes('banana') || !text.includes('banana')) return false;
     if (reqPro) return textPro && !textLite;
     if (reqLite) return textLite;
+    if (/\b3\b/.test(req)) return /\b3\b/.test(text) && !textLite && !textPro;
     if (req.includes('2')) return /\b2\b/.test(text) && !textLite && !textPro;
     return false;
   }

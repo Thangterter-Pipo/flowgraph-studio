@@ -115,7 +115,7 @@ describe('DirectorWorkflowArchitect — captured Chrome regression',()=>{
  });
  it('blocks incremental node edits and manual fallback after a failed plan, then permits one complete retry',async()=>{
   const s=setup();
-  expect((await s.runner.executeTool('plan_video_workflow',{intent:{...fixture.intent,durationSeconds:31}})).success).toBe(false);
+  expect((await s.runner.executeTool('plan_video_workflow',{intent:{...fixture.intent,durationSeconds:60}})).success).toBe(false);
   expect(await s.runner.executeTool('build_workflow',fixture.anchorBatch)).toMatchObject({success:false,error:'COMPILED_PLAN_REQUIRED'});
   const plan=await s.runner.executeTool('plan_video_workflow',{intent:fixture.intent});
   expect(plan.success).toBe(true);expect(plan.atomic).toBe(true);

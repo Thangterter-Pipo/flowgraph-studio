@@ -172,8 +172,12 @@ function isText(v: unknown, max = 300): v is string {
   return typeof v === 'string' && v.trim().length > 0 && v.length <= max;
 }
 
+function isAbsent(v: unknown): boolean {
+  return v === undefined || v === null || (typeof v === 'string' && v.trim().length === 0);
+}
+
 function isOptText(v: unknown, max = 300): boolean {
-  return v === undefined || isText(v, max);
+  return isAbsent(v) || isText(v, max);
 }
 
 function isQuantity(v: unknown): v is ObjectQuantity {
@@ -181,7 +185,7 @@ function isQuantity(v: unknown): v is ObjectQuantity {
 }
 
 function isReservedPortion(v: unknown): boolean {
-  if (v === undefined) return true;
+  if (isAbsent(v)) return true;
   if (isText(v, 300)) return true;
   if (!isRecord(v)) return false;
   const allowed = ['quantity', 'unit', 'location', 'container', 'processingState', 'reason'];
@@ -203,31 +207,65 @@ export function isObjectLedgerEntry(v: unknown): v is ObjectLedgerEntry {
     return false;
   }
   if (!isOptText(v.container, 200)) return false;
-  if (v.quantity !== undefined && !isQuantity(v.quantity)) return false;
+  if (v.quantity !== undefined && v.quantity !== null && !isQuantity(v.quantity)) return false;
   for (const field of ['unit', 'shape', 'material', 'color', 'ownership', 'orientation'] as const) {
     if (!isOptText(v[field], 160)) return false;
   }
   if (!isText(v.processingState, 240)) return false;
-  if (v.visibility !== undefined && !['visible', 'occluded', 'offscreen'].includes(String(v.visibility))) {
+  if (!isAbsent(v.visibility) && !['visible', 'occluded', 'offscreen'].includes(String(v.visibility))) {
     return false;
   }
   if (
-    v.relationships !== undefined &&
+    v.relationships !== undefined && v.relationships !== null &&
     (!Array.isArray(v.relationships) || v.relationships.length > 24 || !v.relationships.every((r) => isText(r, 240)))
   ) {
     return false;
   }
   if (!isReservedPortion(v.reservedPortion)) return false;
   if (
-    v.allowedTransformations !== undefined &&
+    v.allowedTransformations !== undefined && v.allowedTransformations !== null &&
     (!Array.isArray(v.allowedTransformations) ||
       v.allowedTransformations.length > 32 ||
       !v.allowedTransformations.every((t) => isText(t, 200)))
   ) {
     return false;
   }
-  if (v.monotonic !== undefined && typeof v.monotonic !== 'boolean') return false;
+  if (v.monotonic !== undefined && v.monotonic !== null && typeof v.monotonic !== 'boolean') return false;
   return true;
+}
+
+export function describeObjectLedgerEntryIssues(v: unknown): string {
+  if (!isRecord(v)) return 'expected object {id, label, identity, location, processingState}';
+  const issues: string[] = [];
+  const unknownKeys = Object.keys(v).filter((k) => !(ENTRY_ALLOWED_KEYS as readonly string[]).includes(k));
+  if (unknownKeys.length) issues.push(`unknown key(s): [${unknownKeys.join(', ')}] (allowed: ${ENTRY_ALLOWED_KEYS.join(', ')})`);
+  const missingReq = (['id', 'label', 'identity', 'location', 'processingState'] as const).filter((k) => !isText(v[k], k === 'id' ? 100 : k === 'label' ? 200 : k === 'identity' ? 300 : 240));
+  if (missingReq.length) issues.push(`required non-empty string(s) missing/invalid: [${missingReq.join(', ')}]`);
+  if (!isOptText(v.container, 200)) issues.push('container must be string <=200');
+  if (v.quantity !== undefined && v.quantity !== null && !isQuantity(v.quantity)) issues.push(`quantity must be finite number 0..100000 or "unverified" (got ${JSON.stringify(v.quantity)})`);
+  for (const field of ['unit', 'shape', 'material', 'color', 'ownership', 'orientation'] as const) {
+    if (!isOptText(v[field], 160)) issues.push(`${field} must be string <=160`);
+  }
+  if (!isAbsent(v.visibility) && !['visible', 'occluded', 'offscreen'].includes(String(v.visibility))) issues.push(`visibility must be visible|occluded|offscreen (got ${JSON.stringify(v.visibility)})`);
+  if (v.relationships !== undefined && v.relationships !== null && (!Array.isArray(v.relationships) || v.relationships.length > 24 || !v.relationships.every((r) => isText(r, 240)))) issues.push('relationships must be string[] (<=24)');
+  if (!isReservedPortion(v.reservedPortion)) issues.push('reservedPortion invalid');
+  if (v.allowedTransformations !== undefined && v.allowedTransformations !== null && (!Array.isArray(v.allowedTransformations) || v.allowedTransformations.length > 32 || !v.allowedTransformations.every((t) => isText(t, 200)))) issues.push('allowedTransformations must be string[] (<=32)');
+  if (v.monotonic !== undefined && v.monotonic !== null && typeof v.monotonic !== 'boolean') issues.push('monotonic must be boolean');
+  return issues.join('; ') || 'invalid ObjectLedgerEntry';
+}
+
+export function describeObjectTransitionIssues(v: unknown): string {
+  if (!isRecord(v)) return 'expected object {objectId, fromState, toState, shotId?}';
+  const issues: string[] = [];
+  const unknownKeys = Object.keys(v).filter((k) => !(TRANSITION_ALLOWED_KEYS as readonly string[]).includes(k));
+  if (unknownKeys.length) issues.push(`unknown key(s): [${unknownKeys.join(', ')}] (allowed: ${TRANSITION_ALLOWED_KEYS.join(', ')})`);
+  const missingReq = (['objectId', 'fromState', 'toState'] as const).filter((k) => !isText(v[k], k === 'objectId' ? 100 : 240));
+  if (missingReq.length) issues.push(`required non-empty string(s) missing/invalid: [${missingReq.join(', ')}]`);
+  if (!isOptText(v.shotId, 80)) issues.push('shotId must be string <=80');
+  if (!isOptText(v.sourceContainer, 200) || !isOptText(v.destinationContainer, 200)) issues.push('sourceContainer/destinationContainer must be string <=200');
+  if (!isOptText(v.toLocation, 240)) issues.push('toLocation must be string <=240');
+  if (!isAbsent(v.toVisibility) && !['visible', 'occluded', 'offscreen'].includes(String(v.toVisibility))) issues.push('toVisibility must be visible|occluded|offscreen');
+  return issues.join('; ') || 'invalid ObjectTransition';
 }
 
 export function isObjectTransition(v: unknown): v is ObjectTransition {
@@ -237,7 +275,7 @@ export function isObjectTransition(v: unknown): v is ObjectTransition {
   if (!isText(v.fromState, 240) || !isText(v.toState, 240)) return false;
   if (!isOptText(v.sourceContainer, 200) || !isOptText(v.destinationContainer, 200)) return false;
   if (!isOptText(v.toLocation, 240)) return false;
-  if (v.toVisibility !== undefined && !['visible', 'occluded', 'offscreen'].includes(String(v.toVisibility))) {
+  if (!isAbsent(v.toVisibility) && !['visible', 'occluded', 'offscreen'].includes(String(v.toVisibility))) {
     return false;
   }
   for (const numKey of [
@@ -248,12 +286,12 @@ export function isObjectTransition(v: unknown): v is ObjectTransition {
     'observedDestinationQuantity',
   ] as const) {
     const val = v[numKey];
-    if (val !== undefined && (typeof val !== 'number' || !Number.isFinite(val))) return false;
+    if (val !== undefined && val !== null && (typeof val !== 'number' || !Number.isFinite(val))) return false;
   }
   if (!isOptText(v.transformationReason, 300)) return false;
-  if (v.visuallyVerifiable !== undefined && typeof v.visuallyVerifiable !== 'boolean') return false;
-  if (v.coexistingWholeObserved !== undefined && typeof v.coexistingWholeObserved !== 'boolean') return false;
-  if (v.usesReservedPortion !== undefined && typeof v.usesReservedPortion !== 'boolean') return false;
+  if (v.visuallyVerifiable !== undefined && v.visuallyVerifiable !== null && typeof v.visuallyVerifiable !== 'boolean') return false;
+  if (v.coexistingWholeObserved !== undefined && v.coexistingWholeObserved !== null && typeof v.coexistingWholeObserved !== 'boolean') return false;
+  if (v.usesReservedPortion !== undefined && v.usesReservedPortion !== null && typeof v.usesReservedPortion !== 'boolean') return false;
   return true;
 }
 
@@ -268,12 +306,12 @@ export function isObjectStateLedger(v: unknown): v is ObjectStateLedger {
     return false;
   }
   if (
-    v.transitions !== undefined &&
+    v.transitions !== undefined && v.transitions !== null &&
     (!Array.isArray(v.transitions) || v.transitions.length > 200 || !v.transitions.every((t) => isObjectTransition(t)))
   ) {
     return false;
   }
-  if (v.shots !== undefined) {
+  if (v.shots !== undefined && v.shots !== null) {
     if (!Array.isArray(v.shots) || v.shots.length > 48) return false;
     for (const s of v.shots) {
       if (!isRecord(s) || !Object.keys(s).every((k) => ['shotId', 'transitions', 'observedAfterShot'].includes(k))) {
@@ -281,7 +319,7 @@ export function isObjectStateLedger(v: unknown): v is ObjectStateLedger {
       }
       if (!isText(s.shotId, 80)) return false;
       if (!Array.isArray(s.transitions) || !s.transitions.every((t) => isObjectTransition(t))) return false;
-      if (s.observedAfterShot !== undefined) {
+      if (s.observedAfterShot !== undefined && s.observedAfterShot !== null) {
         if (!Array.isArray(s.observedAfterShot) || s.observedAfterShot.length > 80) return false;
         for (const a of s.observedAfterShot) {
           if (
@@ -290,9 +328,9 @@ export function isObjectStateLedger(v: unknown): v is ObjectStateLedger {
             !isText(a.objectId, 100) ||
             !isOptText(a.location, 240) ||
             !isOptText(a.container, 200) ||
-            (a.quantity !== undefined && !isQuantity(a.quantity)) ||
+            (a.quantity !== undefined && a.quantity !== null && !isQuantity(a.quantity)) ||
             !isOptText(a.processingState, 240) ||
-            (a.coexistingStatesObserved !== undefined &&
+            (a.coexistingStatesObserved !== undefined && a.coexistingStatesObserved !== null &&
               (!Array.isArray(a.coexistingStatesObserved) ||
                 !a.coexistingStatesObserved.every((c) => isText(c, 160))))
           ) {

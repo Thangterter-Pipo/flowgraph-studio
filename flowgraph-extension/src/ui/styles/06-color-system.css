@@ -84,46 +84,9 @@
   flex: none;
 }
 
-.tpl-card-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.tpl-action-icon-btn {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--panel-2);
-  color: var(--muted);
-  cursor: pointer;
-  transition: all 0.15s ease;
-}
-
-.tpl-action-icon-btn:hover {
-  color: var(--text);
-  border-color: var(--line-strong, var(--muted));
-  background: var(--surface-hover, var(--panel-3));
-}
-
-.tpl-action-icon-btn:active {
-  transform: scale(0.95);
-}
-
-.tpl-action-icon-btn.danger:hover {
-  color: var(--red, #ef4444);
-  border-color: var(--red, #ef4444);
-  background: rgba(239, 68, 68, 0.1);
-}
-
 .tpl-feedback-toast {
-  position: absolute;
-  top: 76px;
+  position: fixed;
+  top: 24px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 13000;
@@ -258,79 +221,6 @@
   margin-top: 4px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
-}
-
-/* In-app replacement for native prompt()/alert() when saving a template. */
-.save-template-modal {
-  width: min(460px, calc(100% - 40px));
-  display: grid;
-  gap: 14px;
-  padding: 18px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: var(--shadow-floating);
-}
-
-.save-template-modal h3 {
-  margin: 0;
-  font-size: 15px;
-}
-
-.save-template-modal p {
-  margin: 5px 0 0;
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.save-template-modal label {
-  display: grid;
-  gap: 6px;
-}
-
-.save-template-modal label>span {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.save-template-modal input,
-.save-template-modal textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--panel-2);
-  color: var(--text);
-  padding: 9px 10px;
-  font: inherit;
-  font-size: 12px;
-  outline: none;
-  transition: border-color var(--transition-fast, 120ms ease), box-shadow var(--transition-fast, 120ms ease);
-}
-
-.save-template-modal textarea {
-  resize: vertical;
-  min-height: 78px;
-}
-
-.save-template-modal input:hover,
-.save-template-modal textarea:hover {
-  border-color: color-mix(in oklab, var(--line-strong) 70%, transparent);
-}
-
-.save-template-modal input:focus,
-.save-template-modal textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.save-template-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 /* Debug destructive action stays inside the product UI instead of browser confirm(). */
@@ -1390,7 +1280,7 @@
 }
 
 /* Generic app dialogs */
-:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.experimental-modal, .rerun-confirm-modal, .reset-confirm-modal, .save-template-modal) {
+:is(html[data-theme="modern-minimal-light"], html[data-theme="modern-minimal-dark"]) :is(.experimental-modal, .rerun-confirm-modal, .reset-confirm-modal) {
   background: var(--panel);
   border-color: var(--line);
   color: var(--text);

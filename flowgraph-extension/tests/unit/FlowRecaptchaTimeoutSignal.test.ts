@@ -22,11 +22,10 @@ describe('Flow reCAPTCHA timeout signal (diagnostic only)', () => {
   it('ignores unrelated page exceptions', () => {
     expect(isFlowRecaptchaTimeoutException({ timestamp: 2_000_000, exceptionDetails: { exception: { description: 'Error: Timed out.' }, url: 'https://flow.google.com/app.js' } }, 0)).toBe(false);
   });
-  it('only records a trace marker; it never fails a node (I2V succeeded despite it)', () => {
-    const start = sw.indexOf('const maxWaitMs = isVideoKind(payload.kind)');
-    const tail = sw.slice(start);
-    expect(tail).toContain('flow-recaptcha-timeout');
-    expect(tail).toContain('chrome.debugger.onEvent.removeListener(onFlowPageException)');
+  it('does not register an inactive Runtime exception listener or fail nodes on that signal', () => {
+    expect(sw).not.toContain('onFlowPageException');
+    expect(sw).not.toContain('flowRecaptchaTimeoutAt');
+    expect(sw).not.toContain('flow-recaptcha-timeout');
     expect(sw).not.toContain('FLOW_RECAPTCHA_TIMEOUT_TAG');
   });
 });

@@ -1,7 +1,11 @@
+import { t } from '../i18n/i18n';
+
 const opening = new Map<string, Promise<void>>();
 
 export function studioUrl(projectId?: string, title?: string): string {
-  if (typeof chrome === 'undefined' || !chrome.runtime?.getURL) throw new Error('Cần mở Sidepanel trong tiện ích Chrome.');
+  if (typeof chrome === 'undefined' || !chrome.runtime?.getURL) {
+    throw new Error(t('Cần mở Sidepanel trong tiện ích Chrome.', 'Open the Sidepanel inside the Chrome extension.'));
+  }
   const base = chrome.runtime.getURL('studio.html');
   if (projectId) {
     const params = new URLSearchParams();
@@ -37,7 +41,9 @@ function focusOrOpen(url: string, matches: (url: string) => boolean): Promise<vo
   const pending = opening.get(url);
   if (pending) return pending;
   const work = (async () => {
-    if (typeof chrome === 'undefined' || !chrome.tabs?.query) throw new Error('Không truy cập được thẻ Chrome.');
+    if (typeof chrome === 'undefined' || !chrome.tabs?.query) {
+      throw new Error(t('Không truy cập được thẻ Chrome.', 'Unable to access Chrome tabs.'));
+    }
     const tab = (await chrome.tabs.query({})).find((candidate) => candidate.id !== undefined
       && (matches(candidate.url ?? '') || matches(candidate.pendingUrl ?? '')));
     if (tab?.id !== undefined) {

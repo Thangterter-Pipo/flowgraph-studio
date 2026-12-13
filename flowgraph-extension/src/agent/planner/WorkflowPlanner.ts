@@ -77,18 +77,42 @@ function splitAndRankDriftClauses(rawDrift:string):string[]{
  return [...dynamic,...staticFallback];
 }
 
+const isPromptBudgetError=(err:unknown):err is Error=>err instanceof Error&&err.message.startsWith('PROMPT_BUDGET_EXCEEDED');
+
+function rethrowWithPromptLabel(err:unknown,label?:string):never{
+ if(label&&isPromptBudgetError(err)){
+  const msg=err.message;
+  throw new Error(msg.includes(`[${label}]`)?msg:msg.replace(/^PROMPT_BUDGET_EXCEEDED:\s*/,`PROMPT_BUDGET_EXCEEDED: [${label}] `));
+ }
+ throw err;
+}
+
 function fitEntitiesAndCompile(
  activeEntities:Entity[],
  compileWithEntities:(entities:Array<{id:string;description:string}>)=>PromptBudgetResult,
+ contextLabel?:string,
 ):PromptBudgetResult{
  const driftEntities=activeEntities.map(e=>formatEntityShotLock(e,true));
- const compiledWithDrift=compileWithEntities(driftEntities);
- if(!compiledWithDrift.compacted)return compiledWithDrift;
+ let compiledWithDrift:PromptBudgetResult|undefined;
+ let driftThrew=false;
+ try{
+  compiledWithDrift=compileWithEntities(driftEntities);
+  if(!compiledWithDrift.compacted)return compiledWithDrift;
+ }catch(err){
+  if(!isPromptBudgetError(err))throw err;
+  driftThrew=true;
+ }
 
  const plainEntities=activeEntities.map(e=>formatEntityShotLock(e,false));
- const compiledPlain=compileWithEntities(plainEntities);
- // Only auto-compact anti-drift clauses when anti-drift alone pushed the shot past 1150 chars.
- if(compiledPlain.compacted)return compiledWithDrift;
+ let compiledPlain:PromptBudgetResult;
+ try{
+  compiledPlain=compileWithEntities(plainEntities);
+ }catch(err){
+  if(compiledWithDrift)return compiledWithDrift;
+  return rethrowWithPromptLabel(err,contextLabel);
+ }
+ // If full drift compiled cleanly into budget and plain still needed compaction, keep the drift-bearing result.
+ if(!driftThrew&&compiledWithDrift&&compiledPlain.compacted)return compiledWithDrift;
 
  const clausePools=activeEntities.map(e=>{
   const drift=e.dna?.forbiddenDrift?.trim();
@@ -108,11 +132,15 @@ function fitEntitiesAndCompile(
    const candidateEntities=bestEntities.map((ent,j)=>
     j===idx?formatEntityShotLock(activeEntities[j],true,nextChosen.join('; ')):ent,
    );
-   const candidateCompiled=compileWithEntities(candidateEntities);
-   if(!candidateCompiled.compacted){
-    chosenClauses[idx]=nextChosen;
-    bestEntities=candidateEntities;
-    bestCompiled=candidateCompiled;
+   try{
+    const candidateCompiled=compileWithEntities(candidateEntities);
+    if(!candidateCompiled.compacted||driftThrew){
+     chosenClauses[idx]=nextChosen;
+     bestEntities=candidateEntities;
+     bestCompiled=candidateCompiled;
+    }
+   }catch(err){
+    if(!isPromptBudgetError(err))throw err;
    }
   }
  }
@@ -139,26 +167,73 @@ function dnaFacetList(entity:Entity,includeAntiDrift=true,driftOverride?:string)
 function fitDnaFacetsAndCompile(
  entity:Entity,
  compileWithFacets:(facets:Array<{id:string;description:string}>)=>PromptBudgetResult,
+ contextLabel?:string,
 ):PromptBudgetResult{
  const fullFacets=dnaFacetList(entity,true);
- const compiledFull=compileWithFacets(fullFacets);
- if(!compiledFull.compacted)return compiledFull;
+ let compiledFull:PromptBudgetResult|undefined;
+ let fullThrew=false;
+ try{
+  compiledFull=compileWithFacets(fullFacets);
+  if(!compiledFull.compacted)return compiledFull;
+ }catch(err){
+  if(!isPromptBudgetError(err))throw err;
+  fullThrew=true;
+ }
 
  const plainFacets=dnaFacetList(entity,false);
- const compiledPlain=compileWithFacets(plainFacets);
- if(compiledPlain.compacted)return compiledFull;
+ let compiledPlain:PromptBudgetResult|undefined;
+ let activePlainFacets=plainFacets;
+ let facetsTrimmed=false;
+ try{
+  compiledPlain=compileWithFacets(plainFacets);
+ }catch(err){
+  if(!isPromptBudgetError(err))throw err;
+  if(compiledFull)return compiledFull;
+  // Progressive fallback: keep core entity description and pack highest-signal DNA facets that fit.
+  let baseCompiled:PromptBudgetResult;
+  try{
+   baseCompiled=compileWithFacets([]);
+  }catch(baseErr){
+   return rethrowWithPromptLabel(baseErr,contextLabel);
+  }
+  const priorityOrder=['Face','Wardrobe','Hair','Identity','Proportions','Accessories','Expression'];
+  const orderedPlain=[...plainFacets].sort((a,b)=>{
+   const ai=priorityOrder.indexOf(a.id), bi=priorityOrder.indexOf(b.id);
+   return (ai<0?99:ai)-(bi<0?99:bi);
+  });
+  const packed:Array<{id:string;description:string}>=[];
+  let bestPacked=baseCompiled;
+  for(const facet of orderedPlain){
+   try{
+    const candidate=compileWithFacets([...packed,facet]);
+    packed.push(facet);
+    bestPacked=candidate;
+   }catch(facetErr){
+    if(!isPromptBudgetError(facetErr))throw facetErr;
+   }
+  }
+  activePlainFacets=packed;
+  facetsTrimmed=packed.length<plainFacets.length;
+  compiledPlain={...bestPacked,compacted:true};
+ }
+ if(!fullThrew&&compiledFull&&compiledPlain.compacted)return compiledFull;
 
  const rawDrift=entity.dna?.forbiddenDrift?.trim();
- if(!rawDrift)return compiledFull;
+ if(!rawDrift)return compiledPlain;
  const ranked=splitAndRankDriftClauses(rawDrift);
  const chosen:string[]=[];
  let best=compiledPlain;
  for(const clause of ranked){
   const nextChosen=[...chosen,clause];
-  const candidate=compileWithFacets(dnaFacetList(entity,true,nextChosen.join('; ')));
-  if(!candidate.compacted){
-   chosen.push(clause);
-   best=candidate;
+  const nextFacets=[...activePlainFacets,{id:'Anti-drift',description:nextChosen.join('; ')}];
+  try{
+   const candidate=compileWithFacets(nextFacets);
+   if(!candidate.compacted||fullThrew){
+    chosen.push(clause);
+    best=facetsTrimmed?{...candidate,compacted:true}:candidate;
+   }
+  }catch(err){
+   if(!isPromptBudgetError(err))throw err;
   }
  }
  return best;
@@ -446,11 +521,7 @@ export function compileVideoIntent(
   },
   shotId?:string,
  )=>{
-  const textToCheck=
-   promptRole==='video'&&/\bOpening visible state:/i.test(compiledText)&&/\bEnding visible state:/i.test(compiledText)
-    ?compiledText.replace(/\bEnding visible state:\s*[^.]+/gi,'')
-    :compiledText;
-  const found=detectPromptContradictions(textToCheck,{
+  const found=detectPromptContradictions(compiledText,{
    promptRole,
    isStillKeyframe:checkOpts.isStillKeyframe,
    hardConstraints:checkOpts.hardConstraints,
@@ -552,7 +623,7 @@ export function compileVideoIntent(
      continuity:isChar?DNA_SHEET_CHAR_CUE:DNA_SHEET_PROP_CUE,
      promptRole:'reference',
      isStillKeyframe:true,
-    }));
+    }),`${dnaAlias}:${e.id}`);
     if(dnaPrompt.compacted)warnings.push(dnaAlias+': Character DNA sheet descriptors were auto-compacted to stay within Flow\'s 1150-char prompt limit.');
     recordCompiledPromptCheck(dnaAlias+'p',dnaPrompt.text,'reference',{isStillKeyframe:true,hardConstraints:effectiveIntentHardConstraints,mediumLock:intentMediumLock,style:intent.style});
     image(dnaAlias,dnaPrompt.text,180,refs.size*340,[],'DNA Sheet · '+e.id,'16:9');
@@ -565,7 +636,7 @@ export function compileVideoIntent(
      continuity:HERO_FROM_DNA_CUE,
      promptRole:'reference',
      isStillKeyframe:true,
-    }));
+    }),`${alias}:${e.id}`);
     if(heroPrompt.compacted)warnings.push(alias+': Hero reference descriptors were auto-compacted to stay within Flow\'s 1150-char prompt limit.');
     recordCompiledPromptCheck(alias+'p',heroPrompt.text,'reference',{isStillKeyframe:true,hardConstraints:effectiveIntentHardConstraints,mediumLock:intentMediumLock,style:intent.style});
     image(alias,heroPrompt.text,560,refs.size*340,[dnaAlias],'Hero Ref · '+e.id,effectiveAspect);
@@ -581,7 +652,7 @@ export function compileVideoIntent(
      continuity:isChar?DNA_SHEET_CHAR_CUE:DNA_SHEET_PROP_CUE,
      promptRole:'reference',
      isStillKeyframe:true,
-    }));
+    }),`${alias}:${e.id}`);
     if(dnaPrompt.compacted)warnings.push(alias+': Character/Prop DNA sheet descriptors were auto-compacted to stay within Flow\'s 1150-char prompt limit.');
     recordCompiledPromptCheck(alias+'p',dnaPrompt.text,'reference',{isStillKeyframe:true,hardConstraints:effectiveIntentHardConstraints,mediumLock:intentMediumLock,style:intent.style});
     image(alias,dnaPrompt.text,360,refs.size*340,[],'DNA Sheet · '+e.id,'16:9');
@@ -597,7 +668,7 @@ export function compileVideoIntent(
      continuity:anchorContinuityCue(e),
      promptRole:'reference',
      isStillKeyframe:true,
-    }));
+    }),`${alias}:${e.id}`);
     if(anchorPrompt.compacted)warnings.push(alias+': anchor style/descriptor was auto-compacted to stay within Flow\'s 1150-char prompt limit.');
     recordCompiledPromptCheck(alias+'p',anchorPrompt.text,'reference',{isStillKeyframe:true,hardConstraints:effectiveIntentHardConstraints,mediumLock:intentMediumLock,style:intent.style});
     image(alias,anchorPrompt.text,360,refs.size*340);
@@ -714,7 +785,7 @@ export function compileVideoIntent(
    promptRole:shotPromptRole,
    entities:shotEntities,
    continuity:shotContinuity,
-  }));
+  }),`${a}:${s.id}`);
   if(compiledShot.compacted)warnings.push(s.id+': entity/style descriptors were auto-compacted to stay within Flow\'s 1150-char prompt limit.');
   const text=compiledShot.text;
   recordCompiledPromptCheck(a+'p',text,shotPromptRole,{
@@ -730,8 +801,8 @@ export function compileVideoIntent(
    requireOk(c,'INTERPOLATION_DURATION_UNSUPPORTED');
    const morphCue=[squareSafeCue,'Full-bleed edge-to-edge frame with no white borders, letterbox bars, decorative frames, or text.'].filter(Boolean).join(' ');
    const startSlots=buildStartKeyframeSlots(s,intent,visual?.visualStart);
-   const startRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,startingState:startSlots.startingState,core:startSlots.core,spatial:startSlots.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,mediumLock:shotMediumLock,hardConstraints:mergedHardConstraints,entities:shotEntities,continuity:morphCue,promptRole:'start_frame',isStillKeyframe:true}));
-   const endRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,endingState:[s.endFrame,visual?.visualEnd].filter(Boolean).join('. ')||undefined,spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,mediumLock:shotMediumLock,hardConstraints:mergedHardConstraints,entities:shotEntities,continuity:morphCue,promptRole:'end_frame',isStillKeyframe:true}));
+   const startRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,startingState:startSlots.startingState,core:startSlots.core,spatial:startSlots.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,mediumLock:shotMediumLock,hardConstraints:mergedHardConstraints,entities:shotEntities,continuity:morphCue,promptRole:'start_frame',isStillKeyframe:true}),`${a}start:${s.id}`);
+   const endRes=fitEntitiesAndCompile(activeEntities,(shotEntities)=>compileShotPrompt({camera:s.camera,endingState:[s.endFrame,visual?.visualEnd].filter(Boolean).join('. ')||undefined,spatial:s.spatial,environment:s.environment,lighting:s.lighting,style:intent.style,mediumLock:shotMediumLock,hardConstraints:mergedHardConstraints,entities:shotEntities,continuity:morphCue,promptRole:'end_frame',isStillKeyframe:true}),`${a}end:${s.id}`);
    recordCompiledPromptCheck(a+'startp',startRes.text,'start_frame',{isStillKeyframe:true,hardConstraints:mergedHardConstraints,mediumLock:shotMediumLock,style:intent.style},s.id);
    recordCompiledPromptCheck(a+'endp',endRes.text,'end_frame',{isStillKeyframe:true,hardConstraints:mergedHardConstraints,mediumLock:shotMediumLock,style:intent.style},s.id);
    start=image(a+'start',startRes.text,x-330,y,keyframeAnchors);
@@ -779,7 +850,7 @@ export function compileVideoIntent(
     ].filter(Boolean).join(' '),
     promptRole:'start_frame',
     isStillKeyframe:true,
-   }));
+   }),`${a}key:${s.id}`);
    recordCompiledPromptCheck(a+'keyp',keyPrompt.text,'start_frame',{isStillKeyframe:true,hardConstraints:mergedHardConstraints,mediumLock:shotMediumLock,style:intent.style},s.id);
    start=image(a+'key',keyPrompt.text,x-330,y,keyframeAnchors);
   }else if(s.strategy==='reference'||anchors.length){
@@ -803,7 +874,7 @@ export function compileVideoIntent(
      continuity:['Single still keyframe before the motion, full-bleed edge-to-edge with no white borders, letterbox bars, decorative frames, or text.',squareSafeCue].filter(Boolean).join(' '),
      promptRole:'start_frame',
      isStillKeyframe:true,
-    }));
+    }),`${a}key:${s.id}`);
     recordCompiledPromptCheck(a+'keyp',keyPrompt.text,'start_frame',{isStillKeyframe:true,hardConstraints:mergedHardConstraints,mediumLock:shotMediumLock,style:intent.style},s.id);
     start=image(a+'key',keyPrompt.text,x-330,y,keyframeAnchors);
    }
@@ -895,7 +966,7 @@ export function compileVideoIntent(
   stitchInputs.forEach(c=>connect(c,'video',target,'videos'));
  }
  add('download','download','Final Download',{},2450,refs.size*340);connect(target,'video','download','media');
- requireOk(nodes.length<=100&&edges.length<=300,'PLAN_GRAPH_LIMIT');
+ requireOk(nodes.length<=180&&edges.length<=540,`PLAN_GRAPH_LIMIT — compiled graph has ${nodes.length} nodes and ${edges.length} edges (max 180 nodes, 540 edges); reduce shot count or switch some shots from morph/keyframe_i2v to reference/continuous.`);
  const issues=validateCompiledDag(nodes,edges,existing);
  requireOk(!issues.length,'COMPILED_DAG_INVALID:'+(issues[0]?.code??''));
  const descriptor={genre:intent.genre,targetDurationSeconds:intent.durationSeconds,aspectRatio:effectiveAspect,fps:intent.fps??24,

@@ -13,8 +13,10 @@ import {
 import {
   attachSampleCharacterOutputToNodes,
   ensureSampleCharacterOutput,
+  parseClipDurationsArray,
   type WorkflowTemplate,
 } from './customTemplateStorage';
+import { getLanguage, t, type AppLanguage } from '../i18n/i18n';
 
 export const STANDARD_FLOW_MAX_DURATION_SECONDS = 15;
 export const STANDARD_FLOW_RECOMMENDED_SECONDS = 8;
@@ -98,6 +100,55 @@ export const CHARACTER_SHEET_BLUEPRINT_SECTIONS: readonly TemplateBlueprintSecti
   },
 ];
 
+const CHARACTER_SHEET_BLUEPRINT_SECTIONS_EN: readonly TemplateBlueprintSection[] = [
+  {
+    title: '1. Profile & Specs',
+    detail: 'Name, nickname, short bio, age, height, build, and color tone',
+  },
+  {
+    title: '2. Hero + 4-Angle Turnaround + Palette',
+    detail: 'Close-up portrait, full-body Front / 3/4 / Side / Back views, standard 5-color palette',
+  },
+  {
+    title: '3. 8 Facial Expressions',
+    detail: 'Gentle smile, laugh, surprised, shy, thoughtful, curious, startled, confident',
+  },
+  {
+    title: '4. 8 Poses & Gestures',
+    detail: 'Thumbs up, confused, holding prop, eating/cooking, idea, using phone, apologizing, relaxed',
+  },
+  {
+    title: '5. 5 Close-Up Details',
+    detail: 'Eyes, hair, facial marks/accessories, fabric texture, footwear',
+  },
+  {
+    title: '6. 5 Real-World Scenes',
+    detail: 'Place the same character into 5 everyday settings with natural lighting',
+  },
+];
+
+export function getCharacterSheetBlueprintSections(
+  lang?: AppLanguage,
+): readonly TemplateBlueprintSection[] {
+  return (lang ?? getLanguage()) === 'en'
+    ? CHARACTER_SHEET_BLUEPRINT_SECTIONS_EN
+    : CHARACTER_SHEET_BLUEPRINT_SECTIONS;
+}
+
+export function localizeBlueprintSections(
+  sections: readonly TemplateBlueprintSection[],
+  lang?: AppLanguage,
+): readonly TemplateBlueprintSection[] {
+  if ((lang ?? getLanguage()) !== 'en') return sections;
+  const enByViTitle = new Map(
+    CHARACTER_SHEET_BLUEPRINT_SECTIONS.map((sec, idx) => [
+      sec.title,
+      CHARACTER_SHEET_BLUEPRINT_SECTIONS_EN[idx],
+    ]),
+  );
+  return sections.map((sec) => enByViTitle.get(sec.title) ?? sec);
+}
+
 export const CHARACTER_STYLE_PRESETS = ['3D Pixar', 'Anime', 'Cinematic', 'Realistic'] as const;
 
 export const VIDEO_TEMPLATE_VAR_GROUPS: ReadonlyArray<{ id: VideoTemplateVarGroup; label: string }> = [
@@ -106,6 +157,19 @@ export const VIDEO_TEMPLATE_VAR_GROUPS: ReadonlyArray<{ id: VideoTemplateVarGrou
   { id: 'world', label: 'Thế giới & Bối cảnh' },
   { id: 'story', label: 'Cốt truyện' },
 ];
+
+const VIDEO_TEMPLATE_VAR_GROUPS_EN: ReadonlyArray<{ id: VideoTemplateVarGroup; label: string }> = [
+  { id: 'format', label: 'Format & Style' },
+  { id: 'character', label: 'Character' },
+  { id: 'world', label: 'World & Setting' },
+  { id: 'story', label: 'Story' },
+];
+
+export function getVideoTemplateVarGroups(
+  lang?: AppLanguage,
+): ReadonlyArray<{ id: VideoTemplateVarGroup; label: string }> {
+  return (lang ?? getLanguage()) === 'en' ? VIDEO_TEMPLATE_VAR_GROUPS_EN : VIDEO_TEMPLATE_VAR_GROUPS;
+}
 
 export const VIDEO_TEMPLATE_VARIABLES: readonly VideoTemplateVariableDef[] = [
   {
@@ -319,6 +383,217 @@ export const GOOGLE_FLOW_EXTENDED_SLOTS: readonly GoogleFlowExtendedSlotDef[] = 
   },
 ];
 
+const VIDEO_TEMPLATE_VARIABLES_EN: readonly VideoTemplateVariableDef[] = [
+  {
+    key: 'chủ_đề',
+    token: '{chủ_đề}',
+    label: 'Theme',
+    meaning: 'Main topic or theme',
+    placeholder: 'e.g., Friendship overcoming adversity, A journey to recover lost memories',
+    group: 'format',
+  },
+  {
+    key: 'thể_loại',
+    token: '{thể_loại}',
+    label: 'Genre',
+    meaning: 'Comedy, action, horror, romance…',
+    placeholder: 'e.g., Action, Sci-Fi, Comedy, Horror, Romance',
+    group: 'format',
+    presets: ['Action', 'Comedy', 'Horror', 'Romance', 'Sci-Fi'],
+  },
+  {
+    key: 'phong_cách_hình_ảnh',
+    token: '{phong_cách_hình_ảnh}',
+    label: 'Visual style',
+    meaning: 'Anime, 3D, cinematic, realistic…',
+    placeholder: 'e.g., Cinematic, Anime, 3D Pixar, Realistic 8K',
+    group: 'format',
+    presets: ['Cinematic', 'Anime', '3D', 'Realistic'],
+  },
+  {
+    key: 'thời_lượng',
+    token: '{thời_lượng}',
+    label: 'Duration',
+    meaning: '15s, 30s, 60s…',
+    placeholder: 'e.g., 15s, 30s, 60s',
+    group: 'format',
+    presets: ['15s', '30s', '60s'],
+  },
+  {
+    key: 'tỷ_lệ',
+    token: '{tỷ_lệ}',
+    label: 'Aspect ratio',
+    meaning: '9:16, 16:9, 1:1',
+    placeholder: 'e.g., 9:16, 16:9, 1:1',
+    group: 'format',
+    presets: ['9:16', '16:9', '1:1'],
+  },
+  {
+    key: 'nhân_vật',
+    token: '{nhân_vật}',
+    label: 'Main character',
+    meaning: 'Lead character',
+    placeholder: 'e.g., Minh (27-year-old tech detective)',
+    group: 'character',
+  },
+  {
+    key: 'nhân_vật_phụ',
+    token: '{nhân_vật_phụ}',
+    label: 'Supporting character',
+    meaning: 'Supporting cast or companion',
+    placeholder: 'e.g., Companion robot K9 or a mysterious rival',
+    group: 'character',
+  },
+  {
+    key: 'ngoại_hình',
+    token: '{ngoại_hình}',
+    label: 'Appearance & Wardrobe',
+    meaning: 'Physical look and outfit',
+    placeholder: 'e.g., High-collar black leather jacket, short hair, glowing blue scar on left cheek',
+    group: 'character',
+  },
+  {
+    key: 'tính_cách',
+    token: '{tính_cách}',
+    label: 'Personality',
+    meaning: 'Character traits',
+    placeholder: 'e.g., Cool-headed and decisive, yet deeply compassionate',
+    group: 'character',
+  },
+  {
+    key: 'thế_giới',
+    token: '{thế_giới}',
+    label: 'World',
+    meaning: 'Story universe or setting',
+    placeholder: 'e.g., Futuristic cyberpunk metropolis drenched in neon lights and acid rain',
+    group: 'world',
+  },
+  {
+    key: 'bối_cảnh',
+    token: '{bối_cảnh}',
+    label: 'Setting',
+    meaning: 'Specific location',
+    placeholder: 'e.g., Abandoned tower rooftop and a bustling night market alley',
+    group: 'world',
+  },
+  {
+    key: 'thời_gian',
+    token: '{thời_gian}',
+    label: 'Time period',
+    meaning: 'Time of day or era',
+    placeholder: 'e.g., Midnight in 2099, heavy rain turning into dawn',
+    group: 'world',
+  },
+  {
+    key: 'câu_chuyện',
+    token: '{câu_chuyện}',
+    label: 'Story',
+    meaning: 'Core plot summary',
+    placeholder: 'Summarize the main arc from opening to turning point and resolution...',
+    group: 'story',
+    multiline: true,
+  },
+  {
+    key: 'mục_tiêu',
+    token: '{mục_tiêu}',
+    label: 'Goal',
+    meaning: 'What the character wants to achieve',
+    placeholder: 'e.g., Decode the memory chip before it is destroyed',
+    group: 'story',
+  },
+  {
+    key: 'xung_đột',
+    token: '{xung_đột}',
+    label: 'Conflict',
+    meaning: 'Obstacle or problem to resolve',
+    placeholder: 'e.g., Cornered by a hunter drone squad in a dead-end alley',
+    group: 'story',
+  },
+  {
+    key: 'cao_trào',
+    token: '{cao_trào}',
+    label: 'Climax',
+    meaning: 'Most dramatic turning point',
+    placeholder: 'e.g., The hero triggers the final energy core to break through the siege',
+    group: 'story',
+  },
+  {
+    key: 'kết_thúc',
+    token: '{kết_thúc}',
+    label: 'Ending',
+    meaning: 'How the story concludes',
+    placeholder: 'e.g., Escapes safely as sunrise breaks over the tower spire',
+    group: 'story',
+  },
+];
+
+const GOOGLE_FLOW_EXTENDED_SLOTS_EN: readonly GoogleFlowExtendedSlotDef[] = [
+  {
+    key: 'sản_phẩm_món_ăn',
+    label: 'Hero Product / Dish',
+    group: 'props',
+    meaning: 'Central subject in food, commercial, or product review videos',
+    googleFlowRule: 'For dishes that transform across steps, avoid locking a single finished-dish reference across every shot; use a continuous chain (videoLastFrame->i2v).',
+    presets: ['Step-by-step cooking dish', 'Static product locked via Reference', 'Transforming prop (Start->End morph)'],
+  },
+  {
+    key: 'đạo_cụ',
+    label: 'Prop Continuity Lock',
+    group: 'props',
+    meaning: 'Containers, tools, and start/end states (full -> empty, pan handle direction)',
+    googleFlowRule: 'State the fixed container and placement explicitly in each scene prompt so Veo 3 does not turn a bowl into a pot or duplicate objects.',
+    presets: ['Single fixed container throughout', 'Locked handle/stove placement', 'Locked full -> empty state'],
+  },
+  {
+    key: 'ánh_sáng_màu_sắc',
+    label: 'Lighting & Color Tone',
+    group: 'cinematography_audio',
+    meaning: 'Consistent light source and palette without physical weather contradictions',
+    googleFlowRule: 'Avoid contradictory lighting and weather (e.g., golden hour + heavy downpour) and skip empty buzzwords like 8K/epic/masterpiece.',
+    presets: ['Warm tungsten glow', 'Natural late-afternoon sun', 'Wet neon night reflections', 'Clean studio lighting'],
+  },
+  {
+    key: 'góc_máy_nhịp_dựng',
+    label: 'Camera & Motion (1 Move / Clip)',
+    group: 'cinematography_audio',
+    meaning: 'Shot size and at most 1 smooth camera move per 5–8s clip',
+    googleFlowRule: 'Keep each Veo 3 clip to 1 camera move and 1 main action; split into multiple clips or chain videoLastFrame/extend for more beats.',
+    presets: ['Locked tripod + reaction close-up', 'Cinematic slow dolly-in', 'Gentle everyday handheld', 'Top-down food/product shot'],
+  },
+  {
+    key: 'giọng_nói_thoại',
+    label: 'Voice & Dialogue (Veo Native Audio)',
+    group: 'cinematography_audio',
+    meaning: 'Consistent language and voice timbre across shots, or silent mode',
+    googleFlowRule: 'Max 1 speaker per 8s clip, concise line under 20 words, and reuse the exact same voice description in every scene.',
+    presets: ['No dialogue (ASMR)', 'Warm natural Vietnamese voice', 'Energetic Vietnamese voice', 'English natural narration'],
+  },
+  {
+    key: 'âm_thanh_hiện_trường',
+    label: 'Ambient Audio (Diegetic SFX)',
+    group: 'cinematography_audio',
+    meaning: 'On-scene real sounds (sizzling oil, footsteps, rainfall)',
+    googleFlowRule: 'Prefer Veo 3 synchronized diegetic sound; DO NOT ask for background music (BGM) in individual clips so audio never cuts abruptly during Stitch.',
+    presets: ['Natural kitchen ASMR, no BGM', 'Night street & rain ambiance, no BGM', 'Clean studio acoustics'],
+  },
+  {
+    key: 'chế_độ_chân_thực',
+    label: 'Capture Style (Cinematic / TRACE Realism)',
+    group: 'cinematography_audio',
+    meaning: 'Define camera device and filming reason to reduce glossy AI look when realism matters',
+    googleFlowRule: 'Describe the shot like real captured footage (real device, practical room light, natural motion) instead of ad-copy adjectives.',
+    presets: ['Natural cinematic (Google Flow)', 'Everyday handheld capture (TRACE)', 'Observational documentary', 'Clean commercial (TVC)'],
+  },
+];
+
+export function getVideoTemplateVariables(lang?: AppLanguage): readonly VideoTemplateVariableDef[] {
+  return (lang ?? getLanguage()) === 'en' ? VIDEO_TEMPLATE_VARIABLES_EN : VIDEO_TEMPLATE_VARIABLES;
+}
+
+export function getGoogleFlowExtendedSlots(lang?: AppLanguage): readonly GoogleFlowExtendedSlotDef[] {
+  return (lang ?? getLanguage()) === 'en' ? GOOGLE_FLOW_EXTENDED_SLOTS_EN : GOOGLE_FLOW_EXTENDED_SLOTS;
+}
+
 const VAR_ORDER = new Map<VideoTemplateVarKey, number>(
   VIDEO_TEMPLATE_VARIABLES.map((v, idx) => [v.key, idx]),
 );
@@ -343,7 +618,7 @@ export function normalizeVarKey(raw: string): VideoTemplateVarKey | null {
   return KEY_BY_SLUG.get(normalizeSlug(raw)) ?? null;
 }
 
-const VAR_TOKEN_RE = /\{([^{}]{1,64})\}/g;
+const VAR_TOKEN_RE = /(?:\{\{\s*([^{}]{1,64}?)\s*\}\}|\{\s*([^{}]{1,64}?)\s*\})/g;
 
 export function extractVariablesFromText(text: string): VideoTemplateVarKey[] {
   if (!text) return [];
@@ -351,18 +626,15 @@ export function extractVariablesFromText(text: string): VideoTemplateVarKey[] {
   VAR_TOKEN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = VAR_TOKEN_RE.exec(text)) !== null) {
-    const key = normalizeVarKey(match[1]);
+    const raw = (match[1] ?? match[2] ?? '').trim();
+    const key = normalizeVarKey(raw);
     if (key) found.add(key);
   }
   return [...found].sort((a, b) => (VAR_ORDER.get(a) ?? 999) - (VAR_ORDER.get(b) ?? 999));
 }
 
-export function extractTemplateVariables(template: WorkflowTemplate): VideoTemplateVarKey[] {
+function scanTemplatePromptTokens(template: WorkflowTemplate): VideoTemplateVarKey[] {
   const found = new Set<VideoTemplateVarKey>();
-  for (const rawKey of template.variables ?? []) {
-    const k = normalizeVarKey(rawKey);
-    if (k) found.add(k);
-  }
   if (template.promptTemplate) {
     for (const k of extractVariablesFromText(template.promptTemplate)) found.add(k);
   }
@@ -381,15 +653,27 @@ export function extractTemplateVariables(template: WorkflowTemplate): VideoTempl
   return [...found].sort((a, b) => (VAR_ORDER.get(a) ?? 999) - (VAR_ORDER.get(b) ?? 999));
 }
 
+export function extractTemplateVariables(template: WorkflowTemplate): VideoTemplateVarKey[] {
+  const found = new Set<VideoTemplateVarKey>(scanTemplatePromptTokens(template));
+  for (const rawKey of template.variables ?? []) {
+    const k = normalizeVarKey(rawKey);
+    if (k) found.add(k);
+  }
+  return [...found].sort((a, b) => (VAR_ORDER.get(a) ?? 999) - (VAR_ORDER.get(b) ?? 999));
+}
+
 function cleanupSubstitutedText(text: string): string {
   return text
     .replace(/\(\s*\)/g, '')
     .replace(/\([ \t]+/g, '(')
     .replace(/[ \t]+\)/g, ')')
+    .replace(/\b(?:Wardrobe and features|Ngoại hình)\s*:\s*(?=\.|$)/gi, '')
     .replace(/[ \t]*,[ \t]*(?:,[ \t]*)+/g, ', ')
     .replace(/[ \t]+([,.;:!?])/g, '$1')
     .replace(/([(:])[ \t]*,[ \t]*/g, '$1 ')
     .replace(/:\s*\./g, '.')
+    .replace(/\s+\.\s*/g, '. ')
+    .replace(/\.{2,}/g, '.')
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n[ \t]+/g, '\n')
@@ -403,13 +687,32 @@ export function substituteTemplateString(
 ): string {
   if (!text || !text.includes('{')) return text;
   let changed = false;
-  const replaced = text.replace(VAR_TOKEN_RE, (fullMatch, inner: string) => {
-    const key = normalizeVarKey(inner);
-    if (!key) return fullMatch;
-    changed = true;
-    const hasExplicit = Object.prototype.hasOwnProperty.call(values, key);
-    const rawVal = hasExplicit ? values[key] : defaults?.[key];
-    return typeof rawVal === 'string' ? rawVal.trim() : '';
+  const valMap = values as Record<string, string | undefined>;
+  const defMap = defaults as Record<string, string | undefined> | undefined;
+  const replaced = text.replace(VAR_TOKEN_RE, (fullMatch, g1?: string, g2?: string) => {
+    const rawInner = (g1 ?? g2 ?? '').trim();
+    const key = normalizeVarKey(rawInner);
+    if (key) {
+      changed = true;
+      const hasExplicit = Object.prototype.hasOwnProperty.call(valMap, key);
+      const rawVal = hasExplicit ? valMap[key] : defMap?.[key];
+      return typeof rawVal === 'string' ? rawVal.trim() : '';
+    }
+    if (
+      rawInner &&
+      rawInner !== '__proto__' &&
+      rawInner !== 'constructor' &&
+      rawInner !== 'prototype'
+    ) {
+      const hasCustomVal = Object.prototype.hasOwnProperty.call(valMap, rawInner);
+      const hasCustomDef = Boolean(defMap && Object.prototype.hasOwnProperty.call(defMap, rawInner));
+      if (hasCustomVal || hasCustomDef) {
+        changed = true;
+        const rawVal = hasCustomVal ? valMap[rawInner] : defMap?.[rawInner];
+        return typeof rawVal === 'string' ? rawVal.trim() : '';
+      }
+    }
+    return fullMatch;
   });
   return changed ? cleanupSubstitutedText(replaced) : text;
 }
@@ -418,19 +721,18 @@ export function mergeTemplateValues(
   defaults: VideoTemplateValues | undefined,
   userValues: VideoTemplateValues,
 ): VideoTemplateValues {
-  const merged: VideoTemplateValues = {};
-  if (defaults) {
-    for (const def of VIDEO_TEMPLATE_VARIABLES) {
-      const val = defaults[def.key];
-      if (typeof val === 'string') merged[def.key] = val.trim();
-    }
+  const merged: Record<string, string> = {};
+  const defMap = (defaults ?? {}) as Record<string, string | undefined>;
+  const userMap = userValues as Record<string, string | undefined>;
+  for (const [k, val] of Object.entries(defMap)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (typeof val === 'string') merged[k] = val.trim();
   }
-  for (const def of VIDEO_TEMPLATE_VARIABLES) {
-    if (Object.prototype.hasOwnProperty.call(userValues, def.key)) {
-      merged[def.key] = String(userValues[def.key] ?? '').trim();
-    }
+  for (const [k, val] of Object.entries(userMap)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (typeof val === 'string') merged[k] = val.trim();
   }
-  return merged;
+  return merged as VideoTemplateValues;
 }
 
 const MEDIA_GEN_KINDS = new Set(['t2i', 't2v', 'i2v', 'interpolation', 'reference', 'extend']);
@@ -441,32 +743,53 @@ const VIDEO_COMPATIBLE_ASPECTS = new Set(['16:9', '9:16']);
 const VALID_ASPECT_RATIO_RE = /^(?:16:9|9:16|1:1|3:4|4:3)(?:\s*\([^)]+\))?$/i;
 const VALID_DURATION_RE = /^(\d+)\s*(?:s|giây|sec|seconds?)?$/i;
 
-export function validateTemplateAspectRatio(raw?: string): string | null {
+export function validateTemplateAspectRatio(raw?: string, lang?: AppLanguage): string | null {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) return null;
   if (VALID_ASPECT_RATIO_RE.test(trimmed)) return null;
-  return 'Định dạng tỷ lệ chưa hợp lệ. Hãy nhập 16:9, 9:16, 1:1, 3:4 hoặc 4:3.';
+  return t(
+    'Định dạng tỷ lệ chưa hợp lệ. Hãy nhập 16:9, 9:16, 1:1, 3:4 hoặc 4:3.',
+    'Invalid aspect ratio format. Enter 16:9, 9:16, 1:1, 3:4, or 4:3.',
+    undefined,
+    lang,
+  );
 }
 
 export function validateTemplateDuration(
   raw?: string,
   options?: { maxSeconds?: number },
+  lang?: AppLanguage,
 ): string | null {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) return null;
   const match = VALID_DURATION_RE.exec(trimmed);
   if (!match) {
-    return 'Định dạng thời lượng chưa hợp lệ. Hãy nhập số giây kèm “s” (VD: 8s, 10s, 30s).';
+    return t(
+      'Định dạng thời lượng chưa hợp lệ. Hãy nhập số giây kèm “s” (VD: 8s, 10s, 30s).',
+      'Invalid duration format. Enter seconds followed by "s" (e.g., 8s, 10s, 30s).',
+      undefined,
+      lang,
+    );
   }
   const sec = Number.parseInt(match[1], 10);
   if (typeof options?.maxSeconds === 'number') {
     if (!Number.isFinite(sec) || sec < 3 || sec > options.maxSeconds) {
-      return `Video mẫu chuẩn Google Flow (không extend) chỉ hỗ trợ 3s–${options.maxSeconds}s (khuyên dùng 5s–10s). Muốn phim dài hơn, hãy chọn tab Quy trình.`;
+      return t(
+        'Video mẫu chuẩn Google Flow (không extend) chỉ hỗ trợ 3s–{max}s (khuyên dùng 5s–10s). Muốn phim dài hơn, hãy chọn tab Quy trình.',
+        'Standard Google Flow video clips (without extend) only support 3s–{max}s (recommended 5s–10s). For longer films, choose the Workflows tab.',
+        { max: options.maxSeconds },
+        lang,
+      );
     }
     return null;
   }
   if (!Number.isFinite(sec) || sec < 3 || sec > 300) {
-    return 'Thời lượng cần nằm trong khoảng 3s đến 300s (VD: 15s, 30s, 60s).';
+    return t(
+      'Thời lượng cần nằm trong khoảng 3s đến 300s (VD: 15s, 30s, 60s).',
+      'Duration must be between 3s and 300s (e.g., 15s, 30s, 60s).',
+      undefined,
+      lang,
+    );
   }
   return null;
 }
@@ -474,6 +797,7 @@ export function validateTemplateDuration(
 export function formatDynamicWorkflowFormula(
   template: WorkflowTemplate,
   durationRaw?: string,
+  lang?: AppLanguage,
 ): string {
   const baseFormula = template.durationFormula;
   const totalSec = parseDurationSecondsOverride(durationRaw ?? template.defaultValues?.['thời_lượng']);
@@ -481,7 +805,10 @@ export function formatDynamicWorkflowFormula(
   const extendCount = template.nodes.filter((n) => n.data.kind === 'extend').length;
 
   if (!totalSec) {
-    return baseFormula?.formulaLabel || 'Công thức linh hoạt theo số cảnh';
+    return (
+      baseFormula?.formulaLabel ||
+      t('Công thức linh hoạt theo số cảnh', 'Flexible formula by scene count', undefined, lang)
+    );
   }
 
   if (extendCount > 0 && videoGenCount > 0) {
@@ -491,21 +818,57 @@ export function formatDynamicWorkflowFormula(
       Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, Math.round((totalSec - extendTotal) / videoGenCount)),
     );
     const actualTotal = baseSec * videoGenCount + extendTotal;
-    return `${videoGenCount} gốc × ${baseSec}s + ${extendCount} extend × 4s = ${actualTotal}s`;
+    return t(
+      '{videoGenCount} gốc × {baseSec}s + {extendCount} extend × 4s = {actualTotal}s',
+      '{videoGenCount} base × {baseSec}s + {extendCount} extend × 4s = {actualTotal}s',
+      { videoGenCount, baseSec, extendCount, actualTotal },
+      lang,
+    );
   }
 
   if (videoGenCount > 1) {
     const perClip = Math.max(3, Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, Math.round(totalSec / videoGenCount)));
     const actualTotal = perClip * videoGenCount;
-    return `${videoGenCount} cảnh × ${perClip}s = ${actualTotal}s (ghép liền mạch)`;
+    return t(
+      '{videoGenCount} cảnh × {perClip}s = {actualTotal}s (ghép liền mạch)',
+      '{videoGenCount} scenes × {perClip}s = {actualTotal}s (seamless stitch)',
+      { videoGenCount, perClip, actualTotal },
+      lang,
+    );
   }
 
   if (videoGenCount === 1) {
     const clamped = Math.max(3, Math.min(STANDARD_FLOW_MAX_DURATION_SECONDS, totalSec));
-    return `1 clip chuẩn Flow × ${clamped}s = ${clamped}s`;
+    return t(
+      '1 clip chuẩn Flow × {clamped}s = {clamped}s',
+      '1 standard Flow clip × {clamped}s = {clamped}s',
+      { clamped },
+      lang,
+    );
   }
 
-  return baseFormula?.formulaLabel || `Mục tiêu ${totalSec}s`;
+  return (
+    baseFormula?.formulaLabel ||
+    t('Mục tiêu {totalSec}s', 'Target {totalSec}s', { totalSec }, lang)
+  );
+}
+
+function filterUnlockedValues(
+  template: WorkflowTemplate,
+  userValues: VideoTemplateValues,
+  lockedSlots?: TemplateSlotLocks,
+): VideoTemplateValues {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(userValues as Record<string, string | undefined>)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (lockedSlots?.[k]) {
+      const defVal = (template.defaultValues as Record<string, string | undefined> | undefined)?.[k];
+      if (typeof defVal === 'string') out[k] = defVal;
+    } else if (typeof v === 'string') {
+      out[k] = v;
+    }
+  }
+  return out as VideoTemplateValues;
 }
 
 export function applyQuickBriefToValues(
@@ -516,11 +879,10 @@ export function applyQuickBriefToValues(
 ): {
   values: VideoTemplateValues;
   appliedToKey: VideoTemplateVarKey | null;
-  fallbackBrief: string;
 } {
   const trimmedBrief = quickBrief.trim();
   if (!trimmedBrief) {
-    return { values: userValues, appliedToKey: null, fallbackBrief: '' };
+    return { values: userValues, appliedToKey: null };
   }
 
   const templateVars = extractTemplateVariables(template);
@@ -541,16 +903,15 @@ export function applyQuickBriefToValues(
       if (isDefaultOrEmpty('ngoại_hình')) {
         next['ngoại_hình'] = '';
       }
-      return { values: next, appliedToKey: 'nhân_vật', fallbackBrief: '' };
+      return { values: next, appliedToKey: 'nhân_vật' };
     }
     if (templateVars.includes('bối_cảnh') && isDefaultOrEmpty('bối_cảnh')) {
       return {
         values: { ...userValues, 'bối_cảnh': trimmedBrief },
         appliedToKey: 'bối_cảnh',
-        fallbackBrief: '',
       };
     }
-    return { values: userValues, appliedToKey: null, fallbackBrief: trimmedBrief };
+    return { values: userValues, appliedToKey: null };
   }
 
   const primaryCandidates: readonly VideoTemplateVarKey[] = [
@@ -564,12 +925,11 @@ export function applyQuickBriefToValues(
       return {
         values: { ...userValues, [key]: trimmedBrief },
         appliedToKey: key,
-        fallbackBrief: '',
       };
     }
   }
 
-  return { values: userValues, appliedToKey: null, fallbackBrief: trimmedBrief };
+  return { values: userValues, appliedToKey: null };
 }
 
 export function extractLivePromptPreview(resolved: WorkflowTemplate): string {
@@ -633,16 +993,21 @@ export function resolveTemplateWithVariables(
   _extendedValues?: GoogleFlowExtendedValues,
   lockedSlots?: TemplateSlotLocks,
 ): WorkflowTemplate {
-  const cloned: WorkflowTemplate = JSON.parse(JSON.stringify(template));
-  const unlockedUserValues: VideoTemplateValues = {};
-  for (const [k, v] of Object.entries(userValues) as Array<[VideoTemplateVarKey, string | undefined]>) {
-    if (lockedSlots?.[k]) {
-      const defVal = template.defaultValues?.[k];
-      if (defVal !== undefined) unlockedUserValues[k] = defVal;
-    } else if (v !== undefined) {
-      unlockedUserValues[k] = v;
-    }
-  }
+  const cloned: WorkflowTemplate = {
+    ...template,
+    tags: Array.isArray(template.tags) ? [...template.tags] : [],
+    nodes: template.nodes.map((n) => ({
+      ...n,
+      position: { ...n.position },
+      data: {
+        ...n.data,
+        config: { ...(n.data?.config || {}) },
+      },
+    })),
+    edges: template.edges.map((e) => ({ ...e })),
+    ...(template.durationFormula ? { durationFormula: { ...template.durationFormula } } : {}),
+  };
+  const unlockedUserValues = filterUnlockedValues(template, userValues, lockedSlots);
   const briefApplication = applyQuickBriefToValues(template, unlockedUserValues, quickBrief, lockedSlots);
   const resolvedUserValues: VideoTemplateValues = { ...briefApplication.values };
   if (briefApplication.appliedToKey && lockedSlots?.[briefApplication.appliedToKey]) {
@@ -650,6 +1015,9 @@ export function resolveTemplateWithVariables(
     if (defVal !== undefined) resolvedUserValues[briefApplication.appliedToKey] = defVal;
     else delete resolvedUserValues[briefApplication.appliedToKey];
   }
+  const extraUserValues = resolvedUserValues as Record<string, string | undefined>;
+  const requestedModel = typeof extraUserValues.model === 'string' ? extraUserValues.model.trim() : '';
+  const requestedTransition = typeof extraUserValues['chuyển_cảnh'] === 'string' ? extraUserValues['chuyển_cảnh'].trim() : '';
   const templateVars = extractTemplateVariables(template);
   const hasExplicitUserValues = Object.values(resolvedUserValues).some(
     (v) => typeof v === 'string' && v.trim().length > 0,
@@ -728,26 +1096,14 @@ export function resolveTemplateWithVariables(
   );
   const hasValidSmartClipDurations = cloned.nodes.some((n) => {
     if (n.data.kind !== 'videoConcat' || !n.data.config?.clipDurationsSeconds) return false;
-    try {
-      const arr = JSON.parse(n.data.config.clipDurationsSeconds);
-      const expectedClips = Number.parseInt(n.data.config.expectedClipCount ?? '', 10);
-      return (
-        Array.isArray(arr) &&
-        arr.length > 0 &&
-        (!Number.isFinite(expectedClips) || expectedClips <= 0 || arr.length === expectedClips) &&
-        arr.every((item) => {
-          const sec =
-            typeof item === 'number'
-              ? item
-              : typeof item === 'string' && item.trim() !== ''
-                ? Number(item)
-                : Number.NaN;
-          return Number.isFinite(sec) && sec >= 0.5 && sec <= maxClipDuration;
-        })
-      );
-    } catch {
-      return false;
-    }
+    const expectedClips = Number.parseInt(n.data.config.expectedClipCount ?? '', 10);
+    return Boolean(
+      parseClipDurationsArray(
+        n.data.config.clipDurationsSeconds,
+        maxClipDuration,
+        Number.isFinite(expectedClips) && expectedClips > 0 ? expectedClips : undefined,
+      ),
+    );
   });
   const matchesSmartTrimBaseline = Boolean(
     hasValidSmartClipDurations &&
@@ -778,6 +1134,21 @@ export function resolveTemplateWithVariables(
 
     let touchedMediaConfig = false;
     const preserveSheetAspect = node.id.endsWith('-sheet-img');
+    if (requestedModel && !lockedSlots?.['model'] && MEDIA_GEN_KINDS.has(kind) && !isRetiredFlowModel(requestedModel)) {
+      const normReq = requestedModel.replace(/^[^\p{L}\p{N}]+/u, '').trim().toLowerCase();
+      const matchedFamily = modelFamilyOptions(kind, nextConfig).find(
+        (family) =>
+          !isRetiredFlowModel(family) &&
+          family.replace(/^[^\p{L}\p{N}]+/u, '').trim().toLowerCase() === normReq,
+      );
+      if (matchedFamily && checkDocumentedNodeCapability({ kind, config: { ...nextConfig, model: matchedFamily } }) === null) {
+        nextConfig.model = matchedFamily;
+        touchedMediaConfig = true;
+      }
+    }
+    if (requestedTransition && !lockedSlots?.['chuyển_cảnh'] && kind === 'videoConcat') {
+      nextConfig.transition = requestedTransition;
+    }
     if (shouldApplyAspect && targetAspect && ASPECT_KINDS.has(kind) && !preserveSheetAspect) {
       nextConfig.aspectRatio = targetAspect;
       touchedMediaConfig = true;
@@ -846,27 +1217,14 @@ export function resolveTemplateWithVariables(
         expectedDurationSeconds: String(expectedTotal),
       };
       if (finalConfig.clipDurationsSeconds) {
-        try {
-          const arr = JSON.parse(finalConfig.clipDurationsSeconds);
-          const expectedClips = Number.parseInt(finalConfig.expectedClipCount ?? '', 10);
-          const validArray =
-            Array.isArray(arr) &&
-            arr.length > 0 &&
-            (!Number.isFinite(expectedClips) || expectedClips <= 0 || arr.length === expectedClips) &&
-            arr.every((item) => {
-              const sec =
-                typeof item === 'number'
-                  ? item
-                  : typeof item === 'string' && item.trim() !== ''
-                    ? Number(item)
-                    : Number.NaN;
-              return Number.isFinite(sec) && sec >= 0.5 && sec <= maxResolvedPerClip;
-            });
-          const sum = validArray ? arr.reduce((acc: number, item: unknown) => acc + Number(item), 0) : Number.NaN;
-          if (!validArray || Math.abs(sum - expectedTotal) > 0.01) {
-            delete finalConfig.clipDurationsSeconds;
-          }
-        } catch {
+        const expectedClips = Number.parseInt(finalConfig.expectedClipCount ?? '', 10);
+        const parsedTrims = parseClipDurationsArray(
+          finalConfig.clipDurationsSeconds,
+          maxResolvedPerClip,
+          Number.isFinite(expectedClips) && expectedClips > 0 ? expectedClips : undefined,
+        );
+        const sum = parsedTrims ? parsedTrims.reduce((acc, item) => acc + item, 0) : Number.NaN;
+        if (!parsedTrims || Math.abs(sum - expectedTotal) > 0.01) {
           delete finalConfig.clipDurationsSeconds;
         }
       }
@@ -908,54 +1266,87 @@ export function buildDirectorPromptFromTemplate(
   userBrief = '',
   extendedValues?: GoogleFlowExtendedValues,
   lockedSlots?: TemplateSlotLocks,
+  lang?: AppLanguage,
 ): string {
-  const sanitizedUserValues: VideoTemplateValues = {};
-  for (const [k, v] of Object.entries(userValues) as Array<[VideoTemplateVarKey, string | undefined]>) {
-    if (lockedSlots?.[k]) {
-      const defVal = template.defaultValues?.[k];
-      if (defVal !== undefined) sanitizedUserValues[k] = defVal;
-    } else if (v !== undefined) {
-      sanitizedUserValues[k] = v;
-    }
-  }
+  const activeLang = lang ?? getLanguage();
+  const localizedVars = getVideoTemplateVariables(activeLang);
+  const localizedSlots = getGoogleFlowExtendedSlots(activeLang);
+  const sanitizedUserValues = filterUnlockedValues(template, userValues, lockedSlots);
   const effective = mergeTemplateValues(template.defaultValues, sanitizedUserValues);
   const trimmedBrief = userBrief.trim();
   const lockedKeys = Object.entries(lockedSlots ?? {})
     .filter(([, isLocked]) => Boolean(isLocked))
     .map(([k]) => k);
   const lockedNote = lockedKeys.length
-    ? `\nThành phần người dùng ĐÃ KHÓA (giữ nguyên theo mẫu gốc): ${lockedKeys.join(', ')}.`
+    ? `\n${t(
+        'Thành phần người dùng ĐÃ KHÓA (giữ nguyên theo mẫu gốc): {keys}.',
+        'User-LOCKED elements (keep unchanged from original template): {keys}.',
+        { keys: lockedKeys.join(', ') },
+        activeLang,
+      )}`
     : '';
-  const extendedLines = GOOGLE_FLOW_EXTENDED_SLOTS
+  const extendedLines = localizedSlots
     .filter((def) => !lockedSlots?.[def.key] && Boolean(extendedValues?.[def.key]?.trim()))
     .map((def) => `- ${def.label}: ${extendedValues![def.key]!.trim()}`);
   const extendedBlock = extendedLines.length
-    ? `\nThành phần Google Flow tùy chỉnh thêm:\n${extendedLines.join('\n')}`
+    ? `\n${t(
+        'Thành phần Google Flow tùy chỉnh thêm:',
+        'Additional Google Flow custom slots:',
+        undefined,
+        activeLang,
+      )}\n${extendedLines.join('\n')}`
     : '';
-  const explicitLines = VIDEO_TEMPLATE_VARIABLES.map((def) => {
+  const explicitLines = localizedVars.map((def) => {
     const val = effective[def.key]?.trim();
     return val ? `- ${def.token} (${def.meaning}): ${val}` : null;
   }).filter((line): line is string => line !== null);
 
   if (template.templateKind === 'character') {
     const briefBlock = trimmedBrief
-      ? `Mô tả nhân vật cần tạo:\n"${trimmedBrief}"\n`
-      : 'Chưa nhập mô tả mới — dùng thông số mẫu hoặc đề xuất nhân vật mẫu nổi bật.\n';
+      ? `${t('Mô tả nhân vật cần tạo:', 'Character description to create:', undefined, activeLang)}\n"${trimmedBrief}"\n`
+      : `${t(
+          'Chưa nhập mô tả mới — dùng thông số mẫu hoặc đề xuất nhân vật mẫu nổi bật.',
+          'No custom description provided — use the template defaults or propose a standout sample character.',
+          undefined,
+          activeLang,
+        )}\n`;
     const sampleBlock = template.sampleCharacterOutput
-      ? `Đầu ra nhân vật mẫu tham chiếu: ${template.sampleCharacterOutput.characterName} (${template.sampleCharacterOutput.outputFormat}) — ${template.sampleCharacterOutput.visualAppearance}.\n`
+      ? `${t(
+          'Đầu ra nhân vật mẫu tham chiếu: {name} ({format}) — {appearance}.',
+          'Reference sample character output: {name} ({format}) — {appearance}.',
+          {
+            name: template.sampleCharacterOutput.characterName,
+            format: template.sampleCharacterOutput.outputFormat,
+            appearance: template.sampleCharacterOutput.visualAppearance,
+          },
+          activeLang,
+        )}\n`
       : '';
-    const blueprintPart = template.blueprintSections?.length
-      ? `Cấu trúc Character Sheet:\n${template.blueprintSections.map((s) => `- ${s.title}: ${s.detail}`).join('\n')}`
+    const localizedBlueprint = template.blueprintSections?.length
+      ? localizeBlueprintSections(template.blueprintSections, activeLang)
+      : [];
+    const blueprintPart = localizedBlueprint.length
+      ? `${t('Cấu trúc Character Sheet:', 'Character Sheet structure:', undefined, activeLang)}\n${localizedBlueprint.map((s) => `- ${s.title}: ${s.detail}`).join('\n')}`
       : '';
     const varsSection = explicitLines.length
-      ? `Thông số nhân vật & biến đã chọn:\n${explicitLines.join('\n')}`
+      ? `${t('Thông số nhân vật & biến đã chọn:', 'Selected character specs & variables:', undefined, activeLang)}\n${explicitLines.join('\n')}`
       : '';
 
     return [
-      `Hãy gọi inspect_workflow_template("${template.id}") và apply_workflow_template("${template.id}") để giữ đúng cấu trúc mẫu "${template.title}" [templateId: ${template.id}], tự suy luận đầy đủ chi tiết (không hỏi lại form rườm rà) rồi cập nhật prompt/config lên Canvas:`,
+      t(
+        'Hãy gọi inspect_workflow_template("{id}") và apply_workflow_template("{id}") để giữ đúng cấu trúc mẫu "{title}" [templateId: {id}], tự suy luận đầy đủ chi tiết (không hỏi lại form rườm rà) rồi cập nhật prompt/config lên Canvas:',
+        'Call inspect_workflow_template("{id}") and apply_workflow_template("{id}") to preserve the structure of template "{title}" [templateId: {id}], infer complete details directly (without asking repetitive form questions), and update prompts/config on the Canvas:',
+        { id: template.id, title: template.title },
+        activeLang,
+      ),
       briefBlock + sampleBlock,
       [varsSection, blueprintPart].filter(Boolean).join('\n\n') + extendedBlock + lockedNote,
-      'Hãy khóa ngoại hình, bảng màu, trang phục và khuôn mặt nhất quán xuyên suốt các node.',
+      t(
+        'Hãy khóa ngoại hình, bảng màu, trang phục và khuôn mặt nhất quán xuyên suốt các node.',
+        'Lock appearance, color palette, wardrobe, and facial identity consistently across all nodes.',
+        undefined,
+        activeLang,
+      ),
     ]
       .filter(Boolean)
       .join('\n');
@@ -963,42 +1354,63 @@ export function buildDirectorPromptFromTemplate(
 
   if (template.templateKind === 'video') {
     const briefBlock = trimmedBrief
-      ? `Ý tưởng ngắn của tôi:\n"${trimmedBrief}"\n\n`
+      ? `${t('Ý tưởng ngắn của tôi:', 'My short idea:', undefined, activeLang)}\n"${trimmedBrief}"\n\n`
       : '';
-    const manualOverrides = VIDEO_TEMPLATE_VARIABLES.filter((def) =>
+    const manualOverrides = localizedVars.filter((def) =>
       Boolean(
         !lockedSlots?.[def.key] &&
           Object.prototype.hasOwnProperty.call(sanitizedUserValues, def.key) &&
           sanitizedUserValues[def.key]?.trim(),
       ),
     ).map((def) => `- ${def.token}: ${sanitizedUserValues[def.key]!.trim()}`);
-    const blueprintVars = VIDEO_TEMPLATE_VARIABLES.map((v) => v.token).join(', ');
+    const blueprintVars = localizedVars.map((v) => v.token).join(', ');
     const overrideBlock = manualOverrides.length
-      ? `Thông số tôi đã cố định:\n${manualOverrides.join('\n')}\n\n`
+      ? `${t('Thông số tôi đã cố định:', 'Parameters I explicitly set:', undefined, activeLang)}\n${manualOverrides.join('\n')}\n\n`
       : '';
-    const durationLimitNote = `Ràng buộc Video mẫu chuẩn Google Flow: sinh 1 clip đơn trong thời lượng chuẩn (tối đa ${STANDARD_FLOW_MAX_DURATION_SECONDS}s, khuyên dùng 5s–10s), KHÔNG thêm node extend hay nối ghép nhiều hồi.`;
+    const durationLimitNote = t(
+      'Ràng buộc Video mẫu chuẩn Google Flow: sinh 1 clip đơn trong thời lượng chuẩn (tối đa {max}s, khuyên dùng 5s–10s), KHÔNG thêm node extend hay nối ghép nhiều hồi.',
+      'Standard Google Flow Video Clip constraint: generate 1 single clip within standard duration (max {max}s, recommended 5s–10s); DO NOT add extend nodes or multi-scene stitching.',
+      { max: STANDARD_FLOW_MAX_DURATION_SECONDS },
+      activeLang,
+    );
 
     return [
-      `Hãy gọi inspect_workflow_template("${template.id}") và apply_workflow_template("${template.id}") để giữ đúng khung mẫu "${template.title}" [templateId: ${template.id}], tự suy luận và điền hoàn chỉnh các biến phù hợp (${blueprintVars}) từ ý tưởng dưới đây rồi áp dụng lên Canvas:`,
+      t(
+        'Hãy gọi inspect_workflow_template("{id}") và apply_workflow_template("{id}") để giữ đúng khung mẫu "{title}" [templateId: {id}], tự suy luận và điền hoàn chỉnh các biến phù hợp ({vars}) từ ý tưởng dưới đây rồi áp dụng lên Canvas:',
+        'Call inspect_workflow_template("{id}") and apply_workflow_template("{id}") to preserve the structure of template "{title}" [templateId: {id}], infer and fill in all relevant variables ({vars}) from the idea below, and apply to the Canvas:',
+        { id: template.id, title: template.title, vars: blueprintVars },
+        activeLang,
+      ),
       durationLimitNote,
       briefBlock +
         overrideBlock +
-        `Giá trị tham chiếu hiện tại:\n${explicitLines.join('\n') || '- Dùng cấu hình mặc định của mẫu.'}` +
+        `${t('Giá trị tham chiếu hiện tại:', 'Current reference values:', undefined, activeLang)}\n${explicitLines.join('\n') || t('- Dùng cấu hình mặc định của mẫu.', '- Use template default configuration.', undefined, activeLang)}` +
         extendedBlock +
         lockedNote,
     ].join('\n\n');
   }
 
   const hasVideoNodes = template.nodes.some((n) => VIDEO_GEN_KINDS.has(n.data.kind) || n.data.kind === 'extend');
-  const briefPart = trimmedBrief ? `Yêu cầu bổ sung: "${trimmedBrief}"\n\n` : '';
-  const formulaSummary = hasVideoNodes
-    ? ` (Công thức thời lượng: ${formatDynamicWorkflowFormula(template, effective['thời_lượng'])})`
+  const briefPart = trimmedBrief
+    ? `${t('Yêu cầu bổ sung:', 'Additional request:', undefined, activeLang)} "${trimmedBrief}"\n\n`
     : '';
-  const leadVerb = hasVideoNodes ? 'Dựng quy trình phim ngắn hoàn chỉnh' : 'Dựng quy trình xử lý/tạo media';
-  const header = `${leadVerb} dựa trên mẫu “${template.title}” [templateId: ${template.id}]${formulaSummary} với các tham số tùy chỉnh sau (hãy gọi inspect_workflow_template("${template.id}") và apply_workflow_template("${template.id}") để giữ đúng khung Google Flow của mẫu và chỉ thay các thành phần được yêu cầu):`;
-  const varsBlock = explicitLines.length ? explicitLines.join('\n') : '- Dùng cấu hình mặc định của mẫu.';
+  const formulaSummary = hasVideoNodes
+    ? ` (${t('Công thức thời lượng:', 'Duration formula:', undefined, activeLang)} ${formatDynamicWorkflowFormula(template, effective['thời_lượng'], activeLang)})`
+    : '';
+  const leadVerb = hasVideoNodes
+    ? t('Dựng quy trình phim ngắn hoàn chỉnh', 'Build a complete short-film workflow', undefined, activeLang)
+    : t('Dựng quy trình xử lý/tạo media', 'Build a media creation/processing workflow', undefined, activeLang);
+  const header = t(
+    '{leadVerb} dựa trên mẫu “{title}” [templateId: {id}]{formulaSummary} với các tham số tùy chỉnh sau (hãy gọi inspect_workflow_template("{id}") và apply_workflow_template("{id}") để giữ đúng khung Google Flow của mẫu và chỉ thay các thành phần được yêu cầu):',
+    '{leadVerb} based on template "{title}" [templateId: {id}]{formulaSummary} with the following custom parameters (call inspect_workflow_template("{id}") and apply_workflow_template("{id}") to keep the template Google Flow structure and only modify requested parts):',
+    { leadVerb, title: template.title, id: template.id, formulaSummary },
+    activeLang,
+  );
+  const varsBlock = explicitLines.length
+    ? explicitLines.join('\n')
+    : t('- Dùng cấu hình mặc định của mẫu.', '- Use template default configuration.', undefined, activeLang);
   const outline = template.promptTemplate
-    ? `\n\nKhung kịch bản mẫu:\n${substituteTemplateString(template.promptTemplate, sanitizedUserValues, template.defaultValues)}`
+    ? `\n\n${t('Khung kịch bản mẫu:', 'Template script outline:', undefined, activeLang)}\n${substituteTemplateString(template.promptTemplate, sanitizedUserValues, template.defaultValues)}`
     : '';
 
   return `${briefPart}${header}\n${varsBlock}${extendedBlock}${lockedNote}${outline}`;
@@ -1037,8 +1449,14 @@ export interface EditableTemplateAnalysis {
   googleFlowCompatibilityNotes: string[];
 }
 
-export function extractEditableTemplateSlots(template: WorkflowTemplate): EditableTemplateAnalysis {
-  const tokenVars = extractTemplateVariables(template);
+export function extractEditableTemplateSlots(
+  template: WorkflowTemplate,
+  lang?: AppLanguage,
+): EditableTemplateAnalysis {
+  const activeLang = lang ?? getLanguage();
+  const localizedVars = getVideoTemplateVariables(activeLang);
+  const localizedSlots = getGoogleFlowExtendedSlots(activeLang);
+  const tokenVars = scanTemplatePromptTokens(template);
   const tokenSet = new Set<string>(tokenVars);
   const defaults = template.defaultValues ?? {};
 
@@ -1070,46 +1488,66 @@ export function extractEditableTemplateSlots(template: WorkflowTemplate): Editab
   const directConfigSlots: EditableTemplateSlot[] = [
     {
       key: 'tỷ_lệ',
-      label: 'Tỷ lệ khung hình (Aspect Ratio)',
+      label: t('Tỷ lệ khung hình (Aspect Ratio)', 'Aspect Ratio', undefined, activeLang),
       group: 'format',
       changeMode: 'direct_config',
       currentValue: defaults['tỷ_lệ'] || aspectRatios[0] || '16:9',
-      googleFlowHint: 'Google Flow video hỗ trợ chuẩn 16:9 và 9:16.',
+      googleFlowHint: t(
+        'Google Flow video hỗ trợ chuẩn 16:9 và 9:16.',
+        'Google Flow video natively supports 16:9 and 9:16.',
+        undefined,
+        activeLang,
+      ),
     },
     ...(videoNodes.length > 0
       ? [{
           key: 'thời_lượng',
-          label: 'Thời lượng clip / tổng phim',
+          label: t('Thời lượng clip / tổng phim', 'Clip / Total Film Duration', undefined, activeLang),
           group: 'format',
           changeMode: 'direct_config' as const,
           currentValue: defaults['thời_lượng'] || durations[0] || '8s',
-          googleFlowHint: 'Mỗi clip Veo 3 chuẩn 5s–8s (khuyên dùng 8s); phim dài dùng Stitch hoặc Extend.',
+          googleFlowHint: t(
+            'Mỗi clip Veo 3 chuẩn 5s–8s (khuyên dùng 8s); phim dài dùng Stitch hoặc Extend.',
+            'Each standard Veo 3 clip is 5s–8s (recommended 8s); longer films use Stitch or Extend.',
+            undefined,
+            activeLang,
+          ),
         }]
       : []),
     ...(models.length > 0
       ? [{
           key: 'model',
-          label: 'Model tạo ảnh / video Google Flow',
+          label: t('Model tạo ảnh / video Google Flow', 'Google Flow Image / Video Model', undefined, activeLang),
           group: 'format',
           changeMode: 'direct_config' as const,
           currentValue: models.join(', '),
-          googleFlowHint: 'Tự đồng bộ theo gói tài khoản Google Flow hiện tại.',
+          googleFlowHint: t(
+            'Tự đồng bộ theo gói tài khoản Google Flow hiện tại.',
+            'Automatically synced to your current Google Flow account tier.',
+            undefined,
+            activeLang,
+          ),
         }]
       : []),
     ...(stitchNode
       ? [{
           key: 'chuyển_cảnh',
-          label: 'Kiểu chuyển cảnh (Stitch Transition)',
+          label: t('Kiểu chuyển cảnh (Stitch Transition)', 'Stitch Transition Style', undefined, activeLang),
           group: 'format',
           changeMode: 'direct_config' as const,
           currentValue: stitchNode.data.config?.transition || 'cut',
-          googleFlowHint: 'cut hoặc crossfade mượt tại node videoConcat.',
+          googleFlowHint: t(
+            'cut hoặc crossfade mượt tại node videoConcat.',
+            'Hard cut or smooth crossfade on the videoConcat node.',
+            undefined,
+            activeLang,
+          ),
         }]
       : []),
   ];
 
   const contentSlots: EditableTemplateSlot[] = [];
-  for (const def of VIDEO_TEMPLATE_VARIABLES) {
+  for (const def of localizedVars) {
     if (def.key === 'tỷ_lệ' || def.key === 'thời_lượng') continue;
     const isToken = tokenSet.has(def.key);
     const currentValue = defaults[def.key]?.trim();
@@ -1124,7 +1562,7 @@ export function extractEditableTemplateSlots(template: WorkflowTemplate): Editab
     }
   }
 
-  for (const ext of GOOGLE_FLOW_EXTENDED_SLOTS) {
+  for (const ext of localizedSlots) {
     contentSlots.push({
       key: ext.key,
       label: ext.label,
@@ -1135,11 +1573,33 @@ export function extractEditableTemplateSlots(template: WorkflowTemplate): Editab
   }
 
   const googleFlowCompatibilityNotes = [
-    'Mỗi clip Google Flow (Veo 3) chỉ nên có 1 hành động chính và tối đa 1 chuyển động camera mượt.',
-    'Ảnh tham chiếu (Reference / Keyframe) phải sạch, không chữ, không nhãn, không watermark.',
-    'Ưu tiên âm thanh hiện trường (Diegetic SFX) và giọng thoại nhất quán của Veo Native Audio; không yêu cầu nhạc nền BGM trong từng clip đơn để tránh đứt nhạc khi Stitch.',
+    t(
+      'Mỗi clip Google Flow (Veo 3) chỉ nên có 1 hành động chính và tối đa 1 chuyển động camera mượt.',
+      'Each Google Flow (Veo 3) clip should contain 1 main action and at most 1 smooth camera move.',
+      undefined,
+      activeLang,
+    ),
+    t(
+      'Ảnh tham chiếu (Reference / Keyframe) phải sạch, không chữ, không nhãn, không watermark.',
+      'Reference / Keyframe images must be clean with no text, labels, or watermarks.',
+      undefined,
+      activeLang,
+    ),
+    t(
+      'Ưu tiên âm thanh hiện trường (Diegetic SFX) và giọng thoại nhất quán của Veo Native Audio; không yêu cầu nhạc nền BGM trong từng clip đơn để tránh đứt nhạc khi Stitch.',
+      'Prefer diegetic SFX and consistent dialogue via Veo Native Audio; avoid requesting background music in individual clips to prevent audio cuts during Stitch.',
+      undefined,
+      activeLang,
+    ),
     ...(tokenVars.length === 0
-      ? ['Mẫu này chưa gắn biến {token} cứng — nên dùng AI Director remix để thay đổi đồng bộ các thành phần mà không bị xung đột với prompt gốc.']
+      ? [
+          t(
+            'Mẫu này chưa gắn biến {token} cứng — nên dùng AI Director remix để thay đổi đồng bộ các thành phần mà không bị xung đột với prompt gốc.',
+            'This template has no hardcoded {token} placeholders — use AI Director remix to update elements consistently without conflicting with the original prompt.',
+            undefined,
+            activeLang,
+          ),
+        ]
       : []),
   ];
 
@@ -1160,7 +1620,7 @@ export function extractEditableTemplateSlots(template: WorkflowTemplate): Editab
       aspectRatios,
       durations,
       models,
-      formula: formatDynamicWorkflowFormula(template, defaults['thời_lượng']),
+      formula: formatDynamicWorkflowFormula(template, defaults['thời_lượng'], activeLang),
     },
     directConfigSlots,
     contentSlots,

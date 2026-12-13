@@ -2,24 +2,68 @@ import React,{useEffect,useMemo,useState} from 'react';
 import {Activity,AlertCircle,CheckCircle2,ChevronDown,Clock3,Crosshair,Loader2,RotateCcw,ShieldCheck,Square,Wrench} from 'lucide-react';
 import type {AgentStreamTool} from '../../agent/streamTypes';
 import type {AgentStatus,AgentStep} from '../../agent/types';
+import {redactSensitiveText} from '../../shared/security';
+import {getLocale,t as translate,useLanguage,type AppLanguage} from '../i18n';
 
-const labels:Record<string,string>={
- get_available_nodes:'Đọc danh mục node',get_canvas:'Đọc canvas',get_graph_state:'Đọc đồ thị',get_current_graph:'Đọc canvas hiện tại',
- validate_graph:'Kiểm tra workflow',build_workflow:'Dựng workflow',build_planned_video:'Dựng workflow theo kế hoạch',plan_video_workflow:'Lập kế hoạch video',load_director_skills:'Nạp kỹ năng đạo diễn',get_production_handbook:'Tra cẩm nang sản xuất',
- add_node:'Thêm node',import_chat_image:'Nhập ảnh từ chat',remove_node:'Xóa node',update_node_config:'Cập nhật node',connect_nodes:'Nối node',disconnect_edge:'Ngắt dây nối',auto_layout:'Tự sắp xếp bố cục',clear_canvas:'Làm trống canvas',
- get_production_state:'Kiểm tra trạng thái sản xuất',get_film_bible:'Đọc Film Bible',save_story_dna:'Lưu Story DNA',update_film_bible:'Cập nhật Film Bible',clone_story_variation:'Tạo biến thể kịch bản',
- run_autonomous_qc:'Visual QC',get_visual_qc_report:'Đọc kết quả QC',
- get_quality_action_plan:'Đánh giá chất lượng',get_qc_repair_plan:'Đọc phương án sửa QC',plan_selective_repair:'Lập phương án sửa',
- apply_selective_repair:'Sửa cảnh chọn lọc',trigger_render:'Khởi chạy render',cancel_render:'Hủy render',
- request_render_approval:'Yêu cầu duyệt render',get_run_status:'Kiểm tra tiến độ',analyze_youtube_video:'Phân tích video YouTube',
- save_custom_skill:'Lưu kỹ năng tùy chỉnh',list_custom_skills:'Đọc kỹ năng tùy chỉnh',
- list_workflow_templates:'Đọc thư viện mẫu',inspect_workflow_template:'Xem chi tiết mẫu',apply_workflow_template:'Áp dụng mẫu lên canvas',save_workflow_template:'Lưu mẫu quy trình',update_workflow_template:'Cập nhật mẫu quy trình',delete_workflow_template:'Xóa mẫu quy trình',
- get_master_sources:'Đọc nguồn master',authorize_master_signoff:'Xác nhận nghiệm thu',
- prepare_master:'Chuẩn bị master',verify_master:'Xác minh master',download_master:'Tải master'
+const TOOL_LABELS:Record<string,readonly [string,string]>={
+ get_available_nodes:['Đọc danh mục node','Read node catalog'],
+ get_canvas:['Đọc canvas','Read canvas'],
+ get_graph_state:['Đọc đồ thị','Read graph state'],
+ get_current_graph:['Đọc canvas hiện tại','Read current canvas'],
+ validate_graph:['Kiểm tra workflow','Validate workflow'],
+ build_workflow:['Dựng workflow','Build workflow'],
+ build_planned_video:['Dựng workflow theo kế hoạch','Build planned workflow'],
+ plan_video_workflow:['Lập kế hoạch video','Plan video workflow'],
+ load_director_skills:['Nạp kỹ năng đạo diễn','Load director skills'],
+ get_production_handbook:['Tra cẩm nang sản xuất','Consult production handbook'],
+ add_node:['Thêm node','Add node'],
+ import_chat_image:['Nhập ảnh từ chat','Import chat image'],
+ upload_media_to_canvas:['Nạp media từ MCP vào canvas','Upload media from MCP to canvas'],
+ remove_node:['Xóa node','Remove node'],
+ update_node_config:['Cập nhật node','Update node'],
+ connect_nodes:['Nối node','Connect nodes'],
+ disconnect_edge:['Ngắt dây nối','Disconnect edge'],
+ auto_layout:['Tự sắp xếp bố cục','Auto-layout canvas'],
+ clear_canvas:['Làm trống canvas','Clear canvas'],
+ get_production_state:['Kiểm tra trạng thái sản xuất','Check production state'],
+ get_film_bible:['Đọc Film Bible','Read Film Bible'],
+ save_story_dna:['Lưu Story DNA','Save Story DNA'],
+ update_film_bible:['Cập nhật Film Bible','Update Film Bible'],
+ clone_story_variation:['Tạo biến thể kịch bản','Create script variation'],
+ generate_reference_image:['Tạo ảnh tham chiếu','Generate reference image'],
+ run_autonomous_qc:['Visual QC','Visual QC'],
+ get_visual_qc_report:['Đọc kết quả QC','Read QC report'],
+ get_quality_action_plan:['Đánh giá chất lượng','Evaluate quality plan'],
+ get_qc_repair_plan:['Đọc phương án sửa QC','Read QC repair plan'],
+ plan_selective_repair:['Lập phương án sửa','Plan selective repair'],
+ apply_selective_repair:['Sửa cảnh chọn lọc','Apply selective repair'],
+ trigger_render:['Khởi chạy render','Start render'],
+ cancel_render:['Hủy render','Cancel render'],
+ request_render_approval:['Yêu cầu duyệt render','Request render approval'],
+ get_run_status:['Kiểm tra tiến độ','Check run status'],
+ analyze_youtube_video:['Phân tích video YouTube','Analyze YouTube video'],
+ save_custom_skill:['Lưu kỹ năng tùy chỉnh','Save custom skill'],
+ list_custom_skills:['Đọc kỹ năng tùy chỉnh','List custom skills'],
+ list_workflow_templates:['Đọc thư viện mẫu','List workflow templates'],
+ inspect_workflow_template:['Xem chi tiết mẫu','Inspect workflow template'],
+ apply_workflow_template:['Áp dụng mẫu lên canvas','Apply template to canvas'],
+ save_workflow_template:['Lưu mẫu quy trình','Save workflow template'],
+ update_workflow_template:['Cập nhật mẫu quy trình','Update workflow template'],
+ delete_workflow_template:['Xóa mẫu quy trình','Delete workflow template'],
+ get_master_sources:['Đọc nguồn master','Read master sources'],
+ authorize_master_signoff:['Xác nhận nghiệm thu','Authorize master sign-off'],
+ prepare_master:['Chuẩn bị master','Prepare master'],
+ verify_master:['Xác minh master','Verify master'],
+ download_master:['Tải master','Download master']
 };
+function traceToolLabel(name:string|undefined,lang:AppLanguage):string{
+ if(!name)return '';
+ const pair=TOOL_LABELS[name];
+ return pair?(lang==='en'?pair[1]:pair[0]):'';
+}
 const safeIdentifier=(v:unknown)=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{1,96}$/.test(v)?v:undefined;
 const object=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
-const fields=['nodeId','projectId','mediaId','masterId','downloadId','reviewedCount','totalShots','currentReviews','nodeCount','edgeCount','shotCount','entityCount','targetDurationSeconds','addedNodes','addedEdges','autoWiredRefCount','atomic','errorCount','warningCount','bytes','duration','width','height','fps','sampleGate','qualityDisposition','status','verdict','success','valid','downloadReady','loudnessTargetMet','fresh','limit','mode','cancelled','recovery','alreadyApplied','changed','validated','planId','buildable','sha256','integratedLufs','truePeakDbtp'] as const;
+const fields=['nodeId','projectId','mediaId','masterId','downloadId','reviewedCount','totalShots','currentReviews','nodeCount','edgeCount','shotCount','entityCount','targetDurationSeconds','addedNodes','addedEdges','autoWiredRefCount','atomic','errorCount','warningCount','bytes','duration','width','height','fps','sampleGate','qualityDisposition','status','verdict','success','valid','downloadReady','loudnessTargetMet','fresh','limit','mode','cancelled','recovery','alreadyApplied','changed','validated','planId','buildable','sha256','integratedLufs','truePeakDbtp','expectedRevision','currentRevision','originalRevision','revision','section','entryId','canonicalId','idRecovery','argumentPath','expectedType','actualType','normalizedCount'] as const;
 /** Keep only structured, bounded public execution metadata. Never display raw
  * arguments/results, URLs, prompts, blobs, credentials or hidden reasoning. */
 export function publicToolFields(value:unknown,depth=0):Record<string,unknown>{
@@ -51,8 +95,38 @@ export function publicToolFields(value:unknown,depth=0):Record<string,unknown>{
  const r=object(p.receipt);
  if(depth<2&&Object.keys(r).length)out.receipt=publicToolFields({...r,receipt:undefined,...object(r.encodedLoudness)},depth+1);
  if(p.error)out.error=typeof p.error==='string'?(p.error.match(/^[A-Z][A-Z0-9_]{1,95}(?=:|$)/)?.[0]??'TOOL_ERROR'):'TOOL_ERROR';
+ // Never persist free-form diagnostic text: it can contain prompts or secrets.
+ // Only retain known schema paths and coded blocker summaries.
+ const diagnosticSources = [
+  ...(typeof p.message==='string'?[p.message.slice(0,4000)]:[]),
+  ...(Array.isArray(p.blockingIssues)?p.blockingIssues.slice(0,12).filter((x):x is string=>typeof x==='string').map(x=>x.slice(0,400)):[]),
+  ...(Array.isArray(script.issues)?script.issues.slice(0,12).map(x=>object(x).detail).filter((x):x is string=>typeof x==='string').map(x=>x.slice(0,400)):[]),
+  ...(Array.isArray(p.diagnosticPaths)?p.diagnosticPaths.slice(0,20).filter((x):x is string=>typeof x==='string').map(x=>x.slice(0,120)):[]),
+ ];
+ const diagnosticPaths=[...new Set(diagnosticSources.flatMap(s=>s.match(/\b(?:entities\[\d{1,2}\]\.dna(?:\.(?:ageGender|face|hair|wardrobe|proportions|accessories|personality|forbiddenDrift))?|shots\[\d{1,2}\](?:\.(?:id|action|strategy|boundary|durationSeconds|entityIds|speakerIds))?|screenplay(?:\.(?:version|brief|audience|message|shots|initialState|finalState|objectLedger|atomicActions)(?:\.(?:initialObjects|transitions|shots))?(?:\[\d{1,2}\](?:\.(?:key|value|objectId|container|quantity))?)?)?)\b/g)??[]))].slice(0,20);
+ if(diagnosticPaths.length)out.diagnosticPaths=diagnosticPaths;
+ const blockerCodes=[...new Set((Array.isArray(p.blockingIssues)?p.blockingIssues:[]).slice(0,12).flatMap(x=>typeof x==='string'?[x.match(/^[A-Z][A-Z0-9_]{1,95}(?=[:@]|$)/)?.[0]]:[]).filter(Boolean))];
+ if(blockerCodes.length)out.blockingIssues=blockerCodes;
+ if(out.error==='INVALID_ENTITY_DNA')out.message='DNA: object with allowed fields, each string <= 300 characters; omit unused fields.';
+ if(out.error==='PROMPT_BUDGET_EXCEEDED')out.message='Compiled prompt exceeds budget; shorten descriptors without removing identity constraints.';
+ if(out.error==='INVALID_BIBLE_TEXT')out.message='Film Bible: check text type, field length and control characters.';
+ if(out.scriptIssueCodes instanceof Array && out.scriptIssueCodes.includes('INVALID_SCREENPLAY'))out.message='Screenplay: check listed fields, fact structure and intent shot count.';
  if(Array.isArray(p.errorCodes)){const codes=p.errorCodes.slice(0,20).filter(v=>typeof v==='string'&&/^[A-Z][A-Z0-9_]{1,95}$/.test(v));if(codes.length)out.errorCodes=codes;}
  if(depth<2&&Array.isArray(p.items))out.items=p.items.slice(0,20).map(x=>publicToolFields(x,depth+1));
+ return out;
+}
+// Live failure diagnostics only; keep the persisted history allowlist unchanged.
+function liveFailureFields(value:unknown):Record<string,unknown>{
+ const p=object(value),out:Record<string,unknown>={};
+ if(p.success!==false&&p.buildable!==false)return out;
+ for(const key of ['message','fixInstruction']){
+  const v=p[key];
+  if(typeof v==='string')out[key]=redactSensitiveText(v).slice(0,800);
+ }
+ for(const key of ['blockingIssues','problems']){
+  const v=p[key];
+  if(Array.isArray(v))out[key]=v.filter((x):x is string=>typeof x==='string').slice(0,12).map(x=>redactSensitiveText(x).slice(0,400));
+ }
  return out;
 }
 function extractTraceNodeId(input:Record<string,unknown>,output:Record<string,unknown>,fallbackNodeId?:string):string|undefined{
@@ -88,25 +162,27 @@ export function pairDirectorSteps(steps:AgentStep[]):Row[]{
  }
  return rows;
 }
-const elapsed=(ms:number)=>{const s=Math.max(0,Math.floor(ms/1000));return s<60?s+'s':Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';};
-function rowState(row:Row,busy:boolean,status:AgentStatus){
+const elapsed=(ms:number)=>{const clamped=Math.max(0,ms);if(clamped<1000)return '<1s';const s=Math.floor(clamped/1000);return s<60?s+'s':Math.floor(s/60)+'m '+String(s%60).padStart(2,'0')+'s';};
+function rowState(row:Row,busy:boolean,status:AgentStatus,lang:AppLanguage){
  if(row.event){
-  if(row.event.type==='approval_required')return ['review','Yêu cầu duyệt'];
-  if(row.event.type==='error')return ['error','Có lỗi'];
-  if(row.event.type==='render_started')return ['neutral','Đã khởi chạy'];
-  return ['done','Hoàn tất'];
+  if(row.event.type==='approval_required')return ['review',translate('Yêu cầu duyệt','Approval required',undefined,lang)];
+  if(row.event.type==='error')return ['error',translate('Có lỗi','Error',undefined,lang)];
+  if(row.event.type==='render_started')return ['neutral',translate('Đã khởi chạy','Started',undefined,lang)];
+  return ['done',translate('Hoàn tất','Done',undefined,lang)];
  }
- if(!row.result)return busy?(status==='awaiting_approval'?['review','Chờ duyệt']:['running','Đang chạy']):['neutral',status==='aborted'?'Đã dừng':'Chưa có kết quả'];
+ if(!row.result)return busy?(status==='awaiting_approval'?['review',translate('Chờ duyệt','Awaiting approval',undefined,lang)]:['running',translate('Đang chạy','Running',undefined,lang)]):['neutral',status==='aborted'?translate('Đã dừng','Stopped',undefined,lang):translate('Chưa có kết quả','No result yet',undefined,lang)];
  const v=object(row.result.toolResult);
- if(v.cancelled===true)return ['neutral','Đã hủy'];
- if(v.alreadyApplied===true)return ['neutral','Đã áp dụng trước đó'];
- if(v.success===false||v.valid===false||v.error)return ['error','Có lỗi'];
- if(v.buildable===false||v.scriptGate==='BLOCKED'||v.scriptGate==='REVIEW_REQUIRED'||['BLOCKED','REVIEW_REQUIRED'].includes(String(object(v.scriptReport).status)))return ['review','Kịch bản cần sửa'];
- if(v.sampleGate==='NOT_CLEARED'||v.downloadReady===false||v.qualityDisposition==='SIGN_OFF_OVERRIDE')return ['review','Cần xem xét'];
- return v.success===true||v.valid===true?['done','Hoàn thành']:['neutral','Đã trả kết quả'];
+ if(v.cancelled===true)return ['neutral',translate('Đã hủy','Cancelled',undefined,lang)];
+ if(v.alreadyApplied===true)return ['neutral',translate('Đã áp dụng trước đó','Already applied',undefined,lang)];
+ if(v.success===false||v.valid===false||v.error)return ['error',translate('Có lỗi','Error',undefined,lang)];
+ if(v.buildable===false||v.scriptGate==='BLOCKED'||v.scriptGate==='REVIEW_REQUIRED'||['BLOCKED','REVIEW_REQUIRED'].includes(String(object(v.scriptReport).status)))return ['review',translate('Kịch bản cần sửa','Script needs fixes',undefined,lang)];
+ if(v.sampleGate==='NOT_CLEARED'||v.downloadReady===false||v.qualityDisposition==='SIGN_OFF_OVERRIDE')return ['review',translate('Cần xem xét','Needs review',undefined,lang)];
+ return v.success===true||v.valid===true?['done',translate('Hoàn thành','Completed',undefined,lang)]:['neutral',translate('Đã trả kết quả','Returned',undefined,lang)];
 }
 const NODE_MEDIA_RETRY_TOOLS = new Set(['run_autonomous_qc', 'trigger_render', 'plan_selective_repair', 'apply_selective_repair']);
 export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace({steps,status,active,pendingTools=[],onFocusNode,onRetryNode,onRetryPrompt,retryPromptText,canRetryPrompt=true,fallbackNodeId}:{steps:AgentStep[];status:AgentStatus;active:boolean;pendingTools?:AgentStreamTool[];onFocusNode?:(nodeId:string)=>void;onRetryNode?:(nodeId:string)=>void;onRetryPrompt?:(promptText?:string)=>void;retryPromptText?:string;canRetryPrompt?:boolean;fallbackNodeId?:string}){
+ const {lang,t}=useLanguage();
+ const locale=getLocale(lang);
  const busy=active&&['running','rendering','awaiting_approval'].includes(status);
  const [now,setNow]=useState(Date.now);
  const [expanded,setExpanded]=useState(true);
@@ -114,15 +190,15 @@ export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace
  useEffect(()=>{if(!busy)return;const id=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(id)},[busy]);
  const prepared=useMemo(()=>pairDirectorSteps(steps).map(row=>{
   const input=publicToolFields(row.call?.toolArgs);
-  const output=publicToolFields(row.result?.toolResult);
+  const output={...publicToolFields(row.result?.toolResult),...liveFailureFields(row.result?.toolResult)};
   return {
    row,
    input,
    output,
-   inputText:Object.keys(input).length?JSON.stringify(input,null,2):'Không có metadata hiển thị.',
-   outputText:Object.keys(output).length?JSON.stringify(output,null,2):'Đã nhận phản hồi từ công cụ.',
+   inputText:Object.keys(input).length?JSON.stringify(input,null,2):t('Không có metadata hiển thị.','No displayable metadata.'),
+   outputText:Object.keys(output).length?JSON.stringify(output,null,2):t('Đã nhận phản hồi từ công cụ.','Tool response received.'),
   };
- }),[steps]);
+ }),[steps,t]);
  const tools=prepared.filter(item=>item.row.call||item.row.result),returned=tools.filter(item=>item.row.result).length;
  const hasMeaningfulActivity=tools.length>0||pendingTools.length>0||prepared.some(item=>item.row.event&&item.row.event.type!=='success');
  if(!hasMeaningfulActivity)return null;
@@ -134,45 +210,54 @@ export const DirectorExecutionTrace = React.memo(function DirectorExecutionTrace
   if(onRetryNode){onRetryNode(nodeId);return;}
   window.dispatchEvent(new CustomEvent('flowgraph:retry-node',{detail:{nodeId}}));
  };
- return <section className="director-execution" aria-label="Hoạt động AI Director">
+ const eventTitles:Record<string,string>={
+  approval_required:t('Cổng phê duyệt','Approval gate'),
+  render_started:t('Bắt đầu render','Render started'),
+  error:t('Tác vụ gặp lỗi','Task failed'),
+  success:t('Tác vụ kết thúc','Task finished'),
+ };
+ return <section className="director-execution" aria-label={t('Hoạt động AI Director','AI Director activity')}>
   <button type="button" className="director-execution-heading" onClick={()=>setExpanded(v=>!v)} aria-expanded={expanded}>
-   <Activity size={14} aria-hidden="true"/><strong>Hoạt động của AI</strong><span className="director-execution-count">{returned}/{tools.length} tool đã phản hồi</span><ChevronDown size={14} aria-hidden="true" className={expanded?'is-open':''}/>
+   <Activity size={14} aria-hidden="true"/><strong>{t('Hoạt động của AI','AI Activity')}</strong><span className="director-execution-count">{t('{returned}/{total} tool đã phản hồi','{returned}/{total} tools responded',{returned,total:tools.length})}</span><ChevronDown size={14} aria-hidden="true" className={expanded?'is-open':''}/>
   </button>
   {expanded&&<div className="director-execution-list">
-   {prepared.map(({row,input,output,inputText,outputText})=>{
-    const [tone,label]=rowState(row,busy,status);
-    const title=row.event?({approval_required:'Cổng phê duyệt',render_started:'Bắt đầu render',error:'Tác vụ gặp lỗi',success:'Tác vụ kết thúc'}[row.name]||row.name):(labels[row.name]||row.name);
+   {prepared.map(({row,input,output,inputText,outputText},rowIdx)=>{
+    const [rawTone,rawLabel]=rowState(row,busy,status,lang);
+    const recoveredLater=rawTone==='error'&&!row.event&&prepared.slice(rowIdx+1).some(later=>!later.row.event&&later.row.name===row.name&&rowState(later.row,busy,status,lang)[0]==='done');
+    const tone=recoveredLater?'neutral':rawTone;
+    const label=recoveredLater?t('Đã tự sửa','Auto-recovered'):rawLabel;
+    const title=row.event?(eventTitles[row.name]||row.name):(traceToolLabel(row.name,lang)||row.name);
     const duration=row.call&&(row.result||busy)?elapsed((row.result?.timestamp??now)-row.call.timestamp):null;
     const Icon=tone==='running'?Loader2:tone==='done'?CheckCircle2:tone==='error'?AlertCircle:tone==='review'?ShieldCheck:row.event?Square:Wrench;
     const isActionableIssue=tone==='error'||tone==='review';
     const isMediaNodeTool=!row.event&&NODE_MEDIA_RETRY_TOOLS.has(row.name);
     const targetNodeId=isActionableIssue?extractTraceNodeId(input,output,tone==='error'&&isMediaNodeTool?fallbackNodeId:undefined):undefined;
     const canRetrySingleNode=Boolean(targetNodeId&&isMediaNodeTool);
-    const canRetryAiPrompt=Boolean(!canRetrySingleNode&&tone==='error'&&onRetryPrompt);
+    const canRetryAiPrompt=Boolean(!canRetrySingleNode&&tone==='error'&&status!=='success'&&onRetryPrompt);
     return <div key={row.id} className={'director-tool-item tone-'+tone}>
       <details className={'director-tool-row tone-'+tone}>
         <summary><Icon size={14} aria-hidden="true" className={tone==='running'?'director-spin':''}/><span className="director-tool-name"><strong>{title}</strong>{!row.event&&<code>{row.name}</code>}</span><span className="director-tool-state">{label}</span>{duration&&<span className="director-tool-time"><Clock3 size={10} aria-hidden="true"/>{duration}</span>}<ChevronDown size={12} aria-hidden="true"/></summary>
         <div className="director-tool-detail">
-         {row.call&&<><span>ĐẦU VÀO · thông tin an toàn</span><pre>{inputText}</pre></>}
-         {row.result&&<><span>ĐẦU RA · thông tin an toàn</span><pre>{outputText}</pre></>}
+         {row.call&&<><span>{t('ĐẦU VÀO · thông tin an toàn','INPUT · safe metadata')}</span><pre>{inputText}</pre></>}
+         {row.result&&<><span>{t('ĐẦU RA · thông tin an toàn','OUTPUT · safe metadata')}</span><pre>{outputText}</pre></>}
          {row.event&&<span>{label}</span>}
-         <time>{new Date((row.call||row.result||row.event)!.timestamp).toLocaleTimeString('vi-VN')}</time>
+         <time>{new Date((row.call||row.result||row.event)!.timestamp).toLocaleTimeString(locale)}</time>
         </div>
       </details>
       {isActionableIssue&&(targetNodeId||canRetryAiPrompt)&&<div className="director-tool-actions">
-        {targetNodeId&&<button type="button" className="director-tool-action-btn" onClick={()=>handleFocusNode(targetNodeId)} title={`Chọn và di chuyển tới node ${targetNodeId}`}>
-          <Crosshair size={11} aria-hidden="true"/> Nhảy tới node
+        {targetNodeId&&<button type="button" className="director-tool-action-btn" onClick={()=>handleFocusNode(targetNodeId)} title={t('Chọn và di chuyển tới node {nodeId}','Select and jump to node {nodeId}',{nodeId:targetNodeId})}>
+          <Crosshair size={11} aria-hidden="true"/> {t('Nhảy tới node','Jump to node')}
         </button>}
-        {canRetrySingleNode&&targetNodeId&&<button type="button" className="director-tool-action-btn is-retry" onClick={()=>handleRetryNode(targetNodeId)} title={`Thử lại riêng node ${targetNodeId}`}>
-          <RotateCcw size={11} aria-hidden="true"/> Thử lại
+        {canRetrySingleNode&&targetNodeId&&<button type="button" className="director-tool-action-btn is-retry" onClick={()=>handleRetryNode(targetNodeId)} title={t('Thử lại riêng node {nodeId}','Retry node {nodeId} only',{nodeId:targetNodeId})}>
+          <RotateCcw size={11} aria-hidden="true"/> {t('Thử lại','Retry')}
         </button>}
-        {canRetryAiPrompt&&<button type="button" className="director-tool-action-btn is-retry" disabled={!canRetryPrompt} onClick={()=>onRetryPrompt?.(retryPromptText)} title="Gửi lại prompt cho AI Director (không chạy workflow)">
-          <RotateCcw size={11} aria-hidden="true"/> Thử lại prompt
+        {canRetryAiPrompt&&<button type="button" className="director-tool-action-btn is-retry" disabled={!canRetryPrompt} onClick={()=>onRetryPrompt?.(retryPromptText)} title={t('Gửi lại prompt cho AI Director (không chạy workflow)','Resend prompt to AI Director (without running workflow)')}>
+          <RotateCcw size={11} aria-hidden="true"/> {t('Thử lại prompt','Retry prompt')}
         </button>}
       </div>}
     </div>;
    })}
-   {pendingTools.map(p=><details key={'partial-'+p.index} className="director-tool-row tone-running director-tool-partial" onToggle={(e)=>{const isOpen=e.currentTarget.open;setOpenPending(prev=>prev[p.index]===isOpen?prev:{...prev,[p.index]:isOpen});}}><summary><Loader2 size={14} aria-hidden="true" className="director-spin"/><span className="director-tool-name"><strong>{labels[p.name]||p.name||'Đang nhận tên công cụ'}</strong><code>{p.name||'tool'}</code></span><span className="director-tool-state">Đang nhận tham số · {p.argumentChars} ký tự</span><ChevronDown size={12} aria-hidden="true"/></summary>{openPending[p.index]&&<div className="director-tool-detail"><span>ĐẦU VÀO · bản xem trước, chưa thực thi</span><pre>{Object.keys(p.fields).length?JSON.stringify(p.fields,null,2):'Đang nhận JSON chưa hoàn chỉnh.'}</pre></div>}</details>)}
+   {pendingTools.map(p=><details key={'partial-'+p.index} className="director-tool-row tone-running director-tool-partial" onToggle={(e)=>{const isOpen=e.currentTarget.open;setOpenPending(prev=>prev[p.index]===isOpen?prev:{...prev,[p.index]:isOpen});}}><summary><Loader2 size={14} aria-hidden="true" className="director-spin"/><span className="director-tool-name"><strong>{traceToolLabel(p.name,lang)||p.name||t('Đang nhận tên công cụ','Receiving tool name')}</strong><code>{p.name||'tool'}</code></span><span className="director-tool-state">{t('Đang nhận tham số · {count} ký tự','Receiving arguments · {count} chars',{count:p.argumentChars})}</span><ChevronDown size={12} aria-hidden="true"/></summary>{openPending[p.index]&&<div className="director-tool-detail"><span>{t('ĐẦU VÀO · bản xem trước, chưa thực thi','INPUT · preview, not yet executed')}</span><pre>{Object.keys(p.fields).length?JSON.stringify(p.fields,null,2):t('Đang nhận JSON chưa hoàn chỉnh.','Receiving incomplete JSON.')}</pre></div>}</details>)}
   </div>}
  </section>
 });

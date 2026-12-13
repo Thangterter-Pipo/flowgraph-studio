@@ -20,6 +20,9 @@ export default defineConfig({
         studio: resolve(rootDir, 'studio.html'),
       },
       output: {
+        entryFileNames: 'assets/[name].js',
+        chunkFileNames: 'assets/[name].js',
+        assetFileNames: 'assets/[name].[ext]',
         manualChunks: (id) => {
           const normalized = id.replace(/\\/g, '/');
           if (normalized.includes('/node_modules/')) {

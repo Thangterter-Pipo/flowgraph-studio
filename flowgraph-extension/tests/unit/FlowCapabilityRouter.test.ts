@@ -77,6 +77,8 @@ describe('FlowCapabilityRouter', () => {
     const detail = [7, null, [['type.googleapis.com/google.rpc.ErrorInfo', ['PUBLIC_ERROR_UNUSUAL_ACTIVITY']]]];
     const error = toFlowBatchBridgeError(new FlowBatchRpcError('SPrCad', detail));
     expect(error.code).toBe('PROVIDER_ERROR');
+    expect(error.reason).toBe('PUBLIC_ERROR_UNUSUAL_ACTIVITY');
+    expect(error.retryable).toBe(false);
     expect(mayFallbackFromBatch(error.code!, error.reason)).toBe(false);
   });
 

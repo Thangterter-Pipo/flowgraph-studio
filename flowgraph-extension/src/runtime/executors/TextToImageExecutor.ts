@@ -170,6 +170,7 @@ export class TextToImageExecutor implements NodeExecutor {
       result: {
         type: 'image',
         mediaId: ref.mediaId,
+        projectId: ref.projectId,
         previewUrl,
         mimeType: 'image/jpeg',
       },

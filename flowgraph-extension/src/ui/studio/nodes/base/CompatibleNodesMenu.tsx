@@ -23,9 +23,11 @@ import {
 } from '../../ports';
 import { STUDIO_SUPPORTED_KINDS } from '../../studioGraphValidation';
 import { NodeIcon } from '../../WorkflowNode';
-import type { FlowNode, FlowEdge } from '../../model';
+import { getNodeDisplayTitle, type FlowNode, type FlowEdge } from '../../model';
+import { localizePortLabel, localizePortNote } from '../../nodePresentationSpec';
 import { resolveSpawnConnection } from '../../spawnAndConnect';
 import { isImeComposing } from '../../canvasKeyboard';
+import { useLanguage } from '../../../i18n';
 
 export interface CompatibleNodesMenuProps {
   side: 'in' | 'out';
@@ -91,6 +93,8 @@ export function CompatibleNodesMenu({
   onConnect,
   onDisconnect,
 }: CompatibleNodesMenuProps) {
+  const { lang, t } = useLanguage();
+  const displayNodeTitle = getNodeDisplayTitle(nodeKind, nodeTitle, lang);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
 
@@ -188,9 +192,12 @@ export function CompatibleNodesMenu({
                 (e.targetHandle === inP.id || (!e.targetHandle && allMyInputs.length === 1)),
             );
             if (!connectedEdge && currentNode && !canConnectAdditional(sourceNode, outP.id, currentNode, inP)) continue;
+            const outLabel = localizePortLabel(outP.label, lang);
+            const inLabel = localizePortLabel(inP.label, lang);
+            const inNote = localizePortNote(inP.note, lang);
             const portLabel = allMyInputs.length > 1 || sourceOutputs.length > 1
-              ? `${outP.label} → ${inP.label} (${inP.note || inP.type})`
-              : `${outP.label} · ${effectiveOutType}`;
+              ? `${outLabel} → ${inLabel} (${inNote || inP.type})`
+              : `${outLabel} · ${effectiveOutType}`;
             candidates.push({
               node: sourceNode,
               pair: {
@@ -226,9 +233,11 @@ export function CompatibleNodesMenu({
                 (e.targetHandle === inP.id || (!e.targetHandle && targetInputs.length === 1)),
             );
             if (!connectedEdge && currentNode && !canConnectAdditional(currentNode, outP.id, targetNode, inP)) continue;
+            const inLabel = localizePortLabel(inP.label, lang);
+            const inNote = localizePortNote(inP.note, lang);
             const portLabel = targetInputs.length > 1 || allMyOutputs.length > 1
-              ? `→ ${inP.label} (${inP.note || inP.type})`
-              : `${inP.label} · ${inP.type}`;
+              ? `→ ${inLabel} (${inNote || inP.type})`
+              : `${inLabel} · ${inP.type}`;
             candidates.push({
               node: targetNode,
               pair: {
@@ -251,7 +260,7 @@ export function CompatibleNodesMenu({
   if (side === 'in') {
     const acceptsTypes = new Set(myInputs.map((i) => i.type));
     if (acceptsTypes.has('PROMPT') || acceptsTypes.has('TEXT') || acceptsTypes.has('ANY')) {
-      quickSpawnKinds.push({ kind: 'prompt', label: 'Prompt kịch bản', icon: MessageSquare });
+      quickSpawnKinds.push({ kind: 'prompt', label: t('Prompt kịch bản', 'Script Prompt'), icon: MessageSquare });
       quickSpawnKinds.push({ kind: 'gemini', label: 'Gemini Enhance', icon: Sparkles });
     }
     if (acceptsTypes.has('IMAGE') || acceptsTypes.has('IMAGE_LIST') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
@@ -259,13 +268,13 @@ export function CompatibleNodesMenu({
     }
     if (acceptsTypes.has('IMAGE') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
       quickSpawnKinds.push({ kind: 'imageUpscale', label: 'Image Upscale (2K / 4K)', icon: Sparkles });
-      quickSpawnKinds.push({ kind: 'storyboardSplit', label: 'Storyboard 9-Grid (Tách 9 cảnh)', icon: ImageIcon });
-      quickSpawnKinds.push({ kind: 'imageInput', label: 'Ảnh cục bộ / Flow', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'storyboardSplit', label: t('Storyboard 9-Grid (Tách 9 cảnh)', 'Storyboard 9-Grid (Split 9 shots)'), icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'imageInput', label: t('Ảnh cục bộ / Flow', 'Local / Flow Image'), icon: ImageIcon });
     }
     if (acceptsTypes.has('VIDEO') || acceptsTypes.has('MEDIA') || acceptsTypes.has('ANY')) {
       quickSpawnKinds.push({ kind: 't2v', label: 'Text to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni / Veo 3.1)', icon: Film });
-      quickSpawnKinds.push({ kind: 'videoInput', label: 'Video Flow có sẵn', icon: Film });
+      quickSpawnKinds.push({ kind: 'videoInput', label: t('Video Flow có sẵn', 'Existing Flow Video'), icon: Film });
     }
   } else {
     const emitsTypes = new Set(
@@ -277,24 +286,24 @@ export function CompatibleNodesMenu({
       quickSpawnKinds.push({ kind: 'gemini', label: 'Gemini Enhance', icon: Sparkles });
     }
     if (emitsTypes.has('IMAGE_LIST')) {
-      quickSpawnKinds.push({ kind: 'imageSelect', label: 'Chọn ảnh từ batch (Select Image)', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'imageSelect', label: t('Chọn ảnh từ batch (Select Image)', 'Select Image from Batch'), icon: ImageIcon });
     }
     if (emitsTypes.has('IMAGE')) {
       quickSpawnKinds.push({ kind: 'imageUpscale', label: 'Image Upscale (2K / 4K)', icon: Sparkles });
-      quickSpawnKinds.push({ kind: 'storyboardSplit', label: 'Storyboard 9-Grid (Tách 9 cảnh)', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'storyboardSplit', label: t('Storyboard 9-Grid (Tách 9 cảnh)', 'Storyboard 9-Grid (Split 9 shots)'), icon: ImageIcon });
       quickSpawnKinds.push({ kind: 'i2v', label: 'Image to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'interpolation', label: 'Start - End Frame', icon: Film });
-      quickSpawnKinds.push({ kind: 'download', label: 'Xuất ảnh', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'download', label: t('Xuất ảnh', 'Export Image'), icon: ImageIcon });
     }
     if (emitsTypes.has('VIDEO')) {
-      quickSpawnKinds.push({ kind: 'extend', label: 'Mở rộng / Chỉnh sửa video', icon: Film });
+      quickSpawnKinds.push({ kind: 'extend', label: t('Mở rộng / Chỉnh sửa video', 'Extend / Edit Video'), icon: Film });
       quickSpawnKinds.push({ kind: 'videoLastFrame', label: 'Video Last Frame', icon: ImageIcon });
-      quickSpawnKinds.push({ kind: 'videoConcat', label: 'Ghép timeline (Stitch)', icon: Film });
-      quickSpawnKinds.push({ kind: 'videoUpscale', label: 'Nâng cấp video 1080p / 4K', icon: Film });
-      quickSpawnKinds.push({ kind: 'download', label: 'Xuất video', icon: Film });
+      quickSpawnKinds.push({ kind: 'videoConcat', label: t('Ghép timeline (Stitch)', 'Stitch Timeline'), icon: Film });
+      quickSpawnKinds.push({ kind: 'videoUpscale', label: t('Nâng cấp video 1080p / 4K', 'Video Upscale 1080p / 4K'), icon: Film });
+      quickSpawnKinds.push({ kind: 'download', label: t('Xuất video', 'Export Video'), icon: Film });
     }
     if (emitsTypes.has('MEDIA')) {
-      quickSpawnKinds.push({ kind: 'download', label: 'Xuất media', icon: ImageIcon });
+      quickSpawnKinds.push({ kind: 'download', label: t('Xuất media', 'Export Media'), icon: ImageIcon });
     }
   }
 
@@ -351,11 +360,18 @@ export function CompatibleNodesMenu({
     height: typeof window !== 'undefined' ? window.innerHeight : 800,
   });
 
+  const activePortLabel = activePortDef ? localizePortLabel(activePortDef.label, lang) : '';
+  const activePortNote = activePortDef ? localizePortNote(activePortDef.note, lang) : '';
+
   return createPortal(
     <div
       ref={menuRef}
       role="dialog"
-      aria-label={side === 'in' ? `Gợi ý nối cổng vào cho ${nodeTitle}` : `Gợi ý nối cổng ra cho ${nodeTitle}`}
+      aria-label={
+        side === 'in'
+          ? t('Gợi ý nối cổng vào cho {title}', 'Input port connections for {title}', { title: displayNodeTitle })
+          : t('Gợi ý nối cổng ra cho {title}', 'Output port connections for {title}', { title: displayNodeTitle })
+      }
       className="compatible-nodes-popover-menu nodrag nopan nowheel"
       style={{
         position: 'fixed',
@@ -372,19 +388,19 @@ export function CompatibleNodesMenu({
         <div className="cmp-menu-title-wrap">
           <span className={`cmp-menu-side-badge ${side}`}>
             {side === 'in' ? <ArrowDownLeft size={12} aria-hidden="true" /> : <ArrowUpRight size={12} aria-hidden="true" />}
-            {side === 'in' ? 'CỔNG VÀO' : 'CỔNG RA'}
-            {activePortDef ? ` · ${activePortDef.label}` : ''}
+            {side === 'in' ? t('CỔNG VÀO', 'INPUT PORT') : t('CỔNG RA', 'OUTPUT PORT')}
+            {activePortDef ? ` · ${activePortLabel}` : ''}
           </span>
-          <h4 className="cmp-menu-node-title" title={nodeTitle} style={{ minWidth: 0 }}>
-            {nodeTitle}
+          <h4 className="cmp-menu-node-title" title={displayNodeTitle} style={{ minWidth: 0 }}>
+            {displayNodeTitle}
           </h4>
         </div>
         <button
           type="button"
           className="cmp-menu-close-btn"
           onClick={onClose}
-          aria-label="Đóng menu"
-          title="Đóng (Esc)"
+          aria-label={t('Đóng menu', 'Close menu')}
+          title={t('Đóng (Esc)', 'Close (Esc)')}
         >
           <X size={13} aria-hidden="true" />
         </button>
@@ -393,34 +409,44 @@ export function CompatibleNodesMenu({
       <div className="cmp-menu-subtitle">
         {side === 'in'
           ? (activePortDef
-            ? `Chọn node truyền vào cổng ${activePortDef.label} (${activePortDef.note}):`
-            : 'Chọn node trên canvas để truyền dữ liệu vào đây:')
+            ? t('Chọn node truyền vào cổng {label} ({note}):', 'Choose a node feeding into {label} ({note}):', {
+              label: activePortLabel,
+              note: activePortNote,
+            })
+            : t('Chọn node trên canvas để truyền dữ liệu vào đây:', 'Choose a canvas node to send data here:'))
           : (activePortDef
-            ? `Chọn cổng đích nhận từ ${activePortDef.label} (${activePortDef.note}):`
-            : 'Chọn node trên canvas để nhận dữ liệu từ đây:')}
+            ? t('Chọn cổng đích nhận từ {label} ({note}):', 'Choose a target port receiving from {label} ({note}):', {
+              label: activePortLabel,
+              note: activePortNote,
+            })
+            : t('Chọn node trên canvas để nhận dữ liệu từ đây:', 'Choose a canvas node to receive data from here:'))}
       </div>
 
       {/* Danh sách Node tương thích trên Canvas */}
       <div className="cmp-menu-section-label" style={{ fontVariantNumeric: 'tabular-nums' }}>
-        Node trên canvas ({candidates.length})
+        {t('Node trên canvas ({count})', 'Canvas nodes ({count})', { count: candidates.length })}
       </div>
 
       <div className="cmp-menu-list">
         {candidates.length === 0 ? (
           <div className="cmp-empty-item">
-            <span>Chưa có node tương thích nào trên canvas.</span>
+            <span>{t('Chưa có node tương thích nào trên canvas.', 'No compatible nodes on the canvas yet.')}</span>
           </div>
         ) : (
           candidates.map((cand) => {
             const candidateKey = `${cand.node.id}:${cand.pair.sourceHandle}->${cand.pair.targetHandle}`;
-            const candidateTitle = cand.node.data.title || cand.node.data.kind;
+            const candidateTitle = getNodeDisplayTitle(cand.node.data.kind, cand.node.data.title, lang);
             return (
               <div
                 key={candidateKey}
                 className={`cmp-node-item ${cand.connectedEdgeId ? 'already-connected' : ''}`}
                 style={{ minWidth: 0 }}
                 onClick={() => handleConnectCandidate(cand)}
-                title={cand.connectedEdgeId ? 'Đã nối — dùng nút Ngắt để tháo dây' : 'Nhấn để tạo dây nối ngay'}
+                title={
+                  cand.connectedEdgeId
+                    ? t('Đã nối — dùng nút Ngắt để tháo dây', 'Connected — click Unlink to disconnect')
+                    : t('Nhấn để tạo dây nối ngay', 'Click to connect now')
+                }
               >
                 <button
                   type="button"
@@ -457,26 +483,32 @@ export function CompatibleNodesMenu({
                     <button
                       type="button"
                       className="cmp-disconnect-btn"
-                      aria-label={`Ngắt kết nối với ${candidateTitle} (${cand.pair.targetHandle})`}
-                      title="Ngắt dây nối này (Ctrl+Z để hoàn tác)"
+                      aria-label={t('Ngắt kết nối với {title} ({port})', 'Disconnect from {title} ({port})', {
+                        title: candidateTitle,
+                        port: cand.pair.targetHandle,
+                      })}
+                      title={t('Ngắt dây nối này (Ctrl+Z để hoàn tác)', 'Disconnect this edge (Ctrl+Z to undo)')}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleDisconnectCandidate(cand);
                       }}
                     >
-                      <Unplug size={11} aria-hidden="true" /> Ngắt
+                      <Unplug size={11} aria-hidden="true" /> {t('Ngắt', 'Unlink')}
                     </button>
                   ) : (
                     <button
                       type="button"
                       className="cmp-connect-btn"
-                      aria-label={`Nối ${candidateTitle} (${cand.pair.targetHandle})`}
+                      aria-label={t('Nối {title} ({port})', 'Connect {title} ({port})', {
+                        title: candidateTitle,
+                        port: cand.pair.targetHandle,
+                      })}
                       onClick={(e) => {
                         e.stopPropagation();
                         handleConnectCandidate(cand);
                       }}
                     >
-                      Nối
+                      {t('Nối', 'Connect')}
                     </button>
                   )}
                 </div>
@@ -490,7 +522,7 @@ export function CompatibleNodesMenu({
       {spawnableKinds.length > 0 && (
         <>
           <div className="cmp-menu-section-label" style={{ marginTop: 8 }}>
-            Tạo mới & nối tức thì
+            {t('Tạo mới & nối tức thì', 'Create & connect instantly')}
           </div>
           <div className="cmp-quick-spawn-grid">
             {spawnableKinds.map((q) => {
@@ -501,7 +533,7 @@ export function CompatibleNodesMenu({
                   type="button"
                   className="cmp-quick-spawn-btn"
                   onClick={() => handleSpawnAndConnect(q.kind)}
-                  title={`Tạo node ${q.label} và nối tự động`}
+                  title={t('Tạo node {label} và nối tự động', 'Create {label} node and connect automatically', { label: q.label })}
                 >
                   <span aria-hidden="true" style={{ display: 'inline-flex', flexShrink: 0 }}>
                     <IconComp size={11} />

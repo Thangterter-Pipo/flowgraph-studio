@@ -7,13 +7,12 @@ import type { GoogleFlowAdapter } from '../adapters/google-flow/GoogleFlowAdapte
 import { asText, type RuntimeValue } from './RuntimeValue';
 import { ExecutionContext, raceWithSignal, type ActiveProject, type CachedNodeResult, type RuntimeCache } from './ExecutionContext';
 import { CacheStore, fingerprintNode, isCacheableNodeKind } from './CacheStore';
-import { planGraph, readyNodes, downstreamOf, type CompiledGraph, type PlanEdge } from './GraphPlanner';
+import { planGraph, readyNodes, downstreamOf, sortConcatVideoEdges, type CompiledGraph, type PlanEdge } from './GraphPlanner';
 import { selectReadyStage, executionStage, resolveEffectiveConcurrencyForStage, isProviderIndependent, VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT } from './executionPolicy';
 import { validateGraph, type NodeSpecForValidation, type RuntimePlanEdge, type ValidationIssue, type ValidationReport } from './GraphValidator';
 import { registryModelResolver } from './registryModelResolver';
 import { retryGraphChanged, workflowRetrySnapshot } from './workflowSnapshot';
 import { RuntimeError, toRuntimeError } from './RuntimeError';
-import { reportDiagnostic } from '../shared/devDiagnostics';
 import { attachTrustedProjectToNodeResult } from './mediaProvenance';
 import { buildExecutors, supportedKinds } from './executors';
 import { PollManager } from './PollManager';
@@ -87,8 +86,6 @@ export interface RuntimeRunOptions {
   bypassCacheNodeIds?: ReadonlySet<string>;
   /** Max generations executing concurrently (FG-1001). */
   concurrency?: number;
-  /** Opt-in pipelining for independent video nodes (t2v/reference/i2v); composer stays serialized. */
-  flowUiPipeline?: boolean;
   /** Optional Anchor checkpoint: pause cleanly after Stage 1 image generation completes. */
   pauseAfterImageStage?: boolean;
   /** Keyframe gate mode: ALWAYS stop cleanly before entering Stage >= 2 (0 video credits). */
@@ -141,8 +138,6 @@ export interface RuntimeEmit {
 }
 
 const DEFAULT_CONCURRENCY = 1;
-const PIPELINABLE_VIDEO_KINDS = new Set(['t2v', 'reference', 'i2v']);
-const MAX_FLOW_UI_PIPELINE_INFLIGHT = 2;
 const START_FRAME_GATE_SOURCE_KINDS = new Set(['t2i', 'imageSelect', 'imageUpscale', 'storyboardSplit']);
 const STAGE_2_SHOT_KINDS = new Set(['t2v', 'i2v', 'interpolation', 'extend', 'reference']);
 const START_FRAME_VIDEO_TARGET_HANDLES = new Set(['image', 'startImage', 'endImage', 'references']);
@@ -155,14 +150,6 @@ const LOCAL_VIDEO_PASS_THROUGH_KINDS = new Set(['videoWatermarkRemove', 'videoUp
  * branch). Therefore, the verified effective production limit is strictly 1.
  */
 export { VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT } from './executionPolicy';
-
-export function stageReadyNodes(
-  ready: readonly string[],
-  kindById: ReadonlyMap<string, string>,
-): string[] {
-  const byId = new Map([...kindById.entries()].map(([id, kind]) => [id, { kind }]));
-  return selectReadyStage(ready, byId);
-}
 
 export function resolveEffectiveConcurrency(requested?: number): number {
   if (requested === undefined || requested === null || !Number.isFinite(requested) || requested < 1) {
@@ -471,6 +458,7 @@ interface RunSession {
   startFrameReviewPauseCode?: string;
   endStateReviewPauseCode?: string;
   firstGateBlockCode?: string;
+  hardVelocityStop?: boolean;
   outputs: Map<string, RuntimeOutputs>;
   planEdges: PlanEdge[];
   plan: CompiledGraph;
@@ -625,10 +613,14 @@ export class WorkflowRuntime {
       cache,
       transportPreference: options.transportPreference,
       qualityMode: options.qualityMode,
-      flowUiPipeline: options.flowUiPipeline,
     });
-    const planEdges: PlanEdge[] = edges.map((edge) => ({ ...edge, sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined }));
-    const plan = planGraph(nodes.map((node) => ({ id: node.id, kind: node.kind })), planEdges);
+    const rawPlanEdges: PlanEdge[] = edges.map((edge) => ({ ...edge, sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined }));
+    const nodeMetaById = new Map(nodes.map((node) => [node.id, node]));
+    const planEdges = sortConcatVideoEdges(rawPlanEdges, nodeMetaById);
+    const plan = planGraph(
+      nodes.map((node) => ({ id: node.id, kind: node.kind, title: node.title, position: node.position })),
+      planEdges,
+    );
 
     emit({ type: 'run', runId, state: 'validating' });
     const report = this.validate(nodes, edges, options.activeProject);
@@ -662,6 +654,7 @@ export class WorkflowRuntime {
     const byId = new Map(nodes.map((node) => [node.id, node]));
     let newlyExecutedImageStage = false;
     let stoppedAtStageGate = false;
+    const queuedEmitted = new Set<string>();
 
     try {
       for (const nodeId of session.plan.disconnected) {
@@ -674,6 +667,15 @@ export class WorkflowRuntime {
         // On abort the batch workers drain quickly; break instead of throwing so
         // the cancelled run event is still emitted before the promise rejects.
         if (context.aborted) break;
+        if (session.hardVelocityStop) {
+          for (const node of nodes) {
+            if (!completed.has(node.id) && !failed.has(node.id) && !session.gateBlocked.has(node.id)) {
+              failed.add(node.id);
+              emit({ type: 'node', runId, nodeId: node.id, state: 'skipped' });
+            }
+          }
+          break;
+        }
 
         const excludedFromReady = (session.gateBlocked.size > 0 || session.reviewPaused.size > 0)
           ? new Set([...failed, ...session.gateBlocked, ...session.reviewPaused])
@@ -709,21 +711,25 @@ export class WorkflowRuntime {
           stoppedAtStageGate = true;
           break;
         }
-        if (emitQueued) for (const id of staged) emit({ type: 'node', runId, nodeId: id, state: 'queued' });
+        if (emitQueued) {
+          for (const id of staged) {
+            if (!queuedEmitted.has(id)) {
+              queuedEmitted.add(id);
+              emit({ type: 'node', runId, nodeId: id, state: 'queued' });
+            }
+          }
+        }
 
-        const independent = staged.every((id) => isProviderIndependent(byId.get(id)!.kind));
-        const canPipelineStage2 = options.flowUiPipeline === true
-          && stage === 2
-          && staged.length >= 2
-          && staged.every((id) => PIPELINABLE_VIDEO_KINDS.has(byId.get(id)!.kind));
-        const stageConcurrency = independent
-          ? resolveEffectiveConcurrencyForStage(stage, options.concurrency)
-          : canPipelineStage2
-            ? Math.min(MAX_FLOW_UI_PIPELINE_INFLIGHT, staged.length)
-            : resolveEffectiveConcurrency(options.concurrency);
+        const stageConcurrency = Math.min(
+          resolveEffectiveConcurrencyForStage(stage, options.concurrency),
+          resolveEffectiveConcurrency(options.concurrency),
+        );
+        // Strictly sequential execution: dispatch exactly one ready node per tick so the
+        // current node finishes completely (including post-node gates) before the next starts.
+        const batch = staged.slice(0, 1);
 
-        await this.executeBatch(session, byId, staged, options, emit, stageConcurrency, this.executors);
-        if (stage === 1 && staged.some((id) => {
+        await this.executeBatch(session, byId, batch, options, emit, stageConcurrency, this.executors);
+        if (stage === 1 && batch.some((id) => {
           const kind = byId.get(id)?.kind;
           return (completed.has(id) || failed.has(id)) && kind !== 'imageWatermarkRemove';
         })) {
@@ -741,8 +747,8 @@ export class WorkflowRuntime {
         }
       }
 
-      if (!context.aborted && failed.size === 0 && (session.startFrameReviewPauseCode || session.endStateReviewPauseCode)) {
-        const pausedStage = session.startFrameReviewPauseCode ? 1 : 2;
+      if (!context.aborted && failed.size === 0 && (session.startFrameReviewPauseCode || session.endStateReviewPauseCode || options.stopAfterImageStage === true)) {
+        const pausedStage = session.startFrameReviewPauseCode || options.stopAfterImageStage === true ? 1 : 2;
         const gateCode = session.startFrameReviewPauseCode ?? session.endStateReviewPauseCode;
         emit({
           type: 'run',
@@ -968,7 +974,7 @@ export class WorkflowRuntime {
     async function worker(): Promise<void> {
       for (;;) {
         const index = cursor++;
-        if (index >= queue.length || context.aborted) return;
+        if (index >= queue.length || context.aborted || session.hardVelocityStop) return;
         const nodeId = queue[index];
         const node = byId.get(nodeId);
         if (!node) {
@@ -1089,10 +1095,13 @@ export class WorkflowRuntime {
           }
         } catch (error) {
           const normalized = toRuntimeError(error, nodeId);
+          const hardRefusal = normalized.reason === 'PUBLIC_ERROR_UNUSUAL_ACTIVITY'
+            || normalized.reason === 'LOCAL_GENERATION_HOLD'
+            || /PUBLIC_ERROR_UNUSUAL_ACTIVITY|LOCAL_GENERATION_HOLD|local generation hold|TOO_MUCH_TRAFFIC|hoạt động bất thường|tiện ích trình duyệt sửa đổi trang|unusual activity/i.test(normalized.message);
+          if (hardRefusal) session.hardVelocityStop = true;
           const runtimeError = new RuntimeError(normalized.code, normalized.message, {
-            nodeId, reason: normalized.reason, retryable: allowsRetry(executor, normalized),
+            nodeId, reason: normalized.reason, retryable: !hardRefusal && allowsRetry(executor, normalized),
           });
-          reportDiagnostic('WORKFLOW_FAILED');
           context.fail(nodeId, runtimeError);
           failed.add(nodeId);
           emit({
@@ -1126,8 +1135,9 @@ export class WorkflowRuntime {
       }
     }
 
-    const workers = Array.from({ length: Math.min(concurrency, Math.max(ready.length, 1)) }, () => worker());
-    await Promise.all(workers);
+    // Enforce strict sequential execution: never spawn concurrent node workers.
+    void concurrency;
+    await worker();
   }
 }
 

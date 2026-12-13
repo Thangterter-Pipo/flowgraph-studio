@@ -7,7 +7,6 @@ import type { AgentStreamTool } from '../../agent/streamTypes';
 import { useDirectorStream } from './useDirectorStream';
 import { useDirectorFollowScroll } from './useDirectorFollowScroll';
 import type { FlowEdge, FlowNode, RunStatus } from './model';
-import type { WorkflowTemplate } from './workflowTemplates';
 import type { WorkflowRunMode } from './workflowRunMode';
 import { FlowGraphAgent } from '../../agent/FlowGraphAgent';
 import { isExplicitNoRenderPrompt } from '../../agent/router/IntentRouter';
@@ -63,6 +62,7 @@ import { normalizeDirectorOutput } from './directorOutput';
 import { loadSettings, saveSettings } from './SettingsModal';
 import { isImeComposing } from './canvasKeyboard';
 import { validateWorkflowGraph } from './studioGraphValidation';
+import { getLocale, t as translate, useLanguage, type AppLanguage } from '../i18n';
 import type {
   AgentApprovalRequest,
   AgentStatus,
@@ -172,7 +172,7 @@ export interface FloatingCopilotDockProps {
   setEdges?: React.Dispatch<React.SetStateAction<FlowEdge[]>>;
   activeProject?: { projectId: string; projectName?: string; selectedAt?: string } | null;
   effectiveServiceTier?: string;
-  onApplyTemplate?: (template: WorkflowTemplate) => void;
+  onWorkflowTitleChange?: (title: string) => void;
   onFitView?: () => void;
   isCanvasLocked?: boolean;
   onRunWorkflow?: (mode?: WorkflowRunMode) => void | Promise<void>;
@@ -195,39 +195,60 @@ function readCachedGatewayModels(): string[] {
   }
 }
 
-function formatModelLabel(id: string): string {
+function formatModelLabel(id: string, lang?: AppLanguage): string {
   const clean = (id || '').trim();
-  if (!clean) return 'Chọn model';
+  if (!clean) return translate('Chọn model', 'Select model', undefined, lang);
   const slash = clean.indexOf('/');
   return slash >= 0 && slash < clean.length - 1 ? clean.slice(slash + 1) : clean;
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  get_available_nodes: 'đọc thư viện node',
-  get_qc_repair_plan: 'lập kế hoạch sửa take',
-  get_visual_qc_report: 'xem báo cáo QC',
-  get_current_graph: 'đọc trạng thái canvas',
-  add_node: 'thêm node',
-  import_chat_image: 'nhập ảnh từ chat',
-  upload_media_to_canvas: 'nạp media từ MCP vào canvas',
-  update_node_config: 'cập nhật cấu hình node',
-  connect_nodes: 'nối node',
-  disconnect_edge: 'gỡ đường nối',
-  remove_node: 'xóa node',
-  clear_canvas: 'làm trống canvas',
-  auto_layout: 'sắp xếp lại canvas',
-  validate_graph: 'kiểm tra workflow',
-  list_workflow_templates: 'đọc danh sách mẫu quy trình',
-  inspect_workflow_template: 'xem chi tiết mẫu quy trình',
-  apply_workflow_template: 'áp dụng mẫu quy trình lên canvas',
-  save_workflow_template: 'lưu mẫu quy trình',
-  update_workflow_template: 'cập nhật mẫu quy trình',
-  delete_workflow_template: 'xóa mẫu quy trình',
-  request_render_approval: 'chuẩn bị đề xuất render',
-  analyze_youtube_video: 'phân tích video YouTube & đánh giá khả năng dựng',
-  trigger_render: 'khởi chạy render',
-  get_run_status: 'kiểm tra tiến độ',
-  cancel_render: 'dừng render',
+const TOOL_LABELS: Record<string, readonly [string, string, string]> = {
+  plan_video_workflow: ['lập kế hoạch video', 'Planning video workflow', 'Planned video workflow'],
+  build_planned_video: ['dựng workflow theo kế hoạch', 'Building planned workflow', 'Built planned workflow'],
+  build_workflow: ['dựng workflow lên canvas', 'Building workflow on canvas', 'Built workflow on canvas'],
+  get_film_bible: ['đọc hồ sơ Film Bible', 'Reading Film Bible', 'Read Film Bible'],
+  update_film_bible: ['cập nhật hồ sơ Film Bible', 'Updating Film Bible', 'Updated Film Bible'],
+  get_production_state: ['đọc tiến độ sản xuất', 'Reading production state', 'Read production state'],
+  get_production_handbook: ['tra cứu cẩm nang sản xuất', 'Consulting production handbook', 'Consulted production handbook'],
+  load_director_skills: ['nạp kỹ năng đạo diễn', 'Loading director skills', 'Loaded director skills'],
+  list_custom_skills: ['đọc kỹ năng tùy chỉnh', 'Listing custom skills', 'Listed custom skills'],
+  save_custom_skill: ['lưu kỹ năng tùy chỉnh', 'Saving custom skill', 'Saved custom skill'],
+  save_story_dna: ['lưu cấu trúc Story DNA', 'Saving Story DNA', 'Saved Story DNA'],
+  clone_story_variation: ['tạo biến thể kịch bản', 'Creating script variation', 'Created script variation'],
+  generate_reference_image: ['tạo ảnh tham chiếu', 'Generating reference image', 'Generated reference image'],
+  get_available_nodes: ['đọc thư viện node', 'Reading node catalog', 'Read node catalog'],
+  get_qc_repair_plan: ['lập kế hoạch sửa take', 'Planning take repair', 'Planned take repair'],
+  get_visual_qc_report: ['xem báo cáo QC', 'Reading visual QC report', 'Read visual QC report'],
+  get_quality_action_plan: ['kiểm tra kế hoạch chất lượng', 'Checking quality action plan', 'Checked quality action plan'],
+  run_autonomous_qc: ['chấm điểm QC hình ảnh', 'Running visual QC', 'Completed visual QC'],
+  plan_selective_repair: ['lập phương án sửa cảnh lỗi', 'Planning selective repair', 'Planned selective repair'],
+  apply_selective_repair: ['áp dụng bản sửa cảnh lỗi', 'Applying selective repair', 'Applied selective repair'],
+  get_master_sources: ['kiểm tra nguồn xuất master', 'Checking master sources', 'Checked master sources'],
+  prepare_master: ['chuẩn bị bản master', 'Preparing master', 'Prepared master'],
+  verify_master: ['hậu kiểm bản master', 'Verifying master', 'Verified master'],
+  download_master: ['tải xuống bản master', 'Downloading master', 'Downloaded master'],
+  get_current_graph: ['đọc trạng thái canvas', 'Reading canvas state', 'Read canvas state'],
+  add_node: ['thêm node', 'Adding node', 'Added node'],
+  import_chat_image: ['nhập ảnh từ chat', 'Importing chat image', 'Imported chat image'],
+  upload_media_to_canvas: ['nạp media từ MCP vào canvas', 'Uploading media from MCP to canvas', 'Uploaded media from MCP to canvas'],
+  update_node_config: ['cập nhật cấu hình node', 'Updating node configuration', 'Updated node configuration'],
+  connect_nodes: ['nối node', 'Connecting nodes', 'Connected nodes'],
+  disconnect_edge: ['gỡ đường nối', 'Disconnecting edge', 'Disconnected edge'],
+  remove_node: ['xóa node', 'Removing node', 'Removed node'],
+  clear_canvas: ['làm trống canvas', 'Clearing canvas', 'Cleared canvas'],
+  auto_layout: ['sắp xếp lại canvas', 'Auto-laying out canvas', 'Auto-laid out canvas'],
+  validate_graph: ['kiểm tra workflow', 'Validating workflow', 'Validated workflow'],
+  list_workflow_templates: ['đọc danh sách mẫu quy trình', 'Listing workflow templates', 'Listed workflow templates'],
+  inspect_workflow_template: ['xem chi tiết mẫu quy trình', 'Inspecting workflow template', 'Inspected workflow template'],
+  apply_workflow_template: ['áp dụng mẫu quy trình lên canvas', 'Applying workflow template to canvas', 'Applied workflow template to canvas'],
+  save_workflow_template: ['lưu mẫu quy trình', 'Saving workflow template', 'Saved workflow template'],
+  update_workflow_template: ['cập nhật mẫu quy trình', 'Updating workflow template', 'Updated workflow template'],
+  delete_workflow_template: ['xóa mẫu quy trình', 'Deleting workflow template', 'Deleted workflow template'],
+  request_render_approval: ['chuẩn bị đề xuất render', 'Preparing render approval', 'Prepared render approval'],
+  analyze_youtube_video: ['phân tích video YouTube', 'Analyzing YouTube video', 'Analyzed YouTube video'],
+  trigger_render: ['khởi chạy render', 'Starting render', 'Started render'],
+  get_run_status: ['kiểm tra tiến độ', 'Checking run status', 'Checked run status'],
+  cancel_render: ['dừng render', 'Stopping render', 'Stopped render'],
 };
 
 function compactText(value: unknown, maxLength = 220): string {
@@ -236,58 +257,87 @@ function compactText(value: unknown, maxLength = 220): string {
   return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
 }
 
-function toolLabel(toolName?: string): string {
-  return (toolName && TOOL_LABELS[toolName]) || 'tác vụ trên workflow';
+function toolCallLabel(toolName?: string, lang?: AppLanguage): string {
+  const entry = toolName ? TOOL_LABELS[toolName] : undefined;
+  return translate(
+    `Đang ${entry ? entry[0] : 'xử lý công cụ'}`,
+    entry ? entry[1] : 'Running tool',
+    undefined,
+    lang,
+  );
 }
 
-function statusLabel(status: AgentStatus): string {
+function toolResultLabel(toolName?: string, lang?: AppLanguage): string {
+  const entry = toolName ? TOOL_LABELS[toolName] : undefined;
+  return translate(
+    `Đã ${entry ? entry[0] : 'xử lý công cụ'}`,
+    entry ? entry[2] : 'Finished tool',
+    undefined,
+    lang,
+  );
+}
+
+function statusLabel(status: AgentStatus, lang?: AppLanguage): string {
   switch (status) {
-    case 'running': return 'Đang xử lý';
-    case 'awaiting_approval': return 'Chờ xác nhận';
-    case 'rendering': return 'Đang render';
-    case 'success': return 'Hoàn tất';
-    case 'error': return 'Có lỗi';
-    case 'aborted': return 'Đã dừng';
-    default: return 'Sẵn sàng';
+    case 'running': return translate('Đang xử lý', 'Processing', undefined, lang);
+    case 'awaiting_approval': return translate('Chờ xác nhận', 'Awaiting approval', undefined, lang);
+    case 'rendering': return translate('Đang render', 'Rendering', undefined, lang);
+    case 'success': return translate('Hoàn tất', 'Done', undefined, lang);
+    case 'error': return translate('Có lỗi', 'Error', undefined, lang);
+    case 'aborted': return translate('Đã dừng', 'Stopped', undefined, lang);
+    default: return translate('Sẵn sàng', 'Ready', undefined, lang);
   }
 }
 
-function publicStepTitle(step: AgentStep): string {
+export function publicStepTitle(step: AgentStep, lang?: AppLanguage): string {
   if (step.type === 'thought') {
-    return step.title.includes('Khởi động') ? 'Đã tiếp nhận yêu cầu' : 'Đang phân tích kịch bản';
+    if (step.title.startsWith('Director OS · chat')) return translate('Đang suy luận', 'Thinking', undefined, lang);
+    if (step.title.startsWith('Director OS · production')) return translate('Đang lên kịch bản & cấu trúc workflow', 'Planning script & workflow structure', undefined, lang);
+    if (step.title.startsWith('Director OS · repair')) return translate('Đang chẩn đoán lỗi workflow', 'Diagnosing workflow issues', undefined, lang);
+    if (step.title.startsWith('Director OS · inspect')) return translate('Đang phân tích yêu cầu', 'Analyzing request', undefined, lang);
+    if (step.title.startsWith('Director OS · execute')) return translate('Đang chuẩn bị thực thi workflow', 'Preparing workflow execution', undefined, lang);
+    return translate('Đang suy luận', 'Thinking', undefined, lang);
   }
-  if (step.type === 'tool_call') return `Đang ${toolLabel(step.toolName)}`;
-  if (step.type === 'tool_result') return `Đã ${toolLabel(step.toolName)}`;
-  if (step.type === 'approval_required') return 'Cần bạn xác nhận trước khi render';
-  if (step.type === 'render_started') return 'Đã khởi chạy render';
-  if (step.type === 'error') return 'Có lỗi khi thực hiện tác vụ';
-  return 'Đã hoàn tất quy trình';
+  if (step.type === 'tool_call') return toolCallLabel(step.toolName, lang);
+  if (step.type === 'tool_result') return toolResultLabel(step.toolName, lang);
+  if (step.type === 'approval_required') return translate('Cần bạn xác nhận trước khi render', 'Confirmation needed before rendering', undefined, lang);
+  if (step.type === 'render_started') return translate('Đã khởi chạy render', 'Render started', undefined, lang);
+  if (step.type === 'error') return translate('Có lỗi khi thực hiện tác vụ', 'Error executing task', undefined, lang);
+  return translate('Đã hoàn tất quy trình', 'Workflow completed', undefined, lang);
 }
 
-function publicStepDetails(step: AgentStep): string {
+export function publicStepDetails(step: AgentStep, lang?: AppLanguage): string {
   if (step.type === 'thought') {
-    return step.title.includes('Khởi động')
-      ? 'AI đang chuẩn bị phương án cho workflow hiện tại.'
-      : 'AI đang xây dựng cấu trúc hình ảnh và các bước thực thi phù hợp.';
+    if (step.title.startsWith('Director OS · chat')) return translate('Đang suy luận', 'Thinking', undefined, lang);
+    if (step.title.startsWith('Director OS · production')) return translate('Đang lên kịch bản & cấu trúc workflow', 'Planning script & workflow structure', undefined, lang);
+    if (step.title.startsWith('Director OS · repair')) return translate('Đang chẩn đoán lỗi workflow', 'Diagnosing workflow issues', undefined, lang);
+    if (step.title.startsWith('Director OS · inspect')) return translate('Đang phân tích yêu cầu', 'Analyzing request', undefined, lang);
+    if (step.title.startsWith('Director OS · execute')) return translate('Đang chuẩn bị thực thi workflow', 'Preparing workflow execution', undefined, lang);
+    if (/youtube|storyboard/i.test(step.title)) return translate('Đang phân tích video YouTube', 'Analyzing YouTube video', undefined, lang);
+    if (step.title.includes('Autopilot tự động chấp thuận')) return translate('Đang tự động duyệt bước thực thi', 'Auto-approving execution step', undefined, lang);
+    return '';
   }
   if (step.type === 'tool_result') {
     const result = step.toolResult as Record<string, unknown> | undefined;
     if (step.toolName === 'clear_canvas') {
-      if (result?.cancelled) return 'Canvas được giữ nguyên theo lựa chọn của bạn.';
-      if (result?.changed === false) return 'Canvas đã trống, không có dữ liệu nào bị thay đổi.';
+      if (result?.cancelled) return translate('Canvas được giữ nguyên theo lựa chọn của bạn.', 'Canvas kept unchanged per your choice.', undefined, lang);
+      if (result?.changed === false) return translate('Canvas đã trống, không có dữ liệu nào bị thay đổi.', 'Canvas is already empty; nothing was changed.', undefined, lang);
       if (result?.success) {
-        return `Đã xóa ${Number(result.removedNodeCount ?? 0)} node và ${Number(result.removedEdgeCount ?? 0)} đường nối. Bạn có thể hoàn tác bằng Ctrl+Z.`;
+        return translate(
+          'Đã xóa {nodes} node và {edges} đường nối. Bạn có thể hoàn tác bằng Ctrl+Z.',
+          'Removed {nodes} nodes and {edges} edges. You can undo with Ctrl+Z.',
+          { nodes: Number(result.removedNodeCount ?? 0), edges: Number(result.removedEdgeCount ?? 0) },
+          lang,
+        );
       }
     }
-    if (result?.success === false && typeof result.message === 'string') return compactText(result.message);
-    if (typeof result?.message === 'string') return compactText(result.message);
-    return 'Tác vụ đã được xử lý trên workflow hiện tại.';
+    return '';
   }
-  if (step.type === 'tool_call') return 'Đang cập nhật trạng thái workflow…';
-  if (step.type === 'error') return compactText(step.details) || 'Vui lòng kiểm tra lại yêu cầu hoặc thử lại.';
-  if (step.type === 'success') return compactText(step.details) || 'Workflow đã sẵn sàng để bạn kiểm tra.';
-  if (step.type === 'approval_required') return 'Kiểm tra nội dung và xác nhận khi bạn đã sẵn sàng.';
-  if (step.type === 'render_started') return compactText(step.details) || 'Quá trình render đang được thực hiện.';
+  if (step.type === 'tool_call') return toolCallLabel(step.toolName, lang);
+  if (step.type === 'error') return compactText(step.details) || translate('Vui lòng kiểm tra lại yêu cầu hoặc thử lại.', 'Please check your request or try again.', undefined, lang);
+  if (step.type === 'success') return compactText(step.details) || translate('Đã hoàn tất xử lý.', 'Completed.', undefined, lang);
+  if (step.type === 'approval_required') return translate('Kiểm tra nội dung và xác nhận khi bạn đã sẵn sàng.', 'Review the details and confirm when ready.', undefined, lang);
+  if (step.type === 'render_started') return compactText(step.details) || translate('Quá trình render đang được thực hiện.', 'Rendering is in progress.', undefined, lang);
   return '';
 }
 
@@ -301,7 +351,7 @@ function FloatingCopilotDockImpl({
   setEdges,
   activeProject,
   effectiveServiceTier,
-  onApplyTemplate: _onApplyTemplate,
+  onWorkflowTitleChange,
   onFitView,
   isCanvasLocked,
   onRunWorkflow,
@@ -312,6 +362,8 @@ function FloatingCopilotDockImpl({
   onBeforeGraphMutation,
   onAgentBusyChange,
 }: FloatingCopilotDockProps) {
+  const { lang, t } = useLanguage();
+  const locale = getLocale(lang);
   const panelRef = useRef<HTMLElement>(null);
   const dockPosition: CopilotDockPosition = 'bottom';
   const [dockHeight, setDockHeight] = useState<number>(DEFAULT_DOCK_HEIGHT);
@@ -637,6 +689,7 @@ function FloatingCopilotDockImpl({
   const studioCallbacksRef = useRef({
     setNodes,
     setEdges,
+    onWorkflowTitleChange,
     onFitView,
     onBeforeGraphMutation,
     onRunWorkflow,
@@ -646,12 +699,13 @@ function FloatingCopilotDockImpl({
     studioCallbacksRef.current = {
       setNodes,
       setEdges,
+      onWorkflowTitleChange,
       onFitView,
       onBeforeGraphMutation,
       onRunWorkflow,
       onCancelRun,
     };
-  }, [setNodes, setEdges, onFitView, onBeforeGraphMutation, onRunWorkflow, onCancelRun]);
+  }, [setNodes, setEdges, onWorkflowTitleChange, onFitView, onBeforeGraphMutation, onRunWorkflow, onCancelRun]);
 
   useEffect(() => {
     const handleOutsideClick = (e: MouseEvent) => {
@@ -778,6 +832,9 @@ function FloatingCopilotDockImpl({
         onCancelRun: () => {
           studioCallbacksRef.current.onCancelRun?.();
         },
+        onWorkflowTitleChange: (title: string) => {
+          if (isOwner()) studioCallbacksRef.current.onWorkflowTitleChange?.(title);
+        },
       };
     },
     [],
@@ -826,7 +883,11 @@ function FloatingCopilotDockImpl({
                     ? 'repair_approval'
                     : 'render_approval',
               status: 'success',
-              summary: `⚡ MCP Full Access tự động duyệt: ${summarizeMcpPayload(request.title || request.summary || 'Thao tác MCP', 140)}`,
+              summary: translate(
+                '⚡ MCP Full Access tự động duyệt: {summary}',
+                '⚡ MCP Full Access auto-approved: {summary}',
+                { summary: summarizeMcpPayload(request.title || request.summary || translate('Thao tác MCP', 'MCP action'), 140) },
+              ),
             });
             return Promise.resolve(true);
           },
@@ -1172,11 +1233,14 @@ function FloatingCopilotDockImpl({
           ? file.size > MAX_DOCX_FILE_BYTES
           : false;
       const tooLargeReason = isDocx
-        ? 'File DOCX quá 50 MB.'
-        : 'Tài liệu quá ' + formatMiB(MAX_DIRECTOR_TEXT_FILE_BYTES) + '.';
+        ? translate('File DOCX quá 50 MB.', 'DOCX file exceeds 50 MB.')
+        : translate('Tài liệu quá {size}.', 'Document exceeds {size}.', { size: formatMiB(MAX_DIRECTOR_TEXT_FILE_BYTES) });
       const unsupportedReason = classified?.error
         || (tooLarge ? tooLargeReason : !classified && !isDocument
-          ? 'Định dạng không hỗ trợ. Chọn ảnh, video, audio hoặc TXT/MD/JSON/CSV/DOCX.'
+          ? translate(
+            'Định dạng không hỗ trợ. Chọn ảnh, video, audio hoặc TXT/MD/JSON/CSV/DOCX.',
+            'Unsupported format. Choose image, video, audio, or TXT/MD/JSON/CSV/DOCX.',
+          )
           : undefined);
       const item: AttachedFile = {
         id, name: file.name, size: file.size, type,
@@ -1199,7 +1263,7 @@ function FloatingCopilotDockImpl({
         reader.onerror = () => {
           if (!mountedRef.current || docxExtractSessionRef.current !== extractSession || !attachedFileIdsRef.current.has(id)) return;
           setAttachedFiles(prev => prev.map(f => f.id === id
-            ? { ...f, supported: false, unsupportedReason: 'Không thể đọc tài liệu.' } : f));
+            ? { ...f, supported: false, unsupportedReason: translate('Không thể đọc tài liệu.', 'Unable to read document.') } : f));
         };
         reader.readAsText(file);
       }
@@ -1211,7 +1275,15 @@ function FloatingCopilotDockImpl({
             const tooBig = directorTextBytes(text) > MAX_DIRECTOR_TEXT_BYTES;
             setAttachedFiles(prev => prev.map(f => f.id === id
               ? (tooBig
-                ? { ...f, supported: false, unsupportedReason: 'Văn bản trong DOCX vượt ' + formatMiB(MAX_DIRECTOR_TEXT_BYTES) + '.' }
+                ? {
+                  ...f,
+                  supported: false,
+                  unsupportedReason: translate(
+                    'Văn bản trong DOCX vượt {size}.',
+                    'Text inside DOCX exceeds {size}.',
+                    { size: formatMiB(MAX_DIRECTOR_TEXT_BYTES) },
+                  ),
+                }
                 : { ...f, textContent: text })
               : f));
             if (images.length > 0) {
@@ -1226,7 +1298,7 @@ function FloatingCopilotDockImpl({
           .catch((error: unknown) => {
             if (!mountedRef.current || docxExtractSessionRef.current !== extractSession || !attachedFileIdsRef.current.has(id)) return;
             setAttachedFiles(prev => prev.map(f => f.id === id
-              ? { ...f, supported: false, unsupportedReason: error instanceof Error ? error.message : 'Không thể đọc file DOCX.' }
+              ? { ...f, supported: false, unsupportedReason: error instanceof Error ? error.message : translate('Không thể đọc file DOCX.', 'Unable to read DOCX file.') }
               : f));
           });
       }
@@ -1243,7 +1315,11 @@ function FloatingCopilotDockImpl({
         }
         return {
           ...file, file: undefined, previewUrl: undefined, supported: false,
-          unsupportedReason: `Tối đa ${DIRECTOR_MEDIA_LIMITS.maxFiles} tệp media mỗi lần gửi.`,
+          unsupportedReason: translate(
+            'Tối đa {max} tệp media mỗi lần gửi.',
+            'Maximum {max} media files per message.',
+            { max: DIRECTOR_MEDIA_LIMITS.maxFiles },
+          ),
         };
       });
       return [...prev, ...merged];
@@ -1375,7 +1451,7 @@ function FloatingCopilotDockImpl({
     const owns = () => sendTicketRef.current === ticket && historyProjectRef.current === requestProject;
     if (isCanvasLocked || controlModeRef.current === 'mcp' || agentStatus === 'running' || agentStatus === 'awaiting_approval') return;
     if (attachedFiles.some(f => !f.supported)) {
-      setFeedback('Vui lòng gỡ tệp không hỗ trợ trước khi gửi.');
+      setFeedback(translate('Vui lòng gỡ tệp không hỗ trợ trước khi gửi.', 'Please remove unsupported files before sending.'));
       return;
     }
     const rawPrompt = overridePrompt ?? prompt;
@@ -1383,7 +1459,7 @@ function FloatingCopilotDockImpl({
       .map(f => ({ file: f.file!, kind: f.type as 'image' | 'video' | 'audio' }));
     const pendingDocs = attachedFiles.some(f => f.supported && f.type === 'document' && f.textContent === undefined);
     if (pendingDocs) {
-      setFeedback('Tài liệu đang được đọc, hãy gửi lại sau khi đọc xong.');
+      setFeedback(translate('Tài liệu đang được đọc, hãy gửi lại sau khi đọc xong.', 'Document is still loading, please send again once ready.'));
       return;
     }
     if (
@@ -1393,7 +1469,11 @@ function FloatingCopilotDockImpl({
         .reduce((sum, f) => sum + directorTextBytes(f.textContent ?? ''), 0)
       > MAX_DIRECTOR_TEXT_BYTES
     ) {
-      setFeedback('Tổng văn bản vượt giới hạn cục bộ ' + formatMiB(MAX_DIRECTOR_TEXT_BYTES) + '. Hãy rút gọn hoặc chia thành các phần theo nhiệm vụ. Nội dung chưa được gửi và vẫn nằm trong ô nhập.');
+      setFeedback(translate(
+        'Tổng văn bản vượt giới hạn cục bộ {size}. Hãy rút gọn hoặc chia thành các phần theo nhiệm vụ. Nội dung chưa được gửi và vẫn nằm trong ô nhập.',
+        'Total text exceeds the local limit of {size}. Please shorten or split into smaller tasks. Your message was not sent and remains in the input.',
+        { size: formatMiB(MAX_DIRECTOR_TEXT_BYTES) },
+      ));
       return;
     }
 
@@ -1402,14 +1482,14 @@ function FloatingCopilotDockImpl({
       const controller = new AbortController();
       mediaPreparationAbortRef.current = controller;
       setAgentStatus('running');
-      setFeedback('Đang trích dữ liệu ảnh/video/audio thật để gửi AI…');
+      setFeedback(translate('Đang trích dữ liệu ảnh/video/audio thật để gửi AI…', 'Preparing media data for AI…'));
       try {
         mediaParts = await prepareDirectorMedia(mediaInputs, controller.signal);
         if (controller.signal.aborted) return;
       } catch (error) {
         if (controller.signal.aborted) return;
         setAgentStatus('error');
-        setFeedback(error instanceof Error ? error.message : 'Không thể chuẩn bị media để gửi AI.');
+        setFeedback(error instanceof Error ? error.message : translate('Không thể chuẩn bị media để gửi AI.', 'Failed to prepare media for AI.'));
         return;
       } finally {
         if (mediaPreparationAbortRef.current === controller) mediaPreparationAbortRef.current = null;
@@ -1507,7 +1587,7 @@ function FloatingCopilotDockImpl({
       }
     }
     const displayedPrompt = [rawPrompt.trim(), sentImages.length === 0 ? fileLabels : attachedFiles.filter(f => f.supported && f.type !== 'image').map(f => '📎 ' + f.name.replace(/[\r\n]/g, ' ').slice(0, 90)).join(', ')].filter(Boolean).join(' ')
-      || (sentImages.length > 0 ? '' : 'Yêu cầu mới');
+      || (sentImages.length > 0 ? '' : translate('Yêu cầu mới', 'New request'));
     setChatHistory(previous => [...previous,
       {
         id: messageId,
@@ -1530,12 +1610,13 @@ function FloatingCopilotDockImpl({
     setAttachedFiles([]);
 
     setAgentStatus('running');
-    setFeedback('Đang xử lý yêu cầu…');
+    setFeedback(translate('Đang suy luận', 'Thinking'));
     agentMutationSnapshotTakenRef.current = false;
     approvalRunModeOverrideRef.current = null;
     const autopilotAtSend = fullAutopilot;
     const noRenderAtSend = isExplicitNoRenderPrompt(routingUserRequest);
 
+    let lastStreamedText = '';
     const agent = new FlowGraphAgent(
       createToolContext(owns, {
         fullAccess: () => owns() && autopilotAtSend && !noRenderAtSend,
@@ -1570,7 +1651,11 @@ function FloatingCopilotDockImpl({
         maxTurns: autopilotAtSend ? 28 : 20,
         fullAutopilot: autopilotAtSend,
         onStatusChange: (status) => { if (owns()) setAgentStatus(status); },
-        onStream: update => { if (owns()) streamPush(messageId, update); },
+        onStream: update => {
+          if (!owns()) return;
+          if (update.text.trim()) lastStreamedText = update.text;
+          streamPush(messageId, update);
+        },
         onStep: (step) => {
           if (!owns()) return;
           if (
@@ -1608,6 +1693,8 @@ function FloatingCopilotDockImpl({
             setFeedback(visibleTitle);
           } else if (visibleDetails) {
             setFeedback(visibleDetails);
+          } else if (step.type === 'tool_result') {
+            setFeedback(translate('Đang tổng hợp phản hồi', 'Synthesizing response'));
           }
         },
       },
@@ -1620,11 +1707,18 @@ function FloatingCopilotDockImpl({
       if (!owns()) return;
       streamClear();
       setAgentStatus(res.success ? 'success' : 'error');
+      const streamedPrefix = String(res.summary || lastStreamedText).trim();
       const responseText = res.success
-        ? String(res.summary || 'Đã xử lý yêu cầu.').trim()
-        : String(res.error || 'Không thể hoàn thành yêu cầu.').trim();
-      setChatHistory(previous => [...previous,
-        { id: messageId + '-reply', role: 'assistant' as const, text: normalizeDirectorOutput(responseText, !res.success), error: !res.success }].slice(-40));
+        ? String(res.summary || lastStreamedText || translate('Đã xử lý yêu cầu.', 'Request completed.')).trim()
+        : String(res.error || translate('Không thể hoàn thành yêu cầu.', 'Unable to complete the request.')).trim();
+      setChatHistory(previous => {
+        const additions: DirectorMessage[] = [];
+        if (!res.success && streamedPrefix && streamedPrefix !== responseText) {
+          additions.push({ id: messageId + '-partial', role: 'assistant' as const, text: normalizeDirectorOutput(streamedPrefix, false) });
+        }
+        additions.push({ id: messageId + '-reply', role: 'assistant' as const, text: normalizeDirectorOutput(responseText, !res.success), error: !res.success });
+        return [...previous, ...additions].slice(-40);
+      });
       setFeedback(null);
       if (res.success) {
         const nextDocs = [...priorDocs, ...newDocs].slice(-MAX_DIRECTOR_DOCS);
@@ -1637,9 +1731,16 @@ function FloatingCopilotDockImpl({
       if (!owns()) return;
       streamClear();
       setAgentStatus('error');
-      const text = err instanceof Error ? err.message : 'Không thể thực thi Agent';
-      setChatHistory(previous => [...previous,
-        { id: messageId + '-error', role: 'assistant' as const, text: normalizeDirectorOutput(text.slice(0, 800), true), error: true }].slice(-40));
+      const text = err instanceof Error ? err.message : translate('Không thể thực thi Agent', 'Unable to execute Agent');
+      const preserved = lastStreamedText.trim();
+      setChatHistory(previous => {
+        const additions: DirectorMessage[] = [];
+        if (preserved && preserved !== text) {
+          additions.push({ id: messageId + '-partial', role: 'assistant' as const, text: normalizeDirectorOutput(preserved, false) });
+        }
+        additions.push({ id: messageId + '-error', role: 'assistant' as const, text: normalizeDirectorOutput(text.slice(0, 800), true), error: true });
+        return [...previous, ...additions].slice(-40);
+      });
       setFeedback(null);
     }
   };
@@ -1647,7 +1748,7 @@ function FloatingCopilotDockImpl({
   const handleSend = async (overridePrompt?: string) => {
     if (sendTicketRef.current || isCanvasLocked || controlModeRef.current === 'mcp' || agentStatus === 'running' || agentStatus === 'awaiting_approval') return;
     if (attachedFiles.some(f => !f.supported)) {
-      setFeedback('Vui lòng gỡ tệp không hỗ trợ trước khi gửi.');
+      setFeedback(translate('Vui lòng gỡ tệp không hỗ trợ trước khi gửi.', 'Please remove unsupported files before sending.'));
       return;
     }
     setConfirmClearChat(false);
@@ -1683,7 +1784,10 @@ function FloatingCopilotDockImpl({
       if (!raw || !raw.trim()) return;
       if (controlModeRef.current === 'mcp') {
         openChatAtMaxHeight();
-        setFeedback('Đang bật chế độ MCP — chuyển sang Chat AI ở thanh trên để gửi prompt.');
+        setFeedback(translate(
+          'Đang bật chế độ MCP — chuyển sang Chat AI ở thanh trên để gửi prompt.',
+          'MCP mode is active — switch to Chat AI in the top bar to send prompts.',
+        ));
         return;
       }
       openChatAtMaxHeight();
@@ -1726,7 +1830,7 @@ function FloatingCopilotDockImpl({
     if (lastSentMessageRef.current) {
       const id = lastSentMessageRef.current;
       setChatHistory(previous => [...previous,
-        { id: id + '-stopped', role: 'assistant' as const, text: 'Đã dừng yêu cầu.' }].slice(-40));
+        { id: id + '-stopped', role: 'assistant' as const, text: translate('Đã dừng yêu cầu.', 'Request stopped.') }].slice(-40));
       lastSentMessageRef.current = null;
       setActiveMessageId(null);
     }
@@ -1774,12 +1878,12 @@ function FloatingCopilotDockImpl({
     setApprovalRequest(null);
     setAgentStatus('running');
     setFeedback(request.kind === 'destructive'
-      ? 'Đã xác nhận. Đang cập nhật canvas và lưu mốc hoàn tác...'
+      ? translate('Đã xác nhận. Đang cập nhật canvas và lưu mốc hoàn tác...', 'Confirmed. Updating canvas and saving undo point...')
       : request.kind === 'repair'
-        ? 'Đã duyệt sửa prompt. Chưa render.'
+        ? translate('Đã duyệt sửa prompt. Chưa render.', 'Prompt fix approved. Not rendering yet.')
         : modeOverride === 'keyframes'
-          ? 'Đã duyệt tạo ảnh Keyframe trước (0 credit video). Đang chạy Stage 1...'
-          : 'Đã duyệt render. AI Director sẽ thực thi đúng chế độ đã xác nhận.');
+          ? translate('Đã duyệt tạo ảnh Keyframe trước (0 credit video). Đang chạy Stage 1...', 'Approved Keyframe images first (0 video credits). Running Stage 1...')
+          : translate('Đã duyệt render. AI Director sẽ thực thi đúng chế độ đã xác nhận.', 'Render approved. AI Director will execute in the confirmed mode.'));
   };
 
   const handleRejectApproval = () => {
@@ -1794,8 +1898,8 @@ function FloatingCopilotDockImpl({
     setApprovalRequest(null);
     setAgentStatus('running');
     setFeedback(request.kind === 'destructive'
-      ? 'Đã hủy. Canvas được giữ nguyên, không có dữ liệu nào bị xóa.'
-      : 'Đã hủy yêu cầu render. Bạn có thể yêu cầu Agent chỉnh sửa lại các cảnh.');
+      ? translate('Đã hủy. Canvas được giữ nguyên, không có dữ liệu nào bị xóa.', 'Cancelled. Canvas preserved; nothing was deleted.')
+      : translate('Đã hủy yêu cầu render. Bạn có thể yêu cầu Agent chỉnh sửa lại các cảnh.', 'Render request cancelled. You can ask the Agent to revise the scenes.'));
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1881,7 +1985,7 @@ function FloatingCopilotDockImpl({
     return q ? modelOptions.filter((id) => id.toLowerCase().includes(q)) : modelOptions;
   }, [modelOptions, modelSearch]);
 
-  const activeModelLabel = formatModelLabel(currentModel);
+  const activeModelLabel = formatModelLabel(currentModel, lang);
 
   const approvalValidation = useMemo(() => {
     if (!approvalRequest || approvalRequest.kind === 'destructive') return null;
@@ -1968,17 +2072,17 @@ function FloatingCopilotDockImpl({
     window.dispatchEvent(new CustomEvent('flowgraph:director-activity', {
       detail: {
         status: effectiveDisplayStatus,
-        title: latestStep ? publicStepTitle(latestStep)
-          : runStatus === 'running' ? 'Workflow đang chạy'
-            : statusLabel(effectiveDisplayStatus),
-        detail: agentStatus === 'error' ? normalizeDirectorOutput(feedback || latestStep?.details || '', true)
-          : feedback || (latestStep ? publicStepDetails(latestStep) : ''),
+        title: latestStep ? publicStepTitle(latestStep, lang)
+          : runStatus === 'running' ? t('Workflow đang chạy', 'Workflow running')
+            : statusLabel(effectiveDisplayStatus, lang),
+        detail: agentStatus === 'error' ? normalizeDirectorOutput(feedback || latestStep?.details || '', true, lang)
+          : feedback || (latestStep ? publicStepDetails(latestStep, lang) : ''),
         runStatus,
         error: runError?.message || runError?.code || '',
         awaitingApproval: Boolean(approvalRequest),
       },
     }));
-  }, [agentStatus, effectiveDisplayStatus, latestStep, feedback, runStatus, runError, approvalRequest]);
+  }, [agentStatus, effectiveDisplayStatus, latestStep, feedback, runStatus, runError, approvalRequest, lang, t]);
 
   return (
     <aside
@@ -1994,8 +2098,8 @@ function FloatingCopilotDockImpl({
         className="copilot-resize-divider divider-top"
         role="separator"
         tabIndex={0}
-        title="Kéo để chỉnh chiều cao khung AI Director"
-        aria-label="Thay đổi kích thước khung AI Director"
+        title={t('Kéo để chỉnh chiều cao khung AI Director', 'Drag to resize AI Director panel height')}
+        aria-label={t('Thay đổi kích thước khung AI Director', 'Resize AI Director panel')}
         aria-orientation="horizontal"
         aria-valuemin={MIN_DOCK_HEIGHT}
         aria-valuemax={MAX_DOCK_HEIGHT}
@@ -2009,7 +2113,7 @@ function FloatingCopilotDockImpl({
         {isDraggingOver && (
           <div className="copilot-drop-target-overlay">
             <Plus size={16} aria-hidden="true" />
-            <span>Thả tệp để đính kèm cho AI Director</span>
+            <span>{t('Thả tệp để đính kèm cho AI Director', 'Drop files to attach for AI Director')}</span>
           </div>
         )}
 
@@ -2031,8 +2135,8 @@ function FloatingCopilotDockImpl({
             <Sparkles size={15} aria-hidden="true" />
             <strong>AI Director</strong>
             {!isMcpMode && (
-              <span className={'director-chat-status is-' + effectiveDisplayStatus} aria-label="Trạng thái AI">
-                {statusLabel(effectiveDisplayStatus)}
+              <span className={'director-chat-status is-' + effectiveDisplayStatus} aria-label={t('Trạng thái AI', 'AI status')}>
+                {statusLabel(effectiveDisplayStatus, lang)}
               </span>
             )}
             <McpModeHeaderControls
@@ -2048,29 +2152,29 @@ function FloatingCopilotDockImpl({
               type="button"
               className="director-dock-icon-btn"
               onClick={() => setChatVisible(false)}
-              title="Thu gọn xuống thanh nhập"
-              aria-label="Thu gọn lịch sử hội thoại"
+              title={t('Thu gọn xuống thanh nhập', 'Collapse to input bar')}
+              aria-label={t('Thu gọn lịch sử hội thoại', 'Collapse conversation history')}
             >
               <ChevronDown size={15} aria-hidden="true" />
             </button>
 
             {showConfirmClear ? (
-              <div className="director-clear-confirm-group" role="group" aria-label={isMcpMode ? 'Xác nhận xóa log MCP' : 'Xác nhận xóa hội thoại'}>
+              <div className="director-clear-confirm-group" role="group" aria-label={isMcpMode ? t('Xác nhận xóa log MCP', 'Confirm clear MCP logs') : t('Xác nhận xóa hội thoại', 'Confirm clear conversation')}>
                 <button
                   type="button"
                   className="director-clear-confirm-btn is-danger"
-                  aria-label={isMcpMode ? 'Xác nhận xóa log MCP' : 'Xác nhận xóa hội thoại'}
+                  aria-label={isMcpMode ? t('Xác nhận xóa log MCP', 'Confirm clear MCP logs') : t('Xác nhận xóa hội thoại', 'Confirm clear conversation')}
                   onClick={() => handleClearChat()}
                 >
-                  Xóa hết?
+                  {t('Xóa hết?', 'Clear all?')}
                 </button>
                 <button
                   type="button"
                   className="director-clear-confirm-btn"
-                  aria-label="Hủy xóa hội thoại"
+                  aria-label={t('Hủy xóa hội thoại', 'Cancel clear conversation')}
                   onClick={() => setConfirmClearChat(false)}
                 >
-                  Hủy
+                  {t('Hủy', 'Cancel')}
                 </button>
               </div>
             ) : (
@@ -2079,8 +2183,8 @@ function FloatingCopilotDockImpl({
                 className="director-dock-icon-btn"
                 onClick={() => setConfirmClearChat(true)}
                 disabled={isAiBusy || (isMcpMode ? mcpLogs.length === 0 : chatHistory.length === 0)}
-                title={isMcpMode ? 'Xóa log MCP' : 'Xóa hội thoại'}
-                aria-label={isMcpMode ? 'Xóa log MCP' : 'Xóa hội thoại'}
+                title={isMcpMode ? t('Xóa log MCP', 'Clear MCP logs') : t('Xóa hội thoại', 'Clear conversation')}
+                aria-label={isMcpMode ? t('Xóa log MCP', 'Clear MCP logs') : t('Xóa hội thoại', 'Clear conversation')}
               >
                 <Trash2 size={14} aria-hidden="true" />
               </button>
@@ -2089,7 +2193,7 @@ function FloatingCopilotDockImpl({
         </header>
 
         {/* Keep the conversation mounted so hiding it preserves interactive details. */}
-        <div className="copilot-panel-content" aria-label="Hội thoại AI Director">
+        <div className="copilot-panel-content" aria-label={t('Hội thoại AI Director', 'AI Director conversation')}>
           <section key={activeProject?.projectId ?? ''} className="director-chat-shell" hidden={!effectiveChatVisible} aria-label="AI Director Workspace">
             <div className="director-chat-stream" ref={chatStreamRef} data-following={chatFollowing} onScroll={onChatScroll} onWheel={onChatWheel} role="log" aria-live="polite" aria-relevant="additions text">
               <div className="director-chat-flow" ref={chatFlowRef}>
@@ -2107,15 +2211,15 @@ function FloatingCopilotDockImpl({
                   <div className="director-chat-empty">
                     <Sparkles size={20} aria-hidden="true" />
                     <strong>AI Director</strong>
-                    <p>Giao mục tiêu, tạo workflow hoặc kiểm tra chất lượng dự án.</p>
+                    <p>{t('Giao mục tiêu, tạo workflow hoặc kiểm tra chất lượng dự án.', 'Set a goal, build a workflow, or inspect project quality.')}</p>
                   </div>
                 )}
                 {chatHistory.map((message, msgIndex) => (
                   <React.Fragment key={message.id}>
                     <div className={'director-chat-message director-chat-' + message.role + (message.error ? ' is-error' : '')}>
-                      <span className="director-chat-speaker">{message.role === 'user' ? 'Bạn' : <><Sparkles size={12} aria-hidden="true" />AI Director</>}</span>
+                      <span className="director-chat-speaker">{message.role === 'user' ? t('Bạn', 'You') : <><Sparkles size={12} aria-hidden="true" />AI Director</>}</span>
                       {message.images && message.images.length > 0 && (
-                        <div className="director-chat-image-grid" aria-label="Ảnh đã gửi">
+                        <div className="director-chat-image-grid" aria-label={t('Ảnh đã gửi', 'Sent images')}>
                           {message.images.map((img, idx) => (
                             <a
                               key={`${message.id}-img-${idx}`}
@@ -2144,21 +2248,21 @@ function FloatingCopilotDockImpl({
                             <button
                               type="button"
                               className={`director-msg-action-btn${copiedMessageId === message.id ? ' is-copied' : ''}`}
-                              aria-label="Sao chép tin nhắn"
+                              aria-label={t('Sao chép tin nhắn', 'Copy message')}
                               onClick={() => void handleCopyMessage(message.id, message.text)}
                             >
                               {copiedMessageId === message.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                              <span>{copiedMessageId === message.id ? 'Đã chép' : 'Sao chép'}</span>
+                              <span>{copiedMessageId === message.id ? t('Đã chép', 'Copied') : t('Sao chép', 'Copy')}</span>
                             </button>
                             <button
                               type="button"
                               className="director-msg-action-btn"
-                              aria-label="Dùng lại tin nhắn"
+                              aria-label={t('Dùng lại tin nhắn', 'Reuse message')}
                               disabled={Boolean(isCanvasLocked || isAiBusy)}
                               onClick={() => applyPromptAndFocus(message.text)}
                             >
                               <CornerUpLeft size={12} aria-hidden="true" />
-                              <span>Sửa & dùng lại</span>
+                              <span>{t('Sửa & dùng lại', 'Edit & reuse')}</span>
                             </button>
                           </>
                         ) : (
@@ -2166,22 +2270,22 @@ function FloatingCopilotDockImpl({
                             <button
                               type="button"
                               className={`director-msg-action-btn${copiedMessageId === message.id ? ' is-copied' : ''}`}
-                              aria-label="Sao chép phản hồi"
+                              aria-label={t('Sao chép phản hồi', 'Copy response')}
                               onClick={() => void handleCopyMessage(message.id, message.text)}
                             >
                               {copiedMessageId === message.id ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-                              <span>{copiedMessageId === message.id ? 'Đã chép' : 'Sao chép'}</span>
+                              <span>{copiedMessageId === message.id ? t('Đã chép', 'Copied') : t('Sao chép', 'Copy')}</span>
                             </button>
                             {msgIndex === lastAssistantIndex && lastUserBeforeLastAssistant && (
                               <button
                                 type="button"
                                 className="director-msg-action-btn is-retry"
-                                aria-label="Thử lại yêu cầu gần nhất"
+                                aria-label={t('Thử lại yêu cầu gần nhất', 'Retry last request')}
                                 disabled={Boolean(isCanvasLocked || isAiBusy)}
                                 onClick={() => void handleSend(lastUserBeforeLastAssistant.rawPrompt || lastUserBeforeLastAssistant.text)}
                               >
                                 <RotateCcw size={12} aria-hidden="true" />
-                                <span>Thử lại</span>
+                                <span>{t('Thử lại', 'Retry')}</span>
                               </button>
                             )}
                           </>
@@ -2202,18 +2306,49 @@ function FloatingCopilotDockImpl({
                     )}
                     {message.role === 'user' && streamDraft?.messageId === message.id && streamDraft.text && (
                       <div className="director-chat-message director-chat-assistant director-chat-draft">
-                        <span className="director-chat-speaker"><Sparkles size={12} aria-hidden="true" />AI Director · {streamDraft.phase === 'receiving' ? 'Đang trả lời' : 'Đang xử lý'}</span>
+                        <span className="director-chat-speaker"><Sparkles size={12} aria-hidden="true" />AI Director · {streamDraft.phase === 'receiving' ? t('Đang trả lời', 'Responding') : t('Đang xử lý', 'Processing')}</span>
                         <div className="director-chat-text"><DirectorChatContent text={streamDraft.text} streaming={streamDraft.phase === 'receiving'} /></div>
                       </div>
                     )}
                   </React.Fragment>
                 ))}
-                {(agentStatus === 'running' || effectiveDisplayStatus === 'rendering' || agentStatus === 'error') && feedback && (
-                  <div className="director-chat-progress" role="status">
-                    {agentStatus === 'running' ? <Sparkles size={12} aria-hidden="true" /> : agentStatus === 'error' ? <AlertCircle size={12} aria-hidden="true" /> : <Film size={12} aria-hidden="true" />}
-                    <span>{feedback}</span>
-                  </div>
-                )}
+                {(() => {
+                  const isActiveStream = Boolean(streamDraft && streamDraft.messageId === activeMessageId && streamDraft.phase === 'receiving');
+                  const activeStreamTool = isActiveStream && streamDraft && streamDraft.tools.length > 0
+                    ? streamDraft.tools[streamDraft.tools.length - 1]
+                    : null;
+                  const isStreamingProseOnly = Boolean(isActiveStream && streamDraft?.text && !activeStreamTool);
+                  const showProgressRow =
+                    (agentStatus === 'running' && !isStreamingProseOnly)
+                    || ((effectiveDisplayStatus === 'rendering' || agentStatus === 'error') && Boolean(feedback));
+                  if (!showProgressRow) return null;
+                  const runningLabel = activeStreamTool
+                    ? toolCallLabel(activeStreamTool.name, lang)
+                    : (feedback || t('Đang suy luận', 'Thinking')).replace(/(?:…|\.{3})$/u, '');
+                  return (
+                    <div
+                      className={`director-chat-progress ${agentStatus === 'running' ? 'is-thinking' : ''}`}
+                      role="status"
+                      aria-live="polite"
+                    >
+                      {agentStatus === 'running'
+                        ? <Sparkles size={12} className="director-thinking-icon" aria-hidden="true" />
+                        : agentStatus === 'error'
+                          ? <AlertCircle size={12} aria-hidden="true" />
+                          : <Film size={12} aria-hidden="true" />}
+                      <span className={agentStatus === 'running' ? 'director-thinking-label' : undefined}>
+                        {agentStatus === 'running' ? runningLabel : (feedback || t('Đang suy luận', 'Thinking'))}
+                      </span>
+                      {agentStatus === 'running' && (
+                        <span className="director-thinking-dots" aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
                   </>
                 )}
               </div>
@@ -2221,32 +2356,60 @@ function FloatingCopilotDockImpl({
             {!chatFollowing && (
               <div className="director-follow-bar">
                 <button type="button" className="director-follow-latest" onClick={resumeChatScroll}>
-                  <ChevronDown size={13} aria-hidden="true" />Về tin nhắn mới nhất
+                  <ChevronDown size={13} aria-hidden="true" />{t('Về tin nhắn mới nhất', 'Jump to latest')}
                 </button>
               </div>
             )}
           </section>
 
-          {feedback && !effectiveChatVisible && (
-            <div className="copilot-inline-status" role="status">
-              <Sparkles size={12} className="copilot-sparkle-glyph" aria-hidden="true" />
-              <span className="copilot-status-message">{feedback}</span>
-              <button
-                type="button"
-                className="copilot-dismiss-btn"
-                onClick={() => setFeedback(null)}
-                title="Đóng thông báo"
-                aria-label="Đóng thông báo"
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-            </div>
-          )}
+          {(feedback || agentStatus === 'running') && !effectiveChatVisible && (() => {
+            const isActiveStream = Boolean(streamDraft && streamDraft.messageId === activeMessageId && streamDraft.phase === 'receiving');
+            const activeStreamTool = isActiveStream && streamDraft && streamDraft.tools.length > 0
+              ? streamDraft.tools[streamDraft.tools.length - 1]
+              : null;
+            const collapsedLabel = agentStatus === 'running'
+              ? (activeStreamTool
+                ? toolCallLabel(activeStreamTool.name, lang)
+                : isActiveStream && streamDraft?.text
+                  ? t('Đang trả lời', 'Responding')
+                  : (feedback || t('Đang suy luận', 'Thinking')).replace(/(?:…|\.{3})$/u, ''))
+              : (feedback || t('Đang suy luận', 'Thinking'));
+            return (
+              <div className={`copilot-inline-status ${agentStatus === 'running' ? 'is-thinking' : ''}`} role="status" aria-live="polite">
+                <Sparkles
+                  size={12}
+                  className={agentStatus === 'running' ? 'copilot-sparkle-glyph director-thinking-icon' : 'copilot-sparkle-glyph'}
+                  aria-hidden="true"
+                />
+                <span className={`copilot-status-message ${agentStatus === 'running' ? 'director-thinking-label' : ''}`}>
+                  {collapsedLabel}
+                </span>
+                {agentStatus === 'running' && (
+                  <span className="director-thinking-dots" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                )}
+                {feedback && agentStatus !== 'running' && (
+                  <button
+                    type="button"
+                    className="copilot-dismiss-btn"
+                    onClick={() => setFeedback(null)}
+                    title={t('Đóng thông báo', 'Dismiss notice')}
+                    aria-label={t('Đóng thông báo', 'Dismiss notice')}
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
           {runError && (
             <div className="copilot-inline-error" role="alert">
               <AlertCircle size={13} aria-hidden="true" />
-              <span>{runError.message || runError.code || 'Lỗi quy trình'}</span>
+              <span>{runError.message || runError.code || t('Lỗi quy trình', 'Workflow error')}</span>
             </div>
           )}
 
@@ -2255,13 +2418,13 @@ function FloatingCopilotDockImpl({
               <div className="approval-card-header">
                 <div className="approval-card-title-group">
                   {approvalRequest.kind === 'destructive' ? <Trash2 size={14} aria-hidden="true" /> : <Film size={14} aria-hidden="true" />}
-                  <h4 id="approval-title">{approvalRequest.title || 'Duyệt Kịch Bản & Quy Trình Render'}</h4>
+                  <h4 id="approval-title">{approvalRequest.title || t('Duyệt Kịch Bản & Quy Trình Render', 'Approve Script & Render Workflow')}</h4>
                 </div>
                 {approvalRequest.kind === 'destructive' ? (
-                  <span className="approval-danger-tag">Thay đổi canvas</span>
+                  <span className="approval-danger-tag">{t('Thay đổi canvas', 'Canvas change')}</span>
                 ) : (
                   <span className="approval-credits-tag">
-                    {approvalRequest.estimatedCredits?.trim() || 'Chưa xác định'}
+                    {approvalRequest.estimatedCredits?.trim() || t('Chưa xác định', 'Unknown')}
                   </span>
                 )}
               </div>
@@ -2270,12 +2433,16 @@ function FloatingCopilotDockImpl({
                 <p className="approval-card-summary approval-destructive-summary">
                   {approvalRequest.summary?.trim() ? (
                     approvalRequest.summary
+                  ) : lang === 'en' ? (
+                    <>
+                      This action will delete <strong>{approvalRequest.nodeCount} nodes</strong> and <strong>{approvalRequest.edgeCount} edges</strong>.
+                    </>
                   ) : (
                     <>
                       Thao tác này sẽ xóa <strong>{approvalRequest.nodeCount} node</strong> và <strong>{approvalRequest.edgeCount} dây nối</strong>.
                     </>
                   )}
-                  <span className="approval-undo-hint"> Có thể hoàn tác bằng Ctrl+Z.</span>
+                  <span className="approval-undo-hint"> {t('Có thể hoàn tác bằng Ctrl+Z.', 'You can undo with Ctrl+Z.')}</span>
                 </p>
               ) : (
                 <>
@@ -2283,10 +2450,10 @@ function FloatingCopilotDockImpl({
                   <div className="approval-scope-row">
                     <span className="approval-scope-chip">
                       {approvalRequest.kind === 'repair'
-                        ? 'Phạm vi: Sửa prompt (chưa render)'
+                        ? t('Phạm vi: Sửa prompt (chưa render)', 'Scope: Prompt fix (no render yet)')
                         : approvalRequest.mode === 'restart'
-                          ? 'Phạm vi: Chạy lại từ đầu'
-                          : 'Phạm vi: Chạy tiếp (tái sử dụng cache)'}
+                          ? t('Phạm vi: Chạy lại từ đầu', 'Scope: Restart from scratch')
+                          : t('Phạm vi: Chạy tiếp (tái sử dụng cache)', 'Scope: Continue (reuse cache)')}
                     </span>
                     {approvalModels.length > 0 && (
                       <span className="approval-scope-chip">
@@ -2308,7 +2475,7 @@ function FloatingCopilotDockImpl({
                     }
                   >
                     <Layers size={12} aria-hidden="true" />
-                    <span>Phân cảnh đã thiết kế ({approvalRequest.scenes?.length || 0})</span>
+                    <span>{t('Phân cảnh đã thiết kế ({count})', 'Designed scenes ({count})', { count: approvalRequest.scenes?.length || 0 })}</span>
                     <ChevronDown
                       size={13}
                       className={`approval-scenes-chevron ${scenesExpanded ? 'is-open' : ''}`}
@@ -2339,15 +2506,15 @@ function FloatingCopilotDockImpl({
 
               {approvalRequest.kind !== 'destructive' && (
                 <div className="approval-meta-row">
-                  <span>{approvalRequest.nodeCount} node</span>
+                  <span>{t('{count} node', '{count} nodes', { count: approvalRequest.nodeCount })}</span>
                   <span>·</span>
-                  <span>{approvalRequest.edgeCount} đường nối</span>
+                  <span>{t('{count} đường nối', '{count} edges', { count: approvalRequest.edgeCount })}</span>
                   <span>·</span>
                   {approvalValidation?.valid ? (
-                    <span className="approval-valid-ok">Đồ thị hợp lệ</span>
+                    <span className="approval-valid-ok">{t('Đồ thị hợp lệ', 'Valid graph')}</span>
                   ) : (
                     <span className="approval-valid-err">
-                      Đồ thị có {approvalValidation?.errorCount || 1} lỗi cần kiểm tra
+                      {t('Đồ thị có {count} lỗi cần kiểm tra', 'Graph has {count} error(s) to check', { count: approvalValidation?.errorCount || 1 })}
                     </span>
                   )}
                 </div>
@@ -2360,7 +2527,9 @@ function FloatingCopilotDockImpl({
                   disabled={approvalSubmitting}
                   onClick={handleRejectApproval}
                 >
-                  {approvalRequest.kind === 'destructive' || approvalRequest.kind === 'repair' ? 'Giữ nguyên' : 'Chỉnh sửa'}
+                  {approvalRequest.kind === 'destructive' || approvalRequest.kind === 'repair'
+                    ? t('Giữ nguyên', 'Keep as is')
+                    : t('Chỉnh sửa', 'Edit')}
                 </button>
                 {canApproveKeyframesFirst && (
                   <button
@@ -2369,7 +2538,7 @@ function FloatingCopilotDockImpl({
                     disabled={approvalSubmitting}
                     onClick={() => void handleApproveApproval('keyframes')}
                   >
-                    <span>Duyệt & Tạo Keyframe</span>
+                    <span>{t('Duyệt & Tạo Keyframe', 'Approve & Generate Keyframes')}</span>
                   </button>
                 )}
                 <button
@@ -2379,18 +2548,18 @@ function FloatingCopilotDockImpl({
                   onClick={() => void handleApproveApproval()}
                 >
                   {approvalRequest.kind === 'destructive'
-                    ? (/thay thế/i.test(approvalRequest.title || '') || /^thay\b/i.test((approvalRequest.summary || '').trim())
+                    ? (/thay thế|replace/i.test(approvalRequest.title || '') || /^(?:thay|replace)\b/i.test((approvalRequest.summary || '').trim())
                         ? <Layers size={12} aria-hidden="true" />
                         : <Trash2 size={12} aria-hidden="true" />)
                     : <Play size={12} aria-hidden="true" />}
                   <span>
                     {approvalRequest.kind === 'destructive'
-                      ? (/thay thế/i.test(approvalRequest.title || '') || /^thay\b/i.test((approvalRequest.summary || '').trim())
-                          ? 'Thay thế workflow'
-                          : 'Xóa canvas')
+                      ? (/thay thế|replace/i.test(approvalRequest.title || '') || /^(?:thay|replace)\b/i.test((approvalRequest.summary || '').trim())
+                          ? t('Thay thế workflow', 'Replace workflow')
+                          : t('Xóa canvas', 'Clear canvas'))
                       : approvalRequest.kind === 'repair'
-                        ? 'Duyệt sửa prompt'
-                        : 'Duyệt & Chạy'}
+                        ? t('Duyệt sửa prompt', 'Approve prompt fix')
+                        : t('Duyệt & Chạy', 'Approve & Run')}
                   </span>
                 </button>
               </div>
@@ -2403,18 +2572,18 @@ function FloatingCopilotDockImpl({
           <div className="director-workflow-run-bar" role="status">
             <span className="director-workflow-run-copy">
               <Film size={13} aria-hidden="true" />
-              <span>{runFeedback || 'Workflow đang chạy trên Google Flow…'}</span>
+              <span>{runFeedback || t('Workflow đang chạy trên Google Flow…', 'Workflow is running on Google Flow…')}</span>
             </span>
             {onCancelRun && (
               <button
                 type="button"
                 className="director-stop-workflow-btn"
                 onClick={onCancelRun}
-                title="Dừng chạy Workflow"
-                aria-label="Dừng chạy Workflow"
+                title={t('Dừng chạy Workflow', 'Stop Workflow')}
+                aria-label={t('Dừng chạy Workflow', 'Stop Workflow')}
               >
                 <Square size={10} fill="currentColor" aria-hidden="true" />
-                <span>Dừng chạy Workflow</span>
+                <span>{t('Dừng chạy Workflow', 'Stop Workflow')}</span>
               </button>
             )}
           </div>
@@ -2436,30 +2605,30 @@ function FloatingCopilotDockImpl({
                     <ImageIcon size={12} className="chip-type-icon" aria-hidden="true" />
                   ) : file.type === 'video' && file.previewUrl ? (
                     <video src={file.previewUrl} preload="metadata" controls playsInline muted
-                      aria-label={'Xem trước video ' + file.name} className="chip-preview-video" />
+                      aria-label={t('Xem trước video {name}', 'Preview video {name}', { name: file.name })} className="chip-preview-video" />
                   ) : file.type === 'video' ? (
                     <VideoIcon size={12} className="chip-type-icon" aria-hidden="true" />
                   ) : file.type === 'audio' && file.previewUrl ? (
                     <audio src={file.previewUrl} preload="metadata" controls
-                      aria-label={'Nghe thử audio ' + file.name} className="chip-preview-audio" />
+                      aria-label={t('Nghe thử audio {name}', 'Preview audio {name}', { name: file.name })} className="chip-preview-audio" />
                   ) : file.type === 'audio' ? (
                     <Music size={12} className="chip-type-icon" aria-hidden="true" />
                   ) : (
                     <FileText size={12} className="chip-type-icon" aria-hidden="true" />
                   )}
                   <span className="chip-filename" title={file.unsupportedReason
-                    || (file.type === 'video' ? 'AI nhận 3 frame mẫu; âm thanh video không được gửi.'
-                      : file.type === 'audio' ? 'Chỉ model/gateway hỗ trợ input_audio mới nghe được.'
+                    || (file.type === 'video' ? t('AI nhận 3 frame mẫu; âm thanh video không được gửi.', 'AI receives 3 sample frames; video audio is not sent.')
+                      : file.type === 'audio' ? t('Chỉ model/gateway hỗ trợ input_audio mới nghe được.', 'Only models/gateways supporting input_audio can hear audio.')
                         : file.name)}>
-                    {file.supported ? file.name : 'Không hỗ trợ: ' + file.name}
+                    {file.supported ? file.name : t('Không hỗ trợ: {name}', 'Unsupported: {name}', { name: file.name })}
                   </span>
                   <button
                     type="button"
                     className="chip-remove-btn"
                     disabled={isChatDisabled}
                     onClick={() => handleRemoveFile(file.id)}
-                    title="Xóa tệp"
-                    aria-label={`Xóa tệp ${file.name}`}
+                    title={t('Xóa tệp', 'Remove file')}
+                    aria-label={t('Xóa tệp {name}', 'Remove file {name}', { name: file.name })}
                   >
                     <X size={12} aria-hidden="true" />
                   </button>
@@ -2471,24 +2640,24 @@ function FloatingCopilotDockImpl({
           {hasUnsupportedAttachments && (
             <div role="alert" className="copilot-attachment-error">
               {attachedFiles.filter(file => !file.supported).map(file =>
-                file.name + ': ' + (file.unsupportedReason || 'Không hỗ trợ')).join(' · ')}
+                file.name + ': ' + (file.unsupportedReason || t('Không hỗ trợ', 'Unsupported'))).join(' · ')}
             </div>
           )}
 
           {rememberedDocs.length > 0 && (
             <div className="director-chat-input-size director-remembered-docs" role="status">
-              <span>📚 AI đang nhớ: {rememberedDocs.map(d => d.name).join(', ')}</span>
+              <span>{t('📚 AI đang nhớ: {names}', '📚 AI remembers: {names}', { names: rememberedDocs.map(d => d.name).join(', ') })}</span>
               <button
                 type="button"
                 className="composer-ghost-btn"
-                title="Quên tài liệu đã nhớ"
+                title={t('Quên tài liệu đã nhớ', 'Forget remembered documents')}
                 disabled={isAiBusy || isMcpMode}
                 onClick={() => {
                   setRememberedDocs([]);
                   void clearDirectorDocs(historyProjectRef.current);
                 }}
               >
-                Quên
+                {t('Quên', 'Forget')}
               </button>
             </div>
           )}
@@ -2497,16 +2666,16 @@ function FloatingCopilotDockImpl({
             <div
               id="director-slash-skill-listbox"
               role="listbox"
-              aria-label="Chọn kỹ năng AI"
+              aria-label={t('Chọn kỹ năng AI', 'Select AI skill')}
               className="composer-slash-popup"
             >
               <div className="composer-slash-header">
-                <span>Kỹ năng AI</span>
-                <span>↑↓ chọn · Enter/Tab chèn · Esc đóng</span>
+                <span>{t('Kỹ năng AI', 'AI Skills')}</span>
+                <span>{t('↑↓ chọn · Enter/Tab chèn · Esc đóng', '↑↓ navigate · Enter/Tab insert · Esc close')}</span>
               </div>
               <div className="composer-slash-list">
                 {filteredSlashOptions.length === 0 ? (
-                  <div className="composer-slash-empty">Không tìm thấy skill khớp "/{slashMatch.query}".</div>
+                  <div className="composer-slash-empty">{t('Không tìm thấy skill khớp "/{query}".', 'No skills matching "/{query}".', { query: slashMatch.query })}</div>
                 ) : (
                   filteredSlashOptions.map((opt, idx) => (
                     <button
@@ -2542,16 +2711,16 @@ function FloatingCopilotDockImpl({
             <div
               id="director-template-mention-listbox"
               role="listbox"
-              aria-label="Chọn mẫu quy trình"
+              aria-label={t('Chọn mẫu quy trình', 'Select workflow template')}
               className="composer-slash-popup"
             >
               <div className="composer-slash-header">
-                <span>Mẫu quy trình (@)</span>
-                <span>↑↓ chọn · Enter/Tab chèn · Esc đóng</span>
+                <span>{t('Mẫu quy trình (@)', 'Workflow templates (@)')}</span>
+                <span>{t('↑↓ chọn · Enter/Tab chèn · Esc đóng', '↑↓ navigate · Enter/Tab insert · Esc close')}</span>
               </div>
               <div className="composer-slash-list">
                 {filteredTplOptions.length === 0 ? (
-                  <div className="composer-slash-empty">Không tìm thấy mẫu khớp "@{tplMatch.query}".</div>
+                  <div className="composer-slash-empty">{t('Không tìm thấy mẫu khớp "@{query}".', 'No templates matching "@{query}".', { query: tplMatch.query })}</div>
                 ) : (
                   filteredTplOptions.map((opt, idx) => (
                     <button
@@ -2586,7 +2755,7 @@ function FloatingCopilotDockImpl({
           {isCanvasLocked && (
             <div className="copilot-locked-banner" role="status">
               <AlertCircle size={13} aria-hidden="true" />
-              <span>Kết nối dự án Google Flow để trò chuyện với AI Director.</span>
+              <span>{t('Kết nối dự án Google Flow để trò chuyện với AI Director.', 'Connect a Google Flow project to chat with AI Director.')}</span>
             </div>
           )}
 
@@ -2594,14 +2763,14 @@ function FloatingCopilotDockImpl({
             <div className="copilot-mcp-locked-banner" role="status">
               <span className="copilot-mcp-info-dot" aria-hidden="true" />
               <span className="copilot-mcp-banner-text">
-                MCP đang điều khiển Studio — Chat AI tạm khóa để tránh xung đột.
+                {t('MCP đang điều khiển Studio — Chat AI tạm khóa để tránh xung đột.', 'MCP is controlling Studio — Chat AI is temporarily locked to avoid conflicts.')}
               </span>
               <button
                 type="button"
                 className="copilot-mcp-switch-btn"
                 onClick={() => setControlMode('chat')}
               >
-                Về Chat AI
+                {t('Về Chat AI', 'Back to Chat AI')}
               </button>
             </div>
           )}
@@ -2611,7 +2780,7 @@ function FloatingCopilotDockImpl({
             <textarea
               ref={textareaRef}
               className="copilot-pure-textarea"
-              aria-label="Nhập yêu cầu cho AI Director"
+              aria-label={t('Nhập yêu cầu cho AI Director', 'Enter a prompt for AI Director')}
               aria-expanded={slashPopupOpen || tplPopupOpen}
               aria-controls={
                 slashPopupOpen
@@ -2669,15 +2838,18 @@ function FloatingCopilotDockImpl({
                   }
                   processFiles(extracted.files);
                 } else if (extracted.blockedLocalFileUrls > 0) {
-                  setFeedback('Word chỉ dán đường dẫn ảnh cục bộ (trình duyệt chặn đọc file://). Hãy bấm nút + để chọn thẳng file .docx — hệ thống sẽ tự tách cả chữ lẫn toàn bộ ảnh trong file Word.');
+                  setFeedback(t(
+                    'Word chỉ dán đường dẫn ảnh cục bộ (trình duyệt chặn đọc file://). Hãy bấm nút + để chọn thẳng file .docx — hệ thống sẽ tự tách cả chữ lẫn toàn bộ ảnh trong file Word.',
+                    'Word only pastes local image paths (browsers block file:// reads). Click the + button to attach the .docx file directly — text and embedded images will be extracted automatically.',
+                  ));
                 }
               }}
               placeholder={
                 isMcpMode
-                  ? 'Chat AI đang tạm khóa ở chế độ MCP…'
+                  ? t('Chat AI đang tạm khóa ở chế độ MCP…', 'Chat AI is locked in MCP mode…')
                   : runStatus === 'running'
-                    ? 'Hỏi AI Director (workflow đang chạy — vẫn chat và kiểm tra tiến độ được)...'
-                    : 'Hỏi AI Director... (gõ / chọn skill, @ chọn mẫu quy trình)'
+                    ? t('Hỏi AI Director (workflow đang chạy — vẫn chat và kiểm tra tiến độ được)...', 'Ask AI Director (workflow running — you can still chat and check progress)...')
+                    : t('Hỏi AI Director... (gõ / chọn skill, @ chọn mẫu quy trình)', 'Ask AI Director... (type / for skills, @ for templates)')
               }
               disabled={isChatDisabled}
             />
@@ -2685,7 +2857,15 @@ function FloatingCopilotDockImpl({
 
           {prompt.length >= 10000 && (
             <div className="director-chat-input-size" role="status">
-              {prompt.length.toLocaleString('vi-VN')} ký tự · {Math.ceil(directorTextBytes(prompt) / 1024)} KiB · giới hạn văn bản cục bộ {formatMiB(MAX_DIRECTOR_TEXT_BYTES)}; context thực tế do model quyết định.
+              {t(
+                '{chars} ký tự · {kib} KiB · giới hạn văn bản cục bộ {max}; context thực tế do model quyết định.',
+                '{chars} chars · {kib} KiB · local text limit {max}; actual context depends on the model.',
+                {
+                  chars: prompt.length.toLocaleString(locale),
+                  kib: Math.ceil(directorTextBytes(prompt) / 1024),
+                  max: formatMiB(MAX_DIRECTOR_TEXT_BYTES),
+                },
+              )}
             </div>
           )}
 
@@ -2697,8 +2877,8 @@ function FloatingCopilotDockImpl({
                 className="composer-ghost-btn"
                 disabled={isChatDisabled}
                 onClick={() => fileInputRef.current?.click()}
-                title="Đính kèm tệp (+)"
-                aria-label="Đính kèm tệp"
+                title={t('Đính kèm tệp (+)', 'Attach files (+)')}
+                aria-label={t('Đính kèm tệp', 'Attach files')}
               >
                 <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
               </button>
@@ -2708,8 +2888,8 @@ function FloatingCopilotDockImpl({
                 className="composer-ghost-btn composer-slash-btn"
                 disabled={isChatDisabled}
                 onClick={handleInsertSlash}
-                title="Chọn kỹ năng đạo diễn (/)"
-                aria-label="Mở danh sách kỹ năng AI"
+                title={t('Chọn kỹ năng đạo diễn (/)', 'Select director skill (/)')}
+                aria-label={t('Mở danh sách kỹ năng AI', 'Open AI skills list')}
               >
                 /
               </button>
@@ -2719,8 +2899,8 @@ function FloatingCopilotDockImpl({
                 className="composer-ghost-btn composer-slash-btn"
                 disabled={isChatDisabled}
                 onClick={handleInsertAt}
-                title="Chọn mẫu quy trình có sẵn (@)"
-                aria-label="Mở danh sách mẫu quy trình"
+                title={t('Chọn mẫu quy trình có sẵn (@)', 'Select workflow template (@)')}
+                aria-label={t('Mở danh sách mẫu quy trình', 'Open workflow templates list')}
               >
                 @
               </button>
@@ -2736,8 +2916,8 @@ function FloatingCopilotDockImpl({
                     if (!showModelDropdown) { setAvailableModels(readCachedGatewayModels()); setModelSearch(''); }
                     setShowModelDropdown((v) => !v);
                   }}
-                  title={`Chọn mô hình AI (${currentModel})`}
-                  aria-label="Chọn mô hình AI"
+                  title={t('Chọn mô hình AI ({model})', 'Select AI model ({model})', { model: currentModel })}
+                  aria-label={t('Chọn mô hình AI', 'Select AI model')}
                 >
                   <span className="model-trigger-text">{activeModelLabel}</span>
                   <ChevronDown size={11} className={`model-trigger-chevron ${showModelDropdown ? 'open' : ''}`} aria-hidden="true" />
@@ -2747,7 +2927,7 @@ function FloatingCopilotDockImpl({
                   <div
                     className="composer-model-popup"
                     role="listbox"
-                    aria-label="Danh sách mô hình AI"
+                    aria-label={t('Danh sách mô hình AI', 'AI model list')}
                     onKeyDown={(e) => {
                       if (isImeComposing(e)) return;
                       if (e.key === 'Escape') {
@@ -2757,21 +2937,21 @@ function FloatingCopilotDockImpl({
                       }
                     }}
                   >
-                    <div className="model-popup-label">Mô hình AI ({modelOptions.length})</div>
+                    <div className="model-popup-label">{t('Mô hình AI ({count})', 'AI Models ({count})', { count: modelOptions.length })}</div>
                     {modelOptions.length > 6 && (
                       <input
                         type="text"
                         className="model-popup-search"
                         value={modelSearch}
                         onChange={(e) => setModelSearch(e.target.value)}
-                        placeholder="Tìm model..."
-                        aria-label="Tìm mô hình AI"
+                        placeholder={t('Tìm model...', 'Search models...')}
+                        aria-label={t('Tìm mô hình AI', 'Search AI models')}
                         autoFocus
                       />
                     )}
                     <div className="model-popup-list">
                       {filteredModels.length === 0 ? (
-                        <div className="model-popup-empty">Không tìm thấy model phù hợp</div>
+                        <div className="model-popup-empty">{t('Không tìm thấy model phù hợp', 'No matching models found')}</div>
                       ) : filteredModels.map((id) => (
                         <button
                           key={id}
@@ -2799,8 +2979,14 @@ function FloatingCopilotDockImpl({
                 onClick={handleToggleAutopilot}
                 disabled={isAiBusy || isMcpMode}
                 title={fullAutopilot
-                  ? 'Full Autopilot ĐANG BẬT: AI có toàn quyền công cụ (tự duyệt sửa/xóa canvas, sửa lỗi QC và chạy render)'
-                  : 'Bật Full Autopilot (AI toàn quyền tự duyệt thao tác canvas, QC và chạy render)'}
+                  ? t(
+                    'Full Autopilot ĐANG BẬT: AI có toàn quyền công cụ (tự duyệt sửa/xóa canvas, sửa lỗi QC và chạy render)',
+                    'Full Autopilot ON: AI has full tool access (auto-approves canvas edits/clears, QC fixes, and renders)',
+                  )
+                  : t(
+                    'Bật Full Autopilot (AI toàn quyền tự duyệt thao tác canvas, QC và chạy render)',
+                    'Enable Full Autopilot (AI auto-approves canvas changes, QC fixes, and renders)',
+                  )}
               >
                 <Zap size={12} aria-hidden="true" />
                 <span className="composer-autopilot-label">Autopilot</span>
@@ -2812,9 +2998,9 @@ function FloatingCopilotDockImpl({
               <button
                 type="button"
                 className="director-chat-toggle composer-ghost-btn"
-                aria-label={chatVisible ? 'Ẩn hội thoại AI Director' : 'Hiện hội thoại AI Director'}
+                aria-label={chatVisible ? t('Ẩn hội thoại AI Director', 'Hide AI Director conversation') : t('Hiện hội thoại AI Director', 'Show AI Director conversation')}
                 aria-pressed={chatVisible}
-                title={chatVisible ? 'Ẩn hội thoại' : 'Hiện hội thoại'}
+                title={chatVisible ? t('Ẩn hội thoại', 'Hide conversation') : t('Hiện hội thoại', 'Show conversation')}
                 onClick={toggleChatDialog}
               >
                 {chatVisible ? <EyeOff size={15} aria-hidden="true" /> : <MessageSquare size={15} aria-hidden="true" />}
@@ -2824,8 +3010,8 @@ function FloatingCopilotDockImpl({
                   type="button"
                   className="composer-round-submit running"
                   onClick={handleStop}
-                  title="Dừng AI suy nghĩ"
-                  aria-label="Dừng AI suy nghĩ"
+                  title={t('Dừng AI suy nghĩ', 'Stop AI')}
+                  aria-label={t('Dừng AI suy nghĩ', 'Stop AI')}
                 >
                   <Square size={11} fill="currentColor" aria-hidden="true" />
                 </button>
@@ -2835,8 +3021,8 @@ function FloatingCopilotDockImpl({
                   className={`composer-round-submit ${(prompt.trim() || attachedFiles.some((f) => f.supported)) && !hasUnsupportedAttachments && !isMcpMode ? 'ready' : ''}`}
                   onClick={() => void handleSend()}
                   disabled={(!prompt.trim() && !attachedFiles.some((f) => f.supported)) || hasUnsupportedAttachments || isChatDisabled}
-                  title="Gửi"
-                  aria-label="Gửi yêu cầu"
+                  title={t('Gửi', 'Send')}
+                  aria-label={t('Gửi yêu cầu', 'Send prompt')}
                 >
                   <ArrowRight size={15} strokeWidth={2.4} aria-hidden="true" />
                 </button>

@@ -54,15 +54,17 @@ import {
   extractTemplateVariables,
   extractVariablesFromText,
   formatDynamicWorkflowFormula,
-  GOOGLE_FLOW_EXTENDED_SLOTS,
+  getCharacterSheetBlueprintSections,
+  getGoogleFlowExtendedSlots,
+  getVideoTemplateVarGroups,
+  getVideoTemplateVariables,
+  localizeBlueprintSections,
   resolveTemplateWithVariables,
   STANDARD_FLOW_DURATION_PRESETS,
   STANDARD_FLOW_MAX_DURATION_SECONDS,
   STANDARD_FLOW_RECOMMENDED_SECONDS,
   validateTemplateAspectRatio,
   validateTemplateDuration,
-  VIDEO_TEMPLATE_VAR_GROUPS,
-  VIDEO_TEMPLATE_VARIABLES,
   WORKFLOW_DURATION_PRESETS,
   type GoogleFlowExtendedValues,
   type TemplateSlotLocks,
@@ -79,6 +81,7 @@ import { TemplateMediaPreview, TemplateSampleShowcase } from './TemplateMediaPre
 import type { FlowEdge, FlowNode } from './model';
 import { ConfirmDialog, type ConfirmDialogSpec } from './ConfirmDialog';
 import { AiSkillsPanel } from './AiSkillsPanel';
+import { t as translate, useLanguage, type AppLanguage } from '../i18n';
 import './librarySkills.css';
 
 interface TemplatesModalProps {
@@ -110,30 +113,31 @@ interface TemplateEditorDraft {
 type LibraryTab = 'templates' | 'skills';
 type TemplateFilterCategory = 'all' | 'character' | 'video' | 'workflow' | 'custom';
 
-const VARS_BY_GROUP = new Map(
-  VIDEO_TEMPLATE_VAR_GROUPS.map((group) => [
-    group.id,
-    VIDEO_TEMPLATE_VARIABLES.filter((v) => v.group === group.id),
-  ]),
-);
-
-function templateBadgeMeta(tpl: WorkflowTemplate): { className: string; label: string } {
+function templateBadgeMeta(tpl: WorkflowTemplate, lang: AppLanguage): { className: string; label: string } {
   if (tpl.templateKind === 'character') {
-    return { className: 'character', label: 'NHÂN VẬT' };
+    return { className: 'character', label: translate('NHÂN VẬT', 'CHARACTER', undefined, lang) };
   }
   if (tpl.templateKind === 'video') {
-    return { className: 'video', label: 'VIDEO MẪU' };
+    return { className: 'video', label: translate('VIDEO MẪU', 'VIDEO CLIP', undefined, lang) };
   }
   if (tpl.templateKind === 'workflow') {
-    return { className: 'workflow', label: 'QUY TRÌNH' };
+    return { className: 'workflow', label: translate('QUY TRÌNH', 'WORKFLOW', undefined, lang) };
   }
   if (tpl.category === 'custom') {
-    return { className: 'custom', label: 'CỦA TÔI' };
+    return { className: 'custom', label: translate('CỦA TÔI', 'MINE', undefined, lang) };
   }
   if (tpl.category === 'cinematic') {
-    return { className: 'cinematic', label: 'QUY TRÌNH' };
+    return { className: 'cinematic', label: translate('QUY TRÌNH', 'WORKFLOW', undefined, lang) };
   }
-  return { className: 'standard', label: 'QUY TRÌNH' };
+  return { className: 'standard', label: translate('QUY TRÌNH', 'WORKFLOW', undefined, lang) };
+}
+
+function formatVideoDurationBadge(tpl: WorkflowTemplate, lang: AppLanguage): string {
+  if (lang === 'en') {
+    const sec = tpl.durationSpec?.seconds ?? STANDARD_FLOW_RECOMMENDED_SECONDS;
+    return `Flow Standard (${sec}s)`;
+  }
+  return tpl.durationSpec?.label ?? `Chuẩn Flow (${STANDARD_FLOW_RECOMMENDED_SECONDS}s)`;
 }
 
 function foldViSearch(value: string): string {
@@ -153,6 +157,7 @@ export function TemplatesModal({
   activeProjectId,
   locked,
 }: TemplatesModalProps) {
+  const { lang, t } = useLanguage();
   const [activeTab, setActiveTab] = useState<LibraryTab>('templates');
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<TemplateFilterCategory>('all');
@@ -196,6 +201,12 @@ export function TemplatesModal({
   const confirmSpecRef = useRef<ConfirmDialogSpec | null>(null);
   const editorDraftRef = useRef<TemplateEditorDraft | null>(null);
   const editorDirtyRef = useRef(false);
+  const searchValRef = useRef(search);
+  const selectedCategoryRef = useRef(selectedCategory);
+  const rawSelectedTplRef = useRef(rawSelectedTpl);
+  const touchedVarsRef = useRef(touchedVars);
+  const lightboxReturnFocusRef = useRef<HTMLElement | null>(null);
+  const deleteReturnFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     lightboxPreviewRef.current = lightboxPreview;
@@ -203,7 +214,21 @@ export function TemplatesModal({
     confirmSpecRef.current = confirmSpec;
     editorDraftRef.current = editorDraft;
     editorDirtyRef.current = editorDirty;
-  }, [lightboxPreview, deleteCandidate, confirmSpec, editorDraft, editorDirty]);
+    searchValRef.current = search;
+    selectedCategoryRef.current = selectedCategory;
+    rawSelectedTplRef.current = rawSelectedTpl;
+    touchedVarsRef.current = touchedVars;
+  }, [
+    lightboxPreview,
+    deleteCandidate,
+    confirmSpec,
+    editorDraft,
+    editorDirty,
+    search,
+    selectedCategory,
+    rawSelectedTpl,
+    touchedVars,
+  ]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -234,17 +259,20 @@ export function TemplatesModal({
   const requestCloseEditor = useCallback(() => {
     if (editorDirtyRef.current) {
       setConfirmSpec({
-        title: 'Hủy thay đổi mẫu chưa lưu?',
-        description: 'Nội dung bạn đang soạn trong biểu mẫu này sẽ bị xóa nếu đóng ngay.',
-        confirmLabel: 'Hủy thay đổi',
-        cancelLabel: 'Tiếp tục sửa',
+        title: t('Hủy thay đổi mẫu chưa lưu?', 'Discard unsaved template changes?'),
+        description: t(
+          'Nội dung bạn đang soạn trong biểu mẫu này sẽ bị xóa nếu đóng ngay.',
+          'Any content you entered in this form will be lost if you close now.',
+        ),
+        confirmLabel: t('Hủy thay đổi', 'Discard changes'),
+        cancelLabel: t('Tiếp tục sửa', 'Keep editing'),
         tone: 'warning',
         onConfirm: () => closeEditorDiscardUploads(),
       });
       return;
     }
     closeEditorDiscardUploads();
-  }, [closeEditorDiscardUploads]);
+  }, [closeEditorDiscardUploads, t]);
 
   const patchEditorDraft = (patch: Partial<TemplateEditorDraft>) => {
     setEditorDirty(true);
@@ -356,18 +384,20 @@ export function TemplatesModal({
     [],
   );
 
-  const reload = (selectId?: string, overrideCat?: TemplateFilterCategory) => {
+  const reload = (selectId?: string, overrideCat?: TemplateFilterCategory, overrideSearch?: string) => {
     const list = loadAllTemplates();
     setTemplates(list);
-    const activeCat = overrideCat ?? selectedCategory;
+    const activeCat = overrideCat ?? selectedCategoryRef.current;
+    const activeSearch = overrideSearch ?? searchValRef.current;
     if (selectId) {
       const match = list.find((t) => t.id === selectId);
       if (match) selectTemplate(match);
       return;
     }
-    const nextFiltered = filterTemplates(list, search, activeCat);
-    if (rawSelectedTpl && nextFiltered.some((t) => t.id === rawSelectedTpl.id)) {
-      const refreshed = nextFiltered.find((t) => t.id === rawSelectedTpl.id) ?? null;
+    const nextFiltered = filterTemplates(list, activeSearch, activeCat);
+    const currentSelected = rawSelectedTplRef.current;
+    if (currentSelected && nextFiltered.some((t) => t.id === currentSelected.id)) {
+      const refreshed = nextFiltered.find((t) => t.id === currentSelected.id) ?? null;
       setRawSelectedTpl(refreshed);
     } else {
       selectTemplate(nextFiltered[0] || null);
@@ -375,30 +405,57 @@ export function TemplatesModal({
   };
 
   useEffect(() => {
+    if (!isOpen) {
+      editorSessionRef.current += 1;
+      for (const preview of tempUploadedPreviewsRef.current) {
+        void cleanupTemplatePreviewMedia(preview);
+      }
+      tempUploadedPreviewsRef.current = [];
+      let active = true;
+      queueMicrotask(() => {
+        if (!active) return;
+        setUploadingPreview(false);
+        setPreviewUploadError(null);
+        setEditorDirty(false);
+        setEditorDraft(null);
+        setLightboxPreview(null);
+        setDeleteCandidate(null);
+        setConfirmSpec(null);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     const syncTemplatesFromStorage = () => {
       const list = loadAllTemplates();
       setTemplates(list);
-      setRawSelectedTpl((prev) => {
-        const nextFiltered = filterTemplates(list, search, selectedCategory);
-        if (prev && nextFiltered.some((t) => t.id === prev.id)) {
-          return nextFiltered.find((t) => t.id === prev.id) ?? null;
+      const nextFiltered = filterTemplates(list, searchValRef.current, selectedCategoryRef.current);
+      const currentPrev = rawSelectedTplRef.current;
+      if (currentPrev && nextFiltered.some((t) => t.id === currentPrev.id)) {
+        const refreshed = nextFiltered.find((t) => t.id === currentPrev.id) ?? null;
+        setRawSelectedTpl(refreshed);
+        if (refreshed?.defaultValues) {
+          const touched = touchedVarsRef.current;
+          setVarValues((prevVars) => {
+            const mergedVars: VideoTemplateValues = { ...refreshed.defaultValues };
+            for (const [k, v] of Object.entries(prevVars) as Array<[keyof VideoTemplateValues, string | undefined]>) {
+              if (touched[k] && v !== undefined) mergedVars[k] = v;
+            }
+            return mergedVars;
+          });
         }
-        const next = nextFiltered[0] ?? null;
-        setVarValues({ ...(next?.defaultValues ?? {}) });
-        setTouchedVars({});
-        setExtendedValues({});
-        setLockedSlots({});
-        setQuickBrief('');
-        return next;
-      });
-    };
-    if (isOpen) {
-      if (didInitialOpenSyncRef.current) {
-        syncTemplatesFromStorage();
-      } else {
-        didInitialOpenSyncRef.current = true;
+        return;
       }
+      selectTemplate(nextFiltered[0] ?? null);
+    };
+
+    if (didInitialOpenSyncRef.current) {
+      syncTemplatesFromStorage();
+    } else {
+      didInitialOpenSyncRef.current = true;
     }
+
     const onStorageEvent = (event: StorageEvent) => {
       if (!event.key || event.key === TEMPLATE_STORAGE_KEY) {
         syncTemplatesFromStorage();
@@ -410,7 +467,35 @@ export function TemplatesModal({
       window.removeEventListener('flowgraph:custom-templates-updated', syncTemplatesFromStorage);
       window.removeEventListener('storage', onStorageEvent);
     };
-  }, [isOpen, filterTemplates, search, selectedCategory]);
+  }, [isOpen, filterTemplates, selectTemplate]);
+
+  useEffect(() => {
+    if (lightboxPreview) {
+      if (!lightboxReturnFocusRef.current && document.activeElement instanceof HTMLElement) {
+        lightboxReturnFocusRef.current = document.activeElement;
+      }
+      window.setTimeout(() => {
+        document.querySelector<HTMLButtonElement>('.tpl-lightbox-card .close-modal-btn')?.focus();
+      }, 0);
+    } else if (lightboxReturnFocusRef.current) {
+      lightboxReturnFocusRef.current.focus();
+      lightboxReturnFocusRef.current = null;
+    }
+  }, [lightboxPreview]);
+
+  useEffect(() => {
+    if (deleteCandidate) {
+      if (!deleteReturnFocusRef.current && document.activeElement instanceof HTMLElement) {
+        deleteReturnFocusRef.current = document.activeElement;
+      }
+      window.setTimeout(() => {
+        dialogRef.current?.querySelector<HTMLButtonElement>('.tpl-inline-confirm button')?.focus();
+      }, 0);
+    } else if (deleteReturnFocusRef.current) {
+      deleteReturnFocusRef.current.focus();
+      deleteReturnFocusRef.current = null;
+    }
+  }, [deleteCandidate]);
 
   const showFeedback = (msg: string) => {
     setFeedback(msg);
@@ -487,7 +572,10 @@ export function TemplatesModal({
       sampleCharacterName: '',
       sampleCharacterRole: '',
       sampleCharacterAppearance: '',
-      sampleCharacterFormat: 'Bảng Character Sheet 6 khu vực (16:9 PNG)',
+      sampleCharacterFormat: t(
+        'Bảng Character Sheet 6 khu vực (16:9 PNG)',
+        '6-Section Character Sheet (16:9 PNG)',
+      ),
     });
   };
 
@@ -510,7 +598,8 @@ export function TemplatesModal({
       sampleCharacterRole: tpl.sampleCharacterOutput?.roleSummary ?? '',
       sampleCharacterAppearance: tpl.sampleCharacterOutput?.visualAppearance ?? '',
       sampleCharacterFormat:
-        tpl.sampleCharacterOutput?.outputFormat ?? 'Bảng Character Sheet 6 khu vực (16:9 PNG)',
+        tpl.sampleCharacterOutput?.outputFormat ??
+        t('Bảng Character Sheet 6 khu vực (16:9 PNG)', '6-Section Character Sheet (16:9 PNG)'),
     });
   };
 
@@ -534,7 +623,7 @@ export function TemplatesModal({
     } catch (err) {
       if (!mountedRef.current || editorSessionRef.current !== uploadSession) return;
       setPreviewUploadError(
-        err instanceof Error ? err.message : 'Không thể tải tệp xem trước.',
+        err instanceof Error ? err.message : t('Không thể tải tệp xem trước.', 'Unable to upload preview file.'),
       );
     } finally {
       if (mountedRef.current && editorSessionRef.current === uploadSession) {
@@ -597,16 +686,19 @@ export function TemplatesModal({
               editorDraft.sampleCharacterRole.trim() ||
               existingSample?.roleSummary ||
               editorDraft.description.trim() ||
-              'Công thức nhân vật tùy chỉnh',
+              t('Công thức nhân vật tùy chỉnh', 'Custom character recipe'),
             visualAppearance:
               editorDraft.sampleCharacterAppearance.trim() ||
               existingSample?.visualAppearance ||
-              'Khóa nhận diện khuôn mặt, kiểu tóc, bảng màu và trang phục',
+              t(
+                'Khóa nhận diện khuôn mặt, kiểu tóc, bảng màu và trang phục',
+                'Locks face identity, hairstyle, color palette, and wardrobe',
+              ),
             colorPalette: existingSample?.colorPalette ?? ['#356BE6', '#F59E0B', '#1E293B', '#E2E8F0', '#F8FAFC'],
             outputFormat:
               editorDraft.sampleCharacterFormat.trim() ||
               existingSample?.outputFormat ||
-              'Bảng Character Sheet 6 khu vực (16:9 PNG)',
+              t('Bảng Character Sheet 6 khu vực (16:9 PNG)', '6-Section Character Sheet (16:9 PNG)'),
             preview:
               previewForSample ??
               (resetPreview ? undefined : existingSample?.preview) ??
@@ -616,7 +708,10 @@ export function TemplatesModal({
                 nodes: nodesForSample,
               }),
             outputNodeId: existingSample?.outputNodeId,
-            highlights: existingSample?.highlights ?? ['Khóa khuôn mặt & trang phục', 'Có mẫu nhân vật đầu ra'],
+            highlights: existingSample?.highlights ?? [
+              t('Khóa khuôn mặt & trang phục', 'Locks face & wardrobe'),
+              t('Có mẫu nhân vật đầu ra', 'Includes sample character output'),
+            ],
           },
         },
         previewForSample,
@@ -683,12 +778,42 @@ export function TemplatesModal({
           };
           updates.nodes = syncedNodes;
         }
+      } else if (!editorDraft.useCurrentCanvasGraph && !trimmedPromptTemplate && existingTpl && (existingTpl.promptTemplate ?? '').trim()) {
+        const previousPrompt = (existingTpl.promptTemplate ?? '').trim();
+        const existingNodes = existingTpl.nodes ?? [];
+        const promptIndices = existingNodes
+          .map((n, idx) => (n.data.kind === 'prompt' ? idx : -1))
+          .filter((idx) => idx >= 0);
+        if (promptIndices.length > 0) {
+          const targetIdx = promptIndices.length === 1
+            ? promptIndices[0]
+            : promptIndices.find((idx) => (existingNodes[idx].data.config?.prompt ?? '').trim() === previousPrompt);
+          if (targetIdx !== undefined) {
+            const syncedNodes: FlowNode[] = JSON.parse(JSON.stringify(existingNodes));
+            syncedNodes[targetIdx] = {
+              ...syncedNodes[targetIdx],
+              data: {
+                ...syncedNodes[targetIdx].data,
+                config: {
+                  ...(syncedNodes[targetIdx].data.config || {}),
+                  prompt: '',
+                },
+              },
+            };
+            updates.nodes = syncedNodes;
+          }
+        }
       }
 
       const applyEditorUpdate = (finalUpdates: Partial<WorkflowTemplate>) => {
         const updated = updateCustomTemplate(editorDraft.id!, finalUpdates);
         if (!updated) {
-          showFeedback('Không thể cập nhật template: bộ nhớ cục bộ đã đầy hoặc lỗi lưu trữ.');
+          showFeedback(
+            t(
+              'Không thể cập nhật template: bộ nhớ cục bộ đã đầy hoặc lỗi lưu trữ.',
+              'Unable to update template: local storage is full or unavailable.',
+            ),
+          );
           return;
         }
         const keptSrc = finalUpdates.preview?.src;
@@ -697,19 +822,44 @@ export function TemplatesModal({
         }
         tempUploadedPreviewsRef.current = [];
         editorSessionRef.current += 1;
-        reload(updated.id);
-        showFeedback(`Đã cập nhật template “${updated.title}”.`);
+        const nextCat =
+          selectedCategory === 'all' || selectedCategory === 'custom' || selectedCategory === updated.templateKind
+            ? selectedCategory
+            : 'custom';
+        if (nextCat !== selectedCategory) setSelectedCategory(nextCat);
+        setSearch('');
+        reload(updated.id, nextCat, '');
+        const hasUploadNode = updated.nodes.some((n) => n.data.kind === 'uploadImage' && !n.data.config?.mediaId);
+        showFeedback(
+          hasUploadNode
+            ? t(
+                'Đã cập nhật “{title}” (lưu ý: node ảnh tải lên cần chọn lại ảnh khi nạp sang dự án khác).',
+                'Updated "{title}" (note: uploaded image nodes need to be re-selected when loaded into another project).',
+                { title: updated.title },
+              )
+            : t('Đã cập nhật template “{title}”.', 'Updated template "{title}".', { title: updated.title }),
+        );
         setEditorDirty(false);
         setEditorDraft(null);
       };
 
       if (editorDraft.useCurrentCanvasGraph && currentNodes.length > 0) {
         setConfirmSpec({
-          title: 'Ghi đè cấu trúc template?',
-          description: `Thay thế toàn bộ node và dây nối của template “${editorDraft.title.trim()}” bằng canvas hiện tại.`,
-          metaChips: [`${currentNodes.length} node`, `${currentEdges.length} dây nối`],
-          hint: 'Không thể hoàn tác thay đổi cấu trúc bên trong template này.',
-          confirmLabel: 'Cập nhật template',
+          title: t('Ghi đè cấu trúc template?', 'Overwrite template structure?'),
+          description: t(
+            'Thay thế toàn bộ node và dây nối của template “{title}” bằng canvas hiện tại.',
+            'Replace all nodes and connections in template "{title}" with the current canvas.',
+            { title: editorDraft.title.trim() },
+          ),
+          metaChips: [
+            t('{count} node', '{count} nodes', { count: currentNodes.length }),
+            t('{count} dây nối', '{count} edges', { count: currentEdges.length }),
+          ],
+          hint: t(
+            'Không thể hoàn tác thay đổi cấu trúc bên trong template này.',
+            'Structural changes inside this template cannot be undone.',
+          ),
+          confirmLabel: t('Cập nhật template', 'Update template'),
           tone: 'warning',
           onConfirm: () => {
             applyEditorUpdate({
@@ -784,7 +934,7 @@ export function TemplatesModal({
             seconds: STANDARD_FLOW_RECOMMENDED_SECONDS,
             maxSeconds: STANDARD_FLOW_MAX_DURATION_SECONDS,
             extended: false as const,
-            label: `Chuẩn Flow (${STANDARD_FLOW_RECOMMENDED_SECONDS}s)`,
+            label: t('Chuẩn Flow ({sec}s)', 'Flow Standard ({sec}s)', { sec: STANDARD_FLOW_RECOMMENDED_SECONDS }),
           }
         : undefined;
     const createdDurationFormula =
@@ -796,7 +946,7 @@ export function TemplatesModal({
     try {
       created = saveCustomTemplate({
         title: editorDraft.title.trim(),
-        description: editorDraft.description.trim() || 'Template do người dùng tự tạo',
+        description: editorDraft.description.trim() || t('Template do người dùng tự tạo', 'User-created custom template'),
         category: editorDraft.category,
         templateKind: editorDraft.templateKind,
         tags: tags.length > 0 ? tags : ['Custom'],
@@ -816,8 +966,8 @@ export function TemplatesModal({
         err instanceof Error && (err.name === 'QuotaExceededError' || /quota/i.test(err.message));
       showFeedback(
         isQuota
-          ? 'Không thể lưu template: bộ nhớ cục bộ đã đầy.'
-          : 'Không thể lưu template mới.',
+          ? t('Không thể lưu template: bộ nhớ cục bộ đã đầy.', 'Unable to save template: local storage is full.')
+          : t('Không thể lưu template mới.', 'Unable to save new template.'),
       );
       return;
     }
@@ -828,13 +978,21 @@ export function TemplatesModal({
     tempUploadedPreviewsRef.current = [];
     editorSessionRef.current += 1;
 
-    reload(created.id);
-    if (selectedCategory === created.templateKind) {
-      setSelectedCategory(created.templateKind);
-    } else {
-      setSelectedCategory('custom');
-    }
-    showFeedback(`Đã tạo template mới “${created.title}”.`);
+    const nextCat: TemplateFilterCategory =
+      selectedCategory === created.templateKind ? created.templateKind : 'custom';
+    setSearch('');
+    setSelectedCategory(nextCat);
+    reload(created.id, nextCat, '');
+    const hasUploadNode = created.nodes.some((n) => n.data.kind === 'uploadImage' && !n.data.config?.mediaId);
+    showFeedback(
+      hasUploadNode
+        ? t(
+            'Đã tạo template “{title}” (lưu ý: node ảnh tải lên cần chọn lại ảnh khi nạp sang dự án khác).',
+            'Created template "{title}" (note: uploaded image nodes need to be re-selected when loaded into another project).',
+            { title: created.title },
+          )
+        : t('Đã tạo template mới “{title}”.', 'Created new template "{title}".', { title: created.title }),
+    );
     setEditorDirty(false);
     setEditorDraft(null);
   };
@@ -842,31 +1000,49 @@ export function TemplatesModal({
   const handleCloneTemplate = (tpl: WorkflowTemplate) => {
     try {
       const cloned = cloneAsCustomTemplate(tpl);
-      reload(cloned.id);
+      setSearch('');
       setSelectedCategory('custom');
-      showFeedback(`Đã nhân bản “${tpl.title}” thành “${cloned.title}”.`);
+      reload(cloned.id, 'custom', '');
+      showFeedback(
+        t('Đã nhân bản “{src}” thành “{dst}”.', 'Cloned "{src}" as "{dst}".', {
+          src: tpl.title,
+          dst: cloned.title,
+        }),
+      );
     } catch (err) {
       const isQuota =
         err instanceof Error && (err.name === 'QuotaExceededError' || /quota/i.test(err.message));
       showFeedback(
         isQuota
-          ? 'Không thể nhân bản template: bộ nhớ cục bộ đã đầy.'
-          : 'Không thể nhân bản template.',
+          ? t('Không thể nhân bản template: bộ nhớ cục bộ đã đầy.', 'Unable to clone template: local storage is full.')
+          : t('Không thể nhân bản template.', 'Unable to clone template.'),
       );
     }
   };
 
   const handleSyncCurrentCanvasIntoTemplate = (tpl: WorkflowTemplate) => {
     if (currentNodes.length === 0) {
-      showFeedback('Canvas hiện tại đang trống, không thể ghi đè.');
+      showFeedback(
+        t('Canvas hiện tại đang trống, không thể ghi đè.', 'Current canvas is empty and cannot overwrite the template.'),
+      );
       return;
     }
     setConfirmSpec({
-      title: 'Ghi đè nội dung template?',
-      description: `Ghi đè nội dung template “${tpl.title}” bằng bố cục canvas hiện tại.`,
-      metaChips: [`${currentNodes.length} node`, `${currentEdges.length} dây nối`],
-      hint: 'Dữ liệu template trước đó sẽ không thể khôi phục bằng Ctrl+Z.',
-      confirmLabel: 'Ghi đè template',
+      title: t('Ghi đè nội dung template?', 'Overwrite template contents?'),
+      description: t(
+        'Ghi đè nội dung template “{title}” bằng bố cục canvas hiện tại.',
+        'Overwrite template "{title}" with the current canvas layout.',
+        { title: tpl.title },
+      ),
+      metaChips: [
+        t('{count} node', '{count} nodes', { count: currentNodes.length }),
+        t('{count} dây nối', '{count} edges', { count: currentEdges.length }),
+      ],
+      hint: t(
+        'Dữ liệu template trước đó sẽ không thể khôi phục bằng Ctrl+Z.',
+        'Previous template data cannot be restored with Ctrl+Z.',
+      ),
+      confirmLabel: t('Ghi đè template', 'Overwrite template'),
       tone: 'warning',
       onConfirm: () => {
         const updated = updateCustomTemplate(tpl.id, {
@@ -875,9 +1051,20 @@ export function TemplatesModal({
         });
         if (updated) {
           reload(updated.id);
-          showFeedback(`Đã đồng bộ ${currentNodes.length} nodes từ Canvas vào “${updated.title}”.`);
+          showFeedback(
+            t(
+              'Đã đồng bộ {count} nodes từ Canvas vào “{title}”.',
+              'Synced {count} nodes from Canvas into "{title}".',
+              { count: currentNodes.length, title: updated.title },
+            ),
+          );
         } else {
-          showFeedback('Không thể đồng bộ vào template: bộ nhớ cục bộ đã đầy hoặc lỗi lưu trữ.');
+          showFeedback(
+            t(
+              'Không thể đồng bộ vào template: bộ nhớ cục bộ đã đầy hoặc lỗi lưu trữ.',
+              'Unable to sync into template: local storage is full or unavailable.',
+            ),
+          );
         }
       },
     });
@@ -902,9 +1089,13 @@ export function TemplatesModal({
       link.click();
       document.body.removeChild(link);
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showFeedback(`Đã xuất mẫu “${tpl.title}” (.flowtemplate.json).`);
+      showFeedback(
+        t('Đã xuất mẫu “{title}” (.flowtemplate.json).', 'Exported template "{title}" (.flowtemplate.json).', {
+          title: tpl.title,
+        }),
+      );
     } catch {
-      showFeedback('Không thể xuất tệp mẫu.');
+      showFeedback(t('Không thể xuất tệp mẫu.', 'Unable to export template file.'));
     }
   };
 
@@ -915,12 +1106,19 @@ export function TemplatesModal({
     try {
       const text = await file.text();
       const imported = importTemplateFromBundleJson(text);
+      setSearch('');
       setSelectedCategory('custom');
-      reload(imported.id, 'custom');
-      showFeedback(`Đã nhập mẫu “${imported.title}” vào mục Của tôi.`);
+      reload(imported.id, 'custom', '');
+      showFeedback(
+        t('Đã nhập mẫu “{title}” vào mục Của tôi.', 'Imported template "{title}" into Mine.', {
+          title: imported.title,
+        }),
+      );
     } catch (err) {
       showFeedback(
-        err instanceof Error ? err.message : 'Tệp mẫu không hợp lệ (.flowtemplate.json).',
+        err instanceof Error
+          ? err.message
+          : t('Tệp mẫu không hợp lệ (.flowtemplate.json).', 'Invalid template file (.flowtemplate.json).'),
       );
     }
   };
@@ -964,6 +1162,20 @@ export function TemplatesModal({
     }
   };
 
+  const localizedVarGroups = useMemo(() => getVideoTemplateVarGroups(lang), [lang]);
+  const localizedVariables = useMemo(() => getVideoTemplateVariables(lang), [lang]);
+  const localizedFlowSlots = useMemo(() => getGoogleFlowExtendedSlots(lang), [lang]);
+  const localizedVarsByGroup = useMemo(
+    () =>
+      new Map(
+        localizedVarGroups.map((group) => [
+          group.id,
+          localizedVariables.filter((v) => v.group === group.id),
+        ]),
+      ),
+    [localizedVarGroups, localizedVariables],
+  );
+
   // Tối ưu hiệu năng: chỉ tính metadata thẻ một lần khi danh sách templates thay đổi,
   // tuyệt đối không gọi resolveTemplateWithVariables (JSON.parse/stringify) cho 16 thẻ mỗi phím gõ.
   const templateCardMeta = useMemo(() => {
@@ -985,13 +1197,13 @@ export function TemplatesModal({
           : tpl.sample.thumbnail
         : (tpl.preview ?? defaultPreviewForTemplate(tpl));
       map.set(tpl.id, {
-        badge: templateBadgeMeta(tpl),
+        badge: templateBadgeMeta(tpl, lang),
         varCount: extractTemplateVariables(tpl).length,
         preview,
       });
     }
     return map;
-  }, [templates]);
+  }, [templates, lang]);
 
   const selectedTemplateVars = useMemo(
     () => (rawSelectedTpl ? extractTemplateVariables(rawSelectedTpl) : []),
@@ -1009,9 +1221,9 @@ export function TemplatesModal({
   const selectedTpl = useMemo(
     () =>
       rawSelectedTpl
-        ? resolveTemplateWithVariables(rawSelectedTpl, deferredVarValues, deferredQuickBrief, extendedValues, lockedSlots)
+        ? resolveTemplateWithVariables(rawSelectedTpl, deferredVarValues, deferredQuickBrief, undefined, lockedSlots)
         : null,
-    [rawSelectedTpl, deferredVarValues, deferredQuickBrief, extendedValues, lockedSlots],
+    [rawSelectedTpl, deferredVarValues, deferredQuickBrief, lockedSlots],
   );
 
   const resolveSelectedTplLive = (): WorkflowTemplate | null =>
@@ -1041,19 +1253,20 @@ export function TemplatesModal({
   const ratioDefault = rawSelectedTpl?.defaultValues?.['tỷ_lệ'] ?? '';
   const durationDefault = rawSelectedTpl?.defaultValues?.['thời_lượng'] ?? '';
   const ratioError = (touchedVars['tỷ_lệ'] || (rawRatioVal.trim() !== '' && rawRatioVal !== ratioDefault))
-    ? validateTemplateAspectRatio(rawRatioVal)
+    ? validateTemplateAspectRatio(rawRatioVal, lang)
     : null;
   const durationError = (touchedVars['thời_lượng'] || (rawDurationVal.trim() !== '' && rawDurationVal !== durationDefault))
     ? validateTemplateDuration(
         rawDurationVal,
         isSelectedVideoSample ? { maxSeconds: STANDARD_FLOW_MAX_DURATION_SECONDS } : undefined,
+        lang,
       )
     : null;
   const hasValidationError = Boolean(ratioError || durationError);
   const validationAnnouncement = [ratioError, durationError].filter(Boolean).join(' ');
   const activeWorkflowFormulaLabel = useMemo(
-    () => (rawSelectedTpl ? formatDynamicWorkflowFormula(rawSelectedTpl, rawDurationVal) : ''),
-    [rawSelectedTpl, rawDurationVal],
+    () => (rawSelectedTpl ? formatDynamicWorkflowFormula(rawSelectedTpl, rawDurationVal, lang) : ''),
+    [rawSelectedTpl, rawDurationVal, lang],
   );
 
   const selectedPreview = useMemo(
@@ -1069,13 +1282,20 @@ export function TemplatesModal({
   }, [selectedPreview]);
 
   const visibleVariables = useMemo(() => {
-    if (varGroupFilter === 'all') return VIDEO_TEMPLATE_VARIABLES;
-    return VIDEO_TEMPLATE_VARIABLES.filter((v) => v.group === varGroupFilter);
-  }, [varGroupFilter]);
+    if (varGroupFilter === 'all') return localizedVariables;
+    return localizedVariables.filter((v) => v.group === varGroupFilter);
+  }, [varGroupFilter, localizedVariables]);
 
   const handleSendToDirector = () => {
     if (!rawSelectedTpl || locked || hasValidationError) return;
-    const prompt = buildDirectorPromptFromTemplate(rawSelectedTpl, varValues, quickBrief, extendedValues, lockedSlots);
+    const prompt = buildDirectorPromptFromTemplate(
+      rawSelectedTpl,
+      varValues,
+      quickBrief,
+      extendedValues,
+      lockedSlots,
+      lang,
+    );
     window.dispatchEvent(
       new CustomEvent('flowgraph:director-prompt', {
         detail: { prompt, autoSend: false },
@@ -1090,24 +1310,26 @@ export function TemplatesModal({
     rawSelectedTpl &&
     (rawSelectedTpl.templateKind === 'character' || rawSelectedTpl.blueprintSections?.length),
   );
-  const blueprintSections =
+  const rawBlueprintSections =
     rawSelectedTpl?.blueprintSections ??
     (rawSelectedTpl?.category === 'custom' && rawSelectedTpl.templateKind === 'character'
-      ? CHARACTER_SHEET_BLUEPRINT_SECTIONS
+      ? getCharacterSheetBlueprintSections(lang)
       : []);
+  const blueprintSections = localizeBlueprintSections(rawBlueprintSections, lang);
   const showQuickRatio =
     (!isCharacterTpl || selectedTemplateVars.includes('tỷ_lệ')) &&
     (hasAspectNodes || selectedTemplateVars.includes('tỷ_lệ'));
   const showQuickDuration = hasVideoNodes && !isCharacterTpl && !isSelectedWorkflow;
-  const videoDurationLabel =
-    rawSelectedTpl?.durationSpec?.label ?? `Chuẩn Flow (${STANDARD_FLOW_RECOMMENDED_SECONDS}s)`;
-  const selectedBadge = rawSelectedTpl ? templateBadgeMeta(rawSelectedTpl) : null;
+  const videoDurationLabel = rawSelectedTpl
+    ? formatVideoDurationBadge(rawSelectedTpl, lang)
+    : t('Chuẩn Flow ({sec}s)', 'Flow Standard ({sec}s)', { sec: STANDARD_FLOW_RECOMMENDED_SECONDS });
+  const selectedBadge = rawSelectedTpl ? templateBadgeMeta(rawSelectedTpl, lang) : null;
 
   const editorEffectivePreview = editorDraft
     ? (editorDraft.preview ??
       defaultPreviewForTemplate({
         templateKind: editorDraft.templateKind,
-        title: editorDraft.title || 'Mẫu mới',
+        title: editorDraft.title || t('Mẫu mới', 'New template'),
         nodes: currentNodes,
       }))
     : null;
@@ -1127,14 +1349,14 @@ export function TemplatesModal({
             <div className="tpl-modal-icon" aria-hidden="true">
               <LayoutTemplate size={18} />
             </div>
-            <h2>THƯ VIỆN</h2>
+            <h2>{t('THƯ VIỆN', 'LIBRARY')}</h2>
           </div>
 
           <div className="tpl-header-actions">
             <div
               className="lib-tablist"
               role="tablist"
-              aria-label="Mục thư viện"
+              aria-label={t('Mục thư viện', 'Library sections')}
               onKeyDown={handleTabListKeyDown}
             >
               <button
@@ -1147,7 +1369,7 @@ export function TemplatesModal({
                 className="lib-tab"
                 onClick={() => switchLibraryTab('templates')}
               >
-                <LayoutTemplate size={14} aria-hidden="true" /> Mẫu quy trình
+                <LayoutTemplate size={14} aria-hidden="true" /> {t('Mẫu quy trình', 'Templates')}
               </button>
               <button
                 ref={skillsTabRef}
@@ -1159,7 +1381,7 @@ export function TemplatesModal({
                 className="lib-tab"
                 onClick={() => switchLibraryTab('skills')}
               >
-                <Sparkles size={14} aria-hidden="true" /> Kỹ năng AI
+                <Sparkles size={14} aria-hidden="true" /> {t('Kỹ năng AI', 'AI Skills')}
               </button>
             </div>
 
@@ -1167,19 +1389,13 @@ export function TemplatesModal({
               type="button"
               className="fg-icon-btn close-modal-btn"
               onClick={onClose}
-              title="Đóng"
-              aria-label="Đóng Templates Library"
+              title={t('Đóng', 'Close')}
+              aria-label={t('Đóng Templates Library', 'Close Templates Library')}
             >
               <X size={16} aria-hidden="true" />
             </button>
           </div>
         </div>
-
-        {feedback && (
-          <div className="tpl-feedback-toast" role="status">
-            <span>{feedback}</span>
-          </div>
-        )}
 
         {activeTab === 'skills' ? (
           <div className="lib-tabpanel" role="tabpanel" aria-labelledby="lib-tab-skills">
@@ -1194,8 +1410,11 @@ export function TemplatesModal({
                 <input
                   ref={searchRef}
                   id="templates-search-input"
-                  aria-label="Tìm kiếm mẫu workflow"
-                  placeholder="Tìm mẫu Nhân vật, Video mẫu hoặc Quy trình (Veo, Nano Banana, Watermark)..."
+                  aria-label={t('Tìm kiếm mẫu workflow', 'Search workflow templates')}
+                  placeholder={t(
+                    'Tìm mẫu Nhân vật, Video mẫu hoặc Quy trình (Veo, Nano Banana, Watermark)...',
+                    'Search Characters, Video Clips, or Workflows (Veo, Nano Banana, Watermark)...',
+                  )}
                   value={search}
                   style={search ? { paddingRight: 34 } : undefined}
                   onChange={(e) => handleSearchChange(e.target.value)}
@@ -1204,8 +1423,8 @@ export function TemplatesModal({
                   <button
                     type="button"
                     className="tpl-search-clear-btn"
-                    aria-label="Xóa tìm kiếm mẫu"
-                    title="Xóa tìm kiếm"
+                    aria-label={t('Xóa tìm kiếm mẫu', 'Clear template search')}
+                    title={t('Xóa tìm kiếm', 'Clear search')}
                     onClick={() => {
                       handleSearchChange('');
                       searchRef.current?.focus();
@@ -1216,14 +1435,14 @@ export function TemplatesModal({
                 )}
               </div>
 
-              <div className="tpl-category-filters" role="group" aria-label="Lọc danh mục mẫu">
+              <div className="tpl-category-filters" role="group" aria-label={t('Lọc danh mục mẫu', 'Filter template categories')}>
                 <button
                   type="button"
                   className={`tpl-cat-btn ${selectedCategory === 'all' ? 'active' : ''}`}
                   aria-pressed={selectedCategory === 'all'}
                   onClick={() => handleCategoryChange('all')}
                 >
-                  <Compass size={13} aria-hidden="true" /> Tất cả ({templates.length})
+                  <Compass size={13} aria-hidden="true" /> {t('Tất cả ({count})', 'All ({count})', { count: templates.length })}
                 </button>
                 <button
                   type="button"
@@ -1231,7 +1450,7 @@ export function TemplatesModal({
                   aria-pressed={selectedCategory === 'character'}
                   onClick={() => handleCategoryChange('character')}
                 >
-                  <UserRound size={13} aria-hidden="true" /> Nhân vật ({counts.character})
+                  <UserRound size={13} aria-hidden="true" /> {t('Nhân vật ({count})', 'Characters ({count})', { count: counts.character })}
                 </button>
                 <button
                   type="button"
@@ -1239,7 +1458,7 @@ export function TemplatesModal({
                   aria-pressed={selectedCategory === 'video'}
                   onClick={() => handleCategoryChange('video')}
                 >
-                  <Film size={13} aria-hidden="true" /> Video mẫu ({counts.video})
+                  <Film size={13} aria-hidden="true" /> {t('Video mẫu ({count})', 'Video Clips ({count})', { count: counts.video })}
                 </button>
                 <button
                   type="button"
@@ -1247,7 +1466,7 @@ export function TemplatesModal({
                   aria-pressed={selectedCategory === 'workflow'}
                   onClick={() => handleCategoryChange('workflow')}
                 >
-                  <Layers size={13} aria-hidden="true" /> Quy trình ({counts.workflow})
+                  <Layers size={13} aria-hidden="true" /> {t('Quy trình ({count})', 'Workflows ({count})', { count: counts.workflow })}
                 </button>
                 <button
                   type="button"
@@ -1255,7 +1474,7 @@ export function TemplatesModal({
                   aria-pressed={selectedCategory === 'custom'}
                   onClick={() => handleCategoryChange('custom')}
                 >
-                  <Zap size={13} aria-hidden="true" /> Của tôi ({counts.custom})
+                  <Zap size={13} aria-hidden="true" /> {t('Của tôi ({count})', 'Mine ({count})', { count: counts.custom })}
                 </button>
               </div>
 
@@ -1264,8 +1483,9 @@ export function TemplatesModal({
                   ref={importInputRef}
                   type="file"
                   accept=".json,.flowtemplate.json"
+                  tabIndex={-1}
                   className="tpl-sr-only"
-                  aria-label="Nhập mẫu từ tệp JSON"
+                  aria-label={t('Nhập mẫu từ tệp JSON', 'Import template from JSON file')}
                   onChange={(e) => void handleImportTemplateFile(e)}
                 />
                 <button
@@ -1273,18 +1493,21 @@ export function TemplatesModal({
                   className="fg-btn tpl-import-btn"
                   onClick={() => importInputRef.current?.click()}
                   disabled={locked}
-                  title="Nhập mẫu đã chia sẻ (.flowtemplate.json)"
+                  title={t('Nhập mẫu đã chia sẻ (.flowtemplate.json)', 'Import shared template (.flowtemplate.json)')}
                 >
-                  <FileUp size={13} aria-hidden="true" /> Nhập
+                  <FileUp size={13} aria-hidden="true" /> {t('Nhập', 'Import')}
                 </button>
                 <button
                   type="button"
                   className="fg-btn tpl-create-btn"
                   onClick={() => handleOpenCreateDialog(false)}
                   disabled={locked}
-                  title="Tạo mới công thức Nhân vật, Video mẫu hoặc Quy trình tùy chỉnh"
+                  title={t(
+                    'Tạo mới công thức Nhân vật, Video mẫu hoặc Quy trình tùy chỉnh',
+                    'Create a custom Character, Video Clip, or Workflow template',
+                  )}
                 >
-                  <Plus size={14} aria-hidden="true" /> Tạo mẫu
+                  <Plus size={14} aria-hidden="true" /> {t('Tạo mẫu', 'New template')}
                 </button>
                 <button
                   type="button"
@@ -1293,11 +1516,17 @@ export function TemplatesModal({
                   disabled={locked || currentNodes.length === 0}
                   title={
                     currentNodes.length === 0
-                      ? 'Canvas đang trống — hãy dựng ít nhất 1 node để lưu thành mẫu'
-                      : 'Lưu toàn bộ graph trên Canvas hiện tại thành template'
+                      ? t(
+                          'Canvas đang trống — hãy dựng ít nhất 1 node để lưu thành mẫu',
+                          'Canvas is empty — add at least 1 node to save as a template',
+                        )
+                      : t(
+                          'Lưu toàn bộ graph trên Canvas hiện tại thành template',
+                          'Save the entire current Canvas graph as a template',
+                        )
                   }
                 >
-                  <BookmarkCheck size={14} aria-hidden="true" /> Lưu canvas thành mẫu
+                  <BookmarkCheck size={14} aria-hidden="true" /> {t('Lưu canvas thành mẫu', 'Save canvas as template')}
                 </button>
               </div>
             </div>
@@ -1308,11 +1537,21 @@ export function TemplatesModal({
                 {filtered.length === 0 ? (
                   <div className="tpl-empty-showcase">
                     <BookmarkPlus size={44} color="var(--muted)" aria-hidden="true" />
-                    <strong>{templates.length === 0 ? 'Chưa có mẫu nào' : 'Không tìm thấy mẫu phù hợp'}</strong>
+                    <strong>
+                      {templates.length === 0
+                        ? t('Chưa có mẫu nào', 'No templates yet')
+                        : t('Không tìm thấy mẫu phù hợp', 'No matching templates found')}
+                    </strong>
                     <span>
                       {templates.length === 0
-                        ? 'Tạo mẫu mới hoặc lưu workflow đang mở trên Canvas để bắt đầu bộ mẫu riêng của bạn.'
-                        : 'Thử từ khóa khác hoặc tạo mẫu mới từ canvas.'}
+                        ? t(
+                            'Tạo mẫu mới hoặc lưu workflow đang mở trên Canvas để bắt đầu bộ mẫu riêng của bạn.',
+                            'Create a new template or save the open Canvas workflow to start your own collection.',
+                          )
+                        : t(
+                            'Thử từ khóa khác hoặc tạo mẫu mới từ canvas.',
+                            'Try another keyword or create a new template from the canvas.',
+                          )}
                     </span>
                     <div style={{ display: 'inline-flex', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' }}>
                       <button
@@ -1321,7 +1560,7 @@ export function TemplatesModal({
                         onClick={() => handleOpenCreateDialog(false)}
                         disabled={locked}
                       >
-                        <Plus size={14} aria-hidden="true" /> Tạo mẫu mới
+                        <Plus size={14} aria-hidden="true" /> {t('Tạo mẫu mới', 'Create new template')}
                       </button>
                       {currentNodes.length > 0 && (
                         <button
@@ -1330,7 +1569,7 @@ export function TemplatesModal({
                           onClick={() => handleOpenCreateDialog(true)}
                           disabled={locked}
                         >
-                          <BookmarkCheck size={14} aria-hidden="true" /> Lưu canvas thành mẫu
+                          <BookmarkCheck size={14} aria-hidden="true" /> {t('Lưu canvas thành mẫu', 'Save canvas as template')}
                         </button>
                       )}
                     </div>
@@ -1339,7 +1578,7 @@ export function TemplatesModal({
                   filtered.map((rawTpl) => {
                     const isSelected = rawSelectedTpl?.id === rawTpl.id;
                     const cardMeta = templateCardMeta.get(rawTpl.id);
-                    const badge = cardMeta?.badge ?? templateBadgeMeta(rawTpl);
+                    const badge = cardMeta?.badge ?? templateBadgeMeta(rawTpl, lang);
                     const cardVarCount = cardMeta?.varCount ?? 0;
                     const cardPreview = cardMeta?.preview ?? rawTpl.preview ?? defaultPreviewForTemplate(rawTpl);
                     return (
@@ -1354,28 +1593,38 @@ export function TemplatesModal({
                           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
                             <span className={`tpl-badge ${badge.className}`}>{badge.label}</span>
                             {rawTpl.category === 'custom' && rawTpl.templateKind && (
-                              <span className="tpl-badge custom">CỦA TÔI</span>
+                              <span className="tpl-badge custom">{t('CỦA TÔI', 'MINE')}</span>
                             )}
                             {rawTpl.templateKind === 'character' ? (
                               <span className="tpl-var-count-badge">
-                                {rawTpl.sampleCharacterOutput ? 'Có mẫu đầu ra' : '6 khu vực'}
+                                {rawTpl.sampleCharacterOutput
+                                  ? t('Có mẫu đầu ra', 'Sample output')
+                                  : t('6 khu vực', '6 sections')}
                               </span>
                             ) : rawTpl.templateKind === 'video' ? (
                               <span className="tpl-duration-badge">
-                                {rawTpl.durationSpec?.label ?? `Chuẩn Flow (${STANDARD_FLOW_RECOMMENDED_SECONDS}s)`}
+                                {formatVideoDurationBadge(rawTpl, lang)}
                               </span>
                             ) : rawTpl.durationFormula ? (
                               <span className="tpl-duration-badge">
                                 {rawTpl.durationFormula.totalSeconds > 0
-                                  ? `${rawTpl.durationFormula.shotCount} cảnh · ${rawTpl.durationFormula.totalSeconds}s`
-                                  : 'Tùy biến nhanh'}
+                                  ? t('{shots} cảnh · {total}s', '{shots} scenes · {total}s', {
+                                      shots: rawTpl.durationFormula.shotCount,
+                                      total: rawTpl.durationFormula.totalSeconds,
+                                    })
+                                  : t('Tùy biến nhanh', 'Quick customize')}
                               </span>
                             ) : cardVarCount > 0 ? (
-                              <span className="tpl-var-count-badge">{cardVarCount} biến</span>
+                              <span className="tpl-var-count-badge">
+                                {t('{count} biến', '{count} vars', { count: cardVarCount })}
+                              </span>
                             ) : null}
                           </div>
                           <span className="tpl-node-count">
-                            {rawTpl.nodes.length} node · {rawTpl.edges.length} dây nối
+                            {t('{nodes} node · {edges} dây nối', '{nodes} nodes · {edges} edges', {
+                              nodes: rawTpl.nodes.length,
+                              edges: rawTpl.edges.length,
+                            })}
                           </span>
                         </div>
 
@@ -1399,15 +1648,15 @@ export function TemplatesModal({
                             className="tpl-card-sample-caption"
                             title={`${rawTpl.sampleCharacterOutput.characterName} — ${rawTpl.sampleCharacterOutput.outputFormat}`}
                           >
-                            <strong>Mẫu đầu ra:</strong> {rawTpl.sampleCharacterOutput.characterName}
+                            <strong>{t('Mẫu đầu ra:', 'Sample output:')}</strong> {rawTpl.sampleCharacterOutput.characterName}
                           </div>
                         )}
 
                         {rawTpl.tags.length > 0 && (
                           <div className="tpl-card-showcase-tags">
-                            {rawTpl.tags.slice(0, 3).map((t) => (
-                              <span key={t} className="tpl-tag-pill">
-                                #{t}
+                            {rawTpl.tags.slice(0, 3).map((tag) => (
+                              <span key={tag} className="tpl-tag-pill">
+                                #{tag}
                               </span>
                             ))}
                           </div>
@@ -1423,7 +1672,7 @@ export function TemplatesModal({
                               setMobileInspectorOpen(true);
                             }}
                           >
-                            Chi tiết
+                            {t('Chi tiết', 'Details')}
                           </button>
                           <button
                             type="button"
@@ -1437,7 +1686,7 @@ export function TemplatesModal({
                             }}
                             disabled={locked || (isSelected && hasValidationError)}
                           >
-                            <Layers size={13} aria-hidden="true" /> Dùng mẫu
+                            <Layers size={13} aria-hidden="true" /> {t('Dùng mẫu', 'Use template')}
                           </button>
                         </div>
                       </div>
@@ -1456,7 +1705,7 @@ export function TemplatesModal({
                         className="fg-btn tpl-btn-compact tpl-mobile-back-btn"
                         onClick={() => setMobileInspectorOpen(false)}
                       >
-                        <ArrowLeft size={13} aria-hidden="true" /> Danh sách mẫu
+                        <ArrowLeft size={13} aria-hidden="true" /> {t('Danh sách mẫu', 'Template list')}
                       </button>
                       <div className="tpl-inspector-head-row" style={{ flexWrap: 'wrap' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
@@ -1467,13 +1716,17 @@ export function TemplatesModal({
                           )}
                           {isCharacterTpl ? (
                             <span className="tpl-var-count-badge">
-                              {blueprintSections.length > 0 ? 'Bảng 6 khu vực · Có mẫu đầu ra' : 'Nhân vật đồng nhất · Có mẫu đầu ra'}
+                              {blueprintSections.length > 0
+                                ? t('Bảng 6 khu vực · Có mẫu đầu ra', '6-section sheet · Sample output')
+                                : t('Nhân vật đồng nhất · Có mẫu đầu ra', 'Consistent character · Sample output')}
                             </span>
                           ) : isSelectedVideoSample ? (
                             <span className="tpl-duration-badge">
-                              {/không extend/i.test(videoDurationLabel)
-                                ? videoDurationLabel
-                                : `${videoDurationLabel} · Không extend`}
+                              {lang === 'en'
+                                ? `${videoDurationLabel} · No extend`
+                                : /không extend/i.test(videoDurationLabel)
+                                  ? videoDurationLabel
+                                  : `${videoDurationLabel} · Không extend`}
                             </span>
                           ) : isSelectedWorkflow ? (
                             <span className="tpl-duration-badge">
@@ -1481,7 +1734,9 @@ export function TemplatesModal({
                             </span>
                           ) : selectedTemplateVars.length > 0 ? (
                             <span className="tpl-var-count-badge">
-                              {selectedTemplateVars.length} biến thay thế
+                              {t('{count} biến thay thế', '{count} template variables', {
+                                count: selectedTemplateVars.length,
+                              })}
                             </span>
                           ) : null}
                         </div>
@@ -1490,9 +1745,12 @@ export function TemplatesModal({
                             type="button"
                             className="fg-btn tpl-btn-compact"
                             onClick={() => handleExportTemplate(rawSelectedTpl)}
-                            title="Xuất mẫu ra tệp .flowtemplate.json để chia sẻ"
+                            title={t(
+                              'Xuất mẫu ra tệp .flowtemplate.json để chia sẻ',
+                              'Export template to a .flowtemplate.json file to share',
+                            )}
                           >
-                            <Download size={12} aria-hidden="true" /> Xuất
+                            <Download size={12} aria-hidden="true" /> {t('Xuất', 'Export')}
                           </button>
                           {rawSelectedTpl.category === 'custom' ? (
                             <>
@@ -1501,18 +1759,21 @@ export function TemplatesModal({
                                 className="fg-btn tpl-btn-compact"
                                 onClick={() => handleOpenEditDialog(rawSelectedTpl)}
                                 disabled={locked}
-                                title="Sửa tên, mô tả, ảnh/video mẫu, khung biến"
+                                title={t(
+                                  'Sửa tên, mô tả, ảnh/video mẫu, khung biến',
+                                  'Edit name, description, preview media, and variable template',
+                                )}
                               >
-                                <Pencil size={12} aria-hidden="true" /> Sửa
+                                <Pencil size={12} aria-hidden="true" /> {t('Sửa', 'Edit')}
                               </button>
                               <button
                                 type="button"
                                 className="fg-btn fg-btn-danger tpl-btn-compact"
                                 onClick={() => setDeleteCandidate(rawSelectedTpl)}
                                 disabled={locked}
-                                title="Xóa template"
+                                title={t('Xóa template', 'Delete template')}
                               >
-                                <Trash2 size={12} aria-hidden="true" /> Xóa
+                                <Trash2 size={12} aria-hidden="true" /> {t('Xóa', 'Delete')}
                               </button>
                             </>
                           ) : (
@@ -1521,9 +1782,9 @@ export function TemplatesModal({
                               className="fg-btn tpl-btn-compact"
                               onClick={() => handleCloneTemplate(rawSelectedTpl)}
                               disabled={locked}
-                              title="Nhân bản thành template tùy chỉnh"
+                              title={t('Nhân bản thành template tùy chỉnh', 'Clone as a custom template')}
                             >
-                              <Copy size={12} aria-hidden="true" /> Nhân bản
+                              <Copy size={12} aria-hidden="true" /> {t('Nhân bản', 'Clone')}
                             </button>
                           )}
                         </div>
@@ -1542,7 +1803,10 @@ export function TemplatesModal({
                           honestEmptyMessage={
                             rawSelectedTpl.category === 'custom'
                               ? undefined
-                              : 'Chưa có mẫu thực tế cho quy trình này'
+                              : t(
+                                  'Chưa có mẫu thực tế cho quy trình này',
+                                  'No live sample available for this workflow yet',
+                                )
                           }
                         />
 
@@ -1555,9 +1819,12 @@ export function TemplatesModal({
 
                         {/* Đầu ra nhân vật mẫu (bắt buộc hiển thị cho mọi công thức Nhân vật) */}
                         {isCharacterTpl && selectedTpl.sampleCharacterOutput && (
-                          <div className="tpl-char-sample-card" aria-label="Đầu ra nhân vật mẫu">
+                          <div
+                            className="tpl-char-sample-card"
+                            aria-label={t('Đầu ra nhân vật mẫu', 'Sample character output')}
+                          >
                             <div className="tpl-char-sample-head">
-                              <strong>Đầu ra nhân vật mẫu</strong>
+                              <strong>{t('Đầu ra nhân vật mẫu', 'Sample character output')}</strong>
                               <span className="tpl-char-output-format">
                                 {selectedTpl.sampleCharacterOutput.outputFormat}
                               </span>
@@ -1572,7 +1839,10 @@ export function TemplatesModal({
                               {selectedTpl.sampleCharacterOutput.visualAppearance}
                             </p>
                             <div className="tpl-char-sample-meta-row">
-                              <div className="tpl-char-palette" aria-label="Bảng màu nhân vật mẫu">
+                              <div
+                                className="tpl-char-palette"
+                                aria-label={t('Bảng màu nhân vật mẫu', 'Sample character color palette')}
+                              >
                                 {selectedTpl.sampleCharacterOutput.colorPalette.map((hex) => (
                                   <span
                                     key={hex}
@@ -1595,30 +1865,59 @@ export function TemplatesModal({
 
                         {/* Tùy chỉnh nhanh Quy trình Phim ngắn (Nhân vật, Bối cảnh, Câu chuyện, Công thức thời lượng) */}
                         {isSelectedWorkflow && rawSelectedTpl.nodes.some(n => ['t2v', 'i2v', 'interpolation', 'reference', 'extend'].includes(n.data.kind)) && (
-                          <div className="tpl-workflow-customizer" aria-label="Tùy chỉnh quy trình phim ngắn">
+                          <div
+                            className="tpl-workflow-customizer"
+                            aria-label={t('Tùy chỉnh quy trình phim ngắn', 'Customize short-film workflow')}
+                          >
                             <div className="tpl-brief-head">
-                              <strong>Tùy chỉnh nhanh quy trình phim ngắn</strong>
-                              <span>Đổi Nhân vật, Bối cảnh, Câu chuyện & Công thức thời lượng</span>
+                              <strong>{t('Tùy chỉnh nhanh quy trình phim ngắn', 'Quick short-film workflow customizer')}</strong>
+                              <span>
+                                {t(
+                                  'Đổi Nhân vật, Bối cảnh, Câu chuyện & Công thức thời lượng',
+                                  'Swap Character, Setting, Story & Duration formula',
+                                )}
+                              </span>
                             </div>
                             <div className="tpl-workflow-customizer-grid">
                               <div className="tpl-quick-field">
                                 <div className="tpl-slot-head-row">
-                                  <span>Nhân vật</span>
+                                  <span>{t('Nhân vật', 'Character')}</span>
                                   <button
                                     type="button"
                                     className="tpl-slot-lock-btn"
                                     aria-pressed={Boolean(lockedSlots['nhân_vật'])}
                                     onClick={() => toggleSlotLock('nhân_vật')}
-                                    title={lockedSlots['nhân_vật'] ? 'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi' : 'Bấm để khóa giữ nguyên nhân vật mẫu'}
+                                    title={
+                                      lockedSlots['nhân_vật']
+                                        ? t(
+                                            'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi',
+                                            'Locked to template default — click to unlock for editing',
+                                          )
+                                        : t(
+                                            'Bấm để khóa giữ nguyên nhân vật mẫu',
+                                            'Click to lock and keep the template character',
+                                          )
+                                    }
                                   >
-                                    {lockedSlots['nhân_vật'] ? <><Lock size={10} aria-hidden="true" /> Giữ nguyên</> : <><Unlock size={10} aria-hidden="true" /> Đổi</>}
+                                    {lockedSlots['nhân_vật'] ? (
+                                      <>
+                                        <Lock size={10} aria-hidden="true" /> {t('Giữ nguyên', 'Locked')}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Unlock size={10} aria-hidden="true" /> {t('Đổi', 'Editable')}
+                                      </>
+                                    )}
                                   </button>
                                 </div>
                                 <input
                                   type="text"
                                   className="tpl-quick-field-input"
-                                  aria-label="Nhân vật quy trình"
-                                  placeholder="VD: Sora, phi công tàu lượn 22 tuổi..."
+                                  aria-label={t('Nhân vật quy trình', 'Workflow character')}
+                                  placeholder={t(
+                                    'VD: Sora, phi công tàu lượn 22 tuổi...',
+                                    'e.g., Sora, 22-year-old glider pilot...',
+                                  )}
                                   disabled={Boolean(lockedSlots['nhân_vật'])}
                                   value={varValues['nhân_vật'] ?? ''}
                                   onChange={(e) =>
@@ -1628,22 +1927,43 @@ export function TemplatesModal({
                               </div>
                               <div className="tpl-quick-field">
                                 <div className="tpl-slot-head-row">
-                                  <span>Bối cảnh</span>
+                                  <span>{t('Bối cảnh', 'Setting')}</span>
                                   <button
                                     type="button"
                                     className="tpl-slot-lock-btn"
                                     aria-pressed={Boolean(lockedSlots['bối_cảnh'])}
                                     onClick={() => toggleSlotLock('bối_cảnh')}
-                                    title={lockedSlots['bối_cảnh'] ? 'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi' : 'Bấm để khóa giữ nguyên bối cảnh mẫu'}
+                                    title={
+                                      lockedSlots['bối_cảnh']
+                                        ? t(
+                                            'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi',
+                                            'Locked to template default — click to unlock for editing',
+                                          )
+                                        : t(
+                                            'Bấm để khóa giữ nguyên bối cảnh mẫu',
+                                            'Click to lock and keep the template setting',
+                                          )
+                                    }
                                   >
-                                    {lockedSlots['bối_cảnh'] ? <><Lock size={10} aria-hidden="true" /> Giữ nguyên</> : <><Unlock size={10} aria-hidden="true" /> Đổi</>}
+                                    {lockedSlots['bối_cảnh'] ? (
+                                      <>
+                                        <Lock size={10} aria-hidden="true" /> {t('Giữ nguyên', 'Locked')}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Unlock size={10} aria-hidden="true" /> {t('Đổi', 'Editable')}
+                                      </>
+                                    )}
                                   </button>
                                 </div>
                                 <input
                                   type="text"
                                   className="tpl-quick-field-input"
-                                  aria-label="Bối cảnh quy trình"
-                                  placeholder="VD: Thành phố nổi trên mây, bến cảng đêm mưa..."
+                                  aria-label={t('Bối cảnh quy trình', 'Workflow setting')}
+                                  placeholder={t(
+                                    'VD: Thành phố nổi trên mây, bến cảng đêm mưa...',
+                                    'e.g., Floating cloud city, rainy night harbor...',
+                                  )}
                                   disabled={Boolean(lockedSlots['bối_cảnh'])}
                                   value={varValues['bối_cảnh'] ?? ''}
                                   onChange={(e) =>
@@ -1653,22 +1973,43 @@ export function TemplatesModal({
                               </div>
                               <div className="tpl-quick-field is-full">
                                 <div className="tpl-slot-head-row">
-                                  <span>Câu chuyện</span>
+                                  <span>{t('Câu chuyện', 'Story')}</span>
                                   <button
                                     type="button"
                                     className="tpl-slot-lock-btn"
                                     aria-pressed={Boolean(lockedSlots['câu_chuyện'])}
                                     onClick={() => toggleSlotLock('câu_chuyện')}
-                                    title={lockedSlots['câu_chuyện'] ? 'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi' : 'Bấm để khóa giữ nguyên cốt truyện mẫu'}
+                                    title={
+                                      lockedSlots['câu_chuyện']
+                                        ? t(
+                                            'Đang khóa theo mẫu gốc — bấm để mở cho phép đổi',
+                                            'Locked to template default — click to unlock for editing',
+                                          )
+                                        : t(
+                                            'Bấm để khóa giữ nguyên cốt truyện mẫu',
+                                            'Click to lock and keep the template story',
+                                          )
+                                    }
                                   >
-                                    {lockedSlots['câu_chuyện'] ? <><Lock size={10} aria-hidden="true" /> Giữ nguyên</> : <><Unlock size={10} aria-hidden="true" /> Đổi</>}
+                                    {lockedSlots['câu_chuyện'] ? (
+                                      <>
+                                        <Lock size={10} aria-hidden="true" /> {t('Giữ nguyên', 'Locked')}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Unlock size={10} aria-hidden="true" /> {t('Đổi', 'Editable')}
+                                      </>
+                                    )}
                                   </button>
                                 </div>
                                 <textarea
                                   className="tpl-quick-field-textarea"
-                                  aria-label="Câu chuyện quy trình"
+                                  aria-label={t('Câu chuyện quy trình', 'Workflow story')}
                                   rows={2}
-                                  placeholder="VD: Hành trình giải cứu, xung đột cao trào và cái kết..."
+                                  placeholder={t(
+                                    'VD: Hành trình giải cứu, xung đột cao trào và cái kết...',
+                                    'e.g., Rescue journey, climactic conflict, and resolution...',
+                                  )}
                                   disabled={Boolean(lockedSlots['câu_chuyện'])}
                                   value={varValues['câu_chuyện'] ?? ''}
                                   onChange={(e) =>
@@ -1679,11 +2020,12 @@ export function TemplatesModal({
                             </div>
                             <div className="tpl-workflow-formula-bar">
                               <div className="tpl-workflow-formula-head">
-                                <span>Công thức thời lượng video</span>
+                                <span>{t('Công thức thời lượng video', 'Video duration formula')}</span>
                                 <strong>{activeWorkflowFormulaLabel}</strong>
                               </div>
                               <div className="tpl-workflow-formula-presets">
-                                {(rawSelectedTpl.durationFormula?.presets && rawSelectedTpl.durationFormula.presets.length > 0
+                                {(Array.isArray(rawSelectedTpl.durationFormula?.presets) &&
+                                rawSelectedTpl.durationFormula.presets.length > 0
                                   ? rawSelectedTpl.durationFormula.presets
                                   : WORKFLOW_DURATION_PRESETS.map((dur) => ({
                                       label: dur,
@@ -1709,7 +2051,7 @@ export function TemplatesModal({
                                   id="tpl-quick-duration"
                                   type="text"
                                   className={`tpl-quick-inline-input${durationError ? ' is-invalid' : ''}`}
-                                  aria-label="Nhập thời lượng video"
+                                  aria-label={t('Nhập thời lượng video', 'Enter video duration')}
                                   aria-invalid={durationError ? 'true' : 'false'}
                                   aria-describedby={durationError ? 'tpl-quick-duration-error' : undefined}
                                   placeholder="30s"
@@ -1728,20 +2070,34 @@ export function TemplatesModal({
                         {/* Khu vực điền biến mẫu quan trọng & Mô tả nhanh — đặt ngay đầu Inspector */}
                         <div className="tpl-brief-box">
                           <div className="tpl-brief-head">
-                            <label htmlFor="tpl-quick-brief">Mô tả nhanh & biến chính</label>
-                            <span>Áp dụng trực tiếp khi Nạp vào canvas hoặc gửi AI</span>
+                            <label htmlFor="tpl-quick-brief">{t('Mô tả nhanh & biến chính', 'Quick brief & core variables')}</label>
+                            <span>
+                              {t(
+                                'Áp dụng trực tiếp khi Nạp vào canvas hoặc gửi AI',
+                                'Applied directly when loading onto canvas or sending to AI',
+                              )}
+                            </span>
                           </div>
                           <textarea
                             id="tpl-quick-brief"
                             className="tpl-brief-textarea"
-                            aria-label="Mô tả ngắn cho AI tự điền mẫu"
+                            aria-label={t('Mô tả ngắn cho AI tự điền mẫu', 'Short brief for AI to auto-fill template')}
                             rows={2}
                             placeholder={
                               isCharacterTpl
-                                ? 'VD: Nhân vật nữ tên Linh 24 tuổi, tóc ngắn ngang vai, áo khoác denim xanh, ánh mắt tự tin...'
+                                ? t(
+                                    'VD: Nhân vật nữ tên Linh 24 tuổi, tóc ngắn ngang vai, áo khoác denim xanh, ánh mắt tự tin...',
+                                    'e.g., Female character named Linh, 24, shoulder-length hair, blue denim jacket, confident gaze...',
+                                  )
                                 : rawSelectedTpl.templateKind === 'video'
-                                  ? 'VD: Clip ngắn chuẩn Flow 8s về sản phẩm hoặc nhân vật trong bối cảnh phố đêm mưa, phong cách điện ảnh...'
-                                  : 'VD: Áp dụng quy trình này cho câu chuyện mới, nhân vật mới và bối cảnh mới...'
+                                  ? t(
+                                      'VD: Clip ngắn chuẩn Flow 8s về sản phẩm hoặc nhân vật trong bối cảnh phố đêm mưa, phong cách điện ảnh...',
+                                      'e.g., Standard 8s Flow clip featuring a product or character on a rainy night street, cinematic style...',
+                                    )
+                                  : t(
+                                      'VD: Áp dụng quy trình này cho câu chuyện mới, nhân vật mới và bối cảnh mới...',
+                                      'e.g., Apply this workflow to a new story, new character, and new setting...',
+                                    )
                             }
                             value={quickBrief}
                             onChange={(e) => setQuickBrief(e.target.value)}
@@ -1749,14 +2105,21 @@ export function TemplatesModal({
                           {quickBrief.trim() && selectedBriefBinding && (
                             <div className="tpl-brief-binding-hint" role="status">
                               {selectedBriefBinding.appliedToKey
-                                ? `Khi nạp vào canvas, mô tả này sẽ điền trực tiếp vào biến {${selectedBriefBinding.appliedToKey}}.`
-                                : 'Khi nạp vào canvas, mô tả này sẽ được gắn trực tiếp vào Prompt chính trên đồ thị.'}
+                                ? t(
+                                    'Khi nạp vào canvas, mô tả này sẽ điền trực tiếp vào biến {token}.',
+                                    'When loaded onto the canvas, this brief will directly fill variable {token}.',
+                                    { token: `{${selectedBriefBinding.appliedToKey}}` },
+                                  )
+                                : t(
+                                    'Khi nạp vào canvas, mô tả này sẽ được gắn trực tiếp vào Prompt chính trên đồ thị.',
+                                    'When loaded onto the canvas, this brief will be attached directly to the primary Prompt node in the graph.',
+                                  )}
                             </div>
                           )}
 
                           <div className="tpl-quick-chips">
                             <div className="tpl-quick-group">
-                              <span className="tpl-quick-label">Phong cách:</span>
+                              <span className="tpl-quick-label">{t('Phong cách:', 'Style:')}</span>
                               {CHARACTER_STYLE_PRESETS.map((style) => (
                                 <button
                                   key={style}
@@ -1777,7 +2140,9 @@ export function TemplatesModal({
 
                             {showQuickRatio && (
                               <div className="tpl-quick-group">
-                                <label className="tpl-quick-label" htmlFor="tpl-quick-ratio">Tỷ lệ:</label>
+                                <label className="tpl-quick-label" htmlFor="tpl-quick-ratio">
+                                  {t('Tỷ lệ:', 'Aspect ratio:')}
+                                </label>
                                 {(hasVideoNodes ? (['9:16', '16:9'] as const) : (['9:16', '16:9', '1:1'] as const)).map((ratio) => (
                                   <button
                                     key={ratio}
@@ -1796,7 +2161,7 @@ export function TemplatesModal({
                                   id="tpl-quick-ratio"
                                   type="text"
                                   className={`tpl-quick-inline-input${ratioError ? ' is-invalid' : ''}`}
-                                  aria-label="Nhập tỷ lệ khung hình"
+                                  aria-label={t('Nhập tỷ lệ khung hình', 'Enter aspect ratio')}
                                   aria-invalid={ratioError ? 'true' : 'false'}
                                   aria-describedby={ratioError ? 'tpl-quick-ratio-error' : undefined}
                                   placeholder="16:9"
@@ -1813,7 +2178,9 @@ export function TemplatesModal({
                             {showQuickDuration && (
                               <div className="tpl-quick-group">
                                 <label className="tpl-quick-label" htmlFor="tpl-quick-duration">
-                                  {isSelectedVideoSample ? 'Thời lượng (Chuẩn Flow):' : 'Thời lượng:'}
+                                  {isSelectedVideoSample
+                                    ? t('Thời lượng (Chuẩn Flow):', 'Duration (Flow Standard):')
+                                    : t('Thời lượng:', 'Duration:')}
                                 </label>
                                 {(isSelectedVideoSample
                                   ? STANDARD_FLOW_DURATION_PRESETS
@@ -1836,7 +2203,7 @@ export function TemplatesModal({
                                   id="tpl-quick-duration"
                                   type="text"
                                   className={`tpl-quick-inline-input${durationError ? ' is-invalid' : ''}`}
-                                  aria-label="Nhập thời lượng video"
+                                  aria-label={t('Nhập thời lượng video', 'Enter video duration')}
                                   aria-invalid={durationError ? 'true' : 'false'}
                                   aria-describedby={durationError ? 'tpl-quick-duration-error' : undefined}
                                   placeholder={isSelectedVideoSample ? '8s' : '30s'}
@@ -1865,10 +2232,13 @@ export function TemplatesModal({
 
                           {/* Xem trước Prompt trực tiếp (Live Prompt Preview) */}
                           {livePromptPreview && (
-                            <div className="tpl-live-prompt-preview" aria-label="Xem trước Prompt trực tiếp">
+                            <div
+                              className="tpl-live-prompt-preview"
+                              aria-label={t('Xem trước Prompt trực tiếp', 'Live Prompt Preview')}
+                            >
                               <div className="tpl-live-prompt-head">
-                                <strong>Xem trước Prompt trực tiếp</strong>
-                                <span>Cập nhật theo biến & mô tả nhanh</span>
+                                <strong>{t('Xem trước Prompt trực tiếp', 'Live Prompt Preview')}</strong>
+                                <span>{t('Cập nhật theo biến & mô tả nhanh', 'Updates with variables & quick brief')}</span>
                               </div>
                               <pre className="tpl-live-prompt-body">{livePromptPreview}</pre>
                             </div>
@@ -1877,7 +2247,10 @@ export function TemplatesModal({
 
                         {/* Visual Blueprint Anatomy */}
                         {isCharacterTpl && blueprintSections.length > 0 ? (
-                          <div className="tpl-blueprint-grid" aria-label="Cấu trúc Character Sheet">
+                          <div
+                            className="tpl-blueprint-grid"
+                            aria-label={t('Cấu trúc Character Sheet', 'Character Sheet structure')}
+                          >
                             {blueprintSections.map((sec) => (
                               <div key={sec.title} className="tpl-blueprint-cell">
                                 <strong>{sec.title}</strong>
@@ -1886,12 +2259,15 @@ export function TemplatesModal({
                             ))}
                           </div>
                         ) : (rawSelectedTpl.templateKind === 'video' || selectedTemplateVars.length > 0) && (
-                          <div className="tpl-blueprint-grid" aria-label="Cấu trúc 17 biến Video Template">
-                            {VIDEO_TEMPLATE_VAR_GROUPS.map((group) => (
+                          <div
+                            className="tpl-blueprint-grid"
+                            aria-label={t('Cấu trúc 17 biến Video Template', '17-variable Video Template structure')}
+                          >
+                            {localizedVarGroups.map((group) => (
                               <div key={group.id} className="tpl-blueprint-cell">
                                 <strong>{group.label}</strong>
                                 <div className="tpl-var-chip-row">
-                                  {(VARS_BY_GROUP.get(group.id) ?? []).map((v) => (
+                                  {(localizedVarsByGroup.get(group.id) ?? []).map((v) => (
                                     <span key={v.key} className="tpl-var-token" title={v.meaning}>
                                       {v.token}
                                     </span>
@@ -1910,7 +2286,10 @@ export function TemplatesModal({
                             aria-expanded={showPipeline}
                             onClick={() => setShowPipeline((prev) => !prev)}
                           >
-                            <Workflow size={13} aria-hidden="true" /> Xem cấu trúc ({selectedTpl.nodes.length} node)
+                            <Workflow size={13} aria-hidden="true" />{' '}
+                            {t('Xem cấu trúc ({count} node)', 'View structure ({count} nodes)', {
+                              count: selectedTpl.nodes.length,
+                            })}
                           </button>
                           <button
                             type="button"
@@ -1918,7 +2297,10 @@ export function TemplatesModal({
                             aria-expanded={showManualVars}
                             onClick={() => setShowManualVars((prev) => !prev)}
                           >
-                            <SlidersHorizontal size={13} aria-hidden="true" /> Chỉnh tay từng biến ({VIDEO_TEMPLATE_VARIABLES.length})
+                            <SlidersHorizontal size={13} aria-hidden="true" />{' '}
+                            {t('Chỉnh tay từng biến ({count})', 'Edit variables manually ({count})', {
+                              count: localizedVariables.length,
+                            })}
                           </button>
                           <button
                             type="button"
@@ -1926,27 +2308,42 @@ export function TemplatesModal({
                             aria-expanded={showFlowSlots}
                             onClick={() => setShowFlowSlots((prev) => !prev)}
                           >
-                            <Sparkles size={13} aria-hidden="true" /> Thành phần Google Flow ({GOOGLE_FLOW_EXTENDED_SLOTS.length})
+                            <Sparkles size={13} aria-hidden="true" />{' '}
+                            {t('Thành phần Google Flow ({count})', 'Google Flow slots ({count})', {
+                              count: localizedFlowSlots.length,
+                            })}
                           </button>
                         </div>
 
                         {showFlowSlots && (
-                          <div className="tpl-collapsible-section" aria-label="Tùy chỉnh thủ công thành phần Google Flow">
+                          <div
+                            className="tpl-collapsible-section"
+                            aria-label={t(
+                              'Tùy chỉnh thủ công thành phần Google Flow',
+                              'Manually customize Google Flow slots',
+                            )}
+                          >
                             <div className="tpl-var-toolbar">
                               <span className="tpl-quick-label">
-                                Đổi riêng 1 vài thành phần (món ăn, đạo cụ, ánh sáng, thoại, âm thanh) — bấm Khóa để giữ nguyên
+                                {t(
+                                  'Đổi riêng 1 vài thành phần (món ăn, đạo cụ, ánh sáng, thoại, âm thanh) — bấm Khóa để giữ nguyên',
+                                  'Override individual elements (food/product, props, lighting, dialogue, audio) — click Lock to keep original',
+                                )}
                               </span>
                               <button
                                 type="button"
                                 className="fg-btn tpl-btn-compact"
                                 onClick={() => setExtendedValues({})}
-                                title="Xóa các tùy chỉnh Google Flow mở rộng"
+                                title={t(
+                                  'Xóa các tùy chỉnh Google Flow mở rộng',
+                                  'Clear extended Google Flow overrides',
+                                )}
                               >
-                                <RotateCcw size={11} aria-hidden="true" /> Đặt lại
+                                <RotateCcw size={11} aria-hidden="true" /> {t('Đặt lại', 'Reset')}
                               </button>
                             </div>
                             <div className="tpl-var-list">
-                              {GOOGLE_FLOW_EXTENDED_SLOTS.map((slot) => {
+                              {localizedFlowSlots.map((slot) => {
                                 const inputId = `tpl-flow-slot-${slot.key}`;
                                 const isLocked = Boolean(lockedSlots[slot.key]);
                                 const val = extendedValues[slot.key] ?? '';
@@ -1962,7 +2359,15 @@ export function TemplatesModal({
                                         aria-pressed={isLocked}
                                         onClick={() => toggleSlotLock(slot.key)}
                                       >
-                                        {isLocked ? <><Lock size={10} aria-hidden="true" /> Giữ nguyên</> : <><Unlock size={10} aria-hidden="true" /> Đổi</>}
+                                        {isLocked ? (
+                                          <>
+                                            <Lock size={10} aria-hidden="true" /> {t('Giữ nguyên', 'Locked')}
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Unlock size={10} aria-hidden="true" /> {t('Đổi', 'Editable')}
+                                          </>
+                                        )}
                                       </button>
                                     </div>
                                     <p className="tpl-flow-slot-rule">{slot.googleFlowRule}</p>
@@ -2003,16 +2408,16 @@ export function TemplatesModal({
                         {showManualVars && (
                           <div className="tpl-collapsible-section">
                             <div className="tpl-var-toolbar">
-                              <div className="tpl-var-groups" role="group" aria-label="Nhóm biến template">
+                              <div className="tpl-var-groups" role="group" aria-label={t('Nhóm biến template', 'Template variable groups')}>
                                 <button
                                   type="button"
                                   className="tpl-var-group-btn"
                                   aria-pressed={varGroupFilter === 'all'}
                                   onClick={() => setVarGroupFilter('all')}
                                 >
-                                  Tất cả ({VIDEO_TEMPLATE_VARIABLES.length})
+                                  {t('Tất cả ({count})', 'All ({count})', { count: localizedVariables.length })}
                                 </button>
-                                {VIDEO_TEMPLATE_VAR_GROUPS.map((g) => (
+                                {localizedVarGroups.map((g) => (
                                   <button
                                     key={g.id}
                                     type="button"
@@ -2028,9 +2433,9 @@ export function TemplatesModal({
                                 type="button"
                                 className="fg-btn tpl-btn-compact"
                                 onClick={() => setVarValues({ ...(rawSelectedTpl.defaultValues ?? {}) })}
-                                title="Khôi phục giá trị mặc định của mẫu"
+                                title={t('Khôi phục giá trị mặc định của mẫu', 'Restore template default values')}
                               >
-                                <RotateCcw size={11} aria-hidden="true" /> Đặt lại
+                                <RotateCcw size={11} aria-hidden="true" /> {t('Đặt lại', 'Reset')}
                               </button>
                             </div>
 
@@ -2124,16 +2529,26 @@ export function TemplatesModal({
                         {showPipeline && (
                           <div className="tpl-collapsible-section">
                             <div className="tpl-arch-head-row">
-                              <h4 style={{ fontVariantNumeric: 'tabular-nums' }}>Cấu Trúc Node Pipeline ({selectedTpl.nodes.length} Nodes)</h4>
+                              <h4 style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                {t('Cấu Trúc Node Pipeline ({count} Nodes)', 'Node Pipeline Structure ({count} Nodes)', {
+                                  count: selectedTpl.nodes.length,
+                                })}
+                              </h4>
                               {rawSelectedTpl.category === 'custom' && currentNodes.length > 0 && (
                                 <button
                                   type="button"
                                   className="fg-btn tpl-btn-compact"
                                   onClick={() => handleSyncCurrentCanvasIntoTemplate(rawSelectedTpl)}
                                   disabled={locked}
-                                  title="Ghi đè cấu trúc node bằng Canvas hiện tại"
+                                  title={t(
+                                    'Ghi đè cấu trúc node bằng Canvas hiện tại',
+                                    'Overwrite node structure with the current Canvas',
+                                  )}
                                 >
-                                  <RefreshCw size={11} aria-hidden="true" /> Cập nhật từ Canvas ({currentNodes.length})
+                                  <RefreshCw size={11} aria-hidden="true" />{' '}
+                                  {t('Cập nhật từ Canvas ({count})', 'Update from Canvas ({count})', {
+                                    count: currentNodes.length,
+                                  })}
                                 </button>
                               )}
                             </div>
@@ -2172,13 +2587,22 @@ export function TemplatesModal({
                         disabled={locked || hasValidationError}
                         title={
                           hasValidationError
-                            ? 'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi gửi'
+                            ? t(
+                                'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi gửi',
+                                'Please fix the Aspect Ratio or Duration format before sending',
+                              )
                             : locked
-                              ? 'Mở khóa canvas hoặc đợi workflow hoàn thành để gửi cho AI Director'
-                              : 'Gửi khuôn mẫu và mô tả ngắn cho AI Director tự điền chi tiết & dựng workflow'
+                              ? t(
+                                  'Mở khóa canvas hoặc đợi workflow hoàn thành để gửi cho AI Director',
+                                  'Unlock the canvas or wait for the workflow to finish before sending to AI Director',
+                                )
+                              : t(
+                                  'Gửi khuôn mẫu và mô tả ngắn cho AI Director tự điền chi tiết & dựng workflow',
+                                  'Send template and quick brief to AI Director to auto-fill details & build the workflow',
+                                )
                         }
                       >
-                        <Wand2 size={14} aria-hidden="true" /> Tạo bằng AI (tự điền mẫu)
+                        <Wand2 size={14} aria-hidden="true" /> {t('Tạo bằng AI (tự điền mẫu)', 'Generate with AI (auto-fill)')}
                       </button>
                       <button
                         type="button"
@@ -2190,11 +2614,14 @@ export function TemplatesModal({
                         disabled={locked || hasValidationError}
                         title={
                           hasValidationError
-                            ? 'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi nạp'
-                            : 'Nạp mẫu vào canvas'
+                            ? t(
+                                'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi nạp',
+                                'Please fix the Aspect Ratio or Duration format before loading',
+                              )
+                            : t('Nạp mẫu vào canvas', 'Load template onto canvas')
                         }
                       >
-                        <Layers size={14} aria-hidden="true" /> Nạp vào canvas
+                        <Layers size={14} aria-hidden="true" /> {t('Nạp vào canvas', 'Load onto canvas')}
                       </button>
                       {currentNodes.length > 0 && (
                         <button
@@ -2207,11 +2634,17 @@ export function TemplatesModal({
                           disabled={locked || hasValidationError}
                           title={
                             hasValidationError
-                              ? 'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi chèn'
-                              : 'Chèn thêm mẫu này vào cạnh các node đang có trên canvas'
+                              ? t(
+                                  'Vui lòng sửa định dạng Tỷ lệ hoặc Thời lượng trước khi chèn',
+                                  'Please fix the Aspect Ratio or Duration format before appending',
+                                )
+                              : t(
+                                  'Chèn thêm mẫu này vào cạnh các node đang có trên canvas',
+                                  'Append this template beside existing nodes on the canvas',
+                                )
                           }
                         >
-                          <Plus size={14} aria-hidden="true" /> Chèn thêm
+                          <Plus size={14} aria-hidden="true" /> {t('Chèn thêm', 'Append')}
                         </button>
                       )}
                     </div>
@@ -2219,7 +2652,12 @@ export function TemplatesModal({
                 ) : (
                   <div className="tpl-inspector-empty">
                     <Workflow size={48} color="var(--muted)" aria-hidden="true" />
-                    <span>Chọn một mẫu bên trái để xem cấu trúc và tạo nhanh</span>
+                    <span>
+                      {t(
+                        'Chọn một mẫu bên trái để xem cấu trúc và tạo nhanh',
+                        'Select a template on the left to inspect its structure and get started',
+                      )}
+                    </span>
                   </div>
                 )}
               </div>
@@ -2230,11 +2668,20 @@ export function TemplatesModal({
                 className="tpl-inline-confirm"
                 role="alertdialog"
                 aria-modal="true"
-                aria-label="Xác nhận xóa template"
+                aria-label={t('Xác nhận xóa template', 'Confirm delete template')}
               >
                 <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                  <strong>Xóa template “{deleteCandidate.title}”?</strong>
-                  <span>Thao tác này chỉ xóa template tùy chỉnh đã lưu trên máy.</span>
+                  <strong>
+                    {t('Xóa template “{title}”?', 'Delete template "{title}"?', {
+                      title: deleteCandidate.title,
+                    })}
+                  </strong>
+                  <span>
+                    {t(
+                      'Thao tác này chỉ xóa template tùy chỉnh đã lưu trên máy.',
+                      'This only deletes the custom template saved on this device.',
+                    )}
+                  </span>
                 </div>
                 <div className="tpl-inline-confirm-actions">
                   <button
@@ -2242,7 +2689,7 @@ export function TemplatesModal({
                     className="fg-btn"
                     onClick={() => setDeleteCandidate(null)}
                   >
-                    Hủy
+                    {t('Hủy', 'Cancel')}
                   </button>
                   <button
                     type="button"
@@ -2254,12 +2701,18 @@ export function TemplatesModal({
                       reload();
                       showFeedback(
                         deleted
-                          ? `Đã xóa template “${deletedTitle}”.`
-                          : `Không thể xóa template “${deletedTitle}” (lỗi lưu trữ cục bộ).`,
+                          ? t('Đã xóa template “{title}”.', 'Deleted template "{title}".', {
+                              title: deletedTitle,
+                            })
+                          : t(
+                              'Không thể xóa template “{title}” (lỗi lưu trữ cục bộ).',
+                              'Unable to delete template "{title}" (local storage error).',
+                              { title: deletedTitle },
+                            ),
                       );
                     }}
                   >
-                    <Trash2 size={13} aria-hidden="true" /> Xóa
+                    <Trash2 size={13} aria-hidden="true" /> {t('Xóa', 'Delete')}
                   </button>
                 </div>
               </div>
@@ -2284,23 +2737,27 @@ export function TemplatesModal({
             onClick={(e) => e.stopPropagation()}
           >
             <div className="tpl-editor-header">
-              <h3 id="tpl-editor-heading">{editorDraft.id ? 'CHỈNH SỬA TEMPLATE' : 'TẠO TEMPLATE MỚI'}</h3>
+              <h3 id="tpl-editor-heading">
+                {editorDraft.id
+                  ? t('CHỈNH SỬA TEMPLATE', 'EDIT TEMPLATE')
+                  : t('TẠO TEMPLATE MỚI', 'CREATE NEW TEMPLATE')}
+              </h3>
               <button
                 type="button"
                 className="fg-icon-btn close-modal-btn"
                 onClick={requestCloseEditor}
-                aria-label="Đóng"
+                aria-label={t('Đóng', 'Close')}
               >
                 <X size={15} aria-hidden="true" />
               </button>
             </div>
 
             <div className="tpl-editor-field">
-              <label htmlFor="tpl-editor-title">Tên Template *</label>
+              <label htmlFor="tpl-editor-title">{t('Tên Template *', 'Template Name *')}</label>
               <input
                 id="tpl-editor-title"
                 type="text"
-                placeholder="Ví dụ: Character Sheet Hoạt Hình 3D"
+                placeholder={t('Ví dụ: Character Sheet Hoạt Hình 3D', 'e.g., 3D Animated Character Sheet')}
                 value={editorDraft.title}
                 onChange={(e) => patchEditorDraft({ title: e.target.value })}
                 autoFocus
@@ -2308,7 +2765,7 @@ export function TemplatesModal({
             </div>
 
             <div className="tpl-editor-field">
-              <span>Ảnh mẫu hoặc Video mẫu</span>
+              <span>{t('Ảnh mẫu hoặc Video mẫu', 'Sample Image or Video')}</span>
               <div className="tpl-editor-preview-row">
                 {editorEffectivePreview && (
                   <div className="tpl-editor-preview-thumb">
@@ -2320,13 +2777,17 @@ export function TemplatesModal({
                     id="tpl-editor-file-upload"
                     type="file"
                     accept="image/*,video/*"
+                    disabled={uploadingPreview}
                     className="tpl-sr-only"
-                    aria-label="Tải ảnh hoặc video mẫu"
+                    aria-label={t('Tải ảnh hoặc video mẫu', 'Upload sample image or video')}
                     onChange={(e) => void handleUploadPreviewFile(e)}
                   />
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     <label htmlFor="tpl-editor-file-upload" className="fg-btn tpl-btn-compact">
-                      <Upload size={12} aria-hidden="true" /> {uploadingPreview ? 'Đang xử lý...' : 'Tải ảnh / video mẫu'}
+                      <Upload size={12} aria-hidden="true" />{' '}
+                      {uploadingPreview
+                        ? t('Đang xử lý...', 'Processing...')
+                        : t('Tải ảnh / video mẫu', 'Upload sample image / video')}
                     </label>
                     {editorDraft.preview && (
                       <button
@@ -2334,12 +2795,15 @@ export function TemplatesModal({
                         className="fg-btn tpl-btn-compact"
                         onClick={() => patchEditorDraft({ preview: undefined })}
                       >
-                        Dùng mặc định
+                        {t('Dùng mặc định', 'Use default')}
                       </button>
                     )}
                   </div>
                   <span className="tpl-editor-help">
-                    Hỗ trợ PNG, JPG, WebP hoặc MP4/WebM (tối đa 15 MB).
+                    {t(
+                      'Hỗ trợ PNG, JPG, WebP hoặc MP4/WebM (tối đa 15 MB).',
+                      'Supports PNG, JPG, WebP, or MP4/WebM (up to 15 MB).',
+                    )}
                   </span>
                   {previewUploadError && (
                     <div className="sk-error" role="alert">
@@ -2351,28 +2815,39 @@ export function TemplatesModal({
             </div>
 
             <div className="tpl-editor-field">
-              <label htmlFor="tpl-editor-description">Mô tả</label>
+              <label htmlFor="tpl-editor-description">{t('Mô tả', 'Description')}</label>
               <textarea
                 id="tpl-editor-description"
                 rows={2}
-                placeholder="Mô tả công dụng và các bước trong quy trình..."
+                placeholder={t(
+                  'Mô tả công dụng và các bước trong quy trình...',
+                  'Describe the purpose and steps in this workflow...',
+                )}
                 value={editorDraft.description}
                 onChange={(e) => patchEditorDraft({ description: e.target.value })}
               />
             </div>
 
             <div className="tpl-editor-field">
-              <label htmlFor="tpl-editor-prompt">Khung Prompt có biến (chọn chip bên dưới để chèn nhanh)</label>
+              <label htmlFor="tpl-editor-prompt">
+                {t(
+                  'Khung Prompt có biến (chọn chip bên dưới để chèn nhanh)',
+                  'Prompt template with variables (click chips below to insert)',
+                )}
+              </label>
               <textarea
                 id="tpl-editor-prompt"
                 ref={editorPromptRef}
                 rows={3}
-                placeholder="VD: {phong_cách_hình_ảnh}, {thể_loại} về {nhân_vật} tại {bối_cảnh}, {tỷ_lệ}..."
+                placeholder={t(
+                  'VD: {phong_cách_hình_ảnh}, {thể_loại} về {nhân_vật} tại {bối_cảnh}, {tỷ_lệ}...',
+                  'e.g., {phong_cách_hình_ảnh}, {thể_loại} about {nhân_vật} at {bối_cảnh}, {tỷ_lệ}...',
+                )}
                 value={editorDraft.promptTemplate}
                 onChange={(e) => patchEditorDraft({ promptTemplate: e.target.value })}
               />
               <div className="tpl-editor-var-chips">
-                {VIDEO_TEMPLATE_VARIABLES.map((v) => (
+                {localizedVariables.map((v) => (
                   <button
                     key={v.key}
                     type="button"
@@ -2388,7 +2863,7 @@ export function TemplatesModal({
 
             <div className="tpl-editor-grid-2">
               <div className="tpl-editor-field" style={{ minWidth: 0 }}>
-                <label htmlFor="tpl-editor-kind">Loại mẫu</label>
+                <label htmlFor="tpl-editor-kind">{t('Loại mẫu', 'Template type')}</label>
                 <select
                   id="tpl-editor-kind"
                   value={editorDraft.templateKind}
@@ -2398,14 +2873,29 @@ export function TemplatesModal({
                     })
                   }
                 >
-                  <option value="character">Nhân vật (Công thức tạo nhân vật + mẫu đầu ra)</option>
-                  <option value="video">Video mẫu (Chuẩn Google Flow, không extend)</option>
-                  <option value="workflow">Quy trình (Phim ngắn hoàn chỉnh, tái sử dụng)</option>
+                  <option value="character">
+                    {t(
+                      'Nhân vật (Công thức tạo nhân vật + mẫu đầu ra)',
+                      'Characters (Character recipe + sample output)',
+                    )}
+                  </option>
+                  <option value="video">
+                    {t(
+                      'Video mẫu (Chuẩn Google Flow, không extend)',
+                      'Video Clips (Google Flow standard, no extend)',
+                    )}
+                  </option>
+                  <option value="workflow">
+                    {t(
+                      'Quy trình (Phim ngắn hoàn chỉnh, tái sử dụng)',
+                      'Workflows (Complete reusable short films)',
+                    )}
+                  </option>
                 </select>
               </div>
 
               <div className="tpl-editor-field" style={{ minWidth: 0 }}>
-                <label htmlFor="tpl-editor-tags">Tags (cách nhau bằng dấu phẩy)</label>
+                <label htmlFor="tpl-editor-tags">{t('Tags (cách nhau bằng dấu phẩy)', 'Tags (comma-separated)')}</label>
                 <input
                   id="tpl-editor-tags"
                   type="text"
@@ -2422,49 +2912,84 @@ export function TemplatesModal({
                 currentNodes.filter((n) => ['t2v', 'i2v', 'interpolation', 'reference'].includes(n.data.kind)).length > 1) && (
                 <div className="tpl-editor-video-guard-note" role="status">
                   <span>
-                    Canvas hiện có node extend hoặc ghép nhiều cảnh — vượt giới hạn 1 clip chuẩn Google Flow của mục Video mẫu. Nên lưu sang mục Quy trình.
+                    {t(
+                      'Canvas hiện có node extend hoặc ghép nhiều cảnh — vượt giới hạn 1 clip chuẩn Google Flow của mục Video mẫu. Nên lưu sang mục Quy trình.',
+                      'The canvas contains extend or multi-scene stitch nodes — exceeding the 1-clip Google Flow standard for Video Clips. Save it under Workflows instead.',
+                    )}
                   </span>
                   <button
                     type="button"
                     className="fg-btn tpl-btn-compact"
                     onClick={() => patchEditorDraft({ templateKind: 'workflow' })}
                   >
-                    Chuyển sang Quy trình
+                    {t('Chuyển sang Quy trình', 'Switch to Workflows')}
                   </button>
                 </div>
               )}
 
             {editorDraft.templateKind === 'character' && (
               <div className="tpl-editor-sample-box">
-                <div className="tpl-editor-sample-title">Đầu ra nhân vật mẫu (hiển thị trong Nhân vật & khi nạp vào canvas)</div>
+                <div className="tpl-editor-sample-title">
+                  {t(
+                    'Đầu ra nhân vật mẫu (hiển thị trong Nhân vật & khi nạp vào canvas)',
+                    'Sample character output (shown in Characters & when loaded onto canvas)',
+                  )}
+                </div>
                 <div className="tpl-editor-grid-2">
                   <div className="tpl-editor-field" style={{ minWidth: 0 }}>
-                    <label htmlFor="tpl-editor-sample-name">Tên nhân vật mẫu đầu ra</label>
+                    <label htmlFor="tpl-editor-sample-name">
+                      {t('Tên nhân vật mẫu đầu ra', 'Sample character output name')}
+                    </label>
                     <input
                       id="tpl-editor-sample-name"
                       type="text"
-                      placeholder="VD: Luna · Pháp sư Ánh Sao"
+                      placeholder={t('VD: Luna · Pháp sư Ánh Sao', 'e.g., Luna · Starlight Mage')}
                       value={editorDraft.sampleCharacterName}
                       onChange={(e) => patchEditorDraft({ sampleCharacterName: e.target.value })}
                     />
                   </div>
                   <div className="tpl-editor-field" style={{ minWidth: 0 }}>
-                    <label htmlFor="tpl-editor-sample-format">Định dạng đầu ra mẫu</label>
+                    <label htmlFor="tpl-editor-sample-format">
+                      {t('Định dạng đầu ra mẫu', 'Sample output format')}
+                    </label>
                     <input
                       id="tpl-editor-sample-format"
                       type="text"
-                      placeholder="Bảng Character Sheet 6 khu vực (16:9 PNG)"
+                      placeholder={t(
+                        'Bảng Character Sheet 6 khu vực (16:9 PNG)',
+                        '6-Section Character Sheet (16:9 PNG)',
+                      )}
                       value={editorDraft.sampleCharacterFormat}
                       onChange={(e) => patchEditorDraft({ sampleCharacterFormat: e.target.value })}
                     />
                   </div>
                 </div>
                 <div className="tpl-editor-field">
-                  <label htmlFor="tpl-editor-sample-appearance">Ngoại hình & đặc điểm đầu ra mẫu</label>
+                  <label htmlFor="tpl-editor-sample-role">
+                    {t('Vai trò & tính cách tóm tắt', 'Role & personality summary')}
+                  </label>
+                  <input
+                    id="tpl-editor-sample-role"
+                    type="text"
+                    placeholder={t(
+                      'VD: Pháp sư dẫn chuyện, điềm tĩnh và tò mò',
+                      'e.g., Storyteller mage, calm and curious',
+                    )}
+                    value={editorDraft.sampleCharacterRole}
+                    onChange={(e) => patchEditorDraft({ sampleCharacterRole: e.target.value })}
+                  />
+                </div>
+                <div className="tpl-editor-field">
+                  <label htmlFor="tpl-editor-sample-appearance">
+                    {t('Ngoại hình & đặc điểm đầu ra mẫu', 'Sample output appearance & visual traits')}
+                  </label>
                   <textarea
                     id="tpl-editor-sample-appearance"
                     rows={2}
-                    placeholder="VD: Tóc bạch kim dài, áo choàng xanh đêm đính sao vàng, mắt xanh phát sáng..."
+                    placeholder={t(
+                      'VD: Tóc bạch kim dài, áo choàng xanh đêm đính sao vàng, mắt xanh phát sáng...',
+                      'e.g., Long silver-white hair, midnight blue cloak with gold stars, glowing blue eyes...',
+                    )}
                     value={editorDraft.sampleCharacterAppearance}
                     onChange={(e) => patchEditorDraft({ sampleCharacterAppearance: e.target.value })}
                   />
@@ -2481,14 +3006,22 @@ export function TemplatesModal({
               />
               <span style={{ fontVariantNumeric: 'tabular-nums' }}>
                 {editorDraft.id
-                  ? `Cập nhật cấu trúc node bằng Canvas hiện tại (${currentNodes.length} Nodes)`
-                  : `Sử dụng cấu trúc graph trên Canvas hiện tại (${currentNodes.length} Nodes)`}
+                  ? t(
+                      'Cập nhật cấu trúc node bằng Canvas hiện tại ({count} Nodes)',
+                      'Update node structure from current Canvas ({count} Nodes)',
+                      { count: currentNodes.length },
+                    )
+                  : t(
+                      'Sử dụng cấu trúc graph trên Canvas hiện tại ({count} Nodes)',
+                      'Use graph structure from current Canvas ({count} Nodes)',
+                      { count: currentNodes.length },
+                    )}
               </span>
             </label>
 
             <div className="tpl-editor-actions">
               <button type="button" className="fg-btn" onClick={requestCloseEditor}>
-                Hủy
+                {t('Hủy', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -2496,7 +3029,8 @@ export function TemplatesModal({
                 disabled={!editorDraft.title.trim() || uploadingPreview}
                 onClick={handleSaveEditorDraft}
               >
-                <Save size={13} aria-hidden="true" /> {editorDraft.id ? 'Lưu Thay Đổi' : 'Tạo Mẫu'}
+                <Save size={13} aria-hidden="true" />{' '}
+                {editorDraft.id ? t('Lưu Thay Đổi', 'Save Changes') : t('Tạo Mẫu', 'Create Template')}
               </button>
             </div>
           </div>
@@ -2514,7 +3048,7 @@ export function TemplatesModal({
             className="tpl-lightbox-card"
             role="dialog"
             aria-modal="true"
-            aria-label="Xem mẫu kích thước lớn"
+            aria-label={t('Xem mẫu kích thước lớn', 'View full-size preview')}
             onClick={(e) => e.stopPropagation()}
           >
             <div className="tpl-lightbox-head">
@@ -2523,13 +3057,18 @@ export function TemplatesModal({
                 type="button"
                 className="fg-icon-btn close-modal-btn"
                 onClick={() => setLightboxPreview(null)}
-                aria-label="Đóng xem lớn"
+                aria-label={t('Đóng xem lớn', 'Close full-size preview')}
               >
                 <X size={15} aria-hidden="true" />
               </button>
             </div>
             <TemplateMediaPreview preview={lightboxPreview} variant="lightbox" />
           </div>
+        </div>
+      )}
+      {feedback && (
+        <div className="tpl-feedback-toast" role="status">
+          <span>{feedback}</span>
         </div>
       )}
       <ConfirmDialog spec={confirmSpec} onCancel={() => setConfirmSpec(null)} />

@@ -25,10 +25,11 @@ function memoryStorage(initial: Record<string, string> = {}) {
 const NOW = 1_800_000_000_000;
 
 describe('batch refusal detection', () => {
-  it('treats BATCH_RPC_ERROR and UNUSUAL_ACTIVITY as refusals', () => {
+  it('only treats explicit batch failures as batch refusals', () => {
     expect(isBatchRefusal({ code: 'PROVIDER_ERROR', reason: 'BATCH_RPC_ERROR' })).toBe(true);
-    expect(isBatchRefusal({ code: 'PROVIDER_ERROR', reason: 'PUBLIC_ERROR_UNUSUAL_ACTIVITY' })).toBe(true);
-    expect(isBatchRefusal({ code: 'PROVIDER_ERROR', message: 'Flow said PUBLIC_ERROR_UNUSUAL_ACTIVITY' })).toBe(true);
+    expect(isBatchRefusal({ code: 'PROVIDER_ERROR', reason: 'PUBLIC_ERROR_UNUSUAL_ACTIVITY' })).toBe(false);
+    expect(isBatchRefusal({ code: 'PROVIDER_ERROR', message: 'Flow said PUBLIC_ERROR_UNUSUAL_ACTIVITY' })).toBe(false);
+    expect(isBatchRefusal({ code: 'MEDIA_FAILED', message: 'FLOW_GENERATION_FAILED[SESSION]: PUBLIC_ERROR_UNUSUAL_ACTIVITY' })).toBe(false);
     expect(isBatchRefusal({ code: 'PROVIDER_ERROR', message: 'BATCH_RPC_ERROR: Google Flow returned an RPC error' })).toBe(true);
     expect(isBatchRefusal({ code: 'AUTH_EXPIRED', message: 'BATCH_RPC_ERROR' })).toBe(false);
   });

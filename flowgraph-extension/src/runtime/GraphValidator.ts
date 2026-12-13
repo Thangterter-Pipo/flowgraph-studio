@@ -48,6 +48,8 @@ export interface PortSpec {
 export interface NodeSpecForValidation {
   id: string;
   kind: string;
+  title?: string;
+  position?: { x: number; y: number };
   inputs: PortSpec[];
   outputs: PortSpec[];
   config: Record<string, string>;

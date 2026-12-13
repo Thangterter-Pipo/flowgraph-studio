@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import type { FlowNode, RunStatus } from './model';
 import { normalizeDirectorOutput } from './directorOutput';
+import { useLanguage } from '../i18n';
 
 interface DirectorActivity {
   status: string;
@@ -13,6 +14,7 @@ interface DirectorActivity {
 
 /** Activity belongs on the canvas, not inside the compact AI chat composer. */
 export function CanvasDirectorActivity({ nodes = [], runStatus = 'ready' }: { nodes?: FlowNode[]; runStatus?: RunStatus }) {
+  const { t } = useLanguage();
   const [activity, setActivity] = useState<DirectorActivity | null>(null);
 
   useEffect(() => {
@@ -45,15 +47,22 @@ export function CanvasDirectorActivity({ nodes = [], runStatus = 'ready' }: { no
     const percent = total ? Math.round(completed / total * 100) : 0;
     const current = running.map(node => 'Node ' + node.id + ' · ' + node.data.title).join(' | ');
     return (
-      <div className="canvas-director-activity is-running has-workflow-progress" role="status" aria-live="polite" aria-label="Tiến độ workflow">
+      <div className="canvas-director-activity is-running has-workflow-progress" role="status" aria-live="polite" aria-label={t('Tiến độ workflow', 'Workflow progress')}>
         <span className="canvas-director-activity-dot" aria-hidden="true" />
         <div className="canvas-director-activity-copy">
-          <div className="workflow-activity-heading"><strong>Workflow đang chạy</strong><b>{percent}%</b></div>
-          <span className="workflow-activity-current" title={current || undefined}>{current || 'Đang chuẩn bị bước tiếp theo…'}</span>
-          <div className="workflow-activity-track" role="progressbar" aria-label="Số node hoàn thành" aria-valuemin={0} aria-valuemax={total || 1} aria-valuenow={completed} aria-valuetext={completed + '/' + total + ' node hoàn thành'}>
+          <div className="workflow-activity-heading"><strong>{t('Workflow đang chạy', 'Workflow running')}</strong><b>{percent}%</b></div>
+          <span className="workflow-activity-current" title={current || undefined}>{current || t('Đang chuẩn bị bước tiếp theo…', 'Preparing next step…')}</span>
+          <div className="workflow-activity-track" role="progressbar" aria-label={t('Số node hoàn thành', 'Completed nodes')} aria-valuemin={0} aria-valuemax={total || 1} aria-valuenow={completed} aria-valuetext={t('{completed}/{total} node hoàn thành', '{completed}/{total} nodes completed', { completed, total })}>
             <div className="workflow-activity-fill" style={{ width: percent + '%' }} />
           </div>
-          <div className="workflow-activity-counts"><span>{completed}/{total} hoàn thành</span><span>{running.length} chạy · {queued} chờ{failed ? ' · ' + failed + ' lỗi' : ''}{skipped ? ' · ' + skipped + ' bỏ qua' : ''}</span></div>
+          <div className="workflow-activity-counts">
+            <span>{t('{completed}/{total} hoàn thành', '{completed}/{total} completed', { completed, total })}</span>
+            <span>
+              {t('{running} chạy · {queued} chờ', '{running} running · {queued} queued', { running: running.length, queued })}
+              {failed ? t(' · {failed} lỗi', ' · {failed} failed', { failed }) : ''}
+              {skipped ? t(' · {skipped} bỏ qua', ' · {skipped} skipped', { skipped }) : ''}
+            </span>
+          </div>
         </div>
       </div>
     );
@@ -68,13 +77,20 @@ export function CanvasDirectorActivity({ nodes = [], runStatus = 'ready' }: { no
     activity.status === 'aborted';
   if (!show) return null;
 
-  const stateLabel = requiresApproval ? 'Chờ xác nhận' : failed ? 'Có lỗi' :
-    active ? 'Đang hoạt động' : activity.status === 'success' ? 'Hoàn tất' : 'Đã dừng';
+  const stateLabel = requiresApproval
+    ? t('Chờ xác nhận', 'Awaiting approval')
+    : failed
+      ? t('Có lỗi', 'Error')
+      : active
+        ? t('Đang hoạt động', 'Active')
+        : activity.status === 'success'
+          ? t('Hoàn tất', 'Done')
+          : t('Đã dừng', 'Stopped');
   const rawDetail = activity.error || activity.detail || '';
   const detail = rawDetail.trim() ? normalizeDirectorOutput(rawDetail, failed) : '';
   return (
     <div className={`canvas-director-activity ${failed ? 'is-error' : active ? 'is-running' : ''}`}
-      role="status" aria-live="polite" aria-label="Hoạt động AI Director trên canvas">
+      role="status" aria-live="polite" aria-label={t('Hoạt động AI Director trên canvas', 'AI Director canvas activity')}>
       <span className="canvas-director-activity-dot" aria-hidden="true" />
       <span className="canvas-director-activity-copy">
         <strong>{stateLabel} · {activity.title || 'AI Director'}</strong>

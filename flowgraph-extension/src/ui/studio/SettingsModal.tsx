@@ -6,6 +6,14 @@ import {
   type FlowGraphTheme,
 } from '../themeSystem';
 import {
+  DEFAULT_LANGUAGE,
+  getLanguage,
+  normalizeLanguage,
+  readStoredLanguageRaw,
+  setLanguage,
+  type AppLanguage,
+} from '../i18n/i18n';
+import {
   getAiApiKey,
   getMcpAuthToken,
   setAiApiKey,
@@ -31,14 +39,13 @@ export interface FlowGraphSettings {
   flowEntitlement: 'auto' | 'pro' | 'ultra';
   // 3. Canvas & Theme
   theme: FlowGraphTheme;
+  language: AppLanguage;
   gridSnap: boolean;
   gridSize: number;
   edgeType: 'bezier' | 'straight' | 'step';
   autoSave: boolean;
   // 4. Runtime & Debug
   enableDebugLogs: boolean;
-  skipExperimentalPrompt: boolean;
-  flowUiPipeline?: boolean;
   pauseAfterImageStage?: boolean;
   directorFullAutopilot?: boolean;
 
@@ -47,6 +54,8 @@ export interface FlowGraphSettings {
   mcpAuthEnabled: boolean;
   mcpAuthToken: string;
 }
+
+export type StudioSettings = FlowGraphSettings;
 
 export const DEFAULT_SETTINGS: FlowGraphSettings = {
   aiGatewayUrl: 'http://localhost:20128/v1',
@@ -63,13 +72,12 @@ export const DEFAULT_SETTINGS: FlowGraphSettings = {
   autoRandomizeSeed: true,
   flowEntitlement: 'auto',
   theme: DEFAULT_THEME,
+  language: DEFAULT_LANGUAGE,
   gridSnap: true,
   gridSize: 20,
   edgeType: 'bezier',
   autoSave: true,
   enableDebugLogs: true,
-  skipExperimentalPrompt: false,
-  flowUiPipeline: true,
   pauseAfterImageStage: true,
   directorFullAutopilot: false,
   mcpBridgeUrl: 'ws://127.0.0.1:3846/fge-mcp',
@@ -111,10 +119,12 @@ export function normalizeMcpBridgeUrl(value?: string): string {
 }
 
 export function loadSettings(): FlowGraphSettings {
+  const storedLangRaw = readStoredLanguageRaw();
   try {
     const raw = localStorage.getItem(THEME_SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
+      delete parsed.flowUiPipeline;
       migrateLegacySecrets(parsed);
       const loaded = {
         ...DEFAULT_SETTINGS,
@@ -123,6 +133,9 @@ export function loadSettings(): FlowGraphSettings {
         mcpAuthToken: getMcpAuthToken(),
       } as FlowGraphSettings;
       loaded.theme = normalizeTheme(loaded.theme);
+      loaded.language = storedLangRaw !== null
+        ? getLanguage()
+        : (parsed.language !== undefined ? normalizeLanguage(parsed.language) : getLanguage());
       loaded.mcpBridgeUrl = normalizeMcpBridgeUrl(loaded.mcpBridgeUrl);
       loaded.mcpAuthEnabled = Boolean(loaded.mcpAuthEnabled);
       return loaded;
@@ -132,6 +145,7 @@ export function loadSettings(): FlowGraphSettings {
   }
   return {
     ...DEFAULT_SETTINGS,
+    language: getLanguage(),
     aiApiKey: getAiApiKey(),
     mcpAuthToken: getMcpAuthToken(),
   };
@@ -141,6 +155,7 @@ export function saveSettings(settings: FlowGraphSettings): boolean {
   try {
     setAiApiKey(settings.aiApiKey);
     setMcpAuthToken(settings.mcpAuthToken);
+    const normalizedLanguage = normalizeLanguage(settings.language ?? getLanguage());
     const {
       aiApiKey: _secret,
       mcpAuthToken: _mcpSecret,
@@ -148,11 +163,13 @@ export function saveSettings(settings: FlowGraphSettings): boolean {
     } = {
       ...settings,
       theme: normalizeTheme(settings.theme),
+      language: normalizedLanguage,
       mcpBridgeUrl: normalizeMcpBridgeUrl(settings.mcpBridgeUrl),
       mcpAuthEnabled: Boolean(settings.mcpAuthEnabled),
     };
     localStorage.setItem(THEME_SETTINGS_STORAGE_KEY, JSON.stringify(rest));
     applyTheme(rest.theme);
+    setLanguage(normalizedLanguage);
     if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('flowgraph:settings-updated', { detail: rest }));
     }

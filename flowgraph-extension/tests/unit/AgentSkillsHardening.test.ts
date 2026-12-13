@@ -101,7 +101,7 @@ describe('src/agent/*.ts edge-case hardening', () => {
       nodeId: '1',
       config: 'corrupted-string',
     });
-    expect(stringConfigRes).toMatchObject({ success: false, error: 'INVALID_NODE_CONFIG' });
+    expect(stringConfigRes).toMatchObject({ success: false, error: 'INVALID_TOOL_ARGUMENT_TYPE' });
     expect(harness.nodes[0].data.config).toEqual({ prompt: 'Keep me intact' });
     expect(harness.onBeforeGraphMutation).not.toHaveBeenCalled();
 
@@ -116,8 +116,11 @@ describe('src/agent/*.ts edge-case hardening', () => {
       kind: 'prompt',
       config: ['array-is-invalid'],
     });
-    expect(badAddRes).toMatchObject({ success: false, error: 'INVALID_NODE_CONFIG' });
+    expect(badAddRes).toMatchObject({ success: false, error: 'INVALID_TOOL_ARGUMENT_TYPE' });
     expect(harness.nodes).toHaveLength(1);
+    expect(harness.nodes[0].data.config).toEqual({ prompt: 'Keep me intact' });
+    expect(harness.edges).toEqual([]);
+    expect(harness.onBeforeGraphMutation).not.toHaveBeenCalled();
 
     // Numeric/boolean config values are still coerced cleanly to strings, matching build_workflow.
     const t2iRes = await harness.runner.executeTool('add_node', {
@@ -357,8 +360,8 @@ describe('src/agent/*.ts edge-case hardening', () => {
 
     const leakyFetch = vi.fn(async () => ({
       ok: false,
-      status: 502,
-      statusText: 'Bad Gateway',
+      status: 400,
+      statusText: 'Bad Request',
       text: async () => 'upstream failed with Bearer secret-token-123456 and sk-live-secret9876543210',
     }));
     vi.stubGlobal('fetch', leakyFetch);
@@ -366,7 +369,7 @@ describe('src/agent/*.ts edge-case hardening', () => {
     await expect(valid.chat([{ role: 'user', content: 'Hi' }], [])).rejects.toSatisfy((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err);
       return (
-        message.includes('502') &&
+        message.includes('400') &&
         !message.includes('secret-token-123456') &&
         !message.includes('sk-live-secret9876543210') &&
         message.includes('[REDACTED')

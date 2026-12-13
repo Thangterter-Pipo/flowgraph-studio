@@ -4,14 +4,18 @@ import {AGENT_TOOLS,type ToolExecutionContext} from '../../src/agent/FlowGraphAg
 import {node,type FlowNode,type FlowEdge} from '../../src/ui/studio/model';
 import fixture from '../fixtures/director-workflow-missing-ref-20261115.json';
 
+// Preserve the captured legacy fixture. Success-path tests use a corrected
+// candidate with explicit character DNA, keeping its original anchor topology.
+const reviewedIntent={...fixture.intent,entities:fixture.intent.entities.map(e=>e.id==='cat'?{...e,anchorMode:'single_hero',dna:{face:'Green eyes, orange tabby markings',wardrobe:'Cream apron',proportions:'Chubby cat, white belly'}}:e)};
+
 class TestStorage {
  private values=new Map<string,string>();
  getItem(k:string){return this.values.get(k)??null}
  setItem(k:string,v:string){this.values.set(k,v)}
  removeItem(k:string){this.values.delete(k)}
 }
-const tool=(name:string,args:unknown,id:string)=>({message:{role:'assistant',tool_calls:[{type:'function',id,function:{name,arguments:JSON.stringify(args)}}]}});
-const done={message:{role:'assistant',content:'Workflow complete.'}};
+const tool=(name:string,args:unknown,id:string)=>({message:{role:'assistant' as const,tool_calls:[{type:'function' as const,id,function:{name,arguments:JSON.stringify(args)}}]}});
+const done={message:{role:'assistant' as const,content:'Workflow complete.'}};
 const unresolvedBatch={...fixture.failedBatch,nodes:fixture.failedBatch.nodes.map(n=>n.kind==='reference'?{...n,config:{...n.config,prompt:'An astronaut reference not present in the project'}}:n)};
 function setup(){
  let nodes:FlowNode[]=[],edges:FlowEdge[]=[];
@@ -25,6 +29,49 @@ beforeEach(()=>vi.stubGlobal('localStorage',new TestStorage()));
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()});
 
 describe('FlowGraphAgent — captured build failure completion gate',()=>{
+ it('forces the missing plan after premature validation and final prose on an empty canvas',async()=>{
+  const s=setup();
+  s.chat.mockResolvedValueOnce(tool('validate_graph',{},'early'))
+   .mockResolvedValueOnce(done)
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockResolvedValueOnce(done);
+  const result=await s.agent.runPrompt('Tạo video mèo nấu cá kho. Chỉ dựng workflow và validate_graph, không render.');
+  const diagnostics=s.onStep.mock.calls.filter(([x])=>x.type==='tool_result').map(([x])=>({name:x.toolName,success:x.toolResult?.success,buildable:x.toolResult?.buildable,selfReviewRequired:x.toolResult?.selfReviewRequired,scriptStatus:x.toolResult?.scriptReport?.status,warnings:x.toolResult?.actionableWarnings,error:x.toolResult?.error,phase:x.toolResult?.phase}));
+  expect(result.success,result.error+' '+JSON.stringify(diagnostics)).toBe(true);
+  expect(s.nodes.length).toBeGreaterThan(0);
+  expect(s.onStep.mock.calls.some(([x])=>x.toolResult?.error==='COMPLETION_GATE_ORDER_BLOCKED')).toBe(true);
+  expect(s.render).not.toHaveBeenCalled();
+ });
+ it('rejects the original sparse-DNA plan until a corrected review receipt exists',async()=>{
+  const s=setup();
+  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p1'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'early'))
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p2'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-2'},'b'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockResolvedValueOnce(done);
+  const result=await s.agent.runPrompt('Tạo video hoạt hình 30 giây');
+  expect(result.success,result.error).toBe(true);
+  expect(s.mutate).toHaveBeenCalledTimes(1);
+  expect(s.onStep.mock.calls.some(([x])=>x.toolResult?.error==='COMPLETION_GATE_ORDER_BLOCKED')).toBe(true);
+ });
+ it('retries a blocked screenplay on a normal video request even when the model stops with prose',async()=>{
+  const s=setup();
+  const bad={intent:reviewedIntent,screenplay:{}};
+  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',bad,'p1'))
+   .mockResolvedValueOnce(done)
+   .mockResolvedValueOnce(tool('plan_video_workflow',bad,'p2'))
+   .mockResolvedValueOnce(tool('plan_video_workflow',bad,'p3'))
+   .mockResolvedValueOnce(tool('plan_video_workflow',bad,'p4'));
+  const result=await s.agent.runPrompt('Tạo video mèo nấu cá kho');
+  expect(result.success).toBe(false);
+  expect(result.error).toContain('INVALID_SCREENPLAY');
+  expect(s.chat).toHaveBeenCalledTimes(5);
+  expect(s.mutate).not.toHaveBeenCalled();
+  expect(s.render).not.toHaveBeenCalled();
+ });
  it('does not report complete after an unresolved reference batch and validation of the old anchors',async()=>{
   const s=setup();
   s.chat.mockResolvedValueOnce(tool('build_workflow',fixture.anchorBatch,'a'))
@@ -33,14 +80,15 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   const result=await s.agent.runPrompt('Tạo video hoạt hình 30 giây');
   expect(result.success).toBe(false);
   expect(s.agent.getStatus()).toBe('error');
-  expect(s.nodes).toHaveLength(4);
-  expect(s.edges).toHaveLength(2);
+  // The engine now rejects legacy partial builds before a reviewed plan.
+  expect(s.nodes).toHaveLength(0);
+  expect(s.edges).toHaveLength(0);
   expect(s.onStep.mock.calls.some(([x])=>x.type==='success')).toBe(false);
   expect(s.render).not.toHaveBeenCalled();
  });
  it('recovers exact captured intent and legacy chunks; validates once and commits once',async()=>{
   const s=setup();
-  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
    .mockResolvedValueOnce(tool('build_workflow',fixture.anchorBatch,'a'))
    .mockResolvedValueOnce(tool('build_workflow',fixture.failedBatch,'b'))
    .mockResolvedValueOnce(tool('validate_graph',{},'c')).mockResolvedValueOnce(done);
@@ -53,7 +101,7 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
  });
  it('keeps the planner error and blocks a partial manual anchor commit after plan failure',async()=>{
   const s=setup();
-  const invalid={...fixture.intent,durationSeconds:31};
+  const invalid={...reviewedIntent,durationSeconds:31};
   s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:invalid},'p'))
    .mockResolvedValueOnce(tool('build_workflow',fixture.anchorBatch,'a'))
    .mockResolvedValueOnce(tool('validate_graph',{},'v')).mockResolvedValueOnce(done);
@@ -72,7 +120,7 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
  });
  it('requires post-commit validation rather than accepting a candidate receipt alone',async()=>{
   const s=setup();
-  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
    .mockResolvedValueOnce(tool('build_workflow',fixture.anchorBatch,'a')).mockResolvedValueOnce(done);
   const result=await s.agent.runPrompt('Tạo video hoạt hình 30 giây');
   expect(result.success).toBe(false);
@@ -81,7 +129,7 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
  });
  it('clears recoverable non-build tool error (e.g. update_film_bible) once a subsequent retry succeeds',async()=>{
   const s=setup();
-  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
    .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
    .mockResolvedValueOnce(tool('update_film_bible',{section:'project',expectedRevision:999,fields:{title:'Wrong Rev'}},'u1'))
    .mockResolvedValueOnce(tool('update_film_bible',{section:'project',expectedRevision:0,fields:{title:'Right Rev'}},'u2'))
@@ -103,7 +151,7 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   };
   const agent=new FlowGraphAgent(ctx,{maxTurns:10});
   const chat=vi.spyOn((agent as any).client,'chat')
-   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
    .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
    .mockResolvedValueOnce(tool('auto_layout',{},'l'))
    .mockResolvedValueOnce(tool('validate_graph',{},'v'))
@@ -144,7 +192,7 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   };
   const agent=new FlowGraphAgent(ctx,{maxTurns:10});
   vi.spyOn((agent as any).client,'chat')
-   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
    .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
    .mockResolvedValueOnce(tool('validate_graph',{},'v'))
    .mockImplementationOnce(async()=>{
@@ -161,7 +209,7 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   const agent2=new FlowGraphAgent(ctx,{maxTurns:10});
   nodes=[];edges=[];
   vi.spyOn((agent2 as any).client,'chat')
-   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p2'))
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p2'))
    .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b2'))
    .mockResolvedValueOnce(tool('validate_graph',{},'v2'))
    .mockImplementationOnce(async()=>{
@@ -172,6 +220,42 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   const failRes=await agent2.runPrompt('Tạo video hoạt hình 30 giây');
   expect(failRes.success).toBe(false);
   expect(failRes.error).toBe('WORKFLOW_GRAPH_CHANGED_AFTER_BUILD');
+ });
+ it('recovers premature final prose after a planner blocker and builds without rendering',async()=>{
+  const s=setup();
+  s.chat.mockResolvedValueOnce(tool('plan_video_workflow',{intent:{...reviewedIntent,durationSeconds:60}},'bad'))
+   .mockResolvedValueOnce(done)
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
+   .mockResolvedValueOnce(done)
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockResolvedValueOnce(done);
+  const result=await s.agent.runPrompt('Chỉ dựng workflow và kiểm tra validate_graph, tuyệt đối không render.');
+  expect(result.success,result.error).toBe(true);
+  expect(s.nodes.length).toBeGreaterThan(0);
+  expect(s.render).not.toHaveBeenCalled();
+ });
+ it('does not expose or dispatch paid tools for an explicit build-only request even under full autopilot',async()=>{
+  let nodes:FlowNode[]=[],edges:FlowEdge[]=[];
+  const onRunWorkflow=vi.fn(),onRequestApproval=vi.fn();
+  const agent=new FlowGraphAgent({
+   getNodes:()=>nodes,setNodes:f=>{nodes=f(nodes)},getEdges:()=>edges,setEdges:f=>{edges=f(edges)},
+   getActiveProject:()=>({projectId:'fixture-project'}),onRequestApproval,onRunWorkflow,
+  },{maxTurns:10,fullAutopilot:true});
+  const runner=vi.spyOn(agent['toolRunner'],'executeTool');
+  const chat=vi.spyOn(agent['client'],'chat')
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
+   .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
+   .mockResolvedValueOnce(tool('validate_graph',{},'v'))
+   .mockResolvedValueOnce(tool('request_render_approval',{},'a'))
+   .mockResolvedValueOnce(tool('trigger_render',{mode:'continue'},'r'))
+   .mockResolvedValueOnce(tool('generate_reference_image',{},'i'))
+   .mockResolvedValue(done);
+  await agent.runPrompt('Tạo workflow. Chỉ dựng workflow và kiểm tra validate_graph, tuyệt đối không render hoặc yêu cầu duyệt render.');
+  const names=['request_render_approval','trigger_render','generate_reference_image'];
+  expect(chat.mock.calls[0]?.[1]?.some(t=>names.includes(t.function.name))).toBe(false);
+  expect(runner.mock.calls.some(([name])=>names.includes(name))).toBe(false);
+  expect(onRequestApproval).not.toHaveBeenCalled();expect(onRunWorkflow).not.toHaveBeenCalled();
  });
  it('exposes all AGENT_TOOLS and completes build -> validate -> approval -> trigger_render when fullAutopilot is enabled',async()=>{
   expect(isExplicitNoRenderPrompt('Tạo workflow 15s, không render')).toBe(true);
@@ -188,7 +272,7 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   };
   const agent=new FlowGraphAgent(ctx,{maxTurns:10,fullAutopilot:true});
   const chat=vi.spyOn((agent as any).client,'chat')
-   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:fixture.intent},'p'))
+   .mockResolvedValueOnce(tool('plan_video_workflow',{intent:reviewedIntent},'p'))
    .mockResolvedValueOnce(tool('build_planned_video',{planId:'director-plan-1'},'b'))
    .mockResolvedValueOnce(tool('validate_graph',{},'v'))
    .mockResolvedValueOnce(tool('request_render_approval',{title:'Auto render',summary:'Run all shots',scenes:[{index:1,title:'Shot 1',prompt:'Cat'}]},'a'))
@@ -285,5 +369,85 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   expect(res.summary).toContain('Canvas hiện đang trống, sẵn sàng dựng mới.');
   const round2Start = streamEvents.find((e) => e.round === 2 && e.phase === 'receiving');
   expect(round2Start?.text).toContain('Con kiểm tra canvas hiện tại trước nhé.');
+ });
+
+ it('fast-builds a video workflow in 2 LLM turns using LIVE STUDIO SNAPSHOT, compact tool schema, autoBuild=true, and compact tool result history', async () => {
+  const s = setup();
+  s.chat
+   .mockResolvedValueOnce(tool('plan_video_workflow', { intent: reviewedIntent, autoBuild: true, buildMode: 'replace' }, 'fast-plan'))
+   .mockResolvedValueOnce(done);
+  const res = await s.agent.runPrompt('Tạo workflow video ngắn 30 giây phong cách anime. Chỉ dựng workflow và kiểm tra validate_graph, không render.');
+  expect(res.success, res.error).toBe(true);
+  expect(s.chat).toHaveBeenCalledTimes(2);
+  expect(s.nodes.length).toBeGreaterThan(0);
+  expect(s.render).not.toHaveBeenCalled();
+
+  const turn1Messages = (s.chat.mock.calls[0]?.[0] ?? []) as Array<{ role: string; content: unknown; name?: string }>;
+  const turn1Tools = (s.chat.mock.calls[0]?.[1] ?? []) as Array<{ function: { name: string; parameters?: { properties?: Record<string, unknown> } } }>;
+  expect(turn1Messages.some((m) => m.role === 'system' && String(m.content).includes('LIVE STUDIO SNAPSHOT'))).toBe(true);
+  const planSchema = turn1Tools.find((t) => t.function.name === 'plan_video_workflow')?.function.parameters;
+  expect(planSchema?.properties?.screenplay).toBeUndefined();
+  expect(planSchema?.properties?.storyDnaId).toBeUndefined();
+  expect(planSchema?.properties?.autoBuild).toBeDefined();
+
+  const turn2Messages = (s.chat.mock.calls[1]?.[0] ?? []) as Array<{ role: string; content: unknown; name?: string }>;
+  const toolMsg = turn2Messages.find((m) => m.role === 'tool' && m.name === 'plan_video_workflow');
+  const parsedToolMsg = JSON.parse(String(toolMsg?.content ?? '{}'));
+  expect(parsedToolMsg.autoBuilt).toBe(true);
+  expect(parsedToolMsg.validationResult?.valid).toBe(true);
+  expect(parsedToolMsg.graph).toBeUndefined();
+ });
+
+ it('allows import_chat_image in PLAN phase before plan_video_workflow and auto-preserves staged uploadImage on autoBuild replace', async () => {
+  let nodes: FlowNode[] = [];
+  let edges: FlowEdge[] = [];
+  const onStep = vi.fn();
+  const mutate = vi.fn();
+  const render = vi.fn();
+  const pngBytes = new Uint8Array([
+   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+   0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0,
+   13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0, 3, 1, 1, 0,
+   24, 221, 141, 176, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+  const chatFile = new File([pngBytes], 'cat-ref.png', { type: 'image/png' });
+  const ctx: ToolExecutionContext = {
+   getNodes: () => nodes,
+   setNodes: (f) => { nodes = f(nodes); },
+   getEdges: () => edges,
+   setEdges: (f) => { edges = f(edges); },
+   getActiveProject: () => ({ projectId: 'fixture-project' }),
+   getImageAttachments: () => [{ id: 'att-1', name: 'cat-ref.png', mimeType: 'image/png', file: chatFile }],
+   onBeforeGraphMutation: mutate,
+   onRequestApproval: vi.fn().mockResolvedValue(false),
+   onRunWorkflow: render,
+  };
+  const agent = new FlowGraphAgent(ctx, { onStep, maxTurns: 8 });
+  let stagedNodeId = '';
+  const chat = vi.spyOn((agent as unknown as { client: { chat: (...args: unknown[]) => unknown } }).client, 'chat')
+   .mockResolvedValueOnce(tool('import_chat_image', { index: 1, title: 'Ref · Cat' }, 'imp-1'))
+   .mockImplementationOnce(async () => {
+    stagedNodeId = nodes.find((n) => n.data.kind === 'uploadImage')?.id ?? '';
+    return tool('plan_video_workflow', {
+     autoBuild: true,
+     buildMode: 'replace',
+     intent: {
+      ...reviewedIntent,
+      entities: reviewedIntent.entities.map((e) => (
+       e.id === 'cat' ? { ...e, referenceNodeId: stagedNodeId } : e
+      )),
+     },
+    }, 'plan-with-ref');
+   })
+   .mockResolvedValueOnce(done);
+
+  const res = await agent.runPrompt('Tạo video 30 giây từ ảnh mèo đính kèm. Chỉ dựng workflow và validate_graph, không render.');
+  expect(res.success, res.error).toBe(true);
+  expect(chat).toHaveBeenCalledTimes(3);
+  expect(onStep.mock.calls.some(([x]) => x.toolResult?.error === 'COMPLETION_GATE_ORDER_BLOCKED')).toBe(false);
+  expect(stagedNodeId).not.toBe('');
+  expect(nodes.some((n) => n.id === stagedNodeId && n.data.kind === 'uploadImage')).toBe(true);
+  expect(edges.some((e) => e.source === stagedNodeId)).toBe(true);
+  expect(render).not.toHaveBeenCalled();
  });
 });

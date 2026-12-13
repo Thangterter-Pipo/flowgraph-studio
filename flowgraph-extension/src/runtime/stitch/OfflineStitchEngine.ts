@@ -4,7 +4,7 @@ import { chooseDeliveryFormat } from '../post/DeliveryFormat';
 import { RuntimeError } from '../RuntimeError';
 import type { StitchArtifact } from './StitchArtifactStore';
 import { selectStitchClipDurations, planStitchTimeline, stitchFrames } from './StitchTimeline';
-import { stitchWait, stitchYield } from './StitchAsync';
+import { stitchWait } from './StitchAsync';
 import {
   MAX_AUDIO_BYTES,
   STITCH_SAMPLE_RATE,
@@ -391,15 +391,18 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
           || !continuous || buffer.sampleRate !== track.rate
           || buffer.numberOfChannels !== track.channels || buffer.length * track.channels * 4 > 8 * 1024 * 1024
           || Math.abs(buffer.length / track.rate - item.duration) > 2 / track.rate) fail();
+        const startSample = Math.max(0, -offset);
         for (let channel = 0; channel < track.channels; channel++) {
           const data = buffer.getChannelData(channel);
-          for (let j = Math.max(0, -offset); j < data.length && offset + j < length; j++) {
-            if (j > Math.max(0, -offset) && (j - Math.max(0, -offset)) % 2048 === 0) await stitchYield(controller.signal);
-            if ((j & 2047) === 0) check();
+          const copyEnd = Math.min(data.length, length - offset);
+          for (let j = startSample; j < copyEnd; j++) {
             if (!Number.isFinite(data[j])) fail();
-            sourcePcm[channel][offset + j] = data[j];
+          }
+          if (copyEnd > startSample) {
+            sourcePcm[channel].set(data.subarray(startSample, copyEnd), offset + startSample);
           }
         }
+        check();
         end = nextEnd;
         first = false;
       }
@@ -450,7 +453,14 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
     const target = new StreamTarget(collector.writable, { chunked: false });
     // Public event is after library staging, before flush: caps extent, not staging allocation peak.
     target.on('write', ({ start, end }) => collector!.range(start, end));
-    const format=await chooseDeliveryFormat(config.outputFormat==='webm'?'webm':'mp4',async()=>
+    const requestedFormat =
+      config.outputFormat === 'webm'
+      || (config.outputFormat !== 'mp4'
+        && typeof config.outputName === 'string'
+        && /\.webm$/i.test(config.outputName.trim()))
+        ? 'webm'
+        : 'mp4';
+    const format=await chooseDeliveryFormat(requestedFormat,async()=>
       await wait(canEncodeVideo('avc',{width,height,frameRate:fps,bitrate:8_000_000})) &&
       await wait(canEncodeAudio('aac',{numberOfChannels:2,sampleRate:48000,bitrate:192_000})));
     check();

@@ -9,9 +9,29 @@ describe('friendlyError — raw provider errors → Vietnamese', () => {
     expect(r.raw).toBe('ogiZ0b failed: [5]'); // raw preserved
   });
 
-  it('does not suggest a duplicate submit for UNUSUAL_ACTIVITY', () => {
+  it('stops without auto-resubmit for UNUSUAL_ACTIVITY but lets the user retry manually', () => {
     const r = friendlyError('PUBLIC_ERROR_UNUSUAL_ACTIVITY detected', 'PROVIDER_ERROR');
-    expect(r.action).toBeUndefined();
+    expect(r.action?.kind).toBe('REFRESH_FLOW');
+    expect(r.secondaryAction?.kind).toBe('RETRY');
+    expect(r.message).toContain('không tự gửi lại');
+  });
+
+  it('distinguishes local generation hold cooldown with remaining time from a fresh Google Flow refusal', () => {
+    const r = friendlyError('LOCAL_GENERATION_HOLD: local generation hold (95s remaining); inspect Google Flow before a new run.', 'USER_ACTION_REQUIRED');
+    expect(r.message).toContain('tạm dừng gửi mới cục bộ');
+    expect(r.message).toContain('1 phút 35 giây');
+    expect(r.action?.kind).toBe('REFRESH_FLOW');
+    expect(r.secondaryAction?.kind).toBe('RETRY');
+  });
+
+  it('surfaces Vietnamese unusual-activity / page-modifying extension warning cleanly on FLOW_GENERATION_FAILED[SESSION]', () => {
+    const r = friendlyError(
+      'FLOW_GENERATION_FAILED[SESSION]: Google Flow did not create this media. raw=\'Không thành công Chúng tôi nhận thấy có hoạt động bất thường nào đó. Xin lưu ý rằng các tiện ích trình duyệt sửa đổi trang có thể gây ra vấn đề.\'',
+      'MEDIA_FAILED',
+    );
+    expect(r.message).toContain('hoạt động bất thường');
+    expect(r.action?.kind).toBe('REFRESH_FLOW');
+    expect(r.secondaryAction?.kind).toBe('RETRY');
   });
 
   it('does not offer an automatic Flow UI resubmit after an RPC request may have been accepted', () => {

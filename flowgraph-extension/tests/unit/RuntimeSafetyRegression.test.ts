@@ -24,7 +24,7 @@ function executorMap(runtime: WorkflowRuntime) {
 }
 
 describe('runtime provider safety', () => {
-  it.each(['imageInput', 'uploadImage', 'download', 'prompt'])('only parallelizes provider-independent %s operations', async (kind) => {
+  it.each(['imageInput', 'uploadImage', 'download', 'prompt'])('strictly serializes %s operations to peak 1 even when concurrency > 1 is requested', async (kind) => {
     const runtime = new WorkflowRuntime(adapterWith(vi.fn()));
     // Instrument scheduling independently of upload storage and browser download.
     vi.spyOn(runtime, 'validate').mockReturnValue({ valid: true, errors: [], warnings: [] });
@@ -37,7 +37,7 @@ describe('runtime provider safety', () => {
     const nodes = ['a', 'b'].map((id) => ({ id, kind, config: {}, inputs: [], outputs: [] }));
     await runtime.run(nodes, [], options, () => {});
     expect(calls).toBe(2);
-    expect(peak).toBe(kind === 'prompt' ? 2 : 1);
+    expect(peak).toBe(1);
   });
 
   it.each(['retryNode', 'retryFailed'] as const)('preserves graph/project/cancel guards at %s', async (entry) => {
@@ -66,7 +66,7 @@ describe('runtime provider safety', () => {
 
   it.each([
     {}, { qualityMode: 'DRAFT' as const }, { transportPreference: 'BATCH_RPC' as const },
-  ])('serializes independent real T2V executors when flowUiPipeline is disabled: %j', async (mode) => {
+  ])('serializes independent real T2V executors across all modes: %j', async (mode) => {
     let active = 0; let peak = 0;
     const generate = vi.fn<GoogleFlowAdapter['generate']>(async (payload) => {
       active++; peak = Math.max(peak, active);
@@ -82,10 +82,9 @@ describe('runtime provider safety', () => {
     for (const id of ['a', 'b']) expect(events).toContainEqual(expect.objectContaining({ type: 'node', nodeId: id, state: 'success', result: expect.objectContaining({ mediaId: `video-${id}`, projectId: 'p1' }) }));
   });
 
-  it.each(['t2v', 'reference', 'i2v'] as const)('pipelines up to 2 independent %s executors with flowUiPipeline enabled and attributes outputs', async (kind) => {
+  it.each(['t2v', 'reference', 'i2v'] as const)('strictly serializes independent %s executors to peak 1 even when concurrency > 1 is requested', async (kind) => {
     let active = 0; let peak = 0;
     const generate = vi.fn<GoogleFlowAdapter['generate']>(async (payload) => {
-      expect(payload.flowUiPipeline).toBe(true);
       active++; peak = Math.max(peak, active);
       await new Promise((resolve) => setTimeout(resolve, 20));
       active--;
@@ -110,9 +109,9 @@ describe('runtime provider safety', () => {
           : []),
     ];
     const events: RuntimeEvent[] = [];
-    await runtime.run(nodes, edges, { ...options, flowUiPipeline: true, concurrency: 4 }, (event) => events.push(event));
+    await runtime.run(nodes, edges, { ...options, concurrency: 4 }, (event) => events.push(event));
     expect(generate).toHaveBeenCalledTimes(3);
-    expect(peak).toBe(2);
+    expect(peak).toBe(1);
     for (const id of ids) {
       expect(events).toContainEqual(expect.objectContaining({
         type: 'node',

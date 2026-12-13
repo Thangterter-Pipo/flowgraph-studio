@@ -19,6 +19,221 @@ import {
 } from '../../src/agent/planner/WorkflowConfigOptimizer';
 import { auditPrompt } from '../../src/ui/studio/promptSkills/promptRules';
 
+describe('Actual assembled prompt budget', () => {
+  it('does not count entity hard locks twice', () => {
+    const locks = ['emerald green apron', 'orange tabby cat', 'white toque hat'];
+    const result = compileShotPrompt({
+      core: ['Chef stirs chicken. ' + 'Careful controlled motion '.repeat(23)],
+      camera: 'Medium close-up',
+      mediumLock: '3D anime',
+      hardConstraints: locks,
+      entities: [{ id: 'CHEF', description: locks.join('; ') + '; ' + 'decorative detail '.repeat(60) }],
+      maxChars: 720,
+    });
+    expect(result.compacted).toBe(true);
+    expect(result.text.length).toBeLessThanOrEqual(720);
+    for (const lock of [...locks, 'CHEF:', '3D anime']) expect(result.text).toContain(lock);
+  });
+  it('compacts duplicate state boilerplate without losing audio constraints', () => {
+    const action = 'Cat stirs chicken in clear glass bowl';
+    const result = compileShotPrompt({
+      core: [action, 'Careful controlled motion '.repeat(29)],
+      mediumLock: '3D anime',
+      hardConstraints: ['green apron'],
+      entities: [{ id: 'CAT', description: 'green apron' }],
+      continuity: 'Opening visible state: ' + action + '. No tripod, no camera gear, no hands from opposite sides.',
+      audio: 'Pure natural kitchen ASMR sound only, NO background music, NO voiceover.',
+      lipSync: 'All visible characters (CAT) stay completely closed-mouth with silent expression only, no speech.',
+      maxChars: 1050,
+    });
+    expect(result.text.length).toBeLessThanOrEqual(1050);
+    for (const lock of ['green apron', 'CAT:', '3D anime', 'NO background music', 'no speech', 'closed-mouth']) expect(result.text).toContain(lock);
+  });
+  it('does not block or throw PROMPT_BUDGET_EXCEEDED on long action and camera slots', () => {
+    const res = compileShotPrompt({ core: ['A'.repeat(700)], camera: 'B'.repeat(550) });
+    expect(res.text).toContain('A'.repeat(700));
+    expect(res.text).toContain('B'.repeat(550));
+  });
+  it('compacts a realistic Ghibli multi-entity shot that narrowly overflows 1150 chars without dropping hard locks', () => {
+    const res = compileShotPrompt({
+      camera: 'Warm eye-level medium shot with gentle slow push-in toward the hearth',
+      startingState: 'Raw river fish pieces neatly arranged in a white ceramic bowl beside an unglazed brown clay pot on a rustic wooden kitchen counter',
+      core: [
+        'Orange tabby cat chef in a crisp white linen apron delicately arranges marinated river fish slices into the warm dark terracotta clay pot using bamboo chopsticks, then pours amber caramel sauce gently across the fish while fragrant steam curls softly upward through sunlit wooden kitchen beams',
+      ],
+      endingState: 'Fish pieces rest submerged in glossy amber caramel sauce inside the clay pot with rising warm steam',
+      mediumLock: 'Hand-drawn 2D Studio Ghibli anime',
+      style: 'Hand-drawn 2D Studio Ghibli anime with lush watercolor backgrounds and soft golden kitchen daylight',
+      hardConstraints: ['Hand-drawn 2D Studio Ghibli anime', 'white linen apron', 'terracotta clay pot', 'no human hands'],
+      entities: [
+        { id: 'cat_chef', description: 'Chubby orange tabby cat chef wearing a crisp white linen apron and folded cream neckerchief, big warm amber eyes, soft striped paws holding bamboo chopsticks' },
+        { id: 'clay_pot', description: 'Traditional Vietnamese round terracotta clay pot with matte brown earthen rim and glossy glazed interior resting on a charcoal stove' },
+        { id: 'braised_fish', description: 'Thick cross-cut river fish steaks marinated in amber caramel fish sauce, shallots, chili slices and cracked black pepper' },
+      ],
+      continuity: 'Full-bleed edge-to-edge frame with no white borders, letterbox bars, decorative frames, or text.',
+      audio: 'Pure natural kitchen ASMR sound only, NO background music, NO voiceover.',
+      lipSync: 'All visible characters (cat_chef) stay completely closed-mouth with silent expression only, no speech.',
+      maxChars: 1150,
+    });
+    expect(res.text.length).toBeLessThanOrEqual(1150);
+    for (const lock of ['Hand-drawn 2D Studio Ghibli anime', 'white linen apron', 'terracotta clay pot', 'cat_chef:', 'NO background music', 'closed-mouth', 'no speech']) {
+      expect(res.text).toContain(lock);
+    }
+  });
+});
+
+describe('Entity DNA validation diagnostics',()=>{
+  it('identifies all malformed DNA fields, limits and a valid example',()=>{
+    const intent={genre:'cooking',durationSeconds:8,aspectRatio:'16:9',entities:[{id:'cat',description:'Cat chef',consistency:'strict',dna:{face:['green eyes'],wardrobe:'x'.repeat(301)}}],shots:[{id:'s1',action:'Cat holds a bowl',durationSeconds:8,entityIds:['cat'],boundary:'initial'}]};
+    expect(()=>parseVideoIntent(intent)).toThrow(/INVALID_ENTITY_DNA.*entities\[0\]\.dna\.face.*array.*entities\[0\]\.dna\.wardrobe.*301 chars.*Example/);
+    expect(()=>parseVideoIntent({...intent,entities:[{...intent.entities[0],dna:{face:'Green eyes',wardrobe:'Red apron'}}]})).not.toThrow();
+    // Blank dna string on props/dishes is omitted instead of rejecting the entire plan.
+    expect(parseVideoIntent({...intent,entities:[{...intent.entities[0],dna:'' as unknown as Record<string,string>}]}).entities[0].dna).toBeUndefined();
+  });
+
+  it('normalizes unambiguous strategy aliases, details mixed crossfade shots, recovers long anti-drift budgets, and supports 24-shot plans',()=>{
+    const parsed=parseVideoIntent({
+      genre:'drama',durationSeconds:16,aspectRatio:'9:16',
+      entities:[{id:'cat',description:'Brown tabby cat chef in white apron',consistency:'strict'}],
+      shots:[
+        {id:'s1',action:'Cat opens fridge',durationSeconds:8,entityIds:['cat'],boundary:'initial',strategy:'i2v' as unknown as 'auto'},
+        {id:'s2',action:'Cat fries chicken',durationSeconds:8,entityIds:['cat'],boundary:'hard_cut',strategy:'references' as unknown as 'auto'},
+      ],
+    });
+    expect(parsed.shots[0].strategy).toBe('keyframe_i2v');
+    expect(parsed.shots[1].strategy).toBe('reference');
+
+    // Mixed crossfade error identifies offending shot IDs clearly.
+    expect(()=>parseVideoIntent({
+      genre:'drama',durationSeconds:23.5,aspectRatio:'16:9',
+      entities:[{id:'cat',description:'Cat',consistency:'strict'}],
+      shots:[
+        {id:'s1',action:'Shot 1',durationSeconds:8,entityIds:['cat'],boundary:'initial'},
+        {id:'s2',action:'Shot 2',durationSeconds:8,entityIds:['cat'],boundary:'hard_cut'},
+        {id:'s3',action:'Shot 3',durationSeconds:8,entityIds:['cat'],boundary:'crossfade'},
+      ],
+    })).toThrow(/MIXED_CROSSFADE_UNSUPPORTED.*crossfade shots=\[s3\].*non-crossfade shots=\[s2\]/);
+
+    // 3 strict entities with verbose forbiddenDrift no longer throw PROMPT_BUDGET_EXCEEDED before fallback.
+    const longDrift='no human hands, no 3D CGI render, no text overlays, no extra limbs, no dark blue apron, never change fur pattern, never change ear shape, never turn photorealistic, never add floating utensils, never swap left/right lighting';
+    const multiEntityPlan=compileVideoIntent({
+      genre:'2D Anime Cooking',durationSeconds:15,aspectRatio:'9:16',
+      style:'Hand-drawn 2D Japanese anime, warm kitchen palette',
+      mediumLock:'Hand-drawn 2D Japanese anime',
+      hardConstraints:['Hand-drawn 2D Japanese anime','White linen apron'],
+      entities:[1,2,3].map(i=>({
+        id:`cat_${i}`,
+        description:`Chef ${i}, brown tabby cat wearing crisp white linen apron and wooden spoon`,
+        consistency:'strict',
+        dna:{face:'Round furry face, amber eyes',wardrobe:'White linen apron',forbiddenDrift:longDrift},
+      })),
+      shots:[1,2,3].map((i)=>({
+        id:`s${i}`,action:`Cat chefs prepare dish beat ${i} on oak counter`,
+        durationSeconds:5,entityIds:['cat_1','cat_2','cat_3'],boundary:i===1?'initial':'hard_cut',
+      })),
+    },'proj-drift');
+    expect(multiEntityPlan.nodes.length).toBeGreaterThan(0);
+
+    // Reproduces live T2_15s anchor0:brown_tabby_cat_chef Hero Ref overflow (263-char description + 7 rich DNA facets + 411-char HERO_FROM_DNA_CUE).
+    const richHeroPlan=compileVideoIntent({
+      genre:'2D Anime Cooking',durationSeconds:15,aspectRatio:'9:16',
+      style:'Hand-drawn 2D Japanese anime, warm golden timber kitchen lighting, Studio Ghibli food textures',
+      mediumLock:'Hand-drawn 2D Japanese anime',
+      hardConstraints:['Hand-drawn 2D Japanese anime','Crisp white linen apron','Brown tabby cat chef','No human hands'],
+      entities:[{
+        id:'brown_tabby_cat_chef',
+        description:'Adorable chubby brown tabby cat chef with warm chestnut-brown mackerel stripes, cream muzzle and belly, expressive amber eyes, standing upright at a timber kitchen counter wearing a crisp white linen chef apron tied around the waist and small brown paws holding cooking utensils',
+        consistency:'strict',
+        anchorMode:'dna_sheet_to_hero',
+        dna:{
+          ageGender:'Adult anthropomorphic tabby cat chef, warm grandfatherly energy',
+          face:'Round furry cheeks, pink button nose, bright amber-gold anime eyes, distinct dark brown forehead M-markings and cheek stripes',
+          hair:'Short glossy chestnut-brown mackerel tabby fur with dark espresso stripes along crown, ears, back and tail tip',
+          wardrobe:'Crisp white linen bib chef apron with neat waist tie and front pocket over natural tabby fur, barefoot cat paws',
+          proportions:'Chubby compact 2.5-head anime mascot proportion, rounded belly, expressive furry paws with four short digits',
+          accessories:'Bamboo cooking chopsticks tucked neatly into apron front pocket, clean white cotton kitchen towel over shoulder',
+          personality:'Focused, cheerful, gentle proud culinary smile while tending sizzling golden fried chicken',
+          forbiddenDrift:'no human hands, no 3D CGI render, no photorealistic fur, no blue or red apron, no extra fingers, no text overlays',
+        },
+      }],
+      shots:[1,2,3].map((i)=>({
+        id:`s${i}`,action:`Brown tabby cat chef prepares crispy golden fried chicken beat ${i} in warm wooden kitchen`,
+        durationSeconds:5,entityIds:['brown_tabby_cat_chef'],boundary:i===1?'initial':'hard_cut',
+      })),
+    },'proj-rich-hero');
+    const heroPromptNode=richHeroPlan.nodes.find(n=>n.alias==='anchor0p');
+    expect(heroPromptNode).toBeTruthy();
+    const heroPromptText=String(heroPromptNode!.config.prompt??'');
+    expect(heroPromptText.length).toBeLessThanOrEqual(1150);
+    expect(heroPromptText).toContain('no split panels, no text');
+
+    // visualStart/visualEnd on intent.shots[] alias cleanly to startFrame/endFrame; 2-speaker alternating lipSync + shared vessel locks fit <=1150 chars.
+    const aliased=parseVideoIntent({
+      genre:'Drama',durationSeconds:8,aspectRatio:'9:16',
+      entities:[
+        {id:'lan',description:'Young woman in cream shirt beside white ceramic cup on wooden table',consistency:'strict'},
+        {id:'minh',description:'Young man in navy jacket beside white ceramic cup on wooden table',consistency:'strict'},
+      ],
+      shots:[{
+        id:'s1',action:'Lan and Minh exchange brief reconciliation words over white ceramic cups on the wooden table as rain taps the glass window',
+        durationSeconds:8,entityIds:['lan','minh'],speakerIds:['lan','minh'],
+        dialogue:'Lan: "Mình nghe rồi." Minh: "Cảm ơn em đã ở lại."',
+        camera:'Medium two-shot, slow subtle push-in across warm rainy cafe table',
+        audio:'Soft rain on glass window, gentle quiet cafe ambience',
+        visualStart:'Lan and Minh seated quietly facing each other across the wooden table',
+        visualEnd:'Both soften their expressions with gentle reassuring smiles',
+        boundary:'initial',
+      }],
+    });
+    expect(aliased.shots[0].startFrame).toContain('Lan and Minh seated');
+    expect(aliased.shots[0].endFrame).toContain('gentle reassuring smiles');
+    const compiledDialogue=compileVideoIntent(aliased,'proj-dialogue-fit');
+    for(const n of compiledDialogue.nodes){
+      if(n.kind==='prompt')expect(String(n.config.prompt??'').length).toBeLessThanOrEqual(1150);
+    }
+
+    // Reproduces live T1_5s slight overflow (verbose action + startingState + endingState + camera + hardConstraints) compiling <=1150 without throwing.
+    const denseSingle=compileShotPrompt({
+      core:['Close-up cinematic commercial shot of a Vietnamese iced milk coffee glass resting on a sunlit rustic dark oak cafe table as dark roasted coffee slowly drips from a traditional stainless steel phin filter onto swirling white condensed milk and gleaming crystal ice cubes'],
+      startingState:'Stainless steel phin filter perched atop a clear tall glass filled with glistening ice cubes and a thick creamy layer of sweetened condensed milk at the bottom on a warm sunlit wooden table',
+      endingState:'Rich dark amber coffee swirls dramatically through the white condensed milk creating marbled caramel ribbons around the melting ice cubes with warm golden morning bokeh behind',
+      camera:'Macro 85mm close-up framing with ultra-slow subtle forward push-in, shallow depth of field, crisp condensation droplets',
+      audio:'Audio: Quiet morning cafe ambience, gentle rhythmic coffee drops tapping ice',
+      entities:[{id:'coffee_glass',description:'Clear ribbed Vietnamese glass with stainless steel phin filter, white condensed milk layer, ice cubes, sunlit dark oak table'}],
+      hardConstraints:['Clear ribbed glass','Stainless steel phin filter','Warm morning sunlight'],
+      promptRole:'video',
+    });
+    expect(denseSingle.text.length).toBeLessThanOrEqual(1150);
+    expect(denseSingle.text.toLowerCase()).toContain('stainless steel phin filter');
+
+    // 24-shot keyframe_i2v (150s) and 24-shot morph (180s) stay within PLAN_GRAPH_LIMIT.
+    const longKeyframe=compileVideoIntent({
+      genre:'Short Film',durationSeconds:150,aspectRatio:'16:9',
+      entities:[
+        {id:'hero',description:'Watchmaker boy in brown vest',consistency:'strict'},
+        {id:'mentor',description:'Silver-haired master clockmaker in leather apron',consistency:'strict'},
+      ],
+      shots:Array.from({length:24},(_,i)=>({
+        id:`k${i+1}`,action:`Hero works on gear step ${i+1}`,
+        durationSeconds:i<6?7:6,entityIds:i%2===0?['hero']:['hero','mentor'],boundary:i===0?'initial':'hard_cut',strategy:'keyframe_i2v',
+      })),
+    },'proj-long-kf');
+    expect(longKeyframe.nodes.length).toBeGreaterThan(100);
+    expect(longKeyframe.nodes.length).toBeLessThanOrEqual(180);
+
+    const longMorph=compileVideoIntent({
+      genre:'Visual Evolution',durationSeconds:180,aspectRatio:'16:9',
+      entities:[{id:'watch',description:'Antique brass pocket watch',consistency:'strict'}],
+      shots:Array.from({length:24},(_,i)=>({
+        id:`m${i+1}`,action:`Watch transforms stage ${i+1}`,
+        durationSeconds:i<12?8:7,entityIds:['watch'],boundary:'morph',
+        startFrame:`Stage ${i+1} start state`,endFrame:`Stage ${i+1} end state`,
+      })),
+    },'proj-long-morph');
+    expect(longMorph.nodes.length).toBeGreaterThan(140);
+    expect(longMorph.nodes.length).toBeLessThanOrEqual(180);
+  });
+});
 describe('Section 6/13 Fix — qa_fold_place Cooking Hardcode Leak Isolation', () => {
   it('injects ZERO kitchen/cooking audio into process_asmr paper-folding workflows while preserving culinary ASMR for real cooking', () => {
     const foldPlan = compileVideoIntent(
@@ -394,6 +609,16 @@ describe('Section 12 — PromptContradictionDetector & promptRules.ts Upgrades',
     expect(
       codesOf('Raw cut chicken inside the clear glass bowl; cutting board is empty, no chicken on the cutting board'),
     ).not.toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    // Optical/lighting phrases ("Warm soft highlights on bowl") and distinct qualified containers ("prep bowl is empty" vs "coating bowl") MUST NOT false-trigger!
+    expect(
+      codesOf('Empty bowl resting on wooden counter. Warm soft highlights on bowl.'),
+    ).not.toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    expect(
+      codesOf('The prep bowl is empty; raw chicken pieces resting in the coating bowl.'),
+    ).not.toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    expect(
+      codesOf('Empty bowl. Raw chicken pieces resting in the bowl.'),
+    ).toContain('SPATIAL_CONTAINMENT_CONFLICT');
 
     // 5. Silent speaker + dialogue conflict
     expect(
@@ -422,6 +647,57 @@ describe('Section 12 — PromptContradictionDetector & promptRules.ts Upgrades',
       { hardConstraints: ['green apron', 'no human hands', 'clear glass bowl'] },
     ).filter((c) => c.code === 'HARD_CONSTRAINT_VIOLATION');
     expect(violations).toHaveLength(3);
+  });
+
+  it.each([
+    ['Empty plate', 'Cat sets a fish cookie on a plate'],
+    ['Empty mixing bowl', 'Chef pours tempura batter into the mixing bowl'],
+    ['Empty mixing bowl', 'Chef puts raw chicken pieces into the bowl'],
+    ['Empty plate', 'Cat places a fish cookie on the plate'],
+  ])('allows active transfer from %s: %s', (initialContainment, action) => {
+    expect(codesOf(action, { initialContainment, promptRole: 'video' })).not.toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    expect(codesOf(action, { spatial: initialContainment })).not.toContain('SPATIAL_CONTAINMENT_CONFLICT');
+  });
+
+  it.each([
+    'The plate is empty, with a fish cookie resting on the plate',
+    'The cutting board is empty, with chopped chicken on the cutting board',
+    'Empty plate. Fish cookie placed on the plate',
+    'Empty plate. Fish cookie arranged on the plate',
+    'Empty plate. Crumbs scattered on the plate',
+  ])('preserves static contradiction: %s', (snapshot) => {
+    expect(codesOf(snapshot)).toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    expect(codesOf(snapshot, { promptRole: 'start_frame', isStillKeyframe: true })).toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    expect(codesOf(snapshot, { promptRole: 'video' })).toContain('SPATIAL_CONTAINMENT_CONFLICT');
+  });
+
+  it('separates video opening and ending but checks each snapshot', () => {
+    const transition = 'Opening visible state: Empty plate. Ending visible state: Fish cookie resting on the plate.';
+    expect(codesOf(transition, { promptRole: 'video' })).not.toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    expect(codesOf(transition, { promptRole: 'start_frame' })).toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    expect(codesOf('Opening visible state: Empty plate, cookie resting on the plate. Ending visible state: Full plate.', { promptRole: 'video' })).toContain('SPATIAL_CONTAINMENT_CONFLICT');
+    expect(codesOf('Opening visible state: Full plate. Ending visible state: Empty plate, cookie resting on the plate.', { promptRole: 'video' })).toContain('SPATIAL_CONTAINMENT_CONFLICT');
+  });
+
+  it('compiles a video placement shot without a false spatial block', () => {
+    const plan = compileVideoIntent({
+      genre: 'cooking',
+      durationSeconds: 8,
+      aspectRatio: '16:9',
+      entities: [],
+      hardConstraints: ['no text overlay'],
+      shots: [{
+        id: 's1', strategy: 't2v', durationSeconds: 8, boundary: 'initial',
+        action: 'Cat sets a fish cookie on a plate',
+        initialContainment: 'Empty plate', entityIds: [],
+      }],
+    }, 'proj-spatial-transfer', [], [], {
+      shotVisuals: new Map([['s1', { visualStart: 'Empty plate', visualEnd: 'Fish cookie resting on the plate' }]]),
+    });
+    const prompt = plan.nodes.find(n => n.alias === 'shot0p')?.config.prompt;
+    expect(prompt).toContain('Empty plate');
+    expect(prompt).toContain('Ending visible state: Fish cookie resting on the plate');
+    expect(plan.warnings.join(' ')).not.toContain('SPATIAL_CONTAINMENT_CONFLICT');
   });
 
   it('upgrades promptRules.auditPrompt to catch push-in/pull-back camera conflicts and future-cut leaks while allowing single push-in/pull-back moves', () => {
@@ -773,7 +1049,7 @@ describe('Sections 13 & 14 — WorkflowConfigOptimizer & Real Registry Capabilit
       resolution: '360p',
     });
     expect(chooseConfig('t2i', '16:9', 'SERVICE_TIER_INTERMEDIATE', undefined, 'master')?.model).toBe(
-      '🍌 Nano Banana Pro',
+      '🍌 Nano Banana 2',
     );
     expect(chooseConfig('reference', '16:9', 'SERVICE_TIER_INTERMEDIATE', 8, 'master')).toMatchObject({
       model: 'Veo 3.1 - Lite',
@@ -853,5 +1129,15 @@ describe('Sections 13 & 14 — WorkflowConfigOptimizer & Real Registry Capabilit
           1,
       ),
     ).toBeLessThan(1e-6);
+  });
+});
+
+describe('HARD_CONSTRAINT_VIOLATION multi-item lock clauses', () => {
+  it('binds each locked color only to the noun in its own clause (no false drift on "red checkered apron")', () => {
+    const hc = ['One kitchen, one black pan, one white plate, red apron, blue neckerchief'];
+    const ok = detectPromptContradictions('Anime cat chef in a red checkered apron and blue neckerchief flips chicken in a black pan.', { hardConstraints: hc });
+    expect(ok.filter((c) => c.code === 'HARD_CONSTRAINT_VIOLATION')).toEqual([]);
+    const bad = detectPromptContradictions('Anime cat chef in a green apron flips chicken in a black pan.', { hardConstraints: hc });
+    expect(bad.some((c) => c.code === 'HARD_CONSTRAINT_VIOLATION' && /green apron/.test(c.message))).toBe(true);
   });
 });

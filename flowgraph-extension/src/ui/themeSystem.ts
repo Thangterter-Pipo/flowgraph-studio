@@ -1,3 +1,5 @@
+import { t, type AppLanguage } from './i18n/i18n';
+
 export type ThemeMode = 'light' | 'dark';
 /* The two stable internal IDs preserve the existing CSS selectors.
    Legacy family choices are migrated by mode and no longer offered to users. */
@@ -63,6 +65,31 @@ export function getThemeMode(theme: unknown): ThemeMode {
 
 export function getThemeDefinition(theme: unknown): ThemeDefinition {
   return THEME_DEFINITIONS.find((entry) => entry.id === normalizeTheme(theme)) ?? THEME_DEFINITIONS[0];
+}
+
+export function getLocalizedThemeDescription(theme: FlowGraphTheme | ThemeDefinition, lang?: AppLanguage): string {
+  const id = typeof theme === 'string' ? normalizeTheme(theme) : theme.id;
+  if (id === 'modern-minimal-light') {
+    return t(
+      'Giao diện sáng rõ ràng, đồng bộ với Dark',
+      'Clean light workspace, visually matched with Dark',
+      undefined,
+      lang,
+    );
+  }
+  return t(
+    'Không gian làm việc chuyên nghiệp, tương phản dịu mắt',
+    'Professional workspace with balanced, comfortable contrast',
+    undefined,
+    lang,
+  );
+}
+
+export function getLocalizedThemeDefinitions(lang?: AppLanguage): ThemeDefinition[] {
+  return THEME_DEFINITIONS.map((entry) => ({
+    ...entry,
+    description: getLocalizedThemeDescription(entry, lang),
+  }));
 }
 
 export function getPairedTheme(theme: unknown): FlowGraphTheme {

@@ -2,7 +2,7 @@ import type { FlowEdge, FlowNode } from '../../ui/studio/model';
 import type { AgentTool } from '../types';
 import { loadDirectorSkills, MAX_SKILL_CHARS } from '../context/ContextComposer';
 import type { SkillId } from '../skills/registry';
-import { readFilmBible, updateFilmBible, type FilmBiblePatch } from '../filmBible';
+import { readFilmBible, updateFilmBible, updateFilmBibleBatch, type FilmBibleBatchPatchItem, type FilmBiblePatch } from '../filmBible';
 import {
   readCreativeBriefLock,
   validateCanonAgainstIntentLock,
@@ -238,20 +238,30 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
   const syncPromptTemplateIntoNodes = (
     nodes: readonly FlowNode[],
     promptTemplate: string,
-  ): FlowNode[] => {
+  ): { nodes: FlowNode[]; synced: boolean; skippedReason?: string } => {
     const trimmed = promptTemplate.trim();
-    if (!trimmed) return [...nodes];
+    if (!trimmed) return { nodes: [...nodes], synced: false };
     const promptNodes = nodes.filter((n) => n.data?.kind === 'prompt');
     if (promptNodes.length === 1) {
       const targetId = promptNodes[0].id;
-      return nodes.map((n) =>
-        n.id === targetId
-          ? { ...n, data: { ...n.data, config: { ...n.data.config, prompt: trimmed } } }
-          : n,
-      );
+      return {
+        nodes: nodes.map((n) =>
+          n.id === targetId
+            ? { ...n, data: { ...n.data, config: { ...n.data.config, prompt: trimmed } } }
+            : n,
+        ),
+        synced: true,
+      };
     }
-    return [...nodes];
+    return {
+      nodes: [...nodes],
+      synced: false,
+      skippedReason: promptNodes.length === 0 ? 'NO_PROMPT_NODE' : 'MULTIPLE_PROMPT_NODES',
+    };
   };
+  const hasOwnDefaultsArg = Boolean(
+    args.defaultValues && typeof args.defaultValues === 'object' && !Array.isArray(args.defaultValues),
+  );
   if (name === 'save_workflow_template') {
     const title = typeof args.title === 'string' ? args.title.trim() : '';
     if (!title) return { success: false, error: 'TEMPLATE_TITLE_REQUIRED' };
@@ -277,21 +287,30 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
         if (!hasOverrides) {
           return { success: true, template: { id: cloned.id, title: cloned.title, category: cloned.category, templateKind: cloned.templateKind, nodeCount: cloned.nodes.length, edgeCount: cloned.edges.length } };
         }
-        const syncedNodes = rawPromptTemplate ? syncPromptTemplateIntoNodes(cloned.nodes, rawPromptTemplate) : undefined;
+        const syncRes = rawPromptTemplate ? syncPromptTemplateIntoNodes(cloned.nodes, rawPromptTemplate) : undefined;
         const nextVars = rawPromptTemplate ? extractVariablesFromText(rawPromptTemplate) : undefined;
+        const mergedDefaults = safeDefaults
+          ? { ...(source.defaultValues ?? {}), ...safeDefaults }
+          : hasOwnDefaultsArg
+            ? undefined
+            : source.defaultValues;
         const patched = updateCustomTemplate(cloned.id, {
           ...(typeof args.description === 'string' ? { description: args.description.trim() } : {}),
           ...(Array.isArray(args.tags) ? { tags } : {}),
           ...(args.templateKind ? { templateKind } : {}),
-          ...(safeDefaults ? { defaultValues: safeDefaults } : {}),
+          ...(hasOwnDefaultsArg ? { defaultValues: mergedDefaults } : {}),
           ...(rawPromptTemplate ? { promptTemplate: rawPromptTemplate } : {}),
-          ...(nextVars && nextVars.length > 0 ? { variables: nextVars } : {}),
-          ...(syncedNodes ? { nodes: syncedNodes } : {}),
+          ...(rawPromptTemplate ? { variables: nextVars && nextVars.length > 0 ? nextVars : undefined } : {}),
+          ...(syncRes?.synced ? { nodes: syncRes.nodes } : {}),
         });
         if (!patched) {
           return { success: false, error: 'TEMPLATE_UPDATE_FAILED', templateId: cloned.id };
         }
-        return { success: true, template: { id: patched.id, title: patched.title, category: patched.category, templateKind: patched.templateKind, nodeCount: patched.nodes.length, edgeCount: patched.edges.length } };
+        return {
+          success: true,
+          template: { id: patched.id, title: patched.title, category: patched.category, templateKind: patched.templateKind, nodeCount: patched.nodes.length, edgeCount: patched.edges.length },
+          ...(syncRes?.skippedReason ? { note: `Chỉ cập nhật promptTemplate metadata vì đồ thị có ${syncRes.skippedReason === 'MULTIPLE_PROMPT_NODES' ? 'nhiều node prompt' : '0 node prompt'}.` } : {}),
+        };
       } catch (e) {
         return { success: false, error: 'TEMPLATE_STORAGE_WRITE_FAILED', message: e instanceof Error ? e.message : 'Failed to save custom template.' };
       }
@@ -335,8 +354,20 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
       ...inferredDefaults,
       ...(safeDefaults ?? {}),
     };
-    const promptVars = rawPromptTemplate ? extractVariablesFromText(rawPromptTemplate) : [];
-    const finalNodes = rawPromptTemplate ? syncPromptTemplateIntoNodes(nodes, rawPromptTemplate) : nodes;
+    const promptVars = rawPromptTemplate
+      ? extractVariablesFromText(rawPromptTemplate)
+      : Array.from(
+          new Set(
+            nodes
+              .filter((n) => n.data?.kind === 'prompt' && typeof n.data?.config?.prompt === 'string')
+              .flatMap((n) => extractVariablesFromText(String(n.data.config.prompt))),
+          ),
+        );
+    const syncRes = rawPromptTemplate ? syncPromptTemplateIntoNodes(nodes, rawPromptTemplate) : undefined;
+    const finalNodes = syncRes?.synced ? syncRes.nodes : nodes;
+    const uploadWarnings = finalNodes.some((n) => n.data?.kind === 'uploadImage')
+      ? ['Lưu ý: Mẫu chứa node uploadImage; mediaId cục bộ sẽ được gỡ để giữ tính di động và cần chọn lại ảnh khi áp dụng sang dự án khác.']
+      : [];
     try {
       const created = saveCustomTemplate({
         title,
@@ -350,7 +381,11 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
         ...(Object.keys(mergedDefaults).length > 0 ? { defaultValues: mergedDefaults } : {}),
         ...(rawPromptTemplate ? { promptTemplate: rawPromptTemplate } : {}),
       });
-      return { success: true, template: { id: created.id, title: created.title, category: created.category, templateKind: created.templateKind, nodeCount: created.nodes.length, edgeCount: created.edges.length } };
+      return {
+        success: true,
+        template: { id: created.id, title: created.title, category: created.category, templateKind: created.templateKind, nodeCount: created.nodes.length, edgeCount: created.edges.length },
+        ...(uploadWarnings.length > 0 ? { warnings: uploadWarnings } : {}),
+      };
     } catch (e) {
       return { success: false, error: 'TEMPLATE_STORAGE_WRITE_FAILED', message: e instanceof Error ? e.message : 'Failed to save custom template.' };
     }
@@ -366,27 +401,38 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
     if (args.templateKind === 'character' || args.templateKind === 'video' || args.templateKind === 'workflow') updates.templateKind = args.templateKind;
     if (Array.isArray(args.tags)) updates.tags = args.tags.map(String).filter(Boolean);
     const safeDefaults = sanitizeStringMap(args.defaultValues);
-    if (safeDefaults) updates.defaultValues = safeDefaults;
+    if (safeDefaults) {
+      updates.defaultValues = { ...(existing.defaultValues ?? {}), ...safeDefaults };
+    } else if (hasOwnDefaultsArg) {
+      updates.defaultValues = undefined;
+    }
     if (args.syncFromCanvas === true) {
       const nodes = rt.getNodes();
       if (nodes.length === 0) return { success: false, error: 'CANVAS_EMPTY_FOR_TEMPLATE' };
       updates.nodes = nodes;
       updates.edges = rt.getEdges();
     }
+    let syncSkippedReason: string | undefined;
     if (typeof args.promptTemplate === 'string') {
       const nextPrompt = args.promptTemplate.trim();
-      updates.promptTemplate = nextPrompt;
-      const nextVars = extractVariablesFromText(nextPrompt);
-      if (nextVars.length > 0) updates.variables = nextVars;
+      updates.promptTemplate = nextPrompt || undefined;
+      const nextVars = nextPrompt ? extractVariablesFromText(nextPrompt) : [];
+      updates.variables = nextVars.length > 0 ? nextVars : undefined;
       const baseNodes = Array.isArray(updates.nodes) ? (updates.nodes as FlowNode[]) : existing.nodes;
       if (nextPrompt) {
-        updates.nodes = syncPromptTemplateIntoNodes(baseNodes, nextPrompt);
+        const syncRes = syncPromptTemplateIntoNodes(baseNodes, nextPrompt);
+        if (syncRes.synced) updates.nodes = syncRes.nodes;
+        else syncSkippedReason = syncRes.skippedReason;
       }
     }
     try {
       const updated = updateCustomTemplate(tid, updates);
       if (!updated) return { success: false, error: 'TEMPLATE_UPDATE_FAILED', templateId: tid };
-      return { success: true, template: { id: updated.id, title: updated.title, category: updated.category, templateKind: updated.templateKind, nodeCount: updated.nodes.length, edgeCount: updated.edges.length } };
+      return {
+        success: true,
+        template: { id: updated.id, title: updated.title, category: updated.category, templateKind: updated.templateKind, nodeCount: updated.nodes.length, edgeCount: updated.edges.length },
+        ...(syncSkippedReason ? { note: `Chỉ cập nhật promptTemplate metadata vì đồ thị có ${syncSkippedReason === 'MULTIPLE_PROMPT_NODES' ? 'nhiều node prompt' : '0 node prompt'}.` } : {}),
+      };
     } catch (e) {
       return { success: false, error: 'TEMPLATE_STORAGE_WRITE_FAILED', message: e instanceof Error ? e.message : 'Failed to update custom template.' };
     }
@@ -448,6 +494,10 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
   if (name === 'get_film_bible') return { success: true, bible: readFilmBible(pid) };
   try {
     const overrideLock = args.overrideIntentLock === true || args.allowLockedOverride === true;
+    const isBatch = Array.isArray(args.patches) && args.patches.length > 0;
+    const patchItems: Array<Record<string, unknown>> = isBatch
+      ? (args.patches as unknown[]).filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object' && !Array.isArray(p)))
+      : [args];
     if (!overrideLock) {
       let activeLock: CreativeBriefLock | null = readCreativeBriefLock(pid);
       if (!activeLock) {
@@ -458,26 +508,47 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
         }
       }
       if (activeLock) {
-        const lockCheck = validateCanonAgainstIntentLock(activeLock, buildBiblePatchValidationTarget(args));
-        const blockingViolations = lockCheck.violations.filter(
-          (v) => v.code === 'USER_INTENT_CANON_DRIFT' || v.code === 'FORBIDDEN_ELEMENT_INTRODUCED',
-        );
-        if (blockingViolations.length > 0) {
-          return {
-            success: false,
-            error: 'USER_INTENT_CANON_DRIFT',
-            violations: blockingViolations,
-            message: blockingViolations.map((v) => v.message).join(' '),
-          };
+        for (const item of patchItems) {
+          const lockCheck = validateCanonAgainstIntentLock(activeLock, buildBiblePatchValidationTarget(item));
+          const blockingViolations = lockCheck.violations.filter(
+            (v) => v.code === 'USER_INTENT_CANON_DRIFT' || v.code === 'FORBIDDEN_ELEMENT_INTRODUCED',
+          );
+          if (blockingViolations.length > 0) {
+            return {
+              success: false,
+              error: 'USER_INTENT_CANON_DRIFT',
+              violations: blockingViolations,
+              message: blockingViolations.map((v) => v.message).join(' '),
+            };
+          }
         }
       }
+    }
+    if (isBatch) {
+      const bible = updateFilmBibleBatch(
+        pid,
+        args.expectedRevision,
+        args.patches as FilmBibleBatchPatchItem[],
+        {
+          ...(args.genreId !== undefined ? { genreId: args.genreId } : {}),
+          ...(overrideLock ? { allowLockedOverride: true } : {}),
+        },
+      );
+      const sections = [...new Set((args.patches as FilmBibleBatchPatchItem[]).map((p) => p.section))];
+      return {
+        success: true,
+        revision: bible.revision,
+        appliedCount: (args.patches as unknown[]).length,
+        sections,
+        bible,
+      };
     }
     const patch: FilmBiblePatch = {
       ...(args as FilmBiblePatch),
       ...(overrideLock ? { allowLockedOverride: true } : {}),
     };
     const bible = updateFilmBible(pid, patch);
-    return { success: true, revision: bible.revision, section: (args as FilmBiblePatch).section, bible };
+    return { success: true, revision: bible.revision, section: patch.section, ...(patch.id ? { entryId: patch.id } : {}), bible };
   } catch (e) {
     const code = e instanceof Error ? e.message : 'FILM_BIBLE_WRITE_FAILED';
     if (code.startsWith('USER_INTENT_CANON_DRIFT') || code.startsWith('FORBIDDEN_ELEMENT_INTRODUCED')) {
@@ -492,6 +563,38 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
       shots: ['name', 'description', 'referenceMediaId'],
       decisions: ['name', 'description', 'referenceMediaId'],
     };
+    if (code === 'INVALID_BIBLE_TEXT') {
+      const fields = args?.fields && typeof args.fields === 'object' && !Array.isArray(args.fields)
+        ? (args.fields as Record<string, unknown>) : {};
+      const limitFor = (k: string) => (k === 'name' ? 120 : k === 'voice' || k === 'dna' ? 300 : k === 'referenceMediaId' ? 150 : 1600);
+      const hasControl = (v: string) => Array.from(v).some(c => { const n = c.charCodeAt(0); return n <= 8 || (n >= 11 && n <= 31); });
+      const problems: string[] = [];
+      for (const [k, v] of Object.entries(fields)) {
+        if (k === 'dna' && v && typeof v === 'object' && !Array.isArray(v)) {
+          for (const [dk, dv] of Object.entries(v as Record<string, unknown>)) {
+            if (dv === undefined || dv === null) continue;
+            if (typeof dv !== 'string') problems.push(`dna.${dk}: must be a string`);
+            else if (dv.length > 300) problems.push(`dna.${dk}: ${dv.length} chars > 300`);
+            else if (hasControl(dv)) problems.push(`dna.${dk}: disallowed control character`);
+          }
+          continue;
+        }
+        if (k === 'dna') {
+          if (v !== undefined && v !== null) problems.push('dna: expected an object of optional string fields');
+          continue;
+        }
+        if (typeof v !== 'string') problems.push(`${k}: must be a string (got ${Array.isArray(v) ? 'array' : typeof v})`);
+        else if (v.length > limitFor(k)) problems.push(`${k}: ${v.length} chars > ${limitFor(k)}`);
+        else if (hasControl(v)) problems.push(`${k}: disallowed control character`);
+      }
+      return {
+        success: false,
+        error: code,
+        section,
+        problems,
+        message: `Văn bản Film Bible không hợp lệ${problems.length ? ': ' + problems.join('; ') : ''}. Mỗi trường phải là chuỗi thuần (không mảng/object, không ký tự điều khiển); description ≤ 1600 ký tự, name ≤ 120, mỗi trường dna ≤ 300. Rút gọn đúng các trường trên rồi gửi lại.`,
+      };
+    }
     if (code === 'INVALID_FILM_BIBLE_FIELD') {
       const allowedFields = allowedBySection[section] ?? [];
       const providedKeys = args?.fields && typeof args.fields === 'object' && !Array.isArray(args.fields) ? Object.keys(args.fields) : [];
@@ -511,14 +614,16 @@ export function executeBibleTool(name: 'get_production_state'|'load_director_ski
         success: false,
         error: code,
         currentRevision,
-        message: `Revision hiện tại là ${currentRevision}. Hãy dùng expectedRevision=${currentRevision} và gọi update_film_bible tuần tự (mỗi lần thành công revision tăng +1).`,
+        message: `Revision hiện tại là ${currentRevision}. Hãy đọc lại get_film_bible, kiểm tra trường cần sửa có xung đột không, rồi gửi patch mới với revision hiện tại. Không chỉ đổi revision và retry mù.`,
+        recovery: 'READ_COMPARE_REPLAN',
       };
     }
     if (code === 'FILM_BIBLE_ENTRY_INCOMPLETE') {
       return { success: false, error: code, message: 'Mục mới cần có đủ cả "name" và "description".' };
     }
     if (code === 'INVALID_FILM_BIBLE_ENTRY_ID') {
-      return { success: false, error: code, message: 'id phải bắt đầu bằng chữ cái và chỉ gồm chữ cái, số, "_" hoặc "-" (tối đa 64 ký tự).' };
+      return { success: false, error: code, section, recovery: 'REPLAN_ENTRY_ID',
+        message: 'id phải bắt đầu bằng chữ cái ASCII và chỉ gồm chữ cái, số, "_" hoặc "-" (tối đa 64 ký tự). Dùng ID ổn định như cat_chef, kitchen_main hoặc shot_01; giữ tên tiếng Việt trong fields.name. Nếu cập nhật mục cũ, đọc get_film_bible và dùng đúng ID đã tồn tại.' };
     }
     return { success: false, error: code };
   }

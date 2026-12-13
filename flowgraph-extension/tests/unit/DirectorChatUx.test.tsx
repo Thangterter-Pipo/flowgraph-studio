@@ -6,7 +6,8 @@ import { useDirectorFollowScroll, nearChatBottom } from '../../src/ui/studio/use
 import { DirectorChatContent } from '../../src/ui/studio/DirectorChatContent';
 import { DirectorExecutionTrace } from '../../src/ui/studio/DirectorExecutionTrace';
 import type { AgentStep } from '../../src/agent/types';
-import { FloatingCopilotDock } from '../../src/ui/studio/FloatingCopilotDock';
+import { FloatingCopilotDock, publicStepDetails, publicStepTitle } from '../../src/ui/studio/FloatingCopilotDock';
+import { routeDirectorIntent } from '../../src/agent/router/IntentRouter';
 function Harness({ text, visible = true }: { text: string; visible?: boolean }) {
     const { streamRef, flowRef, following, onScroll, onWheel, resume } = useDirectorFollowScroll(visible, 'project');
     return <><div data-testid="stream" hidden={!visible} ref={streamRef} onScroll={onScroll} onWheel={onWheel}><div ref={flowRef}>{text}</div></div>{!following && <button onClick={resume}>Latest</button>}</>;
@@ -72,9 +73,32 @@ describe('Director chat follow & content UX', () => {
         expect(v.container.querySelector('details')).toBe(row); expect(row.open).toBe(true); expect(screen.getByText('3s')).toBeTruthy();
         expect(screen.getByText('Hoàn thành')).toBeTruthy(); expect(row.textContent).toContain('"valid": true'); row.open = false; expect(row.open).toBe(false);
     });
+    it('renders live failure diagnostics with redacted secrets', () => {
+        const result: AgentStep = { id: 'failure', timestamp: 1000, type: 'tool_result', title: 'result', toolName: 'plan_video_workflow', toolResult: {
+            success: false, error: 'PLAN_FAILED', message: 'Repair the plan Bearer fakeBearerToken123',
+            fixInstruction: 'Retry the shot apiKey=fakeApiToken123', blockingIssues: ['INVALID_SHOT: missing action'], problems: ['Missing scene'],
+        } };
+        const { container } = render(<DirectorExecutionTrace steps={[result]} status="error" active />);
+        const detail = container.querySelector('details')!;
+        detail.open = true;
+        const output = detail.querySelector('pre')?.textContent ?? '';
+        expect(screen.getByText('Có lỗi')).toBeTruthy();
+        expect(JSON.parse(output)).toMatchObject({ message: 'Repair the plan Bearer [REDACTED]', fixInstruction: 'Retry the shot apiKey=[REDACTED]', blockingIssues: ['INVALID_SHOT: missing action'], problems: ['Missing scene'] });
+        expect(output).not.toContain('fakeBearerToken123');
+        expect(output).not.toContain('fakeApiToken123');
+    });
+    it('shows actionable diagnostics for a successfully returned but blocked plan', () => {
+        const result: AgentStep = { id: 'blocked', timestamp: 1000, type: 'tool_result', title: 'result', toolName: 'plan_video_workflow', toolResult: {
+            success: true, buildable: false, blockingIssues: ['INVALID_OBJECT_LEDGER: screenplay.objectLedger.initialObjects[0]'],
+            fixInstruction: 'Correct the ledger and replan',
+        } };
+        const { container } = render(<DirectorExecutionTrace steps={[result]} status="error" active />);
+        expect(container.querySelector('pre')?.textContent).toContain('screenplay.objectLedger.initialObjects[0]');
+        expect(container.querySelector('pre')?.textContent).toContain('Correct the ledger and replan');
+    });
     it('expands once across the single-line wrap threshold without jittering back and forth', () => {
         vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) } as unknown as CanvasRenderingContext2D));
-        const { container } = render(<FloatingCopilotDock nodes={[]} edges={[]} setNodes={vi.fn()} setEdges={vi.fn()} activeProject={undefined} onApplyTemplate={vi.fn()} onFitView={vi.fn()} isCanvasLocked={false} onRunWorkflow={vi.fn()} onCancelRun={vi.fn()} />);
+        const { container } = render(<FloatingCopilotDock nodes={[]} edges={[]} setNodes={vi.fn()} setEdges={vi.fn()} activeProject={undefined} onFitView={vi.fn()} isCanvasLocked={false} onRunWorkflow={vi.fn()} onCancelRun={vi.fn()} />);
         const footer = container.querySelector('footer.copilot-panel-composer')!;
         const ta = screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement;
         Object.defineProperties(ta, {
@@ -101,7 +125,7 @@ describe('Director chat follow & content UX', () => {
         expect(footer.classList.contains('composer-expanded')).toBe(false);
     });
     it('opens slash skill autocomplete on /, filters by query, inserts on Enter without sending, and closes on Escape', () => {
-        render(<FloatingCopilotDock nodes={[]} edges={[]} setNodes={vi.fn()} setEdges={vi.fn()} activeProject={{ projectId: 'proj-1', projectName: 'Test' }} onApplyTemplate={vi.fn()} onFitView={vi.fn()} isCanvasLocked={false} onRunWorkflow={vi.fn()} onCancelRun={vi.fn()} />);
+        render(<FloatingCopilotDock nodes={[]} edges={[]} setNodes={vi.fn()} setEdges={vi.fn()} activeProject={{ projectId: 'proj-1', projectName: 'Test' }} onFitView={vi.fn()} isCanvasLocked={false} onRunWorkflow={vi.fn()} onCancelRun={vi.fn()} />);
         const ta = screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement;
         fireEvent.change(ta, { target: { value: '/', selectionStart: 1 } });
         const listbox = screen.getByRole('listbox', { name: 'Chọn kỹ năng AI' });
@@ -125,7 +149,7 @@ describe('Director chat follow & content UX', () => {
     });
 
     it('preserves trailing space when flowgraph:director-prompt inserts a slash skill without reopening the popup', () => {
-        render(<FloatingCopilotDock nodes={[]} edges={[]} setNodes={vi.fn()} setEdges={vi.fn()} activeProject={{ projectId: 'proj-1', projectName: 'Test' }} onApplyTemplate={vi.fn()} onFitView={vi.fn()} isCanvasLocked={false} onRunWorkflow={vi.fn()} onCancelRun={vi.fn()} />);
+        render(<FloatingCopilotDock nodes={[]} edges={[]} setNodes={vi.fn()} setEdges={vi.fn()} activeProject={{ projectId: 'proj-1', projectName: 'Test' }} onFitView={vi.fn()} isCanvasLocked={false} onRunWorkflow={vi.fn()} onCancelRun={vi.fn()} />);
         const ta = screen.getByLabelText('Nhập yêu cầu cho AI Director') as HTMLTextAreaElement;
         act(() => {
             window.dispatchEvent(new CustomEvent('flowgraph:director-prompt', { detail: { prompt: '/cinematography ', autoSend: false } }));
@@ -245,5 +269,26 @@ describe('Director chat follow & content UX', () => {
    </div>,
   );
   expect(container.querySelector('.copilot-locked-banner')).toBeTruthy();
+ });
+
+ it('maps live status labels accurately to actual route and tool instead of claiming image/workflow building during Q&A chat', () => {
+  const recipeRoute = routeDirectorIntent('hướng dẫn làm món gà kho xả ớt');
+  expect(recipeRoute.route).toBe('chat');
+
+  const mkStep = (overrides: Partial<AgentStep>): AgentStep => ({
+   id: 's1',
+   timestamp: 1000,
+   type: 'thought',
+   title: '',
+   ...overrides,
+  });
+
+  expect(publicStepDetails(mkStep({ title: 'Khởi động Đạo diễn AI' }))).toBe('');
+  expect(publicStepDetails(mkStep({ title: `Director OS · ${recipeRoute.route}` }))).toBe('Đang suy luận');
+  expect(publicStepDetails(mkStep({ title: '⚡ Full Autopilot đang bật' }))).toBe('');
+  expect(publicStepDetails(mkStep({ title: 'Director OS · production' }))).toBe('Đang lên kịch bản & cấu trúc workflow');
+  expect(publicStepDetails(mkStep({ title: 'Director OS · repair' }))).toBe('Đang chẩn đoán lỗi workflow');
+  expect(publicStepTitle(mkStep({ type: 'tool_call', toolName: 'plan_video_workflow' }))).toBe('Đang lập kế hoạch video');
+  expect(publicStepTitle(mkStep({ type: 'tool_call', toolName: 'build_planned_video' }))).toBe('Đang dựng workflow theo kế hoạch');
  });
 });

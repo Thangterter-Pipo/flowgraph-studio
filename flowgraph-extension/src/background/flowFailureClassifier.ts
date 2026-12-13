@@ -15,7 +15,7 @@ export const FLOW_RETRY_DELAYS_MS: readonly number[] = [10_000, 30_000];
 
 const POLICY_RE = /vi phạm|chính sách|policy|policies|unsafe|safety|nội dung (?:bị chặn|nhạy cảm|không phù hợp)|lợi ích của các nhà cung cấp|nhà cung cấp nội dung bên thứ ba|third[- ]?party (?:content|provider)|tôi không thể tạo video[^.\n]*(?:bên thứ ba|câu lệnh|chính sách|hoàn tiền)|chỉnh sửa câu lệnh|edit(?:ing)? (?:your |the )?prompt|copyright|bản quyền|trademark|prominent people|người nổi tiếng|PUBLIC_ERROR_(?:[A-Z_]*(?:UNSAFE|SAFETY|POLICY|PROMINENT|MINOR|CHILD|SEXUAL|VIOLEN|THIRD_PARTY|COPYRIGHT|TRADEMARK|CELEBRITY|LIKENESS|IP_)[A-Z_]*)/i;
 const QUOTA_RE = /hạn mức|quota|rate.?limit|RESOURCE_EXHAUSTED|\bhttp429\b|\b429\b|hết lượt|not enough credits|hết credit|credits? (?:exhausted|remaining: 0)|too many requests|thử lại sau ít phút|PUBLIC_ERROR_[A-Z_]*(?:QUOTA|LIMIT|CREDIT)[A-Z_]*/i;
-const SESSION_RE = /recaptcha|captcha|đăng nhập|sign.?in|session|UNAUTHENTICATED|PERMISSION_DENIED|\bhttp40[13]\b|xác minh|verify you are human|UNUSUAL_ACTIVITY/i;
+const SESSION_RE = /recaptcha|captcha|đăng nhập|sign.?in|session|UNAUTHENTICATED|PERMISSION_DENIED|\bhttp40[13]\b|xác minh|verify you are human|UNUSUAL_ACTIVITY|hoạt động bất thường|tiện ích trình duyệt sửa đổi trang|tiện ích mở rộng.*sửa đổi trang|unusual activity|extensions? modifying (?:the )?page|browser extensions? that modify/i;
 const TIMEOUT_RE = /DEADLINE_EXCEEDED|timed? ?out|timeout|hết thời gian|quá thời gian/i;
 const TRANSIENT_RE = /không thành công|không tạo được|failed|something went wrong|đã xảy ra lỗi|có lỗi xảy ra|\bINTERNAL\b|\bUNAVAILABLE\b|\bhttp5\d\d\b/i;
 

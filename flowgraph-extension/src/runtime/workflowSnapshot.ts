@@ -1,7 +1,13 @@
 import type { NodeSpecForValidation, RuntimePlanEdge } from './GraphValidator';
 
+const TRANSIENT_UI_CONFIG_KEYS = new Set(['signedPreviewUrl', 'transientUrl', 'flowMode']);
+
 function stableRecord(value: Record<string, string> | undefined): Record<string, string> {
-  return Object.fromEntries(Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+  return Object.fromEntries(
+    Object.entries(value ?? {})
+      .filter(([key]) => !TRANSIENT_UI_CONFIG_KEYS.has(key))
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
 }
 
 /** Order-insensitive snapshot of execution-relevant graph identity for retry fencing. */

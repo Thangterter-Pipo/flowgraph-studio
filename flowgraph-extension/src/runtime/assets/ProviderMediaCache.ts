@@ -309,10 +309,44 @@ export async function saveCachedProviderVideoDataUrl(projectId?: string, mediaId
   }
 }
 
+const SAFE_IMAGE_DATA_URL_RE = /^data:(image\/(?:png|jpeg|jpg|webp|gif|avif));base64,([A-Za-z0-9+/=]+)$/i;
+
+function isFlowAuthenticatedMediaHost(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'flow.google.com') return true;
+    return host.endsWith('.googleusercontent.com') && /^(?:\/u\/\d+)?\/asb\//i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function decodeSafeImageDataUrlBlob(dataUrl?: string): Blob | null {
+  if (!dataUrl) return null;
+  const match = SAFE_IMAGE_DATA_URL_RE.exec(dataUrl.trim());
+  if (!match) return null;
+  try {
+    const rawMime = match[1].toLowerCase();
+    const mimeType = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+    const bytes = base64ToUint8(match[2]);
+    if (bytes.byteLength === 0) return null;
+    return new Blob([bytes], { type: mimeType });
+  } catch {
+    return null;
+  }
+}
+
 export function cacheProviderMediaFromUrl(projectId?: string, mediaId?: string, url?: string): void {
   if (!projectId || !mediaId || !url || mediaId.startsWith('stitch-idb:')) return;
-  void fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => {
-    if (b && b.size > 0 && (b.type.startsWith('video/') || b.type.startsWith('image/'))) {
+  // googleusercontent /asb/ redirects cross-origin and is never readable from the extension page.
+  if (/^https:\/\/[^/]*\.googleusercontent\.com\/(?:u\/\d+\/)?asb\//i.test(url)) return;
+  const request = isFlowAuthenticatedMediaHost(url)
+    ? fetch(url, { credentials: 'include' })
+    : fetch(url);
+  void request.then((r) => (r.ok ? r.blob() : null)).then((b) => {
+    if (b && b.size > 0 && (b.type.startsWith('video/') || /^image\/(?:png|jpeg|jpg|webp|gif|avif)(?:;|$)/i.test(b.type))) {
       return saveCachedProviderMedia(projectId, mediaId, b);
     }
   }).catch(() => undefined);

@@ -61,6 +61,7 @@ export interface JsonSchemaNode {
   maxItems?: number;
   minLength?: number;
   maxLength?: number;
+  pattern?: string;
   minimum?: number;
   maximum?: number;
 }
@@ -106,6 +107,126 @@ const EMPTY_OBJECT_PARAMS: JsonObjectSchema = {
 const STORY_COMPONENT_ENUM_NOTE =
   'Valid Universal Story DNA component keys: theme, genre, characters, roles, traits, world, setting, time, initial_state, motivation, goal, trigger, actions, objects, interactions, obstacles, turning_points, climax, outcome, final_state.';
 
+const OBJECT_LEDGER_ENTRY_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['id', 'label', 'identity', 'location', 'processingState'],
+  properties: {
+    id: { type: 'string', minLength: 1, maxLength: 100 },
+    label: { type: 'string', minLength: 1, maxLength: 200 },
+    identity: { type: 'string', minLength: 1, maxLength: 300 },
+    location: { type: 'string', minLength: 1, maxLength: 240 },
+    processingState: { type: 'string', minLength: 1, maxLength: 240 },
+    container: { type: 'string', maxLength: 200 },
+    quantity: { anyOf: [{ type: 'number', minimum: 0, maximum: 100000 }, { type: 'string', enum: ['unverified'] }] },
+    unit: { type: 'string', maxLength: 160 },
+    shape: { type: 'string', maxLength: 160 },
+    material: { type: 'string', maxLength: 160 },
+    color: { type: 'string', maxLength: 160 },
+    ownership: { type: 'string', maxLength: 160 },
+    visibility: { type: 'string', enum: ['visible', 'occluded', 'offscreen'] },
+    orientation: { type: 'string', maxLength: 160 },
+    relationships: { type: 'array', maxItems: 24, items: { type: 'string', maxLength: 240 } },
+    reservedPortion: {
+      anyOf: [
+        { type: 'string', maxLength: 300 },
+        {
+          type: 'object',
+          additionalProperties: false,
+          required: ['quantity', 'location', 'processingState'],
+          properties: {
+            quantity: { anyOf: [{ type: 'number', minimum: 0, maximum: 100000 }, { type: 'string', enum: ['unverified'] }] },
+            unit: { type: 'string', maxLength: 80 },
+            location: { type: 'string', minLength: 1, maxLength: 200 },
+            container: { type: 'string', maxLength: 200 },
+            processingState: { type: 'string', minLength: 1, maxLength: 200 },
+            reason: { type: 'string', maxLength: 300 },
+          },
+        },
+      ],
+    },
+    allowedTransformations: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 200 } },
+    monotonic: { type: 'boolean' },
+  },
+};
+
+const OBJECT_TRANSITION_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['objectId', 'fromState', 'toState'],
+  properties: {
+    shotId: { type: 'string', maxLength: 80 },
+    objectId: { type: 'string', minLength: 1, maxLength: 100 },
+    fromState: { type: 'string', minLength: 1, maxLength: 240 },
+    toState: { type: 'string', minLength: 1, maxLength: 240 },
+    sourceContainer: { type: 'string', maxLength: 200 },
+    destinationContainer: { type: 'string', maxLength: 200 },
+    toLocation: { type: 'string', maxLength: 240 },
+    toVisibility: { type: 'string', enum: ['visible', 'occluded', 'offscreen'] },
+    sourceQuantityDelta: { type: 'number' },
+    destinationQuantityDelta: { type: 'number' },
+    pieceCountDelta: { type: 'number' },
+    transformationReason: { type: 'string', maxLength: 300 },
+    visuallyVerifiable: { type: 'boolean' },
+    observedSourceRemaining: { type: 'number' },
+    observedDestinationQuantity: { type: 'number' },
+    coexistingWholeObserved: { type: 'boolean' },
+    usesReservedPortion: { type: 'boolean' },
+  },
+};
+
+const SCREENPLAY_OBJECT_LEDGER_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['initialObjects'],
+  description: 'Optional ObjectStateLedger ({ initialObjects, transitions?, shots? }). Each initialObjects entry requires id, label, identity, location, processingState.',
+  properties: {
+    initialObjects: { type: 'array', maxItems: 80, items: OBJECT_LEDGER_ENTRY_SCHEMA },
+    transitions: { type: 'array', maxItems: 200, items: OBJECT_TRANSITION_SCHEMA },
+    shots: {
+      type: 'array',
+      maxItems: 48,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['shotId', 'transitions'],
+        properties: {
+          shotId: { type: 'string', minLength: 1, maxLength: 80 },
+          transitions: { type: 'array', maxItems: 48, items: OBJECT_TRANSITION_SCHEMA },
+          observedAfterShot: {
+            type: 'array',
+            maxItems: 80,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['objectId'],
+              properties: {
+                objectId: { type: 'string', minLength: 1, maxLength: 100 },
+                location: { type: 'string', maxLength: 240 },
+                container: { type: 'string', maxLength: 200 },
+                quantity: { anyOf: [{ type: 'number', minimum: 0, maximum: 100000 }, { type: 'string', enum: ['unverified'] }] },
+                processingState: { type: 'string', maxLength: 240 },
+                coexistingStatesObserved: { type: 'array', maxItems: 16, items: { type: 'string', maxLength: 200 } },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+const GENRE_POLICY_JSON_SCHEMA: JsonSchemaNode = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    genreAllowsEllipsis: { type: 'boolean' },
+    strictPhysicalProcess: { type: 'boolean' },
+    modelFamily: { type: 'string', enum: ['veo', 'omni', 'auto'] },
+    empiricalPriors: { type: 'object' },
+  },
+};
+
 const OBJECT_LEDGER_JSON_SCHEMA: JsonSchemaNode = {
   description:
     'Optional ObjectStateLedger ({ initialObjects, transitions?, shots? }) or array of ObjectLedgerEntry objects for state conservation and start-keyframe containment.',
@@ -113,6 +234,35 @@ const OBJECT_LEDGER_JSON_SCHEMA: JsonSchemaNode = {
     { type: 'object' },
     { type: 'array', maxItems: 64, items: { type: 'object' } },
   ],
+};
+
+// Mirror AtomicActionSpec runtime validation: these are not ActionBeat objects.
+const ATOMIC_ACTION_JSON_SCHEMA: JsonSchemaNode = {
+  type: 'object', additionalProperties: false,
+  required: ['actionId', 'verbClass', 'actor', 'targetObject', 'initialState', 'intermediateStates', 'finalState', 'requiredRepetitions', 'requiredVisibleEvidence'],
+  properties: {
+    actionId: { type: 'string', minLength: 1, maxLength: 100 },
+    shotId: { type: 'string', minLength: 1, maxLength: 80, description: 'Required on top-level actions to bind to intent.shots[].id; omit only inside a shot.' },
+    verbClass: { type: 'string', enum: ['grasp_align','cut_slice_cycle','pour_stream','transfer_object','fold_crease','stir_mix_cycle','simmer_cook','plate_place','camera_move','emotional_reaction','dialogue_turn','generic'] },
+    actor: { type: 'string', minLength: 1, maxLength: 160 },
+    targetObject: { type: 'string', minLength: 1, maxLength: 200 },
+    tool: { type: 'string', minLength: 1, maxLength: 160 },
+    sourceContainer: { type: 'string', minLength: 1, maxLength: 200 },
+    destinationContainer: { type: 'string', minLength: 1, maxLength: 200 },
+    initialState: { type: 'string', minLength: 1, maxLength: 300 },
+    intermediateStates: { type: 'array', maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 300 } },
+    finalState: { type: 'string', minLength: 1, maxLength: 300 },
+    requiredRepetitions: { type: 'integer', minimum: 1, maximum: 200 },
+    requiredVisibleEvidence: { type: 'array', maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 300 } },
+    dependencies: { type: 'array', maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 300 } },
+    prohibitedTransformations: { type: 'array', maxItems: 24, items: { type: 'string', minLength: 1, maxLength: 300 } },
+    setupSeconds: { type: 'number', minimum: 0, maximum: 30 },
+    secondsPerRepetition: { type: 'number', minimum: 0.000001, maximum: 30 },
+    transitionSeconds: { type: 'number', minimum: 0, maximum: 30 },
+    resultHoldSeconds: { type: 'number', minimum: 0, maximum: 30 },
+    estimatedMinimumDuration: { type: 'number', minimum: 0, maximum: 120 },
+    realWorldDurationSeconds: { type: 'number', minimum: 0, maximum: 86400 },
+  },
 };
 
 export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
@@ -127,10 +277,10 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
       maxLength: 80,
       description: 'Optional canonical 23-genre ID (e.g., "cooking", "asmr", "process_manufacturing", "cinematic_story").',
     },
-    durationSeconds: { type: 'number', minimum: 1, maximum: 180, description: 'Target total runtime in seconds (1..180).' },
+    durationSeconds: { type: 'number', minimum: 1, maximum: 180, description: 'Target total runtime (1..180 seconds). MUST equal sum of shot durations minus crossfadeSeconds times crossfade count (default 0.5s per crossfade). Preserve explicitly requested runtime; do not guess arithmetic.' },
     aspectRatio: { type: 'string', enum: ['9:16', '16:9', '1:1'], description: 'Target frame aspect ratio.' },
     fps: { type: 'number', enum: [24, 25, 30, 60] },
-    style: { type: 'string', description: 'Visual style anchor across all shots.' },
+    style: { type: 'string', maxLength: 500, description: 'Visual style anchor across all shots. Prefer <=200 concise characters; avoid repeating mediumLock or shot descriptors.' },
     mediumLock: {
       type: 'string',
       maxLength: 200,
@@ -147,8 +297,8 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
     atomicActions: {
       type: 'array',
       maxItems: 64,
-      items: { type: 'object' },
-      description: 'Optional atomic physical action specifications with calibrated timing budgets.',
+      items: ATOMIC_ACTION_JSON_SCHEMA,
+      description: 'Optional atomic physical action specifications with calibrated timing budgets. Do not use ActionBeat shape here.',
     },
     objectLedger: OBJECT_LEDGER_JSON_SCHEMA,
     entities: {
@@ -159,8 +309,8 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
         additionalProperties: false,
         required: ['id', 'description', 'consistency'],
         properties: {
-          id: { type: 'string', minLength: 1, description: 'Stable entity identifier (e.g., "hero_alice").' },
-          description: { type: 'string', minLength: 1, description: 'Visual identity summary of the character, prop, or subject.' },
+          id: { type: 'string', minLength: 1, maxLength: 40, pattern: '^[A-Za-z][A-Za-z0-9_-]{0,39}$', description: 'Unique stable ASCII entity identifier (e.g., hero_alice).' },
+          description: { type: 'string', minLength: 1, maxLength: 650, description: 'Visual identity summary of the character, prop, or subject.' },
           consistency: {
             type: 'string',
             enum: ['strict', 'flexible', 'off'],
@@ -174,7 +324,7 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
           dna: {
             type: 'object',
             additionalProperties: false,
-            description: 'Structured Character/Prop DNA dossier for Stage-1 Look-Dev sheet generation.',
+            description: 'Structured Character/Prop DNA object for Stage-1 Look-Dev: optional string fields only, <=300 characters each (prefer one short phrase per field, around 20-60 characters); omit unused fields. Example: {"face":"orange tabby, green eyes","wardrobe":"red apron"}.',
             properties: {
               ageGender: { type: 'string', maxLength: 300 },
               face: { type: 'string', maxLength: 300 },
@@ -209,8 +359,8 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
         additionalProperties: false,
         required: ['id', 'action', 'durationSeconds', 'entityIds', 'boundary'],
         properties: {
-          id: { type: 'string', minLength: 1, description: 'Unique shot identifier (e.g., "shot_01").' },
-          action: { type: 'string', minLength: 1, description: 'Visual action happening during this shot.' },
+          id: { type: 'string', minLength: 1, maxLength: 40, pattern: '^[A-Za-z][A-Za-z0-9_-]{0,39}$', description: 'Unique ASCII shot ID; reuse verbatim in screenplay.shots[].shotId (e.g., shot_01).' },
+          action: { type: 'string', minLength: 1, maxLength: 850, description: 'Visual action happening during this shot; use screenplay actionBeats/atomicActions for detailed timing.' },
           camera: { type: 'string', description: 'Shot scale, lens perspective, and single controlled camera movement.' },
           lighting: { type: 'string', description: 'Lighting direction, atmosphere, and natural palette words.' },
           environment: { type: 'string', description: 'Spatial setting and recurring props in this shot.' },
@@ -228,7 +378,7 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
           boundary: {
             type: 'string',
             enum: ['initial', 'hard_cut', 'match_cut', 'cut_on_action', 'beat_cut', 'whip_pan', 'continuous', 'extend', 'morph', 'crossfade'],
-            description: 'Transition from previous shot ("initial" for first shot).',
+            description: 'Transition from previous shot ("initial" for first shot). Crossfade is all-or-none across shots[1..]: every later shot must use crossfade or none may use it (MIXED_CROSSFADE_UNSUPPORTED).',
           },
           startFrame: { type: 'string', description: 'Required visual description when boundary="morph".' },
           endFrame: { type: 'string', description: 'Required visual description when boundary="morph".' },
@@ -248,8 +398,8 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
           atomicActions: {
             type: 'array',
             maxItems: 24,
-            items: { type: 'object' },
-            description: 'Optional shot-level atomic physical action specs.',
+            items: ATOMIC_ACTION_JSON_SCHEMA,
+            description: 'Optional shot-level AtomicActionSpec entries (not ActionBeat).',
           },
           objectLedger: OBJECT_LEDGER_JSON_SCHEMA,
         },
@@ -267,11 +417,11 @@ const SCRIPT_FACTS_SCHEMA: JsonSchemaNode = {
     additionalProperties: false,
     required: ['key', 'value'],
     properties: {
-      key: { type: 'string', maxLength: 80 },
-      value: { type: 'string', maxLength: 600 },
-      objectId: { type: 'string', maxLength: 100 },
-      container: { type: 'string', maxLength: 200 },
-      quantity: { anyOf: [{ type: 'number', minimum: 0 }, { type: 'string', enum: ['unverified'] }] },
+      key: { type: 'string', minLength: 1, maxLength: 80, pattern: '^[A-Za-z][A-Za-z0-9_.-]{0,79}$' },
+      value: { type: 'string', minLength: 1, maxLength: 600 },
+      objectId: { type: 'string', minLength: 1, maxLength: 100 },
+      container: { type: 'string', minLength: 1, maxLength: 200 },
+      quantity: { anyOf: [{ type: 'number', minimum: 0, maximum: 100000 }, { type: 'string', enum: ['unverified'] }] },
     },
   },
 };
@@ -282,34 +432,43 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     title: 'Plan Video Workflow',
     category: 'graph',
     description: formatMcpDoc({
-      what: 'Compiles a structured multi-shot video intent into a validated FlowGraph DAG plan without modifying the canvas or spending credits.',
-      when: 'Call when designing a new multi-shot video or commercial before applying nodes onto the canvas.',
-      params: 'intent (object): genre, optional genreId, durationSeconds, aspectRatio ("9:16"|"16:9"|"1:1"), optional mediumLock, hardConstraints[], atomicActions[], objectLedger, entities[] (Character DNA/voice/consistency), shots[] (action, durationSeconds, entityIds, boundary, strategy, initialContainment); optional storyDnaId, screenplay, overrideIntentLock.',
-      returns: 'JSON plan summary containing planId, compiled node/edge counts, genreProfile, optimizerSummary, validation warnings, and credit/capability analysis.',
+      what: 'Compiles a structured multi-shot video intent into a validated FlowGraph DAG plan (and optionally commits + validates it in one atomic step when autoBuild=true, 0 credits).',
+      when: 'Call directly when designing or building a video workflow. Pass autoBuild=true and buildMode="replace" (or "reconcile") for fast one-shot plan+build+validate when no formal screenplay audit is requested. Keep compiled prompts <=1150 chars (shot action <=400, entity description <=220, style <=200); include concise Character DNA strings (<=300 each) on strict recurring characters. Screenplay (version 1) is optional unless Story DNA or formal screenplay verification is requested.',
+      params: 'intent (object): genre, optional genreId, durationSeconds, aspectRatio ("9:16"|"16:9"|"1:1"), optional mediumLock, hardConstraints[], entities[] (Character DNA/voice/consistency), shots[] (action, durationSeconds, entityIds, boundary, strategy, camera, audio, dialogue, speakerIds); optional autoBuild (boolean), buildMode ("reconcile"|"append"|"replace"), storyDnaId, screenplay, overrideIntentLock.',
+      returns: 'JSON plan summary (planId, nodeCount, edgeCount, warnings, optimizerSummary; plus buildResult & validationResult when autoBuild=true succeeds).',
     }),
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint: false, openWorldHint: false },
     parameters: {
       type: 'object',
       properties: {
         intent: VIDEO_INTENT_JSON_SCHEMA,
+        autoBuild: {
+          type: 'boolean',
+          description: 'When true and plan passes all checks (buildable=true, selfReviewRequired=false), immediately commits the compiled DAG to canvas and runs validate_graph in the same call (0 credits).',
+        },
+        buildMode: {
+          type: 'string',
+          enum: ['reconcile', 'append', 'replace'],
+          description: 'Optional canvas commit mode used when autoBuild=true (default: replace on empty canvas, reconcile otherwise).',
+        },
         storyDnaId: {type:'string',minLength:1,maxLength:128,description:'Saved Story DNA ID scoped to active project. Omit intent to compile a draft directly, or supply refined intent.'},
         overrideIntentLock: {
           type: 'boolean',
           description: 'Set true ONLY when the user explicitly overrides a previously locked CreativeBriefLock constraint.',
         },
         screenplay: {type:'object',additionalProperties:false,required:['version','brief','audience','message','initialState','finalState','shots'],properties:{
-          version:{type:'integer',enum:[1]},brief:{type:'string',maxLength:2000},audience:{type:'string',maxLength:600},message:{type:'string',maxLength:600},
+          version:{type:'integer',enum:[1]},brief:{type:'string',minLength:1,maxLength:2000},audience:{type:'string',minLength:1,maxLength:600},message:{type:'string',minLength:1,maxLength:600},
           initialState:SCRIPT_FACTS_SCHEMA,finalState:SCRIPT_FACTS_SCHEMA,
-          atomicActions:{type:'array',maxItems:64,items:{type:'object'}},
-          objectLedger:{type:'object'},
-          genrePolicy:{type:'object'},
+          atomicActions:{type:'array',maxItems:64,items:ATOMIC_ACTION_JSON_SCHEMA},
+          objectLedger:SCREENPLAY_OBJECT_LEDGER_SCHEMA,
+          genrePolicy:GENRE_POLICY_JSON_SCHEMA,
           stitchTrimSeconds:{type:'number',minimum:0,maximum:5},
           shots:{type:'array',minItems:1,maxItems:24,items:{type:'object',additionalProperties:false,required:['shotId','sceneId','beatIds','purpose','preconditions','changes','acceptanceCriteria'],properties:{
             shotId:{type:'string'},sceneId:{type:'string'},beatIds:{type:'array',maxItems:24,items:{type:'string'}},purpose:{type:'string',maxLength:600},
             emotionalPurpose:{type:'string',maxLength:600},timeJump:{type:'string',maxLength:600,description:'Actual elapsed story-time jump only. Omit or use none for continuous action; never invent a jump on continuous/extend boundaries.'},
             initialContainment:{type:'string',maxLength:600},
-            atomicActions:{type:'array',maxItems:24,items:{type:'object'}},
-            objectTransitions:{type:'array',maxItems:48,items:{type:'object'}},
+            atomicActions:{type:'array',maxItems:24,items:ATOMIC_ACTION_JSON_SCHEMA},
+            objectTransitions:{type:'array',maxItems:48,items:OBJECT_TRANSITION_SCHEMA},
             actionBeats:{type:'array',minItems:1,maxItems:12,description:'Sequential visible actions with separate setup, execution and end hold. For repeated cutting/handling, specify both repetitions and secondsPerRepetition; budget uses the greater of minimumSeconds and their product. Split overloaded shots; real waiting uses explicit timeline cuts.',items:{type:'object',additionalProperties:false,required:['action','minimumSeconds'],properties:{action:{type:'string',maxLength:240},minimumSeconds:{type:'number',minimum:0.25,maximum:15},repetitions:{type:'integer',minimum:1,maximum:100},secondsPerRepetition:{type:'number',minimum:0.25,maximum:15},verbClass:{type:'string',maxLength:80},setupSeconds:{type:'number',minimum:0,maximum:15},transitionSeconds:{type:'number',minimum:0,maximum:15},resultHoldSeconds:{type:'number',minimum:0,maximum:15}}}},
             visualStart:{type:'string',maxLength:240,description:'Visible starting state for still keyframe and motion prompt.'},
             visualEnd:{type:'string',maxLength:240,description:'Visible ending state for motion prompt.'},
@@ -481,10 +640,10 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     title: 'Generate Reference Image',
     category: 'graph',
     description: formatMcpDoc({
-      what: 'Generates a full-bleed character/setting/prop reference image via the configured AI Image Gateway and wires an uploadImage node.',
-      when: 'Call when Stage-1 visual anchor image generation is requested and AI Gateway image generation is enabled in Studio Settings.',
+      what: 'Uses the configured reference image source: Google Flow builds prompt -> t2i (render pending); AI Gateway generates and optionally imports an uploadImage node.',
+      when: 'Call for requested Stage-1 reference image generation, regardless of configured source. For build-only requests use the workflow planner instead.',
       params: 'prompt (string, required), optional title, aspectRatio ("16:9"|"9:16"|"1:1"), targetNodeId, targetHandle, x, y.',
-      returns: 'JSON object with created uploadImage node ID, dimensions, and connection outcome.',
+      returns: 'JSON object with provider-specific node IDs and connection outcome; Google Flow returns requiresRender=true, not generated media.',
     }),
     annotations: { destructiveHint: false, openWorldHint: true },
     parameters: {
@@ -980,9 +1139,9 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     title: 'Update Film Bible',
     category: 'bible',
     description: formatMcpDoc({
-      what: 'Updates one section of the project Film Bible using optimistic concurrency control (expectedRevision).',
-      when: 'Call after get_film_bible to save confirmed character DNA, style, locations, shots, or project metadata.',
-      params: 'section (project|style|characters|locations|shots|decisions), expectedRevision (integer from get_film_bible), optional id, fields (allowed section keys only: project=[title,logline,genre,targetDuration,aspectRatio]; style=[visual,camera,lighting,pacing,audio]; characters=[name,description,voice,dna,referenceMediaId]; locations/shots/decisions=[name,description,referenceMediaId]), optional genreId, overrideIntentLock.',
+      what: 'Updates one section or an atomic batch of sections/entries in the project Film Bible using optimistic concurrency control (expectedRevision).',
+      when: 'Call to save confirmed character DNA, style, locations, shots, or project metadata. Prefer passing patches:[...] to commit multiple sections/characters in ONE call instead of sequential calls.',
+      params: 'expectedRevision (integer from get_film_bible or system context), EITHER single-patch (section, optional id, fields) OR atomic batch patches:[{section, id?, fields}] (1..16 items; allowed section keys: project=[title,logline,genre,targetDuration,aspectRatio]; style=[visual,camera,lighting,pacing,audio]; characters=[name,description,voice,dna,referenceMediaId]; locations/shots/decisions=[name,description,referenceMediaId]), optional genreId, overrideIntentLock.',
       returns: 'JSON updated Film Bible revision receipt or conflict error.',
     }),
     annotations: { destructiveHint: false, openWorldHint: false },
@@ -990,16 +1149,32 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
       type: 'object',
       properties: {
         section: { type: 'string', enum: ['project', 'style', 'characters', 'locations', 'shots', 'decisions'] },
-        expectedRevision: { type: 'integer', description: 'Latest revision from get_film_bible.' },
-        id: { type: 'string', description: 'Stable entry ID for characters/locations/shots/decisions.' },
-        fields: { type: 'object', description: 'Allowed section fields object.' },
+        expectedRevision: { type: 'integer', minimum: 0, description: 'Latest revision from get_film_bible (or 0 on a fresh empty bible). Use the revision in the preceding successful update receipt; never guess.' },
+        id: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$', maxLength: 64, description: 'Stable ASCII entry ID (e.g. cat_chef, shot_01); required for characters/locations/shots/decisions. Prefer <=40 chars for planner interoperability; legacy Film Bible IDs up to 64 remain valid. Put localized display text in fields.name.' },
+        fields: { type: 'object', description: 'Allowed section fields only. Plain strings, no control characters: name <=120, description/project/style <=1600, voice and each DNA field <=300, referenceMediaId <=150. DNA is an object with optional ageGender, face, hair, wardrobe, proportions, accessories, personality, forbiddenDrift strings; omit unused fields.' },
+        patches: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 16,
+          description: 'Atomic batch of 1..16 Film Bible section/entry updates committed under one expectedRevision. Preferred when saving project + style + characters + locations together in a single turn.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['section', 'fields'],
+            properties: {
+              section: { type: 'string', enum: ['project', 'style', 'characters', 'locations', 'shots', 'decisions'] },
+              id: { type: 'string', pattern: '^[A-Za-z][A-Za-z0-9_-]{0,63}$', maxLength: 64 },
+              fields: { type: 'object' },
+            },
+          },
+        },
         genreId: { type: 'string', maxLength: 80, description: 'Optional canonical 23-genre ID.' },
         overrideIntentLock: {
           type: 'boolean',
           description: 'Set true ONLY when the user explicitly overrides a previously locked CreativeBriefLock canon attribute.',
         },
       },
-      required: ['section', 'expectedRevision', 'fields'],
+      required: ['expectedRevision'],
       additionalProperties: false,
     },
   },

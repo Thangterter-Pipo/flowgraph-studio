@@ -3,6 +3,7 @@ import type { GoogleFlowAdapter } from '../../adapters/google-flow/GoogleFlowAda
 import { raceWithSignal } from '../ExecutionContext';
 import { asMedia, mediaRefFromPayload } from '../RuntimeValue';
 import { RuntimeError } from '../RuntimeError';
+import { decodeSafeImageDataUrlBlob, saveCachedProviderMedia } from '../assets/ProviderMediaCache';
 import { isStitchArtifact, acquireStitchArtifactUrl } from '../stitch/StitchArtifactStore';
 
 export interface DecodedLastFrame {
@@ -161,6 +162,11 @@ export class VideoLastFrameExecutor implements NodeExecutor {
     if (!uploaded.mediaId || uploaded.type !== 'IMAGE' || uploaded.projectId !== projectId
       || uploaded.mediaId === source.mediaId) {
       throw new RuntimeError('MEDIA_FAILED', 'Provider did not return a verified new IMAGE ref for the ending frame.', { nodeId: context.nodeId });
+    }
+    const extractedDataUrl = `data:${frame.mimeType};base64,${frame.imageBytesBase64}`;
+    const extractedBlob = decodeSafeImageDataUrlBlob(extractedDataUrl);
+    if (extractedBlob) {
+      void saveCachedProviderMedia(projectId, uploaded.mediaId, extractedBlob);
     }
     const image = mediaRefFromPayload({
       mediaId: uploaded.mediaId,

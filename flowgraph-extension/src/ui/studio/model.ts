@@ -1,4 +1,5 @@
 import type { Edge, Node } from '@xyflow/react';
+import { getLanguage, type AppLanguage } from '../i18n/i18n';
 import { capabilityFor, runtimeCapabilityMatrix, type CapabilityMaturity } from './capabilities';
 import { deriveRegistryConfig } from './flowModelRegistry';
 
@@ -215,7 +216,7 @@ const allPaletteSpecs: PaletteSpec[] = [
   {
     kind: 'reference',
     title: 'Reference Images Video',
-    subtitle: 'Generate video from references',
+    subtitle: 'Ảnh tham chiếu (Ref ≤3) + Prompt · không dùng Start',
     tone: 'green',
     group: 'Video',
     preview: 'video',
@@ -409,6 +410,83 @@ export function hydrateNodeData(spec: PaletteSpec, extra?: Partial<FlowNodeData>
 
 export function paletteSpecForKind(kind: string): PaletteSpec | undefined {
   return allPaletteSpecs.find((item) => item.kind === kind);
+}
+
+const PALETTE_EN_COPY: Record<string, { title?: string; subtitle?: string }> = {
+  imageWatermarkRemove: {
+    title: 'Remove Image Watermark',
+    subtitle: 'Auto-remove Gemini/Flow star (all sizes) · local 0 cr',
+  },
+  storyboardSplit: {
+    subtitle: 'Split 3x3 storyboard grid into 9 shots',
+  },
+  i2v: {
+    subtitle: 'Start frame (Start) or Reference images (Ref)',
+  },
+  reference: {
+    subtitle: 'Reference images (Ref ≤3) + Prompt · no Start frame',
+  },
+  videoWatermarkRemove: {
+    title: 'Remove Video Watermark',
+    subtitle: 'Auto-remove Veo/Gemini watermark · local 0 cr',
+  },
+  videoLastFrame: {
+    subtitle: 'Extract last frame → Flow Image',
+  },
+  videoConcat: {
+    subtitle: 'Stitch multiple clips into 1 video',
+  },
+};
+
+const NODE_GROUP_VI_LABELS: Record<NodeGroup, string> = {
+  Generative: 'Tạo sinh',
+  Image: 'Ảnh',
+  Video: 'Video',
+  Character: 'Nhân vật',
+  Utility: 'Tiện ích',
+};
+
+export function getPaletteDisplayTitle(
+  spec: Pick<PaletteSpec, 'kind' | 'title'>,
+  lang: AppLanguage = getLanguage(),
+): string {
+  if (lang === 'en') {
+    return PALETTE_EN_COPY[spec.kind]?.title ?? spec.title;
+  }
+  return spec.title;
+}
+
+export function getPaletteDisplaySubtitle(
+  spec: Pick<PaletteSpec, 'kind' | 'subtitle'>,
+  lang: AppLanguage = getLanguage(),
+): string {
+  if (lang === 'en') {
+    return PALETTE_EN_COPY[spec.kind]?.subtitle ?? spec.subtitle;
+  }
+  return spec.subtitle;
+}
+
+export function getNodeDisplayTitle(
+  kind: string,
+  rawTitle?: string,
+  lang: AppLanguage = getLanguage(),
+): string {
+  const spec = paletteSpecForKind(kind);
+  const trimmed = rawTitle?.trim();
+  if (!trimmed) {
+    return spec ? getPaletteDisplayTitle(spec, lang) : kind;
+  }
+  if (spec && trimmed === spec.title) {
+    return getPaletteDisplayTitle(spec, lang);
+  }
+  return rawTitle!;
+}
+
+export function getNodeGroupLabel(
+  group: NodeGroup,
+  lang: AppLanguage = getLanguage(),
+): string {
+  return lang === 'en' ? group : NODE_GROUP_VI_LABELS[group];
 }
 
 export const node = (id: string, kind: string, x: number, y: number, extra?: Partial<FlowNodeData>): FlowNode => {
