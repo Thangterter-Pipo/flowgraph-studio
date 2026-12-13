@@ -46,6 +46,9 @@ jobs:
       - name: Typecheck (tsc --noEmit)
         run: npm run typecheck
 
+      - name: Prepare watermark engine weights
+        run: node scripts/copy-watermark-assets.mjs
+
       - name: Unit tests (vitest)
         run: npm test -- --run --reporter=verbose
 

@@ -74,6 +74,10 @@ docs/context_snapshots/
 !/docs/assets/
 !/docs/assets/*.png
 !/docs/assets/*.gif
+!/flowgraph-extension/public/icons/*.png
+!/flowgraph-extension/public/template-previews/**/*.png
+!/flowgraph-extension/public/template-previews/**/*.webp
+!/flowgraph-extension/public/template-previews/**/*.mp4
 !/README.md
 !/README.vi.md
 !/LICENSE

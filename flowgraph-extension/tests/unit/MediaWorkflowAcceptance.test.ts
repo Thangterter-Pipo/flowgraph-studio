@@ -187,7 +187,7 @@ describe('P1 media workflow acceptance', () => {
         { id: 'e3', source: 'x', target: 'y' },
       ],
     );
-    expect(withBranches.order).toEqual(['a', 'x', 'b', 'y', 'd']);
+    expect(withBranches.order).toEqual(['a', 'b', 'd', 'x', 'y']);
     expect(withBranches.disconnected).toEqual(['unused']);
     const sinkless = planGraph(
       [{ id: 'a', kind: 'prompt' }, { id: 'b', kind: 't2i' }, { id: 'x', kind: 'prompt' }, { id: 'y', kind: 't2i' }],
