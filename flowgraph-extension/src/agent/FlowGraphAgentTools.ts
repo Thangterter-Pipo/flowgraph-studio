@@ -573,7 +573,7 @@ export class FlowGraphAgentToolRunner {
   private directorSkills = new Set<SkillId>();
   private readonly bibleTransaction = new FilmBibleTransaction();
   private directorSkillChars = 0;
-  private directorPlan?: { id: string; graph: string; plan: ReturnType<typeof compileVideoIntent>; scriptReport: ScriptReport; storyIdentity?: {id:string;snapshot:string;updatedAt:string}; bibleRevision:number; screenplay?:Screenplay; departments:CreativeDepartmentReport; effectiveIntent: Intent; promptContradictions: CompiledPromptContradiction[]; overrideIntentLock?: boolean };
+  private directorPlan?: { id: string; graph: string; plan: ReturnType<typeof compileVideoIntent>; scriptReport: ScriptReport; storyIdentity?: {id:string;snapshot:string;updatedAt:string}; bibleRevision:number; screenplay?:Screenplay; departments:CreativeDepartmentReport; effectiveIntent: Intent; promptContradictions: CompiledPromptContradiction[]; overrideIntentLock?: boolean; readyToBuild: boolean };
   private qcState: QcRepairState = { qcInFlight: false, qcRequested: 0, directorPlanSequence: 0 };
   private workflowBuildInFlight = false;
   private planAttempted = false;
@@ -772,7 +772,13 @@ export class FlowGraphAgentToolRunner {
     args = normalized.args;
     if (this.workflowBuildInFlight && ['plan_video_workflow', 'build_planned_video', 'build_workflow', 'apply_workflow_template', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair', 'trigger_render'].includes(name)) return { success: false, error: 'WORKFLOW_BUILD_IN_FLIGHT' };
     if ((this.ctx.getRunStatus?.() === 'running' || this.renderDispatchInFlight) && ['build_planned_video', 'build_workflow', 'apply_workflow_template', 'add_node', 'import_chat_image', 'upload_media_to_canvas', 'generate_reference_image', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas', 'auto_layout', 'apply_selective_repair'].includes(name)) return { success: false, error: 'WORKFLOW_RUNTIME_BUSY', message: 'Workflow đang chạy render nên tạm khóa chỉnh sửa canvas. Vẫn có thể trò chuyện, xem tiến độ (get_run_status), cập nhật Film Bible/Story DNA hoặc hủy render (cancel_render).' };
-    if (this.planAttempted && ['add_node', 'import_chat_image', 'generate_reference_image', 'upload_media_to_canvas', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
+    const hasCommittedOrReadyPlan = Boolean(this.appliedPlan || this.directorPlan?.readyToBuild);
+    if (
+      this.planAttempted && (
+        ['add_node', 'update_node_config', 'connect_nodes', 'disconnect_edge', 'remove_node', 'clear_canvas'].includes(name)
+        || (hasCommittedOrReadyPlan && ['import_chat_image', 'generate_reference_image', 'upload_media_to_canvas'].includes(name))
+      )
+    ) return { success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED', message: 'Apply or replan the complete DAG; use a separate turn for manual edits.' };
     if (this.authoredScreenplayRequired && !this.directorPlan && !this.appliedPlan && ['build_workflow','add_node','update_node_config','connect_nodes','request_render_approval','trigger_render'].includes(name))
       return {success:false,error:'AUTHORED_SCREENPLAY_PLAN_REQUIRED'};
     if (this.directorPlan && ['request_render_approval','trigger_render'].includes(name) && this.directorPlan.scriptReport.status!=='UNVERIFIED')
@@ -1062,7 +1068,8 @@ export class FlowGraphAgentToolRunner {
           this.directorPlan = { id, graph: this.planEvidenceIdentity(), plan, scriptReport,
             ...(story ? {storyIdentity:{id:story.id,snapshot:JSON.stringify(story),updatedAt:story.updatedAt}} : {}),
             ...(screenplay?{screenplay}:{}),departments,bibleRevision: activeBible.revision,
-            effectiveIntent, promptContradictions, ...(overrideLock ? { overrideIntentLock: true } : {}) };
+            effectiveIntent, promptContradictions, ...(overrideLock ? { overrideIntentLock: true } : {}),
+            readyToBuild: buildable && !selfReviewRequired };
           if(story)this.selectedStoryId=story.id;
           const note = selfReviewRequired && this.planPassCount >= 3
             ? 'REVIEW LIMIT REACHED. Unresolved issues remain; do not claim quality PASS. Correct issues or report blockers.'
@@ -1298,11 +1305,18 @@ export class FlowGraphAgentToolRunner {
       case 'add_node':
         return this.toolAddNode(args);
       case 'import_chat_image':
-        return await this.toolImportChatImage(args);
       case 'upload_media_to_canvas':
-        return await this.toolUploadExternalMedia(args);
-      case 'generate_reference_image':
-        return await this.toolGenerateReferenceImage(args, signal);
+      case 'generate_reference_image': {
+        const res = name === 'import_chat_image'
+          ? await this.toolImportChatImage(args)
+          : name === 'upload_media_to_canvas'
+            ? await this.toolUploadExternalMedia(args)
+            : await this.toolGenerateReferenceImage(args, signal);
+        if (res?.success === true && this.directorPlan && !this.directorPlan.readyToBuild) {
+          this.directorPlan = undefined;
+        }
+        return res;
+      }
       case 'update_node_config':
         return this.toolUpdateNodeConfig(args);
       case 'connect_nodes':

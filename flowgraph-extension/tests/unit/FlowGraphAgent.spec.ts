@@ -450,4 +450,117 @@ describe('FlowGraphAgent — captured build failure completion gate',()=>{
   expect(edges.some((e) => e.source === stagedNodeId)).toBe(true);
   expect(render).not.toHaveBeenCalled();
  });
+
+ it('recovers in the same turn when plan_video_workflow fails with REFERENCE_LIMIT_UNVERIFIED then stages chat images via import_chat_image and replans', async () => {
+  let nodes: FlowNode[] = [];
+  let edges: FlowEdge[] = [];
+  const onStep = vi.fn();
+  const mutate = vi.fn();
+  const render = vi.fn();
+  const pngBytes = new Uint8Array([
+   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+   0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0,
+   13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 0, 0, 3, 1, 1, 0,
+   24, 221, 141, 176, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+  ]);
+  const attachments = [
+   { id: 'att-hero', name: 'vo-tong.png', mimeType: 'image/png', file: new File([pngBytes], 'vo-tong.png', { type: 'image/png' }) },
+   { id: 'att-host', name: 'chu-quan.png', mimeType: 'image/png', file: new File([pngBytes], 'chu-quan.png', { type: 'image/png' }) },
+   { id: 'att-tiger', name: 'ho.png', mimeType: 'image/png', file: new File([pngBytes], 'ho.png', { type: 'image/png' }) },
+  ];
+  const ctx: ToolExecutionContext = {
+   getNodes: () => nodes,
+   setNodes: (f) => { nodes = f(nodes); },
+   getEdges: () => edges,
+   setEdges: (f) => { edges = f(edges); },
+   getActiveProject: () => ({ projectId: 'fixture-project' }),
+   getImageAttachments: () => attachments,
+   onBeforeGraphMutation: mutate,
+   onRequestApproval: vi.fn().mockResolvedValue(false),
+   onRunWorkflow: render,
+  };
+  const agent = new FlowGraphAgent(ctx, { onStep, maxTurns: 10 });
+  const overLimitIntent = {
+   genre: 'martial arts drama',
+   durationSeconds: 16,
+   aspectRatio: '16:9',
+   entities: [
+    { id: 'vo_tong', description: 'Muscular Song-dynasty warrior in blue tunic', consistency: 'strict', anchorMode: 'single_hero', dna: { face: 'Sharp brow', wardrobe: 'Blue tunic', proportions: 'Broad shoulders' } },
+    { id: 'chu_quan', description: 'Middle-aged tavern keeper in brown robe', consistency: 'strict', anchorMode: 'single_hero', dna: { face: 'Weathered beard', wardrobe: 'Brown robe', proportions: 'Average build' } },
+    { id: 'tavern', description: 'Rustic wooden wayside tavern interior', consistency: 'strict', anchorMode: 'single_hero' },
+    { id: 'bamboo_road', description: 'Misty mountain bamboo forest path', consistency: 'strict', anchorMode: 'single_hero' },
+   ],
+   shots: [
+    { id: 'shot_01', action: 'Vo Tong drinks wine at the tavern table while the tavern keeper warns him.', durationSeconds: 8, entityIds: ['vo_tong', 'chu_quan'], boundary: 'initial', strategy: 'reference' },
+    { id: 'shot_02', action: 'Vo Tong leaves the tavern onto the misty bamboo road despite the warning.', durationSeconds: 8, entityIds: ['vo_tong', 'chu_quan', 'tavern', 'bamboo_road'], boundary: 'hard_cut', strategy: 'reference' },
+   ],
+  };
+
+  let heroNodeId = '';
+  let hostNodeId = '';
+  let tigerNodeId = '';
+  const chat = vi.spyOn((agent as unknown as { client: { chat: (...args: unknown[]) => unknown } }).client, 'chat')
+   .mockResolvedValueOnce(tool('plan_video_workflow', { autoBuild: true, buildMode: 'replace', intent: overLimitIntent }, 'plan-fail'))
+   // Same-turn recovery: direct add_node stays blocked, while staging all 3 chat images succeeds!
+   .mockResolvedValueOnce({
+    message: {
+     role: 'assistant' as const,
+     tool_calls: [
+      { type: 'function' as const, id: 'bad-add', function: { name: 'add_node', arguments: JSON.stringify({ kind: 'prompt' }) } },
+      { type: 'function' as const, id: 'imp-1', function: { name: 'import_chat_image', arguments: JSON.stringify({ index: 1, title: 'Ref · Võ Tòng' }) } },
+      { type: 'function' as const, id: 'imp-2', function: { name: 'import_chat_image', arguments: JSON.stringify({ index: 2, title: 'Ref · Chủ quán' }) } },
+      { type: 'function' as const, id: 'imp-3', function: { name: 'import_chat_image', arguments: JSON.stringify({ index: 3, title: 'Ref · Hổ' }) } },
+     ],
+    },
+   })
+   .mockImplementationOnce(async () => {
+    const uploaded = nodes.filter((n) => n.data.kind === 'uploadImage');
+    heroNodeId = uploaded[0]?.id ?? '';
+    hostNodeId = uploaded[1]?.id ?? '';
+    tigerNodeId = uploaded[2]?.id ?? '';
+    return tool('plan_video_workflow', {
+     autoBuild: true,
+     buildMode: 'replace',
+     intent: {
+      genre: 'martial arts drama',
+      durationSeconds: 16,
+      aspectRatio: '16:9',
+      entities: [
+       { id: 'vo_tong', description: 'Muscular Song-dynasty warrior in blue tunic', consistency: 'strict', referenceNodeId: heroNodeId },
+       { id: 'chu_quan', description: 'Middle-aged tavern keeper in brown robe', consistency: 'strict', referenceNodeId: hostNodeId },
+       { id: 'tiger', description: 'Fierce striped mountain tiger', consistency: 'strict', referenceNodeId: tigerNodeId },
+      ],
+      shots: [
+       { id: 'shot_01', action: 'Vo Tong drinks wine at the tavern table while the tavern keeper warns him.', environment: 'Rustic wooden wayside tavern interior', durationSeconds: 8, entityIds: ['vo_tong', 'chu_quan'], boundary: 'initial', strategy: 'reference' },
+       { id: 'shot_02', action: 'Vo Tong faces the fierce mountain tiger on the misty bamboo forest path.', environment: 'Misty mountain bamboo forest path', durationSeconds: 8, entityIds: ['vo_tong', 'tiger'], boundary: 'hard_cut', strategy: 'reference' },
+      ],
+     },
+    }, 'plan-ok');
+   })
+   .mockResolvedValueOnce(done);
+
+  const res = await agent.runPrompt('Tạo video Võ Tòng 16 giây ngang 16:9 từ 3 ảnh nhân vật đính kèm. Chỉ dựng workflow và validate_graph, không render.');
+  expect(res.success, res.error).toBe(true);
+  expect(chat).toHaveBeenCalledTimes(4);
+
+  const toolResults = onStep.mock.calls.filter(([x]) => x.type === 'tool_result').map(([x]) => x);
+  const firstPlanErr = toolResults.find((x) => x.toolName === 'plan_video_workflow' && x.toolResult?.success === false);
+  expect(firstPlanErr?.toolResult?.error).toBe('REFERENCE_LIMIT_UNVERIFIED');
+  expect(String(firstPlanErr?.toolResult?.message ?? '')).toContain('shot_02');
+  expect(String(firstPlanErr?.toolResult?.message ?? '')).toContain('vo_tong');
+
+  const addBlocked = toolResults.find((x) => x.toolName === 'add_node');
+  expect(addBlocked?.toolResult?.error).toBe('COMPLETION_GATE_ORDER_BLOCKED');
+
+  const importResults = toolResults.filter((x) => x.toolName === 'import_chat_image');
+  expect(importResults).toHaveLength(3);
+  expect(importResults.every((x) => x.toolResult?.success === true)).toBe(true);
+
+  expect([heroNodeId, hostNodeId, tigerNodeId].every(Boolean)).toBe(true);
+  expect(nodes.filter((n) => n.data.kind === 'uploadImage').map((n) => n.id)).toEqual(expect.arrayContaining([heroNodeId, hostNodeId, tigerNodeId]));
+  expect(edges.some((e) => e.source === heroNodeId)).toBe(true);
+  expect(edges.some((e) => e.source === hostNodeId)).toBe(true);
+  expect(edges.some((e) => e.source === tigerNodeId)).toBe(true);
+  expect(render).not.toHaveBeenCalled();
+ });
 });

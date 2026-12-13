@@ -180,7 +180,7 @@ export class CompletionGate {
       this.buildPhase = result.valid === true && !result.error ? 'COMPLETE' : 'VALIDATE';
     }
     if (result.success === true && result.changed !== false && PREBUILD_GRAPH_TOOLS.has(name) && name !== 'auto_layout'
-        && this.buildPhase === 'COMPLETE') {
+        && (this.buildPhase === 'COMPLETE' || (this.buildPhase === 'REVIEW' && PREPLAN_MEDIA_STAGING_TOOLS.has(name)))) {
       this.planId = undefined;
       this.buildPhase = 'PLAN';
     }
@@ -256,7 +256,7 @@ export class CompletionGate {
       if (name === 'validate_graph') return this.buildPhase === 'VALIDATE' || this.buildPhase === 'COMPLETE';
       if (name === 'request_render_approval' || name === 'trigger_render') return this.buildPhase === 'COMPLETE';
       if (PREBUILD_GRAPH_TOOLS.has(name) && this.buildPhase !== 'COMPLETE') {
-        if (PREPLAN_MEDIA_STAGING_TOOLS.has(name) && this.buildPhase === 'PLAN') {
+        if (PREPLAN_MEDIA_STAGING_TOOLS.has(name) && (this.buildPhase === 'PLAN' || this.buildPhase === 'REVIEW')) {
           return true;
         }
         return name === 'auto_layout' && this.buildPhase === 'VALIDATE';

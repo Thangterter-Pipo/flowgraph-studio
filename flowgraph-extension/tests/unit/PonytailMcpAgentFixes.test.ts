@@ -739,6 +739,32 @@ describe('Ponytail Slice C — MCP & Agent Security, Lifecycle, and Graph Integr
     activeProject = { projectId: 'proj-ponytail' };
 
     // 3. prepareForMcpCall resets appliedPlan, directorSkills/directorSkillChars budget, and qcRequested
+    // First verify failed plan_video_workflow keeps direct edits blocked while permitting pre-plan media staging recovery
+    runner.prepareForMcpCall('plan_video_workflow');
+    const failedPlan = await runner.executeTool('plan_video_workflow', {
+      intent: {
+        genre: 'short',
+        durationSeconds: 8,
+        aspectRatio: '16:9',
+        entities: [
+          { id: 'e1', description: 'Hero 1', consistency: 'strict', anchorMode: 'single_hero' },
+          { id: 'e2', description: 'Hero 2', consistency: 'strict', anchorMode: 'single_hero' },
+          { id: 'e3', description: 'Prop 3', consistency: 'strict', anchorMode: 'single_hero' },
+          { id: 'e4', description: 'Bg 4', consistency: 'strict', anchorMode: 'single_hero' },
+        ],
+        shots: [{ id: 's1', action: 'Four anchors on one shot', durationSeconds: 8, entityIds: ['e1', 'e2', 'e3', 'e4'], boundary: 'initial', strategy: 'reference' }],
+      },
+    });
+    expect(failedPlan).toMatchObject({ success: false, error: 'REFERENCE_LIMIT_UNVERIFIED' });
+    expect(await runner.executeTool('add_node', { kind: 'prompt' })).toMatchObject({ success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED' });
+    expect(await runner.executeTool('connect_nodes', {})).toMatchObject({ success: false, error: 'ATOMIC_PLAN_EDIT_BLOCKED' });
+    const stagedAfterFailedPlan = await runner.executeTool('upload_media_to_canvas', {
+      dataUrl: `data:image/png;base64,${ONE_PIXEL_PNG_B64}`,
+      fileName: 'recovery-ref.png',
+    });
+    expect(stagedAfterFailedPlan).toMatchObject({ success: true });
+    nodes = [];
+
     runner.prepareForMcpCall('plan_video_workflow');
     const planRes = await runner.executeTool('plan_video_workflow', {
       intent: {

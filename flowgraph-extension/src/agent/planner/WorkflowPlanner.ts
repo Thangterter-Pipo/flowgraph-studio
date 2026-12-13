@@ -691,7 +691,8 @@ export function compileVideoIntent(
   const keyframeAnchors=[...new Set(s.entityIds.flatMap(id=>dnaRefs.has(id)?[dnaRefs.get(id)!]:refs.has(id)?[refs.get(id)!]:[]))];
   const shotMediumLock=resolveEffectiveMediumLock(intent,s)??intentMediumLock;
   const mergedHardConstraints=dedupeConstraints([effectiveIntentHardConstraints,s.hardConstraints]);
-  if(s.boundary==='morph'||(s.boundary!=='continuous'&&s.boundary!=='extend'&&s.strategy!=='t2v'))requireOk(anchors.length<=3,'REFERENCE_LIMIT_UNVERIFIED: more than 3 required anchors');
+  const strictEntityIds=[...new Set(s.entityIds.filter(id=>refs.has(id)))];
+  if(s.boundary==='morph'||(s.boundary!=='continuous'&&s.boundary!=='extend'&&s.strategy!=='t2v'))requireOk(anchors.length<=3,`REFERENCE_LIMIT_UNVERIFIED: shot "${s.id}" references ${anchors.length} strict anchors (${strictEntityIds.join(', ')}), exceeding Google Flow's max 3 image references per shot. Keep <=3 strict character/prop entityIds on "${s.id}", describe locations/settings in shot.environment or shot.action (or set non-hero settings to consistency="flexible"), and retry plan_video_workflow.`);
   if(intent.shots.length>1&&s.audio&&/\b(bgm|background music|soundtrack|score|melody|nhạc nền|giai điệu|nhạc du dương|nhạc acoustic)\b/i.test(s.audio.replace(NEGATED_BGM_RE,''))){
    warnings.push(s.id+': avoid per-shot background music/melody in multi-shot videoConcat workflows; keep shot audio to SFX/ASMR/dialogue and mix BGM in post.');
   }

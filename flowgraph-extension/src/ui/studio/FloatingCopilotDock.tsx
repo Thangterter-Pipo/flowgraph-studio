@@ -1523,7 +1523,7 @@ function FloatingCopilotDockImpl({
       const imageManifest = turnImageAttachments
         .map((img, idx) => `${idx + 1}. id="${img.id}" name="${img.name.replace(/"/g, "'")}"`)
         .join(', ');
-      const imageNote = `[Ảnh người dùng đính kèm trong chat: ${imageManifest}. Khi người dùng muốn đưa ảnh này vào workflow, hãy gọi công cụ import_chat_image với attachmentId hoặc index tương ứng để tạo node uploadImage cục bộ hợp lệ.]`;
+      const imageNote = `[Ảnh người dùng đính kèm trong chat: ${imageManifest}. Khi người dùng muốn đưa ảnh này vào workflow, hãy gọi công cụ import_chat_image (với attachmentId hoặc index) TRƯỚC plan_video_workflow để tạo node uploadImage cục bộ hợp lệ rồi truyền nodeId trả về vào entities[].referenceNodeId.]`;
       currentTurnRequest = currentTurnRequest ? `${currentTurnRequest}\n\n${imageNote}` : imageNote;
     }
     const routingUserRequest = rawPrompt.trim() || (mediaParts.length ? currentTurnRequest : '');

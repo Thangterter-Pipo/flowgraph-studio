@@ -56,6 +56,25 @@ it('does not reuse stale plan or bypass unresolved review warnings',()=>{
   expect(g.phase).toBe('PLAN');
   expect(g.permits('build_planned_video',{planId:'p'})).toBe(false);
 });
+it('permits pre-plan media staging tools in PLAN and REVIEW phases and resets REVIEW back to PLAN after staging',()=>{
+  const g=new CompletionGate('Tạo video từ ảnh đính kèm. Chỉ dựng workflow, không render.');
+  expect(g.phase).toBe('PLAN');
+  expect(g.permits('import_chat_image')).toBe(true);
+  expect(g.permits('upload_media_to_canvas')).toBe(true);
+  expect(g.permits('add_node')).toBe(false);
+  g.observe('plan_video_workflow',{success:false,error:'REFERENCE_LIMIT_UNVERIFIED'});
+  expect(g.phase).toBe('PLAN');
+  expect(g.permits('import_chat_image')).toBe(true);
+  g.observe('plan_video_workflow',{success:true,planId:'draft',buildable:false,selfReviewRequired:true,scriptReport:{status:'BLOCKED'}});
+  expect(g.phase).toBe('REVIEW');
+  expect(g.permits('import_chat_image')).toBe(true);
+  expect(g.permits('add_node')).toBe(false);
+  g.observe('import_chat_image',{success:true,nodeId:'img-1'});
+  expect(g.phase).toBe('PLAN');
+  g.observe('plan_video_workflow',{success:true,planId:'ready',buildable:true,selfReviewRequired:false,scriptReport:{status:'PASS'}});
+  expect(g.phase).toBe('BUILD');
+  expect(g.permits('import_chat_image')).toBe(false);
+});
 it.each(['Kiểm tra graph hiện tại','Thêm node Prompt lên canvas','Giải thích cách tạo video','Chỉ viết kịch bản','Sửa lỗi tạo video','Render workflow hiện tại'])('does not force a new video build for %s',prompt=>{
   expect(new CompletionGate(prompt).requiresBuild).toBe(false);
 });
