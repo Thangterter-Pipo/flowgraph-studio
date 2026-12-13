@@ -27,10 +27,18 @@ jobs:
         with:
           node-version: 20
           cache: npm
-          cache-dependency-path: flowgraph-extension/package-lock.json
+          cache-dependency-path: |
+            flowgraph-extension/package-lock.json
+            flowgraph-extension/mcp-server/package-lock.json
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Install & build MCP server
+        working-directory: flowgraph-extension/mcp-server
+        run: |
+          npm ci
+          npm run build
 
       - name: Lint (eslint)
         run: npm run lint
