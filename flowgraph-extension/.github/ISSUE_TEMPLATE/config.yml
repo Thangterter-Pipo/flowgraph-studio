@@ -1,5 +1,0 @@
-blank_issues_enabled: false
-contact_links:
-  - name: Security Vulnerability (Private Report)
-    url: https://github.com/Thangterter-Pipo/flowgraph-studio/security/advisories/new
-    about: Please report security issues privately instead of opening a public issue.

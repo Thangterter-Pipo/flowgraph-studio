@@ -7,7 +7,7 @@
 - [ ] Performance (WebCodecs / WebGPU)
 - [ ] Documentation / Tests / CI
 
-## Verification
+## Verification (run in `flowgraph-extension/`)
 - [ ] `npm run typecheck` passed (0 errors)
 - [ ] `npm run lint` passed (0 errors)
 - [ ] `npm test` passed

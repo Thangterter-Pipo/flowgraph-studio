@@ -8,7 +8,7 @@ All notable changes to **FlowGraph Studio** are documented in this file.
 - **Native WebGPU FP16 FDnCNN Video Watermark Removal:** Double-tiled `inShared + wShared` FP16 FMA WGSL compute shader + double-buffered GPU batching delivering **12× speedup (`89.3s → 7.5s`)** using zero-WASM `1.28 MB` weights.
 - **Live Bilingual UI (`EN / VI`):** One-click English / Vietnamese language switching across Studio, Side Panel, and modals.
 - **Sequential Node Execution & Gallery Reference Fast-Path:** Strict sequential execution mode, exact T2I image readiness verification (`confirmImageReady`), nested aspect-ratio commit guard, and direct gallery `more_vert → Add to prompt` attachment with virtual-grid scrolling.
-- **Open-Source Community Suite:** Bilingual README (`EN` / `VI`) with visual gallery & tour GIF, MIT `LICENSE`, `CONTRIBUTING.md`, `SECURITY.md`, GitHub Issue/PR templates, and GitHub Actions CI.
+- **Open-Source Community Suite:** Bilingual README (`EN` / `VI`) with visual gallery & tour GIF, MIT `LICENSE`, `SECURITY.md`, PR template, and GitHub topic/social preview optimization.
 
 ## [0.1.4] — 2026-12-05
 

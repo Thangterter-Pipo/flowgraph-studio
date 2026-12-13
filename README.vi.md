@@ -109,13 +109,13 @@ Dựng một video AI nhiều phân cảnh trực tiếp trên giao diện web G
 
 ```bash
 git clone https://github.com/Thangterter-Pipo/flowgraph-studio.git
-cd flowgraph-studio
+cd flowgraph-studio/flowgraph-extension
 npm ci
 npm run build
 ```
 
 1. Mở `chrome://extensions/` → bật **Chế độ dành cho nhà phát triển (Developer mode)**.
-2. Bấm **Tải tiện ích đã giải nén (Load unpacked)** → chọn thư mục **`dist/`**.
+2. Bấm **Tải tiện ích đã giải nén (Load unpacked)** → chọn thư mục **`flowgraph-extension/dist/`**.
 3. Mở [flow.google.com](https://flow.google.com), bấm biểu tượng **FlowGraph Studio** để mở Side Panel, chọn dự án và bấm **Mở Studio**.
 
 ---
@@ -123,6 +123,7 @@ npm run build
 ## 🧪 Kiểm thử & Giấy phép
 
 ```bash
+cd flowgraph-extension
 npm run typecheck && npm run lint && npm test
 ```
 
