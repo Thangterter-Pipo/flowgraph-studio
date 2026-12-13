@@ -1,211 +1,304 @@
-# FlowGraph Extension
+<div align="center">
+  <a href="https://github.com/Thangterter-Pipo/flowgraph-studio">
+    <img src="docs/assets/hero-banner.png" alt="FlowGraph Studio — Visual Node-Based AI Video Workflow Studio for Google Flow" width="100%" />
+  </a>
 
+  <br />
+  <br />
+
+  <p>
+    <strong>Turn Google Flow into a reproducible, node-based AI filmmaking studio — 100% client-side inside Chrome.</strong>
+  </p>
+
+  <p>
+    <a href="README.md"><strong>English</strong></a> ·
+    <a href="README.vi.md">Tiếng Việt</a>
+  </p>
+
+  <p>
+    <a href="https://github.com/Thangterter-Pipo/flowgraph-studio/stargazers"><img src="https://img.shields.io/github/stars/Thangterter-Pipo/flowgraph-studio?style=for-the-badge&logo=github&color=2563EB" alt="GitHub Stars" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-10B981?style=for-the-badge" alt="MIT License" /></a>
+    <a href="https://github.com/Thangterter-Pipo/flowgraph-studio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Thangterter-Pipo/flowgraph-studio/ci.yml?branch=main&style=for-the-badge&logo=githubactions&label=CI" alt="CI Status" /></a>
+    <img src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chrome MV3" />
+    <img src="https://img.shields.io/badge/TypeScript-5.7-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
+    <img src="https://img.shields.io/badge/React-18%20%2B%20XYFlow%2012-0EA5E9?style=for-the-badge&logo=react&logoColor=white" alt="React + XYFlow" />
+    <img src="https://img.shields.io/badge/Vitest-339%20Suites-7C3AED?style=for-the-badge&logo=vitest&logoColor=white" alt="Vitest Suites" />
+  </p>
+
+  <p>
+    <a href="#-live-visual-tour">Visual Tour</a> ·
+    <a href="#-why-flowgraph-studio">Why FlowGraph</a> ·
+    <a href="#-key-capabilities">Features</a> ·
+    <a href="#-interface-gallery">Gallery</a> ·
+    <a href="#-architecture">Architecture</a> ·
+    <a href="#-quick-start">Quick Start</a> ·
+    <a href="#-security--trust-boundaries">Security</a>
+  </p>
+</div>
+
+---
+
+## 🎬 Live Visual Tour
+
+> Build multi-scene AI films (`Prompt → T2I → 4K Upscale → Storyboard 3×3 Split → 9× I2V → 0-Credit Offline Stitch & WebGPU Watermark Cleanup`) directly on top of your authorized Google Flow browser session — **no external GPU, no backend server, no cookie harvesting**.
+
+<div align="center">
+  <img src="docs/assets/demo-tour.gif" alt="FlowGraph Studio 5-Step Product Tour" width="92%" />
+  <br />
+  <sub><em>Side Panel Project Gate → Typed Light/Dark DAG Canvas → 4K Storyboard 3×3 Split → 16 Pro Templates → Credit Guard Modal</em></sub>
+</div>
+
+---
+
+## ⚡ Why FlowGraph Studio?
+
+Producing a cohesive 9-shot AI video directly in the default Google Flow web UI requires dozens of repetitive manual steps: re-typing prompts, hunting through media galleries for reference frames, wasting credits on full retries when one shot fails, and exporting clips into external video editors.
+
+| Capability | Manual Google Flow UI | Local ComfyUI | Closed Video SaaS | **FlowGraph Studio** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Reusable Multi-Scene DAG** | ❌ Single-shot only | ✅ Requires local GPU | ⚠️ Closed / rigid | ✅ **21 Executors · 16 Templates · Schema v5** |
+| **Native Google Flow Session** | ✅ Built-in | ❌ Not connected | ❌ Separate account | ✅ **Fail-closed Project Gate & MediaRef** |
+| **Zero-Credit Local Post-Prod** | ❌ External NLE needed | ⚠️ Python custom nodes | ❌ Paid render queue | ✅ **WebCodecs Stitch + 12× WebGPU Watermark** |
+| **AI Director & Credit Approval** | ❌ None | ❌ None | ⚠️ Single-prompt chat | ✅ **44 Tools · 18 Skills · 20-Chip Credit Guard** |
+| **Privacy & CAPTCHA Respect** | ✅ Native Google session | — Local only | ⚠️ Often requires keys | ✅ **100% Client-Side MV3 · Zero CAPTCHA Bypass** |
+
+---
+
+## 🚀 Key Capabilities
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🧩 Typed Visual Workflow Canvas</h3>
+      <p>Built on <strong>React 18 + XYFlow 12</strong> with <strong>21 runtime executors</strong>, <strong>16 sidebar nodes</strong>, strict typed ports, <strong>Light/Dark themes</strong>, and live <strong>English / Vietnamese (EN / VI)</strong> switching. Unified <code>Image to Video</code> supports Start Frame <code>XOR</code> 1–3 Reference Images cleanly.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎞️ 4K Storyboard 9-Grid Pipeline</h3>
+      <p>Generate a consistent 3×3 contact sheet, enforce mandatory <strong>4K Upscale</strong> verified by calibrated <code>verifyUpscaleRaster</code> (<code>≥3600px</code>), trim gutters cleanly, and fan out into <strong>9 parallel I2V shots</strong> with exact identity continuity.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>⚡ 0-Credit Offline Stitch &amp; 12× WebGPU Cleanup</h3>
+      <p>Composite up to <strong>32 clips (180s / 512 MiB)</strong> locally via <strong>WebCodecs + Mediabunny 1.65</strong> with ITU-R BS.1770-5 loudness mastering and automatic VP9/Opus WebM fallback. Remove image (<code>@pilio</code>) and video watermarks locally using a native <strong>FP16 WebGPU FDnCNN kernel (89.3s → 7.5s, 1.28 MB zero-WASM weights)</strong>.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎬 AI Director OS &amp; MCP Bridge</h3>
+      <p>Built-in bottom-dock <strong>AI Director</strong> with <strong>44 modular tools</strong>, <strong>18 production skills</strong>, 4-way 16-image ingestion, 180s/600s SSE resilience, and optional local <strong>MCP Server</strong> integration — always gated by explicit human credit approval.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>📚 16 Production-Ready Templates</h3>
+      <p>Launch complete pipelines in one click: <em>Character Bible Sheet 4K</em>, <em>3-Scene Character Consistency</em>, <em>Storyboard 9-Grid Film</em>, <em>32s UGC Ad</em>, <em>Cooking Shorts</em>, and <em>60s Character-Lock Film</em> — complete with interactive Before/After 2K Upscale sliders.</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🛡️ Project-Scoped Cache, Guards &amp; Logs</h3>
+      <p>6-layer connection &amp; provenance guards, <strong>24-hour project-scoped CacheStore</strong>, sequential execution safety, <strong>20-chip Credit Warning Modal</strong> before paid reruns, single-node retry, and <strong>50-run realtime audit logs</strong>.</p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🖼️ Interface Gallery
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/showcase-dark-9grid.png" alt="4K Storyboard 9-Grid DAG" width="100%" />
+      <br />
+      <strong>4K Storyboard 9-Grid Pipeline (Dark Mode)</strong><br />
+      <sub>Mandatory 4K Upscale → Storyboard Split 3×3 → 9 parallel I2V shots</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/showcase-light-workflow.png" alt="Light Mode Executed DAG" width="100%" />
+      <br />
+      <strong>Clean Light Mode Canvas</strong><br />
+      <sub>Completed <code>Prompt → T2I → I2V → Export</code> workflow with inline previews</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/showcase-templates.png" alt="Built-in Templates Library" width="100%" />
+      <br />
+      <strong>16 Built-in Templates &amp; 2K Compare Slider</strong><br />
+      <sub>Character Sheets, multi-scene consistency &amp; interactive Before/After preview</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/showcase-sidepanel.png" alt="Side Panel & Project Gate" width="100%" />
+      <br />
+      <strong>Side Panel &amp; Fail-Closed Project Gate</strong><br />
+      <sub>Locks workflows strictly to the active Google Flow <code>projectId</code></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/assets/showcase-credit-guard.png" alt="Bounded Credit Rerun Guard Modal" width="100%" />
+      <br />
+      <strong>Human-in-the-Loop Credit Guard</strong><br />
+      <sub>Bounded 20-chip scope preview before any uncached credit-spending rerun</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/assets/showcase-run-history.png" alt="Realtime Run Logs and History" width="100%" />
+      <br />
+      <strong>Realtime Execution Logs &amp; Audit History</strong><br />
+      <sub>Per-node diagnostics across 50 stored runs (24/24 nodes verified)</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary><strong>📸 View Full Multi-Scene Canvas + 105-Item Project Media Library</strong></summary>
+<br />
 <p align="center">
-  <strong>Visual node-based workflow studio &amp; AI Director for Google Flow (Manifest V3)</strong>
+  <img src="docs/assets/showcase-multiscene-media.png" alt="Multi-Scene Workflow with Media Library" width="95%" />
 </p>
-
-<p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.1.4-2ea44f">
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5.7-3178c6">
-  <img alt="Chrome Extension" src="https://img.shields.io/badge/Chrome-Manifest%20V3-4285F4">
-  <img alt="React" src="https://img.shields.io/badge/React-18.3.1-61DAFB">
-  <img alt="Graph Engine" src="https://img.shields.io/badge/Nodes-16%20sidebar%20%2F%2021%20executors-0ea5e9">
-  <img alt="Unit Tests" src="https://img.shields.io/badge/Vitest-300%20test%20files-2ea44f">
-</p>
-
-> **Status (`2026-12-05`, commit `63071b85`):** Active production Chrome Manifest V3 extension (`v0.1.4`), published at [`Thangterter-Pipo/flowgraph-studio`](https://github.com/Thangterter-Pipo/flowgraph-studio). Live provider generation remains bounded by the user's authorized Google Flow browser session, account entitlements (for example, 4K image/video upscale availability), and fail-closed project/media provenance rules.
-
-## Overview
-
-**FlowGraph Extension** turns multi-step Google Flow media creation into a typed, reusable visual workflow system inside Chrome.
-
-Instead of manually entering prompts, switching generation modes, extracting final frames, tracking clip provenance, or stitching scenes by hand, creators connect typed nodes on a React Flow canvas (or collaborate with the built-in **AI Director**). FlowGraph validates graph connections and media provenance, plans execution across all active branches, passes verified project-scoped media references (`MediaRef`) between nodes, runs supported operations against Google Flow or local browser codecs, and saves sanitized workflow state safely across reloads.
-
-FlowGraph does **not** replace Google Flow and does **not** bypass Google login, reCAPTCHA, or quota controls. Google Flow (`flow.google.com`) remains the upstream media generation provider; FlowGraph provides the Studio UI, Side Panel launcher, AI Director OS, runtime/cache/retry engine, realtime UI sync, and local zero-credit post-processing layer around it.
+</details>
 
 ---
 
-## Core Architecture & Current Features
+## 🏗️ Architecture
 
-### 1. Visual Workflow Studio ([`src/ui/studio/`](src/ui/studio/README.md))
-- **Minimal 5-item left navigation dock**: **Node**, **Media**, **Mẫu** (Templates & AI Skills), **Nhật ký** (Logs), and **Cài đặt** (Settings). Legacy `preview`, `sceneGroup`, `Hồ sơ` (`FilmBiblePanel`), and `QC` (`VisualQcPanel`) UI panels have been removed from the canvas/dock; Film Bible and Visual QC now run as internal AI Director capabilities.
-- **21 Runtime Executors / 19 Palette Specs / 16 Sidebar Nodes**:
-  - **Unified I2V / Reference Node (`i2v`)**: Combines Start frame (`image`, 1 image) XOR Reference images (`references`, 1–3 images) on one node and drops the legacy `reference` `Char` port. Standalone `reference`, `imageWatermarkRemove`, and `videoWatermarkRemove` remain supported runtime executors for existing or tool-built workflows while omitted from default sidebar categories; `uploadImage` and `mediaInput` stay hidden from the new-node palette.
-  - **Storyboard 9-Grid (`storyboardSplit`)**: Restored in the sidebar under `ẢNH`, enforces mandatory `Image Upscale (4K)` before splitting (`T2I → Image Upscale 4K → Storyboard Split` via `checkNodeConnectionSemantics`), renders an inline **3×3 / 2×2 shot thumbnail preview grid** directly inside the node, trims panel gutters (`cleanBorders`), and uploads sliced shots concurrently (`UPLOAD_CONCURRENCY = 3`).
-- **11 Built-in Templates (8 Pro `tpl-pro-*` + 3 Film/Cooking Builders) + Custom Templates** ([`src/ui/studio/workflowTemplates.ts`](src/ui/studio/workflowTemplates.ts), [`src/ui/studio/builtinTemplates/`](src/ui/studio/builtinTemplates/characterAndShortTemplates.ts)):
-  - 5 Character & Short templates (`Character Bible Sheet 4K`, `Nhân vật đồng nhất qua 3 cảnh`, `Product Hero 8s`, `Cinematic Establishing Shot 8s`, `Before/After Morph 8s`) and 6 Multi-Stage Production Workflows (`Phim Storyboard 9 ô · 72s (Upscale 4K)`, `Hội thoại hai nhân vật · 16s (Ref + Extend)`, `Quảng cáo UGC dọc · 32s`, `Hổ Máy · 60s Character-Locked Film`, plus 2 vertical 9:16 `Cooking Shorts` templates).
-  - Built-in templates ship without legacy stock preview art; custom templates auto-capture real canvas previews into IndexedDB (`idb:...`), sanitize runtime URLs/media IDs, and infer duration formulas.
-- **Workflow Persistence (`WORKFLOW_SCHEMA_VERSION = 5`) & `localStorage` Guard** ([`src/ui/studio/workflowPersistence.ts`](src/ui/studio/workflowPersistence.ts)): Forward-migrates legacy v1–v4 graphs (`preview` splicing, stale `'skipped'` reset), parks corrupt payloads in `flowgraph.workflow.corrupted.v1`, strips transient signed URLs and `shotPreviews[].previewUrl`, and prevents quota exhaustion by never inlining IndexedDB-backed media (`local-*`, `dropped-*`, `local-vid-*`) or `data:` URLs above `120,000` chars (`MAX_INLINE_LOCAL_DATA_URL_CHARS`).
-- **Bounded Credit Rerun Confirm Modal & Modular Styles**: Rerun confirmation summarizes total affected nodes with up to 20 pill chips (`+N bước khác`) in a height-bounded dialog ([`src/ui/studio/main.tsx`](src/ui/studio/main.tsx), [`src/ui/styles/03-canvas-nodes.css`](src/ui/styles/03-canvas-nodes.css)). Studio styling is split into explicit CSS `@layer` stylesheets under [`src/ui/styles/`](src/ui/styles/01-tokens.css) (`01-tokens.css` – `07-director-extensions.css`).
+FlowGraph Studio runs **100% client-side inside Chrome Manifest V3** using a **Zero-Backend, Zero-DBMS 3-Tier Storage** model so your Google session cookies never leave your browser and API keys stay isolated from UI state and workflow JSON.
 
-### 2. Side Panel Control Center ([`src/ui/sidepanel/`](src/ui/sidepanel/README.md))
-- Compact Chrome Side Panel beside Google Flow for Google Account identity, Flow tab/connection health, credit balance & reset label, project listing/search/sorting, instant project creation, Ambient Cover Header, Cinematic Poster Fade welcome state, and Studio popup launcher (`1440×920`). Locks project switching while a Studio run is active.
+```mermaid
+flowchart TB
+    subgraph CHROME["Chrome Extension Manifest V3 (100% Client-Side Trust Boundary)"]
+        direction TB
+        SP["Side Panel UI<br/>Project Switcher · Project Gate"]
+        UI["Studio UI (React 18 + XYFlow 12)<br/>16 Templates · AI Director Dock · WebCodecs Stitch"]
+        GPU["Local Media Engine<br/>WebGPU FP16 FDnCNN · @pilio · Sandbox"]
+        SW["MV3 Service Worker<br/>GraphValidator · 21 Executors · Mutex · Cache 24h"]
+        CS["Flow Content Script<br/>DOM/RPC Bridge · 4K Raster Verify · 0 Bypass"]
+        DB["3-Tier Zero-DBMS Storage<br/>localStorage (Schema v5) · SecretStore · 6 IndexedDB (SHA-256)"]
 
-### 3. DAG Runtime & Parallel Branch Planning (`src/runtime/`)
-- **Active-branch `executionScope()`** ([`src/runtime/GraphPlanner.ts`](src/runtime/GraphPlanner.ts)): Uses `PASSIVE_LEAF_KINDS` (`note`, `prompt`, `imageInput`, `videoInput`, `mediaInput`, `imageSelect`) so every active leaf branch executes rather than being skipped when another branch ends at `Download`.
-- **Unified Media-Provenance & Semantic Connection Validation** ([`src/ui/studio/ports.ts`](src/ui/studio/ports.ts)): `checkNodeConnectionSemantics` blocks invalid provenance paths (local videos into `videoUpscale`/`extend`, non-Flow images into `imageUpscale`, direct `t2i`/`imageSelect` into `storyboardSplit` without 4K upscale) across canvas UI, menus, `GraphValidator`, and AI Director tools.
-- **Calibrated Image & Video Upscale Verification**: `imageUpscale` (`2K` live verified; `4K` entitlement-gated) validates exact editor Blob capture plus calibrated 2K/4K raster dimensions and generative RGB delta (`verifyUpscaleRaster` in [`src/background/flowImageUpscaleUi.ts`](src/background/flowImageUpscaleUi.ts)); `videoUpscale` (`1080p` live verified; `4K` entitlement-gated) and `videoLastFrame` (inline node frame preview + fallback capture) follow fail-closed project isolation.
-- **Execution Safety**: Topological scheduling, cycle rejection, bounded concurrency (`DRAFT` / `MASTER` quality modes), project-scoped `CacheStore`, `PollManager`, `RunReceipt` validation with local IDB verification (`verifyReceiptLocalArtifacts`), and `Continue` / `Restart` / `Keyframes` plan verification (`buildRunModePlan`).
+        SP <--> UI
+        UI --> GPU
+        UI <--> SW
+        SW <--> CS
+        SW <--> DB
+    end
 
-### 4. Local Zero-Credit Post-Processing
-- **Offline Video Concat / Stitch (`videoConcat`)**: Client-side WebCodecs + `mediabunny` `1.65.0` stitcher (`cut` / `crossfade`) with local IndexedDB artifact storage (`stitch-idb:...`), hardened per-stage codec/finalize timeouts, software WebM codec teardown recovery, multi-clip input caps (128 MiB/clip, 512 MiB total), direct `data:` base64 decoding, and safe static `SOURCE_PROBE` reason codes.
-- **Image & Video Watermark Removal (`imageWatermarkRemove`, `videoWatermarkRemove`)**: Local reverse-alpha image restoration (`@pilio/gemini-watermark-remover` → `image-idb:`) and local FDnCNN/ONNX video cleanup (`watermark.html` + `public/watermark-engine/` → `stitch-idb:`).
-- **Storyboard 9-Grid Splitter (`storyboardSplit`)**: Slices 3×3 or 2×2 upscaled storyboard grids with border/gutter cleanup and uploads each shot to the active Flow project.
+    FLOW["Google Flow Web Session<br/>Veo · Nano Banana · 2K/4K<br/>(Authorized Session + Native reCAPTCHA)"]
+    AI["AI Gateway (Optional)<br/>OpenAI / Gemini / 9Router<br/>(SSE 180s Idle / 600s Cap)"]
+    NAT["NativeStitchBridge (Optional)<br/>Local FFmpeg Cut-Only Fallback"]
 
-### 5. AI Director OS ([`docs/FLOWGRAPH_DIRECTOR_OS_IMPLEMENTATION.md`](docs/FLOWGRAPH_DIRECTOR_OS_IMPLEMENTATION.md))
-- **44 Agent Tools & 18 Core Skills**: Modularized across [`src/agent/FlowGraphAgentTools.ts`](src/agent/FlowGraphAgentTools.ts) and `src/agent/tools/{master,qcRepair,bible,graph,render}Tools.ts`, paired with 18 department-organized core skills (`21,000`-char skill budget), live Director Profile (`SOUL.md` / `IDENTITY.md` / `USER.md`), Custom Skills, GitHub Skill Importer, YouTube Video Analyzer/Remake Bridge, and Universal Story Engine (`universal_story_v1`).
-- **Hardened SSE Streaming ([`src/agent/directorStreaming.ts`](src/agent/directorStreaming.ts))**: `180s` idle activity timeout (reset per chunk) and `600s` total cap, surfacing `AI_STREAM_TIMEOUT` separately from explicit user aborts (`EVAL_SSE_ABORTED`).
-- **Self-Review, Templates, Image Ingestion & Autopilot**:
-  - Bounded pre-commit Director/DOP self-review loop (0 credits, max 2 refinement passes) driven by `actionableWarnings`.
-  - `@templateId` mentions in chat plus full custom template CRUD tools (`list_workflow_templates`, `inspect_workflow_template`, `save_workflow_template`, `update_workflow_template`, `delete_workflow_template`).
-  - 9Router & Codex SSE (`cx/*`, `codex/*`) reference image generation (`generate_reference_image`).
-  - 4-way chat image ingestion (DOCX embedded images, clipboard HTML/RTF/files with dedup, file picker, drag-and-drop), 16-image cap, inline chat thumbnails, immediate composer chip clearing on send, and cross-turn image retention for `import_chat_image`.
-  - Full Autopilot mode auto-approving `render` (unless explicit no-render) and `repair` while keeping destructive `clear_canvas` user-gated, plus short confirmation routing (`ok chốt`, `duyệt`, `triển khai`).
-- **Autonomous Visual QC, Selective Repair, Production Memory & Master Delivery**: See [`DIRECTOR_AUTONOMOUS_QC_AND_SELECTIVE_REPAIR.md`](docs/DIRECTOR_AUTONOMOUS_QC_AND_SELECTIVE_REPAIR.md), [`DIRECTOR_PRODUCTION_MEMORY_AND_RECOVERY.md`](docs/DIRECTOR_PRODUCTION_MEMORY_AND_RECOVERY.md), and [`DIRECTOR_QUALITY_GATE_AND_REPAIR_HISTORY.md`](docs/DIRECTOR_QUALITY_GATE_AND_REPAIR_HISTORY.md).
-
-### 6. Google Flow Browser Bridge (`src/background/`, `public/content/`)
-- **Fail-Closed Project Gate**: Canvas and execution remain locked until account status, Google Flow tab readiness, and active `projectId` match.
-- **UI Automation Hardening**: Consecutive T2I config-switching mutex & image ID attribution, Reference Media picker fingerprint refresh/search reset/scroll wrap, collapsed image/video chip support in `clearRealtimeFrameBindings`, and first-login onboarding auto-dismissal ([`src/background/flowOnboardingDismiss.ts`](src/background/flowOnboardingDismiss.ts)).
-- **Strict Security Boundaries**: Raw OAuth bearer tokens, cookies, reCAPTCHA payloads, and signed media redirect URLs never enter React UI state, workflow persistence JSON, or saved run receipts.
+    CS <-->|HTTPS Session| FLOW
+    UI <-->|SSE + 44 Tools| AI
+    DB -.->|Opt-in Disk Handoff| NAT
+```
 
 ---
 
-## Node & Capability Summary
+## ⚙️ Quick Start
 
-Source of truth: [`src/ui/studio/capabilities.ts`](src/ui/studio/capabilities.ts), [`src/ui/studio/model.ts`](src/ui/studio/model.ts), [`src/ui/studio/NodeLibrary.tsx`](src/ui/studio/NodeLibrary.tsx), and [`src/runtime/executors/index.ts`](src/runtime/executors/index.ts).
+### Prerequisites
+- **Google Chrome** (Chromium 120+ with WebCodecs & WebGPU recommended)
+- **Node.js 20+** and `npm`
+- An authorized **Google Flow** (`flow.google.com`) account signed into Chrome
 
-| Node Kind | Title | Sidebar (`NodeLibrary`) | `palette` (`model.ts`) | Executor | Status in `capabilities.ts` | Notes |
-|---|---|:---:|:---:|:---:|---|---|
-| `prompt` | Prompt | Yes | Yes | Yes | `LOCAL_UTILITY` | Local typed prompt source |
-| `gemini` | Gemini Enhance | Yes | Yes | Yes | `LOCAL_UTILITY` / `RUNTIME_VERIFIED` | Prompt rewrite via configured AI Gateway / Gemini adapter |
-| `t2i` | Text to Image | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Flow UI / Batch RPC image generation (x1 scalar & x2–x4 `IMAGE_LIST`) |
-| `imageSelect` | Select Image | Yes | Yes | Yes | `RUNTIME_LOCAL` | Selects zero-based image from `IMAGE_LIST` |
-| `imageUpscale` | Image Upscale | Yes | Yes | Yes | `RUNTIME_VERIFIED` | 2K live verified (calibrated 2K/4K raster & delta verification; 4K entitlement-gated); Flow-generated images only |
-| `storyboardSplit` | Storyboard 9-Grid | Yes | Yes | Yes | `RUNTIME_LOCAL` | Local 3×3 / 2×2 shot splitter with gutter trim, 3×3 inline preview & mandatory upstream 4K upscale |
-| `t2v` | Text to Video | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Flow UI `VIDEO` generation (`Veo 3.1` / `Omni 1.2 Flash`) |
-| `i2v` | Image to Video | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Unified node: Start frame (`image`, 1) XOR Reference images (`references`, 1–3) |
-| `interpolation` | Start - End Frame | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Exact start + end frame interpolation |
-| `extend` | Extend / Edit Video | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Video extension & edit with Flow-hosted `videoInput.mediaId` |
-| `videoUpscale` | Video Upscale | Yes | Yes | Yes | `RUNTIME_VERIFIED` | 1080p live verified (4K depends on Flow account entitlement); Flow clips only |
-| `videoLastFrame` | Video Last Frame | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Final-frame decode + Flow upload + inline node image preview |
-| `videoConcat` | Stitch / Timeline | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Client-side WebCodecs + `mediabunny` offline stitcher (`cut` / `crossfade`) |
-| `download` | Download | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Exact media resolution & `chrome.downloads` export |
-| `imageInput` | Image Input | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Existing project or uploaded local image input |
-| `videoInput` | Video Input | Yes | Yes | Yes | `RUNTIME_VERIFIED` | Existing project video / local stitch artifact input |
-| `reference` | Reference Images Video | Hidden | Yes | Yes | `RUNTIME_VERIFIED` | Supported executor for legacy/tool-built graphs; unified into `i2v` in sidebar (no `Char` port) |
-| `imageWatermarkRemove` | Xóa watermark ảnh | Hidden | Yes | Yes | `RUNTIME_LOCAL` | Local reverse-alpha restore → `image-idb:` PNG (runnable executor, omitted from default sidebar) |
-| `videoWatermarkRemove` | Xóa watermark video | Hidden | Yes | Yes | `RUNTIME_LOCAL` | Local FDnCNN/ONNX MP4 processing → `stitch-idb:` (runnable executor, omitted from default sidebar) |
-| `uploadImage` | Upload Image | Hidden | Hidden | Yes | `RUNTIME_VERIFIED` | Local image upload executor (`import_chat_image`, `generate_reference_image`, drag/drop) |
-| `mediaInput` | Media Input | Hidden | Hidden | Yes | `RUNTIME_VERIFIED` | Internal/legacy media injector (hidden from new-node palette) |
-| `imageTransform`, `cancelGeneration`, `likenessCheck`, `likenessList`, `characterAssign`, `creationAgent`, `condition`, `delay`, `note`, `audioInput` | Schema / experimental types | Hidden | Hidden | No | `RUNTIME_PARTIAL` / `UI_ONLY` / `COMING_SOON` | Retained in schemas/ports; rejected cleanly before provider dispatch if without executor |
-
----
-
-## Technology Stack
-
-| Layer | Implementation |
-|---|---|
-| UI Framework | React `18.3.1`, TypeScript `5.7.2`, `@xyflow/react` `^12.8.4`, `lucide-react` `^0.468.0` |
-| Extension Platform | Chrome Manifest V3 (`sidepanel.html`, `studio.html`, `watermark.html`, Service Worker IIFE + Content Script) |
-| Build & Bundling | Vite `6.0.7` + esbuild `0.25.12` (`scripts/build-bridge.mjs` + `scripts/copy-watermark-assets.mjs`) |
-| Media & Codecs | WebCodecs, `mediabunny` `1.65.0`, `@pilio/gemini-watermark-remover` `^1.0.46` |
-| Persistence | Browser `localStorage` + IndexedDB (`ImageArtifactStore`, `StitchArtifactStore`, `mediaStorage`), Schema `v5` |
-| Quality & Testing | ESLint `9.39.5`, TypeScript `tsc -b`, Vitest `2.1.8` (`node` default + per-file `happy-dom`), Prettier `3.9.10` |
-
----
-
-## Development Setup & Commands
-
-Requirements: Node.js 20+ (or 18+), `npm`, and Chromium/Chrome for extension loading.
-
+### 1. Clone & Build
 ```bash
 git clone https://github.com/Thangterter-Pipo/flowgraph-studio.git
-cd flowgraph-studio/flowgraph-extension
+cd flowgraph-studio
 npm ci
+npm run build
 ```
 
-Run scripts from `flowgraph-extension/` (or via `npm --prefix flowgraph-extension <script>` from the repo root):
+### 2. Load Unpacked in Chrome
+1. Open `chrome://extensions/` and enable **Developer mode** (top-right).
+2. Click **Load unpacked** and select the generated **`dist/`** directory.
+3. Open [flow.google.com](https://flow.google.com), click the **FlowGraph Studio** extension icon to open the Side Panel, pick a project, and click **Open Studio**.
+
+### 3. Optional: Configure AI Director
+Open **Settings (`Cài đặt`)** in Studio to point to any OpenAI- or Gemini-compatible endpoint (including local gateways). Your API key is stored strictly inside isolated `chrome.storage.local` (`SecretStore`) and is never written to workflow JSON, `localStorage`, or logs.
+
+---
+
+## 📦 Node Reference & Templates
+
+<details>
+<summary><strong>🔌 21 Registered Runtime Executors (16 Sidebar Nodes)</strong></summary>
+
+| Category | Nodes | Notes |
+| :--- | :--- | :--- |
+| **Inputs** | `prompt`, `imageInput`, `videoInput` | Typed text/media entrypoints (`uploadImage` & `mediaInput` preserved for backward compatibility) |
+| **AI & Enhance** | `gemini` | Cinematic prompt expansion with character-consistency constraints |
+| **Image** | `t2i`, `imageSelect`, `imageUpscale`, `storyboardSplit`, `imageWatermarkRemove` | Batch x1–x4 T2I, calibrated 2K/4K raster verify, 3×3 4K storyboard split, 0-credit `@pilio` cleaner |
+| **Video** | `t2v`, `i2v`, `extend`, `interpolation`, `videoUpscale`, `videoLastFrame`, `videoConcat`, `videoWatermarkRemove` | Unified `i2v` (Start XOR 1–3 Ref), Start-End interpolation, 1080p upscale, WebCodecs stitch, 12× WebGPU FDnCNN cleaner |
+| **Output & Legacy** | `download`, `reference` | Exact project-scoped download + legacy `reference` executor compatibility |
+
+</details>
+
+<details>
+<summary><strong>🎬 16 Built-in Workflow Templates</strong></summary>
+
+- **Character & Consistency:** Character Bible Sheet 4K, 3-Scene Character Consistency, 60s Character-Lock Film, Reference Scene
+- **Cinematography & Shorts:** Storyboard 9-Grid Film (72s), Cinematic Establishing 8s, Dialogue Two-Shot 16s, Last-Frame Continuity, Before/After Morph 8s
+- **Commercial & Food:** Product Hero 8s, UGC Ad 32s, Cooking Shorts (40s & 10-Shot)
+- **Image & Delivery:** Image Studio 2K, Image Batch Select, Video Delivery 1080p
+
+</details>
+
+---
+
+## 🧪 Development & Quality Verification
 
 ```bash
-npm run dev              # Start Vite dev server at 127.0.0.1
-npm run lint             # ESLint across src/ and tests/
-npm run lint:fix         # ESLint with auto-fix
-npm run typecheck        # TypeScript check (tsc -b --pretty false)
-npm run format:check     # Prettier check on src/**/*.{ts,tsx} and tests/**/*.{ts,tsx}
-npm test                 # Run offline Vitest suite (vitest run; 300 test files)
-npm run test:watch       # Interactive Vitest watch mode
-npm run test:templates   # Focused Vitest suite for template matrix, UI, combobox & storyboard
-npm run build            # Copy watermark assets, typecheck, Vite build, and bundle SW/content bridge into dist/
-npm run build:prod       # Production build + apply production manifest
-npm run package          # Build + create distributable ZIP under packages/
-npm run package:prod     # Production build + distributable ZIP
+npm run typecheck   # Strict TypeScript check (tsc -b)
+npm run lint        # ESLint across src/ and tests/
+npm test            # 339 Vitest unit, contract & engine suites
+npm run build       # Production Vite + MV3 service-worker bundle
+npm run package     # Zip packaged Chrome MV3 extension
 ```
 
-### Testing Layout & Vitest Selection
-
-[`vitest.config.ts`](vitest.config.ts) runs offline logic tests under `node` by default and React UI tests under `happy-dom` via per-file docblocks (`// @vitest-environment happy-dom`), selecting **300 test files** matching:
-
-- `tests/unit/**/*.test.ts` (256 files)
-- `tests/unit/**/*.test.tsx` (38 files)
-- `tests/unit/**/*.spec.ts` (2 files)
-- `src/qa/**/*.spec.ts` (1 file)
-- `src/engine/__tests__/**/*.spec.ts` (2 files)
-- `src/engine/__tests__/**/*.test.ts` (1 file)
-
-Browser/CDP harnesses under `tests/browser/` (15 files), Playwright UI audits under `tests/ui-audit/`, and `npm run test:templates:chrome` are intentionally excluded from `npm test` and require explicit invocation and authorization. See [`tests/README.md`](tests/README.md) for the full breakdown and safety rules.
-
-### Loading in Chrome (Manifest V3)
-
-1. Run `npm run build` in `flowgraph-extension/` to generate `dist/` (which includes `manifest.json`, `background/service-worker.js`, `content/flow-content-script.js`, `watermark-engine/`, `sidepanel.html`, `studio.html`, and `watermark.html`).
-2. Open `chrome://extensions/` in Chrome.
-3. Enable **Developer mode** (top-right toggle).
-4. Click **Load unpacked** and select `flowgraph-extension/dist/`.
-5. Open [`https://flow.google.com/`](https://flow.google.com/), sign in manually to your Google account, open the **FlowGraph** Side Panel, and select or create a project before opening Studio.
+- **Automated Verification:** 339 Vitest test suites (`tests/unit`, `src/qa`, `src/engine/__tests__`) + offline Python mastering suites.
+- **Honest Verification Boundaries:** Automated Vitest tests mock browser/provider layers and are strictly separated from budgeted live Google Flow runs.
 
 ---
 
-## Directory Layout
+## 🔒 Security & Trust Boundaries
 
-```text
-flowgraph-extension/
-├─ public/
-│  ├─ manifest.json                     # Extension MV3 manifest (v0.1.4)
-│  ├─ background/service-worker.js      # Generated esbuild IIFE bundle (gitignored, built by build:bridge)
-│  ├─ content/flow-content-script.js    # Page bridge, sync observers & onboarding watcher
-│  └─ watermark-engine/                 # Copied local watermark assets (built by copy-watermark-assets.mjs)
-├─ src/
-│  ├─ adapters/                         # GoogleFlowAdapter, Batch RPC protocol, Gemini adapters
-│  ├─ agent/                            # AI Director OS (44 tools, 18 core skills, streaming, planner, story, QC, memory, master)
-│  ├─ background/                       # Service worker modules (onboarding dismiss, upscale verification, CDP, batch, credits, download)
-│  ├─ engine/                           # NodeExecutor, WorkflowPreflightEngine, WorkflowReconciler (+ __tests__/)
-│  ├─ qa/                               # AIQualityHarness (+ spec)
-│  ├─ runtime/                          # GraphPlanner, GraphValidator, CacheStore, PollManager, OfflineStitchEngine, 21 executors
-│  ├─ shared/                           # Bridge contracts, security guards, preflight tolerances, sync protocol
-│  ├─ types/                            # Core shared TypeScript definitions
-│  └─ ui/                               # Studio, Sidepanel, Watermark utility, components, modular CSS (styles/01..07)
-├─ tests/
-│  ├─ unit/                             # 296 Vitest unit & React component regression test files
-│  ├─ browser/                          # 15 explicit live/CDP browser E2E harnesses (excluded from npm test)
-│  ├─ python/                           # 3 Python post-production unit test files
-│  ├─ ui-audit/                         # Playwright/CDP visual inspection & gallery audit harnesses
-│  └─ ...                               # setup.ts, helpers/, mocks/, fixtures/, root CDP utilities
-├─ scripts/                             # build-bridge, packaging, manifest helpers, CDP/audit & film master utilities
-├─ docs/                                # Architecture, Director OS, delivery, and watermark integration docs
-├─ package.json
-├─ vite.config.ts
-└─ vitest.config.ts
-```
+FlowGraph Studio is engineered around strict **fail-closed** boundaries:
+- **Zero Backend / Zero Telemetry:** Everything runs locally in Chrome; no Google session cookies or OAuth tokens are extracted or transmitted to third-party servers.
+- **Credential Isolation (`SecretStore`):** Optional AI Gateway API keys reside exclusively in `chrome.storage.local` and are stripped from exported `.json` workflows and diagnostic logs.
+- **Fail-Closed Project Gate:** Workflows refuse to dispatch or attach media when `projectId` or asset provenance cannot be verified.
+- **Zero CAPTCHA / Quota Bypass:** FlowGraph **never** solves, spoofs, or bypasses Google reCAPTCHA, account tier limits (e.g., 4K Ultra entitlements), or quota controls.
+
+See [`SECURITY.md`](SECURITY.md) for full details and vulnerability reporting.
 
 ---
 
-## Security & Trust Boundaries
+## 🗺️ Roadmap
 
-- **No CAPTCHA bypass or synthetic token generation.** Security prompts and account sign-in stay manual in the user's browser session.
-- **No credential leakage.** OAuth bearer tokens, browser cookies, reCAPTCHA tokens, API keys, and transient signed media URLs are stripped before React state, workflow JSON, caches, receipts, or logs.
-- **Fail-closed project/media provenance.** Missing project IDs, cross-project results, local-artifact mismatches, or unattributed provider outputs error explicitly rather than silently reusing nearby or stale media.
+- [x] Chrome MV3 Studio Canvas (React Flow 12), 21 Executors & 16 Built-in Templates
+- [x] 4K Storyboard 9-Grid with calibrated `verifyUpscaleRaster`
+- [x] 0-Credit Offline WebCodecs Stitcher (with VP9/Opus WebM fallback)
+- [x] Native WebGPU FP16 FDnCNN Video Watermark Removal (`89.3s → 7.5s`)
+- [x] AI Director OS (44 tools, 18 skills), Bounded Credit Modal & EN/VI i18n
+- [ ] Scheduled read-only DOM/RPC canary checks for upstream Google Flow UI drift
+- [ ] Proactive account-tier capability badges (e.g., 4K Ultra availability) in node inspectors
+- [ ] Chrome Web Store publication (`manifest.prod.json`)
 
 ---
 
-### Disclaimer
+## 🤝 Contributing & Support
 
-FlowGraph Studio / FlowGraph Extension is an independent project and is not affiliated with or endorsed by Google. Google Flow, Veo, Gemini, and Chrome are trademarks of their respective owners.
+Contributions, bug reports, workflow templates, and ideas are warmly welcome! Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a Pull Request.
+
+If **FlowGraph Studio** saves you hours of manual prompting or helps you produce consistent AI films, please consider giving this repository a **⭐ Star** — it helps more creators discover the project!
+
+<div align="center">
+  <a href="https://star-history.com/#Thangterter-Pipo/flowgraph-studio&Date">
+    <img src="https://api.star-history.com/svg?repos=Thangterter-Pipo/flowgraph-studio&type=Date" alt="Star History Chart" width="680" />
+  </a>
+</div>
+
+---
+
+## 📄 License
+
+Distributed under the **MIT License**. See [`LICENSE`](LICENSE) for more information.
+
+<sub><em>Disclaimer: FlowGraph Studio is an independent open-source Chrome extension built by Capstone Team C1SE.61 (Duy Tan University — International School). It is not affiliated with, endorsed by, or sponsored by Google LLC.</em></sub>

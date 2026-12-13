@@ -1,0 +1,24 @@
+name: Feature Request
+description: Propose a new node, template, AI Director skill, or workflow improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Workflow Bottleneck
+      description: What creative or engineering bottleneck does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the node, UI control, template, or behavior you envision.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives / Notes (Optional)
+      description: Any constraints, Google Flow model requirements, or offline codec considerations.

@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report a bug in FlowGraph Studio UI, DAG runtime, Google Flow sync, or offline post-processing.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! **Never paste Google cookies, OAuth/bearer tokens, API keys, or personal account emails.**
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Studio Canvas / Nodes / Templates
+        - Side Panel / Project Gate
+        - Google Flow Sync / DOM / RPC
+        - Offline Stitch (WebCodecs) / Watermark (WebGPU)
+        - AI Director OS / MCP Server
+        - Build / Packaging / Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Open Google Flow project...
+        2. Load template or connect nodes...
+        3. Click Run and observe error code...
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Chrome 13x / Windows 11 or macOS / FlowGraph v0.1.4"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Diagnostic Code / Logs (Optional)
+      description: Paste any FlowGraph diagnostic ID (e.g. fg-provider-error-...) or redacted run log.
+      render: text
