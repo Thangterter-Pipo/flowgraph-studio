@@ -36,9 +36,6 @@ describe('Tạo Mới & Nối Tức Thì', () => {
   });
   it('honors compatible preferred handles instead of first available output', () => {
     expect(plan('i2v', { sourceNode: node('old-batch', 't2i'), sourceHandle: 'image' })?.sourceHandle).toBe('image');
-    expect(plan('imageSelect', { sourceNode: node('old-batch', 't2i'), sourceHandle: 'images' })).toEqual({
-      source: 'old-batch', sourceHandle: 'images', target: 'fresh', targetHandle: 'images',
-    });
   });
   it('prevents duplicate occupancy of single-input handles but uses another free compatible input', () => {
     const occupied: FlowEdge[] = [{ id: 'existing', source: 'other', sourceHandle: 'image',

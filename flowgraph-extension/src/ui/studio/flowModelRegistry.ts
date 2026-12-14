@@ -1,4 +1,5 @@
 import registryJson from './normalized_registry.json';
+import { aspectCode } from '../../shared/flowPayloads';
 
 export type ServiceTier = 'SERVICE_TIER_ENTRY' | 'SERVICE_TIER_INTERMEDIATE' | 'SERVICE_TIER_ADVANCED';
 export type FlowModelMode = 'image-gen' | 't2v' | 'i2v' | 'r2v' | 'interpolation' | 'extend' | 'edit' | 'upsample';
@@ -161,10 +162,6 @@ export const serviceTierOptions: ServiceTier[] = [
   'SERVICE_TIER_ADVANCED',
 ];
 
-export function tierLabel(tier: ServiceTier): string {
-  return tier.replace('SERVICE_TIER_', '');
-}
-
 export function modeForNode(kind: string, config?: Record<string, string>): FlowModelMode | undefined {
   if (kind === 't2i') return 'image-gen';
   if (kind === 'imageUpscale' || kind === 'videoUpscale') return 'upsample';
@@ -246,19 +243,6 @@ const aspectLabels: Record<string, string> = {
   PORTRAIT_3_4: '3:4 (Portrait)',
   LANDSCAPE_4_3: '4:3 (Landscape)',
 };
-
-function aspectCode(label?: string): string | undefined {
-  if (!label) return undefined;
-  const match = label.match(/\d+:\d+/)?.[0];
-  if (match) {
-    if (match === '16:9') return 'LANDSCAPE';
-    if (match === '9:16') return 'PORTRAIT';
-    if (match === '1:1') return 'SQUARE';
-    if (match === '3:4') return 'PORTRAIT_3_4';
-    if (match === '4:3') return 'LANDSCAPE_4_3';
-  }
-  return Object.entries(aspectLabels).find(([, display]) => display === label)?.[0];
-}
 
 export function aspectRatioOptions(kind: string, config: Record<string, string>): string[] {
   const family = config.model;

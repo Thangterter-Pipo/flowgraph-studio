@@ -62,23 +62,6 @@ export interface ValidateOptions {
   modelResolver?: (node: NodeSpecForValidation) => { valid: boolean; reason?: string };
 }
 
-const BASIC_TYPES: Record<string, PortDataType> = {
-  prompt: 'PROMPT',
-  text: 'TEXT',
-  image: 'IMAGE',
-  video: 'VIDEO',
-  media: 'MEDIA',
-  file: 'FILE',
-  character: 'CHARACTER',
-  number: 'NUMBER',
-  boolean: 'BOOLEAN',
-};
-
-/** Map a runtime value type to its port data type for compatibility checks. */
-export function runtimeTypeToPort(runtimeType: string): PortDataType | undefined {
-  return BASIC_TYPES[runtimeType];
-}
-
 /** Build node specs from plan nodes without requiring full FlowNode types. */
 export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlanEdge[], options: ValidateOptions = {}): ValidationReport {
   const planEdges: PlanEdge[] = edges.map((edge) => ({ ...edge, sourceHandle: edge.sourceHandle ?? undefined, targetHandle: edge.targetHandle ?? undefined }));
@@ -307,25 +290,6 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
       }
     }
 
-    // Cross-node batch index check: imageSelect.config.index must be < upstream t2i.batchCount before spending credits.
-    if (node.kind === 'imageSelect' && !isDisconnectedLeaf) {
-      const imagesEdge = incoming.find((edge) => edge.targetHandle === 'images');
-      const upstreamT2i = imagesEdge ? byId.get(imagesEdge.source) : undefined;
-      if (upstreamT2i?.kind === 't2i') {
-        const batchCount = parseBatchCount(upstreamT2i.config.batchCount);
-        const rawIdx = String(node.config.index ?? '0').trim();
-        const idx = /^\d+$/.test(rawIdx) ? Number(rawIdx) : NaN;
-        if (!Number.isInteger(idx) || idx < 0 || idx >= batchCount) {
-          errors.push({
-            severity: 'ERROR',
-            code: 'INVALID_IMAGE_SELECT_INDEX',
-            message: `Select Image index "${rawIdx}" vượt quá số lượng batch (${batchCount}, hợp lệ: 0..${Math.max(0, batchCount - 1)}).`,
-            nodeIds: [nodeId, upstreamT2i.id],
-          });
-        }
-      }
-    }
-
     // I2V wired via Ref (`references`) uses Ingredients (r2v) semantics: Veo 3.1 - Lite only supports 8 seconds.
     if (node.kind === 'i2v' && !isDisconnectedLeaf) {
       const refCount = incoming.filter((edge) => edge.targetHandle === 'references').length;
@@ -454,15 +418,4 @@ export function validateGraph(nodes: NodeSpecForValidation[], edges: RuntimePlan
   }
 
   return { errors, warnings, valid: errors.length === 0 };
-}
-
-export function validateAgainstPorts(
-  kind: string,
-  config: Record<string, string>,
-  inputs: PortSpec[],
-  outputs: PortSpec[],
-  supportedKinds?: ReadonlySet<string>,
-): ValidationIssue[] {
-  const report = validateGraph([{ id: 'node', kind, config, inputs, outputs }], [], { activeProject: { projectId: 'x' }, supportedKinds });
-  return [...report.errors, ...report.warnings];
 }

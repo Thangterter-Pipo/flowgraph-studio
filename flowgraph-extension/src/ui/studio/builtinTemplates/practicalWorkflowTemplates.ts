@@ -44,26 +44,6 @@ function buildImage2k(): WorkflowTemplate {
   };
 }
 
-function buildImageBatch(): WorkflowTemplate {
-  return {
-    id: 'tpl-pro-image-batch-select', title: 'Ảnh biến thể ×2 · Chọn ảnh',
-    description: 'Một prompt tạo hai biến thể, chọn một ảnh qua Select Image (index 0 hoặc 1). Có thể đổi index sau khi xem kết quả batch; không giả lập chọn ảnh bằng nhánh ảnh đơn.',
-    category: 'standard', templateKind: 'workflow', tags: ['T2I', 'Ảnh', 'Batch', 'Select Image'],
-    variables: [...imageVariables], defaultValues: imageDefaults, promptTemplate: imagePrompt,
-    nodes: [
-      prompt('ibs-p', 60, 120, '01 · Prompt biến thể', imagePrompt),
-      image('ibs-i', 460, 120, '02 · Tạo hai ảnh', '2'),
-      node('ibs-select', 'imageSelect', 860, 120, { title: '03 · Chọn ảnh (index 0)', config: { index: '0' } }),
-      out('ibs-out', 1260, 120, 'selected-image'),
-    ],
-    edges: [
-      wire('ibs-e1','ibs-p','prompt','ibs-i','prompt'),
-      wire('ibs-e2','ibs-i','images','ibs-select','images'),
-      wire('ibs-e3','ibs-select','image','ibs-out','media'),
-    ],
-  };
-}
-
 function buildReferenceScene(): WorkflowTemplate {
   const subject = clean + 'Clean reference portrait of {nhân_vật}, {ngoại_hình}, neutral background, full outfit visible. {phong_cách_hình_ảnh}.';
   const setting = clean + 'Empty location reference of {bối_cảnh}. No people. {phong_cách_hình_ảnh}. Soft daylight, stable geometry.';
@@ -234,7 +214,6 @@ function buildPhotoToVideoClean8s(): WorkflowTemplate {
 
 export const PRACTICAL_WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   buildImage2k(),
-  buildImageBatch(),
   buildReferenceScene(),
   buildLastFrameContinuity(),
   buildVideo1080p(),

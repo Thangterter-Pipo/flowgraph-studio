@@ -219,7 +219,7 @@ export function resolveUpstreamKeyframeTarget(
       };
     }
 
-    if (cursor.data.kind === 'imageSelect' || cursor.data.kind === 'imageUpscale' || cursor.data.kind === 'imageWatermarkRemove') {
+    if (cursor.data.kind === 'imageUpscale' || cursor.data.kind === 'imageWatermarkRemove') {
       intermediateNodeIds.push(cursor.id);
       const inEdges = edges.filter(
         (e) => e.target === cursor!.id && (e.targetHandle === 'image' || e.targetHandle === 'images'),

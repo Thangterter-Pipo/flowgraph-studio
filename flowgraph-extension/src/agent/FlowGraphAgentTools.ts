@@ -63,12 +63,14 @@ import { BIBLE_TOOL_DEFS, executeBibleTool } from './tools/bibleTools';
 import { FilmBibleTransaction } from './tools/FilmBibleTransaction';
 import { normalizeToolArguments } from './tools/ToolArgumentNormalizer';
 import { QC_REPAIR_TOOL_DEFS, executeQcRepairTool, type QcRepairState } from './tools/qcRepairTools';
-import { GRAPH_TOOL_DEFS } from './tools/graphTools';
-import { RENDER_TOOL_DEFS } from './tools/renderTools';
+import { studioAgentToolsByCategory } from '../../mcp-server/src/mcp/studioToolCatalog';
 import { appendTemplateNodesToGraph, loadAllTemplates, sanitizeTemplateNodes } from '../ui/studio/workflowTemplates';
 import { resolveTemplateWithVariables, substituteTemplateString, type VideoTemplateValues } from '../ui/studio/videoTemplateVariables';
 
-export { MASTER_TOOL_DEFS, BIBLE_TOOL_DEFS, QC_REPAIR_TOOL_DEFS, GRAPH_TOOL_DEFS, RENDER_TOOL_DEFS };
+export const GRAPH_TOOL_DEFS: AgentTool[] = studioAgentToolsByCategory('graph');
+export const RENDER_TOOL_DEFS: AgentTool[] = studioAgentToolsByCategory('render');
+
+export { MASTER_TOOL_DEFS, BIBLE_TOOL_DEFS, QC_REPAIR_TOOL_DEFS };
 
 export const AGENT_TOOLS: AgentTool[] = [
   ...MASTER_TOOL_DEFS,
@@ -1287,7 +1289,13 @@ export class FlowGraphAgentToolRunner {
         if(creativeError)return {success:false,error:creativeError};
         if (args.mode !== undefined && args.mode !== 'reconcile' && args.mode !== 'append' && args.mode !== 'replace') return { success: false, error: 'INVALID_BUILD_MODE' };
         const mode = args.mode ?? 'reconcile';
-        if (mode === 'replace' && saved.plan.edges.some(e => e.source.startsWith('existing:'))) return { success: false, error: 'REPLACE_REQUIRES_SELF_CONTAINED_PLAN', message: 'Plan uses existing sources; use append or replan without those references.' };
+        if (mode === 'replace' && saved.plan.edges.some(e => e.source.startsWith('existing:'))) {
+          return {
+            success: false,
+            error: 'REPLACE_REQUIRES_SELF_CONTAINED_PLAN',
+            message: 'Plan references existing canvas node(s), so mode="replace" is blocked. Either call build_planned_video(planId, mode="reconcile"|"append") to keep those references, OR re-call plan_video_workflow WITHOUT entities[].referenceNodeId (and autoBuild=true, buildMode="replace") to build a self-contained workflow.',
+          };
+        }
         const old = this.ctx.getNodes();
         const offsetY = mode === 'append' && old.length ? Math.max(...old.map(n => n.position.y)) + 600 : 0;
         this.workflowBuildInFlight = true;
@@ -1435,8 +1443,8 @@ export class FlowGraphAgentToolRunner {
       totalKinds: list.length,
       note: 'Catalog đọc từ palette/runtime hiện tại; không dùng node thiếu executor. Chỉ dùng output connectable và cổng đúng kiểu. Tạo workflow nhiều cảnh bằng build_workflow, validate_graph trước khi báo thành công. Không tự render.',
       semanticRestrictions: [
-        'STORYBOARD_REQUIRES_UPSCALE: KHÔNG nối trực tiếp t2i / imageSelect / imageUpscale(1K) / imageWatermarkRemove(từ t2i 1K) → storyboardSplit. Bắt buộc đặt Image Upscale (2K/4K) TRƯỚC Storyboard Split.',
-        'IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE: Image Upscale (2K/4K) chỉ nhận ảnh do Google Flow sinh ra (t2i / imageSelect / imageInput Flow UUID); KHÔNG nhận uploadImage, imageWatermarkRemove, imageUpscale, videoLastFrame, storyboardSplit hoặc imageInput cục bộ.',
+        'STORYBOARD_REQUIRES_UPSCALE: KHÔNG nối trực tiếp t2i / imageUpscale(1K) / imageWatermarkRemove(từ t2i 1K) → storyboardSplit. Bắt buộc đặt Image Upscale (2K/4K) TRƯỚC Storyboard Split.',
+        'IMAGE_UPSCALE_REQUIRES_FLOW_IMAGE: Image Upscale (2K/4K) chỉ nhận ảnh do Google Flow sinh ra (t2i / imageInput Flow UUID); KHÔNG nhận uploadImage, imageWatermarkRemove, imageUpscale, videoLastFrame, storyboardSplit hoặc imageInput cục bộ.',
         'VIDEO_UPSCALE_REQUIRES_FLOW_CLIP: Video Upscale chỉ nhận clip video gốc từ Google Flow (t2v/i2v/interpolation/reference/extend/videoInput Flow UUID); KHÔNG nhận videoConcat, videoWatermarkRemove, videoUpscale hoặc videoInput cục bộ.',
         'EXTEND_REQUIRES_FLOW_CLIP: Extend / Edit Video chỉ nhận clip video gốc từ Google Flow; đặt TRƯỚC Stitch / Video Upscale / Xóa Watermark.',
       ],
@@ -1444,7 +1452,6 @@ export class FlowGraphAgentToolRunner {
         'i2v bắt buộc có ĐÚNG 1 trong 2: cổng image (1 ảnh Start) HOẶC cổng references (1–3 ảnh Ref) — KHÔNG nối cả hai cùng lúc (CONFLICTING_IMAGE_INPUTS), kèm prompt.',
         'reference.references và i2v.references tối đa 3 ảnh tham chiếu (REFERENCE_LIMIT_EXCEEDED).',
         't2i và t2v chỉ dùng config.customPrompt khi config.promptSource === "Custom"; mặc định phải nối dây vào cổng prompt.',
-        't2i batchCount=1 dùng output image; batchCount=2..4 dùng output images nối vào imageSelect.images (index phải < batchCount).',
         'storyboardSplit gridFormat="2x2" chỉ xuất shot1..shot4 (không dùng shot5..shot9); gridFormat="3x3" xuất shot1..shot9.',
         't2v/i2v.lastFrame và download.file không connectable; dùng videoLastFrame riêng để lấy khung cuối.',
         'videoConcat chỉ nhận nhiều VIDEO ở cổng videos, không đọc prompt và không tự tạo AUDIO.',

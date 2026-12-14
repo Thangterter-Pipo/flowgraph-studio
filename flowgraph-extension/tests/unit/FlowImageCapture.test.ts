@@ -8,6 +8,7 @@ import {
   evaluateFlowImageReadiness,
   isAllowedFlowImageCaptureUrl,
   isReadyFlowImageUrl,
+  isSignedFlowContentImageUrl,
   pickBestFlowImagePreviewUrl,
   shouldFetchImageInPageMainWorldFirst,
   shouldIncludeFlowCredentials,
@@ -118,6 +119,10 @@ describe('flowImageCapture validation helpers', () => {
     expect(isReadyFlowImageUrl('')).toBe(false);
     expect(isReadyFlowImageUrl(bare)).toBe(false);
     expect(isReadyFlowImageUrl(signed)).toBe(true);
+    expect(isSignedFlowContentImageUrl(signed)).toBe(true);
+    expect(isSignedFlowContentImageUrl(bare)).toBe(false);
+    expect(isSignedFlowContentImageUrl(sameOriginAsb)).toBe(false);
+    expect(isSignedFlowContentImageUrl(lh3Asb)).toBe(false);
     expect(isReadyFlowImageUrl(sameOriginAsb)).toBe(true);
     expect(isReadyFlowImageUrl(lh3Asb)).toBe(true);
     expect(isReadyFlowImageUrl(lh3Redirect)).toBe(true);

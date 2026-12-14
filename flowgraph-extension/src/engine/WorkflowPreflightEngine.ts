@@ -49,8 +49,8 @@ export interface PreflightReport {
 }
 const generation = new Set(['t2i','t2v','i2v','reference','extend','interpolation']);
 const upscale = new Set(['imageUpscale','videoUpscale']);
-const local = new Set(['prompt','mediaInput','videoInput','imageSelect','videoConcat','imageWatermarkRemove','videoWatermarkRemove']);
-const zeroCreditKinds = new Set(['prompt','mediaInput','imageInput','videoInput','imageSelect','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit','download','uploadImage','videoLastFrame','gemini']);
+const local = new Set(['prompt','mediaInput','videoInput','videoConcat','imageWatermarkRemove','videoWatermarkRemove']);
+const zeroCreditKinds = new Set(['prompt','mediaInput','imageInput','videoInput','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit','download','uploadImage','videoLastFrame','gemini']);
 const supported = new Set(runtimeCapabilityMatrix.filter(x=>x.executor).map(x=>x.kind));
 const providerDependent = (n:Node) => !local.has(n.kind) && n.kind!=='gemini' && !(n.kind==='imageInput' && n.config.localOnly==='true');
 const issue = (code:string,message:string,nodeIds:string[]=[],severity:ValidationIssue['severity']='ERROR'):ValidationIssue=>({code,message,nodeIds,severity});
@@ -119,7 +119,7 @@ export async function validateModelAvailability(nodes:Node[],provider?:ProviderS
   }
   return {valid:!issues.some(x=>x.severity==='ERROR'),issues,checkedNodeIds,availability};
 }
-const PASSIVE_PREFLIGHT_LEAVES = new Set(['note', 'prompt', 'imageInput', 'videoInput', 'mediaInput', 'uploadImage', 'imageSelect']);
+const PASSIVE_PREFLIGHT_LEAVES = new Set(['note', 'prompt', 'imageInput', 'videoInput', 'mediaInput', 'uploadImage']);
 export function validateRequiredSockets(nodes:Node[],edges:Edge[]):SocketValidationResult{
   // The engine operates on real runtime port definitions. The caller builds them
   // from the registry, not from untrusted AI-provided port metadata.

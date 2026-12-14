@@ -26,7 +26,7 @@ export interface NodeLibraryProps {
 const CATEGORIES: Array<{ id: string; category: NodePresentationSpec['category']; kinds: string[] }> = [
   { id: 'input',     category: 'INPUT',     kinds: ['prompt', 'imageInput', 'videoInput'] },
   { id: 'ai',        category: 'AI',        kinds: ['gemini', 'creationAgent'] },
-  { id: 'image',     category: 'IMAGE',     kinds: ['t2i', 'imageSelect', 'imageUpscale', 'imageWatermarkRemove', 'storyboardSplit'] },
+  { id: 'image',     category: 'IMAGE',     kinds: ['t2i', 'imageUpscale', 'imageWatermarkRemove', 'storyboardSplit'] },
   { id: 'video',     category: 'VIDEO',     kinds: ['t2v', 'i2v', 'reference', 'interpolation', 'extend', 'videoWatermarkRemove', 'videoUpscale', 'videoLastFrame', 'videoConcat'] },
   { id: 'character', category: 'CHARACTER', kinds: ['likenessCheck', 'likenessList'] },
   { id: 'output',    category: 'OUTPUT',    kinds: ['download'] },

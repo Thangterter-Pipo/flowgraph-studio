@@ -173,15 +173,17 @@ describe('FlowGraph Studio MCP Settings, Secret Isolation, and ChatAI/MCP Mutual
     expect(guidePre.textContent).toContain('KHÔNG BẬT XÁC THỰC');
     expect(guidePre.textContent).toContain('MCP_AUTH_ENABLED=false');
 
-    fireEvent.click(screen.getByRole('button', { name: /Tạo Token ngẫu nhiên/i }));
-    expect(tokenInput.value.startsWith('fgmcp_')).toBe(true);
-    expect(tokenInput.value.length).toBeGreaterThan(20);
+    expect(screen.queryByRole('button', { name: /Tạo Token ngẫu nhiên|Generate random Token/i })).toBeNull();
+
+    const manualEnvToken = 'fgmcp_manual_env_token_1234567890abcdef';
+    fireEvent.change(tokenInput, { target: { value: manualEnvToken } });
+    expect(tokenInput.value).toBe(manualEnvToken);
     expect(authToggle.checked).toBe(true);
     expect(authTab.getAttribute('aria-selected')).toBe('true');
     expect(guidePre.textContent).toContain('CÓ XÁC THỰC BEARER TOKEN');
     expect(guidePre.textContent).toContain('<MCP_AUTH_TOKEN_ĐÃ_ẨN>');
-    expect(guidePre.textContent).not.toContain(tokenInput.value);
-    expect(localStorage.getItem(THEME_SETTINGS_STORAGE_KEY) ?? '').not.toContain(tokenInput.value);
+    expect(guidePre.textContent).not.toContain(manualEnvToken);
+    expect(localStorage.getItem(THEME_SETTINGS_STORAGE_KEY) ?? '').not.toContain(manualEnvToken);
     expect(onSave).toHaveBeenCalled();
 
     fireEvent.click(unauthTab);

@@ -211,6 +211,11 @@ export function isReadyFlowImageUrl(rawUrl?: string | null): boolean {
   );
 }
 
+export function isSignedFlowContentImageUrl(rawUrl?: string | null): boolean {
+  const trimmed = String(rawUrl ?? '').trim();
+  return /^https:\/\/flow-content\.google\/image\/[^\s?]+\?\S+/i.test(trimmed);
+}
+
 /**
  * Prefer signed GCS URLs (direct zero-CORS fetch in Studio), then same-origin
  * Flow `/asb/` URLs (MAIN-world lossless capture), then other ready Google URLs.
@@ -223,7 +228,7 @@ export function pickBestFlowImagePreviewUrl(
     .filter((u) => isReadyFlowImageUrl(u));
   if (ready.length === 0) return undefined;
   return (
-    ready.find((u) => /^https:\/\/flow-content\.google\/image\/[^\s?]+\?\S+/i.test(u))
+    ready.find((u) => isSignedFlowContentImageUrl(u))
     ?? ready.find((u) => /^https:\/\/flow\.google\.com\/(?:u\/\d+\/)?asb\/\S+/i.test(u))
     ?? ready[0]
   );

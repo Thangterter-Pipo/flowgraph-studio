@@ -41,6 +41,7 @@ import {
   collectAllowedFlowImageCandidates,
   evaluateFlowImageReadiness,
   isReadyFlowImageUrl,
+  isSignedFlowContentImageUrl,
   pickBestFlowImagePreviewUrl,
   shouldFetchImageInPageMainWorldFirst,
   shouldIncludeFlowCredentials,
@@ -6202,6 +6203,67 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
           return null;
         };
 
+        const tabAccountSlot = (() => {
+          try {
+            return new URL(tab.url ?? '').pathname.match(/^\/u\/(\d+)(?:\/|$)/)?.[1];
+          } catch {
+            return undefined;
+          }
+        })();
+        const attemptedUrls = new Set<string>();
+        const tryCandidates = async (
+          urls: Array<string | undefined | null>,
+          provenanceVerified = false,
+          skipMainWorldUrl?: string,
+        ): Promise<CaptureResult | null> => {
+          for (const candidate of collectAllowedFlowImageCandidates(urls, mediaId, {
+            provenanceVerified,
+            accountSlot: tabAccountSlot,
+          })) {
+            if (attemptedUrls.has(candidate)) continue;
+            attemptedUrls.add(candidate);
+            const mainFirst = shouldFetchImageInPageMainWorldFirst(candidate);
+            if (mainFirst) {
+              const fromMain = candidate === skipMainWorldUrl
+                ? null
+                : await fetchBytesInMainWorld(candidate);
+              if (fromMain) return fromMain;
+              const fromSw = await fetchBytesInServiceWorker(candidate);
+              if (fromSw) return fromSw;
+            } else {
+              const fromSw = await fetchBytesInServiceWorker(candidate);
+              if (fromSw) return fromSw;
+              const fromMain = await fetchBytesInMainWorld(candidate);
+              if (fromMain) return fromMain;
+            }
+          }
+          return null;
+        };
+
+        // Stage 0: Prefer full-resolution signed flow-content.google GCS URL from read-only
+        // as29s media record before gallery DOM /asb/ thumbnails (which often serve =s512).
+        const rpcMediaStatus = await flowBatch
+          .pollFlowBatchMediaStatus({ mediaId, projectId, mediaType: 'IMAGE' }, 'IMAGE')
+          .catch(() => undefined);
+        const rpcVerifiedUrl = (
+          rpcMediaStatus?.status === 'SUCCESSFUL'
+          && rpcMediaStatus.media?.mediaId === mediaId
+          && rpcMediaStatus.media.projectId === projectId
+          && rpcMediaStatus.media.type === 'IMAGE'
+          && rpcMediaStatus.media.previewUrl
+        ) ? rpcMediaStatus.media.previewUrl : undefined;
+        if (rpcVerifiedUrl && isSignedFlowContentImageUrl(rpcVerifiedUrl)) {
+          const fullResCaptured = await tryCandidates([rpcVerifiedUrl], true);
+          if (fullResCaptured?.dataUrl?.startsWith('data:image/')) {
+            return makeResponse(request.requestId, {
+              mediaId,
+              projectId,
+              mimeType: fullResCaptured.mimeType || 'image/png',
+              dataUrl: fullResCaptured.dataUrl,
+            });
+          }
+        }
+
         // Stage 1: Probe exact Flow DOM element in MAIN world. When a same-origin /asb/
         // URL is mounted, capture its exact bytes immediately in the same script turn.
         const pageProbe = await timeoutable(
@@ -6325,63 +6387,18 @@ async function handleRequest(request: BridgeRequest): Promise<BridgeResponse<unk
           });
         }
 
-        const tabAccountSlot = (() => {
-          try {
-            return new URL(tab.url ?? '').pathname.match(/^\/u\/(\d+)(?:\/|$)/)?.[1];
-          } catch {
-            return undefined;
-          }
-        })();
-        const attemptedUrls = new Set<string>();
-        const tryCandidates = async (
-          urls: Array<string | undefined | null>,
-          provenanceVerified = false,
-        ): Promise<CaptureResult | null> => {
-          for (const candidate of collectAllowedFlowImageCandidates(urls, mediaId, {
-            provenanceVerified,
-            accountSlot: tabAccountSlot,
-          })) {
-            if (attemptedUrls.has(candidate)) continue;
-            attemptedUrls.add(candidate);
-            const mainFirst = shouldFetchImageInPageMainWorldFirst(candidate);
-            if (mainFirst) {
-              const fromMain = candidate === probeResult?.triedSameOriginUrl
-                ? null
-                : await fetchBytesInMainWorld(candidate);
-              if (fromMain) return fromMain;
-              const fromSw = await fetchBytesInServiceWorker(candidate);
-              if (fromSw) return fromSw;
-            } else {
-              const fromSw = await fetchBytesInServiceWorker(candidate);
-              if (fromSw) return fromSw;
-              const fromMain = await fetchBytesInMainWorld(candidate);
-              if (fromMain) return fromMain;
-            }
-          }
-          return null;
-        };
+        const skipMainWorldUrl = probeResult?.triedSameOriginUrl;
 
         // Stage 2: Fetch verified DOM URLs (provenanceVerified) and caller hint URL (strict mediaId match).
-        let captured = await tryCandidates(probeResult?.domUrls ?? [], true);
+        let captured = await tryCandidates(probeResult?.domUrls ?? [], true, skipMainWorldUrl);
         if (!captured && payload.url) {
-          captured = await tryCandidates([payload.url], false);
+          captured = await tryCandidates([payload.url], false, skipMainWorldUrl);
         }
 
-        // Stage 3: When the gallery tile is virtualized off-screen, Flow is on /edit/<videoId>,
-        // or Studio reloaded without a URL, resolve via read-only Flow RPCs (as29s -> Zzl0ze).
-        if (!captured) {
-          const mediaStatus = await flowBatch
-            .pollFlowBatchMediaStatus({ mediaId, projectId, mediaType: 'IMAGE' }, 'IMAGE')
-            .catch(() => undefined);
-          if (
-            mediaStatus?.status === 'SUCCESSFUL'
-            && mediaStatus.media?.mediaId === mediaId
-            && mediaStatus.media.projectId === projectId
-            && mediaStatus.media.type === 'IMAGE'
-            && mediaStatus.media.previewUrl
-          ) {
-            captured = await tryCandidates([mediaStatus.media.previewUrl], true);
-          }
+        // Stage 3: Fallback to remaining as29s URL (e.g. /asb/ when gallery tile is virtualized
+        // off-screen or Flow is on /edit/<videoId>) and read-only PROJECT_MEDIA (Zzl0ze).
+        if (!captured && rpcVerifiedUrl) {
+          captured = await tryCandidates([rpcVerifiedUrl], true, skipMainWorldUrl);
         }
         if (!captured) {
           try {

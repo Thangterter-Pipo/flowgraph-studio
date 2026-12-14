@@ -63,7 +63,7 @@ export function estimateNodeFootprint(node: FlowNode): BoxSize {
   } else if (kind === 'videoConcat') {
     fallbackW = 340;
     fallbackH = 380;
-  } else if (kind === 'videoLastFrame' || kind === 'imageInput' || kind === 'videoInput' || kind === 'mediaInput' || kind === 'uploadImage' || kind === 'imageSelect') {
+  } else if (kind === 'videoLastFrame' || kind === 'imageInput' || kind === 'videoInput' || kind === 'mediaInput' || kind === 'uploadImage') {
     fallbackW = 300;
     fallbackH = 330;
   } else if (kind === 'download') {

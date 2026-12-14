@@ -1,6 +1,6 @@
 import type { Intent } from '../../src/agent/planner/workflowIntentParser';
 import type { Screenplay } from '../../src/agent/screenplay/ScriptQualityGate';
-import type { ScorecardVerdict } from '../../src/agent/evaluation/AdaptiveQualityScorecard';
+import type { ScorecardVerdict } from '../evaluators/AdaptiveQualityScorecard';
 
 export const BENCHMARK_18_IDS = [
   'fold_and_place',

@@ -175,6 +175,60 @@ describe('Native Multi-Frame Video Watermark Engine', () => {
     expect(afterMae).toBeLessThan(6.5);
   });
 
+  it('calibrates alpha gain and cleans soft H.264-style halo on stitched multi-shot gradient scenes', async () => {
+    const W = 180;
+    const H = 110;
+    // Simulate 4 stitched clips (32 frames) with steep vertical dark-to-light gradient + shot cuts
+    const cleanFrames: Uint8ClampedArray[] = [];
+    for (let f = 0; f < 32; f++) {
+      const shot = Math.floor(f / 8);
+      const localF = f % 8;
+      const data = new Uint8ClampedArray(W * H * 4);
+      const shotTint = [0, 26, -18, 14][shot];
+      for (let y = 0; y < H; y++) {
+        const grad = (H - y) * 0.85; // bright desk above, dark floor below (like stitched classroom scene)
+        for (let x = 0; x < W; x++) {
+          const idx = (y * W + x) * 4;
+          const u = x + shot * 31 + localF * 3.2;
+          const v = y + shot * 19 + localF * 1.9;
+          const tex = Math.sin(u * 0.08 + v * 0.06) * 20 + Math.cos(u * 0.05 - v * 0.09) * 14;
+          data[idx] = Math.max(8, Math.min(220, Math.round(48 + grad + shotTint + tex)));
+          data[idx + 1] = Math.max(8, Math.min(220, Math.round(44 + grad * 0.92 + shotTint * 0.8 + tex * 0.9)));
+          data[idx + 2] = Math.max(8, Math.min(220, Math.round(38 + grad * 0.82 + shotTint * 0.7 + tex * 0.8)));
+          data[idx + 3] = 255;
+        }
+      }
+      cleanFrames.push(data);
+    }
+
+    // Soften Veo-like alpha with a 3x3 box pass to mimic H.264 re-encoding halo from Stitch 60 FPS
+    const crisp = buildVeoLikeTextAlpha(W, H, 62, 46, 0.52);
+    const softAlpha = new Float32Array(W * H);
+    for (let y = 1; y < H - 1; y++) {
+      for (let x = 1; x < W - 1; x++) {
+        let sum = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            sum += crisp[(y + dy) * W + (x + dx)];
+          }
+        }
+        softAlpha[y * W + x] = sum / 9;
+      }
+    }
+    const markedFrames = blendFrames(cleanFrames, softAlpha);
+
+    const est = estimateVideoWatermarkAlpha(markedFrames, W, H);
+    expect(est.detected).toBe(true);
+    expect(est.cancelRatio).toBeGreaterThan(0.90);
+    expect(est.alphaRoi).toBeDefined();
+
+    const cleaned = await cleanVideoWatermarkRoi(markedFrames[12], W, H, est.alphaRoi!, {
+      denoiseMode: 'fast',
+    });
+    const afterMae = maskedMae(cleaned, cleanFrames[12], softAlpha);
+    expect(afterMae).toBeLessThan(5.2);
+  });
+
   it('blindly detects and cleanly removes a Gemini sparkle video watermark', async () => {
     const W = 160;
     const H = 120;

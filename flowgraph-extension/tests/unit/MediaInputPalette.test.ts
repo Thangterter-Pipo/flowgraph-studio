@@ -81,12 +81,10 @@ describe('simplified media input palette', () => {
     expect(executor.validate(ctx).valid).toBe(false);
   });
 
-  it('keeps typed IMAGE/VIDEO ports and exposes Audio only as a non-connectable placeholder', () => {
+  it('keeps typed IMAGE/VIDEO ports and rejects removed audioInput placeholder', () => {
     expect(portsForKind('imageInput').outputs[0].type).toBe('IMAGE');
     expect(portsForKind('videoInput').outputs[0].type).toBe('VIDEO');
-    expect(portsForKind('audioInput').outputs).toEqual([
-      expect.objectContaining({ id: 'audio', type: 'AUDIO', connectable: false }),
-    ]);
+    expect(portsForKind('audioInput').outputs).toEqual([]);
     const report = validateGraph([{
       id: 'a',
       kind: 'audioInput',

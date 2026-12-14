@@ -140,16 +140,3 @@ export async function mixStitchPcm(
     output[1][destination] += sample(channels[1] ?? channels[0]) * gain;
   }
 }
-
-export function validateAudioCoverage(chunks: DecodedAudioChunk[], clipEnd: number, sourceRate: number): void {
-  const tolerance = 2 / sourceRate;
-  let expected = 0;
-  for (const chunk of chunks) {
-    if (!Number.isFinite(chunk.timestamp) || !Number.isFinite(chunk.duration) || chunk.duration <= 0
-      || Math.abs(chunk.timestamp - expected) > tolerance) {
-      throw new RuntimeError('MEDIA_FAILED', 'Stitch audio decode has a gap or overlap.');
-    }
-    expected = Math.max(expected, chunk.timestamp + chunk.duration);
-  }
-  if (expected < clipEnd - tolerance) throw new RuntimeError('MEDIA_FAILED', 'Stitch audio decode is incomplete.');
-}

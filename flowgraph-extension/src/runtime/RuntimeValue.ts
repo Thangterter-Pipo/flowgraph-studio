@@ -32,14 +32,6 @@ export function textValue(text: string): RuntimeValue {
   return { type: 'text', value: text };
 }
 
-export function numberValue(number: number): RuntimeValue {
-  return { type: 'number', value: number };
-}
-
-export function booleanValue(boolean: boolean): RuntimeValue {
-  return { type: 'boolean', value: boolean };
-}
-
 export function mediaValue(media: RuntimeMediaRef): RuntimeValue {
   return { type: media.type === 'IMAGE' ? 'image' : 'video', value: media };
 }
@@ -93,37 +85,6 @@ export function asMediaList(value: RuntimeInputValue | undefined): RuntimeMediaR
     }
   }
   return result;
-}
-
-export function valueTypeOf(value: RuntimeValue): RuntimeValueType {
-  return value.type;
-}
-
-export function isImageMedia(value: RuntimeValue | undefined): value is RuntimeValue {
-  return value?.type === 'image';
-}
-
-export function isVideoMedia(value: RuntimeValue | undefined): value is RuntimeValue {
-  return value?.type === 'video';
-}
-
-/** Normalized result shape for node UI preview (type mirrors ui model's NodeMediaResult fields only). */
-export function runtimeValueToResult(value: RuntimeValue): {
-  type: 'image' | 'video';
-  mediaId?: string;
-  previewUrl: string;
-  mimeType?: string;
-  fileName?: string;
-} | undefined {
-  const media = asMedia(value);
-  if (!media) return undefined;
-  return {
-    type: media.type === 'VIDEO' ? 'video' : 'image',
-    mediaId: media.mediaId,
-    previewUrl: media.previewUrl ?? '',
-    mimeType: media.mimeType,
-    fileName: media.fileName,
-  };
 }
 
 export interface CharacterDnaRecord {

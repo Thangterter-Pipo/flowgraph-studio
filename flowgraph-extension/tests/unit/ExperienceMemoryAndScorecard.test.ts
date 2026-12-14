@@ -24,7 +24,7 @@ import {
   resolveGenreQualityWeights,
   type DimensionEvaluationInput,
   type QualityDimensionId,
-} from '../../src/agent/evaluation/AdaptiveQualityScorecard';
+} from '../../ai-evaluation/evaluators/AdaptiveQualityScorecard';
 import {
   buildOfflinePreRenderScorecard,
   scorecardToEvaluationChecks,

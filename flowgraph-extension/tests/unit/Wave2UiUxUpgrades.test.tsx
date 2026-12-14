@@ -499,11 +499,6 @@ describe('Wave 2 — Selective Retry & 100% Vietnamese Localization', () => {
     } finally { window.removeEventListener('flowgraph:update-config', fpsUpdate); }
     cleanup();
 
-    const cancelNode = node('x1', 'cancelGeneration', 0, 0);
-    render(<WorkflowNode {...({ id: cancelNode.id, data: cancelNode.data, selected: false } as ComponentProps<typeof WorkflowNode>)} />);
-    expect(screen.getByText('Hủy tác vụ')).toBeInTheDocument();
-    cleanup();
-
     render(
       <MediaLibrary
         enabled

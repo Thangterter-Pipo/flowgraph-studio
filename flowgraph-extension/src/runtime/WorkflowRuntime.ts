@@ -138,7 +138,7 @@ export interface RuntimeEmit {
 }
 
 const DEFAULT_CONCURRENCY = 1;
-const START_FRAME_GATE_SOURCE_KINDS = new Set(['t2i', 'imageSelect', 'imageUpscale', 'storyboardSplit']);
+const START_FRAME_GATE_SOURCE_KINDS = new Set(['t2i', 'imageUpscale', 'storyboardSplit']);
 const STAGE_2_SHOT_KINDS = new Set(['t2v', 'i2v', 'interpolation', 'extend', 'reference']);
 const START_FRAME_VIDEO_TARGET_HANDLES = new Set(['image', 'startImage', 'endImage', 'references']);
 const LOCAL_VIDEO_PASS_THROUGH_KINDS = new Set(['videoWatermarkRemove', 'videoUpscale']);

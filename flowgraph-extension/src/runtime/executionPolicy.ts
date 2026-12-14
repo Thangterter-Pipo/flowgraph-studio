@@ -12,7 +12,6 @@ const STAGE_0 = new Set([
 
 const STAGE_1 = new Set([
   't2i',
-  'imageSelect',
   'imageUpscale',
   'imageWatermarkRemove',
   'storyboardSplit',
@@ -79,7 +78,7 @@ export function selectReadyStage(
 export const VERIFIED_GOOGLE_FLOW_CONCURRENCY_LIMIT = 1;
 
 // imageInput can upload; download can open the shared provider editor.
-const PROVIDER_INDEPENDENT = new Set(['prompt', 'gemini', 'mediaInput', 'videoInput', 'imageSelect']);
+const PROVIDER_INDEPENDENT = new Set(['prompt', 'gemini', 'mediaInput', 'videoInput']);
 
 export function isProviderIndependent(kind: string): boolean {
   return PROVIDER_INDEPENDENT.has(kind);

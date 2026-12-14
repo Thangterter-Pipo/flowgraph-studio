@@ -1872,15 +1872,12 @@ const onReconnect = useCallback((oldEdge: FlowEdge, newConnection: Connection) =
     }
     const spawnX = sourceNode ? sourceNode.position.x + 300 : targetNode!.position.x - 300;
     const spawnY = sourceNode ? sourceNode.position.y : targetNode!.position.y;
-    const spawnExtra = detail.kind === 't2i' && link.source === newId && link.sourceHandle === 'images'
-      ? { config: { batchCount: '2' } }
-      : undefined;
     const newNode: FlowNode = {
       id: newId,
       type: 'flowNode',
       position: { x: spawnX, y: spawnY },
       data: {
-        ...hydrateNodeData(spec, spawnExtra),
+        ...hydrateNodeData(spec),
         title: spec.title,
         subtitle: spec.subtitle,
         tone: spec.tone,

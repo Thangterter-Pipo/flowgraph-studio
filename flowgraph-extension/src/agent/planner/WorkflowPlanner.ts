@@ -884,7 +884,16 @@ export function compileVideoIntent(
   requireOk(Number.isFinite(actual)&&actual>=s.durationSeconds,'UNSUPPORTED_GENERATION_DURATION');
   if(actual>s.durationSeconds&&intent.shots.length===1)throw new Error('SINGLE_CLIP_TRIM_UNSUPPORTED: minimum standalone Google Flow clip duration is '+actual+'s; use '+actual+'-15s or plan multiple shots with Stitch.');
   if(intent.shots.length>1&&actual>s.durationSeconds)warnings.push(s.id+': generate '+actual+'s, use '+s.durationSeconds+'s in Stitch.');
-  prompt(a+'p',text,x-330,y+110);add(a,method,s.id+' · '+s.action.slice(0,55),c!,x,y);connect(a+'p','prompt',a,'prompt');
+  const useGeminiEnhance=Boolean(s.enhancePrompt??intent.enhancePrompts);
+  if(useGeminiEnhance){
+   prompt(a+'p',text,x-600,y+110);
+   add(a+'gem','gemini','Gemini Enhance · '+s.id,{model:'Gemini 2.5 Pro',style:intent.enhanceStyle?.trim()||'Cinematic'},x-300,y+110);
+   add(a,method,s.id+' · '+s.action.slice(0,55),c!,x,y);
+   connect(a+'p','prompt',a+'gem','prompt');
+   connect(a+'gem','enhancedPrompt',a,'prompt');
+  }else{
+   prompt(a+'p',text,x-330,y+110);add(a,method,s.id+' · '+s.action.slice(0,55),c!,x,y);connect(a+'p','prompt',a,'prompt');
+  }
   if(method==='reference')anchors.forEach(r=>connect(r,'image',a,'references'));
   if(method==='i2v')connect(start!,'image',a,'image');
   if(method==='extend')connect(clips[clips.length-1],'video',a,'video');
@@ -963,14 +972,14 @@ export function compileVideoIntent(
   // so Stitch connects only each chain's terminal video node while clipDurationsSeconds
   // preserves every expanded shot duration in order.
   const stitchInputs=clips.filter((_,i)=>intent.shots[i+1]?.boundary!=='extend');
-  target=add('timeline','videoConcat','Stitch · '+intent.durationSeconds+'s',{transition:cross?'crossfade':'cut',transitionDuration:cross?(intent.crossfadeSeconds??0.5)+'s':'0s',fps:String(intent.fps??24),expectedClipCount:String(stitchInputs.length),clipDurationsSeconds:JSON.stringify(intent.shots.map(s=>s.durationSeconds)),audioCrossfadeSeconds:'0.2',normalizeAudioLoudness:'true'},2100,refs.size*340);
+  target=add('timeline','videoConcat','Stitch · '+intent.durationSeconds+'s',{transition:cross?'crossfade':'cut',transitionDuration:cross?(intent.crossfadeSeconds??0.5)+'s':'0s',fps:String(intent.fps??60),expectedClipCount:String(stitchInputs.length),clipDurationsSeconds:JSON.stringify(intent.shots.map(s=>s.durationSeconds)),audioCrossfadeSeconds:'0.2',normalizeAudioLoudness:'true'},2100,refs.size*340);
   stitchInputs.forEach(c=>connect(c,'video',target,'videos'));
  }
  add('download','download','Final Download',{},2450,refs.size*340);connect(target,'video','download','media');
  requireOk(nodes.length<=180&&edges.length<=540,`PLAN_GRAPH_LIMIT — compiled graph has ${nodes.length} nodes and ${edges.length} edges (max 180 nodes, 540 edges); reduce shot count or switch some shots from morph/keyframe_i2v to reference/continuous.`);
  const issues=validateCompiledDag(nodes,edges,existing);
  requireOk(!issues.length,'COMPILED_DAG_INVALID:'+(issues[0]?.code??''));
- const descriptor={genre:intent.genre,targetDurationSeconds:intent.durationSeconds,aspectRatio:effectiveAspect,fps:intent.fps??24,
+ const descriptor={genre:intent.genre,targetDurationSeconds:intent.durationSeconds,aspectRatio:effectiveAspect,fps:intent.fps??60,
   shots:intent.shots.map((s,i)=>({id:s.id,alias:clips[i],method:methods[i],durationSeconds:s.durationSeconds,boundary:s.boundary}))};
  return {nodes,edges,methods,warnings,targetDurationSeconds:intent.durationSeconds,shotCount:intent.shots.length,descriptor,genreProfile,promptContradictions,atomic:true as const};
 }

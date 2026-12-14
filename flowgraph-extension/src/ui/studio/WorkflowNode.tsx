@@ -184,15 +184,7 @@ const DEFAULT_IMAGE_MODELS = ['🍌 Nano Banana 2', '🍌 Nano Banana 2 Lite', '
 const DEFAULT_VIDEO_RATIOS = ['16:9', '9:16'];
 const DEFAULT_IMAGE_RATIOS = ['16:9', '4:3', '1:1', '3:4', '9:16'];
 const DEFAULT_VIDEO_RESOLUTIONS = ['720p', '360p'];
-const AVAILABLE_BATCH_OPTIONS = ['1', '2', '3', '4'].map((b) => ({ value: b, label: `x${b}` }));
 const CONCAT_FPS_OPTIONS = [24, 25, 30, 60].map((fps) => ({ value: String(fps), label: `${fps} FPS` }));
-
-function getImageIndexOptions(lang: AppLanguage) {
-  return [0, 1, 2, 3].map((index) => ({
-    value: String(index),
-    label: lang === 'en' ? `Image ${index + 1}` : `Ảnh ${index + 1}`,
-  }));
-}
 
 function getGeminiStyleOptions(lang: AppLanguage) {
   return lang === 'en'
@@ -305,6 +297,83 @@ const MANUAL_MEDIA_ERROR_EN: Record<string, string> = {
   'Không thể liên kết media.': 'Could not link media.',
 };
 
+function DelayNodeBody({
+  id,
+  delaySeconds,
+  t,
+}: {
+  id: string;
+  delaySeconds: unknown;
+  t: (vi: string, en: string) => string;
+}) {
+  const initial = String(delaySeconds ?? 2.0);
+  const [delayDraft, setDelayDraft] = useState<string>(initial);
+  const delayDraftRef = React.useRef<string>(initial);
+  const lastCommittedDelayRef = React.useRef<string>(initial);
+  const delayCommitTimerRef = React.useRef<number | null>(null);
+  const [isEditingDelay, setIsEditingDelay] = useState(false);
+  const displayedDelay = isEditingDelay ? delayDraft : String(delaySeconds ?? 2.0);
+
+  const commitDelayDraft = React.useCallback((nextDelay: string) => {
+    if (delayCommitTimerRef.current !== null) {
+      window.clearTimeout(delayCommitTimerRef.current);
+      delayCommitTimerRef.current = null;
+    }
+    if (nextDelay === lastCommittedDelayRef.current) return;
+    lastCommittedDelayRef.current = nextDelay;
+    window.dispatchEvent(new CustomEvent('flowgraph:update-config', {
+      detail: { nodeId: id, key: 'delaySeconds', value: nextDelay },
+    }));
+  }, [id]);
+
+  React.useEffect(() => {
+    return () => {
+      if (delayCommitTimerRef.current !== null) {
+        window.clearTimeout(delayCommitTimerRef.current);
+        delayCommitTimerRef.current = null;
+        commitDelayDraft(delayDraftRef.current);
+      }
+    };
+  }, [commitDelayDraft]);
+
+  return (
+    <div className="compact-delay-body" style={TABULAR_NUMS_STYLE}>
+      <span className="delay-timer-icon" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+        <Clock3 size={14} />
+      </span>
+      <input
+        type="number"
+        aria-label={t('Thời gian chờ (giây)', 'Delay duration (seconds)')}
+        step="0.5"
+        min="0"
+        className="delay-input-box nodrag nopan"
+        style={{ minWidth: 0, ...TABULAR_NUMS_STYLE }}
+        value={displayedDelay}
+        onFocus={() => {
+          const current = String(delaySeconds ?? 2.0);
+          setDelayDraft(current);
+          delayDraftRef.current = current;
+          lastCommittedDelayRef.current = current;
+          setIsEditingDelay(true);
+        }}
+        onChange={(e) => {
+          const nextVal = e.target.value;
+          setDelayDraft(nextVal);
+          delayDraftRef.current = nextVal;
+          if (delayCommitTimerRef.current !== null) window.clearTimeout(delayCommitTimerRef.current);
+          delayCommitTimerRef.current = window.setTimeout(() => commitDelayDraft(nextVal), 240);
+        }}
+        onBlur={() => {
+          setIsEditingDelay(false);
+          commitDelayDraft(delayDraftRef.current);
+        }}
+        title={t('Thời gian chờ (giây)', 'Delay duration (seconds)')}
+      />
+      <span className="delay-unit" style={{ flexShrink: 0, ...TABULAR_NUMS_STYLE }}>s</span>
+    </div>
+  );
+}
+
 function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
   const { lang, t } = useLanguage();
   const result = React.useMemo(() => inferredResult(data), [data]);
@@ -409,25 +478,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
     }));
   }, [id]);
 
-  const [delayDraft, setDelayDraft] = useState<string>(String(data.config.delaySeconds ?? 2.0));
-  const delayDraftRef = React.useRef<string>(String(data.config.delaySeconds ?? 2.0));
-  const lastCommittedDelayRef = React.useRef<string>(String(data.config.delaySeconds ?? 2.0));
-  const delayCommitTimerRef = React.useRef<number | null>(null);
-  const [isEditingDelay, setIsEditingDelay] = useState(false);
-  const displayedDelay = isEditingDelay ? delayDraft : String(data.config.delaySeconds ?? 2.0);
-
-  const commitDelayDraft = React.useCallback((nextDelay: string) => {
-    if (delayCommitTimerRef.current !== null) {
-      window.clearTimeout(delayCommitTimerRef.current);
-      delayCommitTimerRef.current = null;
-    }
-    if (nextDelay === lastCommittedDelayRef.current) return;
-    lastCommittedDelayRef.current = nextDelay;
-    window.dispatchEvent(new CustomEvent('flowgraph:update-config', {
-      detail: { nodeId: id, key: 'delaySeconds', value: nextDelay },
-    }));
-  }, [id]);
-
   React.useEffect(() => {
     return () => {
       if (noteCommitTimerRef.current !== null) {
@@ -435,13 +485,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         noteCommitTimerRef.current = null;
         commitNoteDraft(noteDraftRef.current);
       }
-      if (delayCommitTimerRef.current !== null) {
-        window.clearTimeout(delayCommitTimerRef.current);
-        delayCommitTimerRef.current = null;
-        commitDelayDraft(delayDraftRef.current);
-      }
     };
-  }, [commitNoteDraft, commitDelayDraft]);
+  }, [commitNoteDraft]);
   const [activeComboboxId, setActiveComboboxId] = useState<string | null>(null);
   const setGlobalComboboxId = React.useCallback((next: string | null) => {
     window.dispatchEvent(new CustomEvent('flowgraph:combobox-open', { detail: { id: next } }));
@@ -1476,55 +1521,8 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
         ) : isLogicOrUtility ? (
           /* Specialized UI cho Logic & Utility: Hoàn toàn không dùng Media Preview khung đen */
           <div className="logic-utility-node-body nodrag nopan">
-            {data.kind === 'imageSelect' ? (
-              <div className="inline-combobox-toolbar nodrag nopan" style={{ padding: '8px 10px' }}>
-                <CustomCombobox
-                  id={`${id}-image-index`}
-                  activeId={activeComboboxId}
-                  onToggle={setGlobalComboboxId}
-                  wrapClass="res-wrap"
-                  title={t('Chọn ảnh trong lô', 'Select image from batch')}
-                  label={t('Thứ tự ảnh', 'Image Index')}
-                  value={data.config.index ?? '0'}
-                  options={getImageIndexOptions(lang)}
-                  onChange={(value) => dispatchUpdate('index', value)}
-                />
-              </div>
-            ) : data.kind === 'delay' ? (
-              <div className="compact-delay-body" style={TABULAR_NUMS_STYLE}>
-                <span className="delay-timer-icon" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
-                  <Clock3 size={14} />
-                </span>
-                <input
-                  type="number"
-                  aria-label={t('Thời gian chờ (giây)', 'Delay duration (seconds)')}
-                  step="0.5"
-                  min="0"
-                  className="delay-input-box nodrag nopan"
-                  style={{ minWidth: 0, ...TABULAR_NUMS_STYLE }}
-                  value={displayedDelay}
-                  onFocus={() => {
-                    const current = String(data.config.delaySeconds ?? 2.0);
-                    setDelayDraft(current);
-                    delayDraftRef.current = current;
-                    lastCommittedDelayRef.current = current;
-                    setIsEditingDelay(true);
-                  }}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setDelayDraft(nextVal);
-                    delayDraftRef.current = nextVal;
-                    if (delayCommitTimerRef.current !== null) window.clearTimeout(delayCommitTimerRef.current);
-                    delayCommitTimerRef.current = window.setTimeout(() => commitDelayDraft(nextVal), 240);
-                  }}
-                  onBlur={() => {
-                    setIsEditingDelay(false);
-                    commitDelayDraft(delayDraftRef.current);
-                  }}
-                  title={t('Thời gian chờ (giây)', 'Delay duration (seconds)')}
-                />
-                <span className="delay-unit" style={{ flexShrink: 0, ...TABULAR_NUMS_STYLE }}>s</span>
-              </div>
+            {data.kind === 'delay' ? (
+              <DelayNodeBody id={id} delaySeconds={data.config.delaySeconds} t={t} />
             ) : data.kind === 'note' ? (
               <div className="compact-note-body">
                 <textarea
@@ -1565,24 +1563,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   <span className="chip-true">TRUE</span>
                   <span className="chip-false">FALSE</span>
                 </div>
-              </div>
-            ) : data.kind === 'cancelGeneration' ? (
-              <div className="compact-cancel-body">
-                <button
-                  type="button"
-                  className="cancel-action-btn"
-                  title={t('Hủy bỏ tác vụ sinh đang chạy', 'Cancel running generation task')}
-                  onClick={() => {
-                    try {
-                      if (typeof (window as any).studioRuntime?.cancel === 'function') {
-                        void (window as any).studioRuntime.cancel();
-                      }
-                      window.dispatchEvent(new CustomEvent('flowgraph:cancel-run'));
-                    } catch { }
-                  }}
-                >
-                  <span>{t('Hủy tác vụ', 'Cancel task')}</span>
-                </button>
               </div>
             ) : (
               <div className="compact-utility-body">
@@ -1726,7 +1706,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                         Image {index + 1} · {item.value!.mediaId!.slice(0, 8)}…
                       </div>
                     ))}
-                    <span>{t('Nối cổng Images với Select Image để chọn ảnh.', 'Connect the Images port to Select Image to pick one.')}</span>
                   </div>
                 ) : data.kind === 'storyboardSplit' && result?.shotPreviews && result.shotPreviews.length > 1 ? (
                   <div className="storyboard-shot-grid-shell nodrag nopan">
@@ -1902,7 +1881,7 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                 )}
                 label={t('FPS đầu ra', 'Output FPS')}
                 icon={<Maximize2 size={10} aria-hidden="true" />}
-                value={String(data.config.fps || '30')}
+                value={String(data.config.fps || '60')}
                 options={CONCAT_FPS_OPTIONS}
                 onChange={(val) => dispatchUpdate('fps', val)}
               />
@@ -2010,20 +1989,6 @@ function WorkflowNodeImpl({ id, data, selected }: NodeProps<FlowNode>) {
                   value={shortAspect(data.config.aspectRatio) || '16:9'}
                   options={availableRatios.map((r) => ({ value: r, label: r }))}
                   onChange={(val) => dispatchUpdate('aspectRatio', val)}
-                />
-              )}
-
-              {spec.controls.includes('batch') && (
-                <CustomCombobox
-                  id={`${id}-batchCount`}
-                  activeId={activeComboboxId}
-                  onToggle={setGlobalComboboxId}
-                  wrapClass="batch-wrap"
-                  title={t('Số lượng tạo', 'Batch count')}
-                  label={t('Số lượng', 'Count')}
-                  value={data.config.batchCount || '1'}
-                  options={AVAILABLE_BATCH_OPTIONS}
-                  onChange={(val) => dispatchUpdate('batchCount', val)}
                 />
               )}
             </div>

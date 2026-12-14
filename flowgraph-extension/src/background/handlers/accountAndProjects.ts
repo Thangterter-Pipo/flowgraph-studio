@@ -11,15 +11,7 @@ import { buildCreateProjectRequest } from '../../shared/flowPayloads';
 import { AISANDBOX_BASE, REQUEST_TIMEOUT_MS } from '../swConstants';
 import { parseFlowCreditsBatchexecuteResponse } from '../flowCreditsRpc';
 import { SESSION_RECHECK_DELAY_MS, sessionExpiryVerdict } from '../swSessionExpiry';
-
-function isFlowGoogleOrigin(url?: string): boolean {
-  if (!url) return false;
-  try {
-    return new URL(url).hostname === 'flow.google.com';
-  } catch {
-    return false;
-  }
-}
+import { isFlowGoogleOrigin } from '../swSession';
 
 export interface AccountAndProjectDeps {
   findFlowTab: (expectedProjectId?: string) => Promise<chrome.tabs.Tab | null | undefined>;

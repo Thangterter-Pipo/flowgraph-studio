@@ -25,6 +25,7 @@ export type Shot={
  hardConstraints?:string[];
  atomicActions?:Record<string,unknown>[];
  objectLedger?:Record<string,unknown>[]|Record<string,unknown>;
+ enhancePrompt?:boolean;
 };
 export type Intent={
  genre:string;
@@ -37,6 +38,8 @@ export type Intent={
  hardConstraints?:string[];
  serviceTier?:string;
  qualityTarget?:'draft'|'standard'|'master';
+ enhancePrompts?:boolean;
+ enhanceStyle?:string;
  entities:Entity[];
  shots:Shot[];
  crossfadeSeconds?:number;
@@ -62,7 +65,7 @@ const optionalLedger=(v:unknown,maxItems:number):v is Record<string,unknown>[]|R
 
 const ALLOWED_INTENT_KEYS=[
  'genre','genreId','durationSeconds','aspectRatio','fps','style','mediumLock','hardConstraints',
- 'serviceTier','qualityTarget','entities','shots','crossfadeSeconds','atomicActions','objectLedger',
+ 'serviceTier','qualityTarget','enhancePrompts','enhanceStyle','entities','shots','crossfadeSeconds','atomicActions','objectLedger',
 ];
 const ALLOWED_ENTITY_KEYS=['id','description','consistency','voice','dna','anchorMode','referenceNodeId'];
 const ALLOWED_DNA_KEYS=['ageGender','face','hair','wardrobe','proportions','accessories','personality','forbiddenDrift'] as const;
@@ -70,7 +73,7 @@ const ALLOWED_ANCHOR_MODES=['auto','single_hero','dna_sheet','dna_sheet_to_hero'
 const ALLOWED_SHOT_KEYS=[
  'id','action','camera','lighting','environment','spatial','initialContainment','dialogue','speakerIds','audio',
  'durationSeconds','entityIds','boundary','startFrame','endFrame','visualStart','visualEnd','strategy','promptRole','mediumLock',
- 'hardConstraints','atomicActions','objectLedger',
+ 'hardConstraints','atomicActions','objectLedger','enhancePrompt',
 ];
 
 function normalizeShotStrategy(raw: unknown, boundary: string): Shot['strategy'] | string | undefined {
@@ -96,7 +99,7 @@ export function parseVideoIntent(input:unknown):Intent{
  requireOk(!badIntentKeys.length,`UNKNOWN_INTENT_FIELD — Unexpected intent key(s): [${badIntentKeys.join(', ')}]. Allowed: ${ALLOWED_INTENT_KEYS.join(', ')}.`);
  requireOk(string(v.genre,100)&&finite(v.durationSeconds)&&v.durationSeconds>=1&&v.durationSeconds<=180,`INVALID_DELIVERY — genre (1..100 chars) and durationSeconds (1..180) required; got genre=${JSON.stringify(v.genre)}, durationSeconds=${JSON.stringify(v.durationSeconds)}.`);
  requireOk(optionalText(v.genreId,80),`INVALID_GENRE_ID — genreId must be a string <= 80 chars.`);
- requireOk(['9:16','16:9','1:1'].includes(v.aspectRatio)&&[24,25,30,60].includes(v.fps??24),`INVALID_FORMAT — aspectRatio must be 9:16, 16:9, or 1:1 (got ${JSON.stringify(v.aspectRatio)}); fps must be 24, 25, 30, or 60.`);
+ requireOk(['9:16','16:9','1:1'].includes(v.aspectRatio)&&[24,25,30,60].includes(v.fps??60),`INVALID_FORMAT — aspectRatio must be 9:16, 16:9, or 1:1 (got ${JSON.stringify(v.aspectRatio)}); fps must be 24, 25, 30, or 60.`);
  requireOk(optionalText(v.style,4000),`INVALID_STYLE — style must be a string <= 4000 chars (got length ${typeof v.style==='string'?v.style.length:typeof v.style}).`);
  requireOk(optionalText(v.mediumLock,1000),`INVALID_MEDIUM_LOCK — mediumLock must be a string <= 1000 chars.`);
  requireOk(optionalStringArray(v.hardConstraints,32,1000),`INVALID_HARD_CONSTRAINTS — hardConstraints must be an array(0..32) of non-empty strings <= 1000 chars.`);
@@ -106,6 +109,8 @@ export function parseVideoIntent(input:unknown):Intent{
  requireOk(normTier===undefined||['SERVICE_TIER_ENTRY','SERVICE_TIER_INTERMEDIATE','SERVICE_TIER_ADVANCED'].includes(normTier),`INVALID_SERVICE_TIER — got ${JSON.stringify(v.serviceTier)}.`);
  const normQuality=absent(v.qualityTarget)?undefined:v.qualityTarget;
  requireOk(normQuality===undefined||['draft','standard','master'].includes(normQuality),`INVALID_QUALITY_TARGET — qualityTarget must be draft, standard, or master (got ${JSON.stringify(v.qualityTarget)}).`);
+ requireOk(v.enhancePrompts===undefined||v.enhancePrompts===null||typeof v.enhancePrompts==='boolean',`INVALID_ENHANCE_PROMPTS — enhancePrompts must be boolean.`);
+ requireOk(optionalText(v.enhanceStyle,80),`INVALID_ENHANCE_STYLE — enhanceStyle must be a string <= 80 chars.`);
  requireOk(Array.isArray(v.entities)&&v.entities.length<=12&&Array.isArray(v.shots)&&v.shots.length>0&&v.shots.length<=24,`INVALID_ENTITIES_OR_SHOTS — entities must be array(0..12) and shots must be array(1..24).`);
  const ids=new Set<string>(), shotIds=new Set<string>();
  for(const [idx,e] of v.entities.entries()){
@@ -153,6 +158,7 @@ export function parseVideoIntent(input:unknown):Intent{
   requireOk(optionalStringArray(s.hardConstraints,24,1000),`INVALID_SHOT_HARD_CONSTRAINTS — shots[${i}].hardConstraints must be an array(0..24) of non-empty strings <= 1000 chars.`);
   requireOk(optionalRecordArray(s.atomicActions,24),`INVALID_SHOT_ATOMIC_ACTIONS — shots[${i}].atomicActions must be an array(0..24) of action objects.`);
   requireOk(optionalLedger(s.objectLedger,48),`INVALID_SHOT_OBJECT_LEDGER — shots[${i}].objectLedger must be an object or array(0..48) of ledger entry objects.`);
+ requireOk(s.enhancePrompt===undefined||s.enhancePrompt===null||typeof s.enhancePrompt==='boolean',`INVALID_SHOT_ENHANCE_PROMPT — shots[${i}].enhancePrompt must be boolean.`);
   const normRole=absent(s.promptRole)?undefined:s.promptRole;
   requireOk(normRole===undefined||ALLOWED_PROMPT_ROLES.includes(normRole),`INVALID_SHOT_PROMPT_ROLE — shots[${i}].promptRole=${JSON.stringify(s.promptRole)} must be one of [${ALLOWED_PROMPT_ROLES.join(', ')}].`);
   const normStrategy=normalizeShotStrategy(s.strategy,s.boundary);
@@ -169,7 +175,7 @@ export function parseVideoIntent(input:unknown):Intent{
  const shotSum=v.shots.reduce((a,s)=>a+s.durationSeconds,0);
  requireOk(Math.abs(shotSum-cross*overlap-v.durationSeconds)<0.01,`TIMELINE_DURATION_MISMATCH — shots.durationSeconds=[${v.shots.map(s=>s.durationSeconds).join(', ')}], sum=${shotSum}s, crossfadeOverlap=${cross*overlap}s, computed total=${shotSum-cross*overlap}s, declared total=${v.durationSeconds}s. Preserve any user-requested duration: reallocate or split shots within physical action timing limits; otherwise set durationSeconds to the computed total. Do not silently shorten required actions.`);
  // Null/blank means no attached reference; never coerce an actual ID or bypass receipt validation.
- const {style,genreId,mediumLock,hardConstraints,atomicActions,objectLedger,serviceTier:_st,qualityTarget:_qt,...base}=v;
+ const {style,genreId,mediumLock,hardConstraints,atomicActions,objectLedger,enhancePrompts,enhanceStyle,serviceTier:_st,qualityTarget:_qt,...base}=v;
  void _st; void _qt;
  const cleanIntentHard=Array.isArray(hardConstraints)?hardConstraints.map(c=>c.trim()).filter(Boolean):undefined;
  return {
@@ -182,6 +188,8 @@ export function parseVideoIntent(input:unknown):Intent{
   ...(objectLedger!==undefined&&objectLedger!==null?{objectLedger}:{}),
   ...(normTier?{serviceTier:normTier}:{}),
   ...(normQuality?{qualityTarget:normQuality}:{}),
+  ...(typeof enhancePrompts==='boolean'?{enhancePrompts}:{}),
+  ...(!absent(enhanceStyle)?{enhanceStyle:enhanceStyle!.trim()}:{}),
   entities:v.entities.map(e=>{
    const {voice,dna,anchorMode,referenceNodeId,...rest}=e;
    const cleanDna=record(dna)?Object.fromEntries(ALLOWED_DNA_KEYS.map(k=>[k,typeof dna[k]==='string'?dna[k]!.trim():'']).filter(([,val])=>Boolean(val))) as EntityDna:undefined;
@@ -190,7 +198,7 @@ export function parseVideoIntent(input:unknown):Intent{
   }),
   shots:v.shots.map(s=>{
    const rawShot=s as Shot&{visualStart?:string;visualEnd?:string};
-   const {camera,lighting,environment,spatial,initialContainment,dialogue,speakerIds,audio,startFrame,endFrame,visualStart,visualEnd,strategy,promptRole,mediumLock:shotMediumLock,hardConstraints:shotHard,atomicActions:shotActions,objectLedger:shotLedger,...rest}=rawShot;
+   const {camera,lighting,environment,spatial,initialContainment,dialogue,speakerIds,audio,startFrame,endFrame,visualStart,visualEnd,strategy,promptRole,mediumLock:shotMediumLock,hardConstraints:shotHard,atomicActions:shotActions,objectLedger:shotLedger,enhancePrompt,...rest}=rawShot;
    const effStart=!absent(startFrame)?startFrame:(!absent(visualStart)?visualStart:undefined);
    const effEnd=!absent(endFrame)?endFrame:(!absent(visualEnd)?visualEnd:undefined);
    const st=normalizeShotStrategy(strategy,s.boundary) as Shot['strategy']|undefined;
@@ -214,6 +222,7 @@ export function parseVideoIntent(input:unknown):Intent{
     ...(cleanShotHard?.length?{hardConstraints:cleanShotHard}:{}),
     ...(Array.isArray(shotActions)&&shotActions.length?{atomicActions:shotActions}:{}),
     ...(shotLedger!==undefined&&shotLedger!==null?{objectLedger:shotLedger}:{}),
+    ...(typeof enhancePrompt==='boolean'?{enhancePrompt}:{}),
    };
   }),
  };

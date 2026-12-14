@@ -124,11 +124,3 @@ export function raceWithSignal<T>(promise: Promise<T>, signal?: AbortSignal): Pr
       });
   });
 }
-
-export function whenAborted(signal?: AbortSignal): Promise<never> {
-  if (!signal) return new Promise(() => {});
-  if (signal.aborted) return Promise.reject(cancelledError());
-  return new Promise((_, reject) => {
-    signal.addEventListener('abort', () => reject(cancelledError()), { once: true });
-  });
-}

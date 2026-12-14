@@ -6,13 +6,6 @@ import { validateWorkflowGraph } from '../../src/ui/studio/studioGraphValidation
 const get = (id: string) => BUILTIN_TEMPLATES.find(t => t.id === id)!;
 
 describe('Practical template production contracts', () => {
-  it('selects from a real IMAGE_LIST batch and never auto-downloads', () => {
-    const t = get('tpl-pro-image-batch-select');
-    expect(t.nodes.find(n => n.data.kind === 't2i')?.data.config.batchCount).toBe('2');
-    expect(t.edges.find(e => e.target === 'ibs-select')).toMatchObject({sourceHandle:'images',targetHandle:'images'});
-    expect(t.nodes.find(n => n.data.kind === 'download')?.data.config.autoDownload).toBe('false');
-  });
-
   it('uses two real image references with no start frame on Reference Video', () => {
     const t = get('tpl-pro-reference-scene');
     expect(t.edges.filter(e => e.target === 'rfs-v' && e.targetHandle === 'references')).toHaveLength(2);

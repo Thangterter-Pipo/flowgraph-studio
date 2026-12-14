@@ -138,17 +138,6 @@ export function randomPauseMs(
   return lo + Math.floor(clamped * (hi - lo + 1));
 }
 
-export async function ensureDebuggerAttached(target: chrome.debugger.Debuggee): Promise<boolean> {
-  try {
-    await chrome.debugger.attach(target, '1.3');
-    return true;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (/already attached/i.test(message)) return true;
-    return false;
-  }
-}
-
 /**
  * Single CDP left-click helper for every automation path. The brief hold between
  * press and release is required — Flow's Angular app ignores zero-duration

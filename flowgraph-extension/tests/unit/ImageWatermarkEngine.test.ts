@@ -201,6 +201,84 @@ describe('Smart client-side image watermark removal engine', () => {
     expect(afterMae).toBeLessThan(4.5);
   });
 
+  it('detects and restores compact ~18px sparkles on 512x288 (=s512) wet-asphalt curved reflections without false positives', async () => {
+    const W = 512;
+    const H = 288;
+    // Nonlinear bright curved wet-road puddle crossing behind the star corner (depresses linear spatialNcc)
+    const wetAsphalt = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = (y * W + x) * 4;
+        const puddle =
+          95 * Math.exp(-(((y - 238) ** 2) / 36)) * (0.45 + 0.55 * Math.sin(x * 0.045)) +
+          70 * Math.exp(-(((x - 468) ** 2) / 110) - (((y - 246) ** 2) / 28));
+        const ripple = Math.sin(y * 0.55 + x * 0.06) * 14 + Math.cos(y * 0.23 - x * 0.03) * 10;
+        wetAsphalt[idx] = Math.max(0, Math.min(255, Math.round(42 + ripple + puddle * 0.8)));
+        wetAsphalt[idx + 1] = Math.max(0, Math.min(255, Math.round(50 + ripple + puddle * 0.95)));
+        wetAsphalt[idx + 2] = Math.max(0, Math.min(255, Math.round(62 + ripple + puddle)));
+        wetAsphalt[idx + 3] = 255;
+      }
+    }
+
+    // Negative control: curved puddle reflection without sparkle must fail closed
+    const cleanRes = await removeGeminiImageWatermark({ width: W, height: H, data: wetAsphalt });
+    expect(cleanRes.meta.applied).toBe(false);
+
+    // Positive: 18px Banana 2 star at ~37x39 margin (exact =s512 Flow thumbnail geometry)
+    const engine = await createWatermarkEngine();
+    const getMap = engine.getAlphaMap.bind(engine) as (k: number | string) => Promise<Float32Array>;
+    const alpha2026 = await getMap('96-20260520');
+    const marked = compositeStarWatermark(wetAsphalt, W, H, alpha2026, 96, 18, 37, 39, 0.38);
+
+    const res = await removeGeminiImageWatermark({ width: W, height: H, data: marked });
+    expect(res.meta.applied).toBe(true);
+    expect(res.meta.engine).toBe('psf-subpixel-v2');
+    expect(res.meta.detection).toBeDefined();
+    expect(res.meta.detection!.gradientNcc).toBeGreaterThan(0.75);
+
+    const afterMae = regionMae(res.imageData.data, wetAsphalt, W, W - 62, H - 64, 28, 28);
+    expect(afterMae).toBeLessThan(4.5);
+
+    // Second pass on already-cleaned image must stay idempotent (fail closed)
+    const secondPass = await removeGeminiImageWatermark(res.imageData);
+    expect(secondPass.meta.applied).toBe(false);
+  });
+
+  it('detects and restores 4K (3840x2160) large-margin (~140px) Banana 2 sparkles', async () => {
+    const W = 3840;
+    const H = 2160;
+    const clean = new Uint8ClampedArray(W * H * 4);
+    // Fill bottom-right 850x850 corner with textured background (fast allocation for 4K unit test)
+    for (let y = H - 850; y < H; y++) {
+      for (let x = W - 850; x < W; x++) {
+        const idx = (y * W + x) * 4;
+        const wave = Math.sin(x * 0.05 + y * 0.03) * 14 + Math.cos(y * 0.09) * 10;
+        clean[idx] = Math.max(0, Math.min(255, Math.round(58 + wave)));
+        clean[idx + 1] = Math.max(0, Math.min(255, Math.round(52 + wave * 0.9)));
+        clean[idx + 2] = Math.max(0, Math.min(255, Math.round(48 + wave * 0.8)));
+        clean[idx + 3] = 255;
+      }
+    }
+
+    const cleanRes = await removeGeminiImageWatermark({ width: W, height: H, data: clean });
+    expect(cleanRes.meta.applied).toBe(false);
+
+    const engine = await createWatermarkEngine();
+    const getMap = engine.getAlphaMap.bind(engine) as (k: number | string) => Promise<Float32Array>;
+    const alpha36V2 = await getMap('36-v2');
+    const marked = compositeStarWatermark(clean, W, H, alpha36V2, 36, 140, 276, 284, 0.30);
+
+    const res = await removeGeminiImageWatermark({ width: W, height: H, data: marked });
+    expect(res.meta.applied).toBe(true);
+    expect(res.meta.engine).toBe('psf-subpixel-v2');
+    expect(res.meta.detection).toBeDefined();
+    expect(res.meta.detection!.width).toBeGreaterThanOrEqual(132);
+    expect(res.meta.detection!.width).toBeLessThanOrEqual(148);
+
+    const afterMae = regionMae(res.imageData.data, clean, W, W - 430, H - 440, 160, 160);
+    expect(afterMae).toBeLessThan(3.5);
+  });
+
   it('fails closed and leaves clean or colored non-watermark corners completely untouched', async () => {
     const W = 320;
     const H = 240;

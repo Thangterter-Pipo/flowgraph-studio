@@ -32,7 +32,7 @@ import {
 } from './TemporalVisualQc';
 
 export const SHOT_KINDS = new Set(['t2v', 'i2v', 'reference', 'interpolation', 'extend']);
-export const IMAGE_QC_KINDS = new Set(['t2i', 'imageSelect', 'imageUpscale', 'videoLastFrame']);
+export const IMAGE_QC_KINDS = new Set(['t2i', 'imageUpscale', 'imageWatermarkRemove', 'videoLastFrame']);
 export const MAX_QC_BATCH = 4;
 
 export type QcSnapshot = {

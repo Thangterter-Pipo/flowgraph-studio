@@ -14,7 +14,6 @@ import {
   FileText,
   RotateCcw,
   Copy,
-  KeyRound,
 } from 'lucide-react';
 import {
   getLocalizedThemeDefinitions,
@@ -44,8 +43,7 @@ import {
 import { MASTER_TOOL_DEFS } from '../../agent/tools/masterTools';
 import { QC_REPAIR_TOOL_DEFS } from '../../agent/tools/qcRepairTools';
 import { BIBLE_TOOL_DEFS } from '../../agent/tools/bibleTools';
-import { GRAPH_TOOL_DEFS } from '../../agent/tools/graphTools';
-import { RENDER_TOOL_DEFS } from '../../agent/tools/renderTools';
+import { GRAPH_TOOL_DEFS, RENDER_TOOL_DEFS } from '../../agent/FlowGraphAgentTools';
 
 const DIRECTOR_TOOL_COUNT =
   MASTER_TOOL_DEFS.length +
@@ -955,7 +953,7 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                         }}
                         placeholder={
                           form.mcpAuthEnabled
-                            ? t('Nhập hoặc tạo ngẫu nhiên Token bảo mật…', 'Enter or generate a secure Token…')
+                            ? t('Dán MCP_AUTH_TOKEN từ file mcp-server/.env…', 'Paste MCP_AUTH_TOKEN from mcp-server/.env…')
                             : t('Tùy chọn khi tắt xác thực local', 'Optional when local auth is off')
                         }
                         aria-label="MCP Auth Token"
@@ -972,27 +970,6 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                       </button>
                     </div>
                     <div className="mcp-token-actions">
-                      <button
-                        type="button"
-                        className="fg-btn fg-btn-secondary"
-                        onClick={() => {
-                          const bytes = new Uint8Array(32);
-                          crypto.getRandomValues(bytes);
-                          const generated = `fgmcp_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
-                          const updated: FlowGraphSettings = {
-                            ...form,
-                            language: lang,
-                            mcpAuthToken: generated,
-                            mcpAuthEnabled: true,
-                          };
-                          setForm(updated);
-                          saveSettings(updated);
-                          onSave(updated);
-                        }}
-                      >
-                        <KeyRound size={14} aria-hidden="true" />
-                        {t('Tạo Token ngẫu nhiên', 'Generate random Token')}
-                      </button>
                       <button
                         type="button"
                         className="fg-btn fg-btn-secondary"
@@ -1019,9 +996,9 @@ export function SettingsModalDialog({ open, onClose, settings, onSave }: Setting
                     </div>
                     <span className="input-hint" style={{ lineHeight: 1.45, marginTop: 2 }}>
                       {lang === 'en' ? (
-                        <>Tokens are stored separately in <code>chrome.storage.local</code> and are never written to <code>localStorage</code> or chat logs.</>
+                        <>To change the token, edit <code>MCP_AUTH_TOKEN</code> manually in <code>mcp-server/.env</code>, restart the MCP Server, then paste it here. Tokens are stored separately in <code>chrome.storage.local</code> and never written to <code>localStorage</code> or chat logs.</>
                       ) : (
-                        <>Token được lưu riêng trong <code>chrome.storage.local</code> và không bao giờ ghi ra <code>localStorage</code> hoặc log khung chat.</>
+                        <>Để thay đổi Token, hãy chỉnh sửa thủ công <code>MCP_AUTH_TOKEN</code> trong file <code>mcp-server/.env</code>, khởi động lại MCP Server rồi dán vào đây. Token được lưu riêng trong <code>chrome.storage.local</code> và không bao giờ ghi ra <code>localStorage</code> hoặc log khung chat.</>
                       )}
                     </span>
                   </div>

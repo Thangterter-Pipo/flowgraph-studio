@@ -14,17 +14,13 @@ import {
   Layers,
   Download,
   Database,
-  UserCheck,
-  UserPlus,
   Users,
   Bot,
   Split,
   Clock,
   StickyNote,
-  Ban,
   Sliders,
   CheckCircle2,
-  Music,
 } from 'lucide-react';
 
 export type NodePresentationArchetype =
@@ -47,7 +43,7 @@ export interface NodePresentationSpec {
   defaultTone: 'purple' | 'blue' | 'green' | 'orange';
   isMediaHolder: boolean;
   isVideoMedia: boolean;
-  controls: Array<'model' | 'duration' | 'resolution' | 'aspectRatio' | 'batch' | 'style' | 'targetResolution' | 'delay' | 'transition' | 'fps'>;
+  controls: Array<'model' | 'duration' | 'resolution' | 'aspectRatio' | 'style' | 'targetResolution' | 'delay' | 'transition' | 'fps'>;
   width?: number;
   height?: number;
 }
@@ -94,16 +90,6 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
     isVideoMedia: true,
     controls: [],
   },
-  audioInput: {
-    kind: 'audioInput',
-    archetype: 'transform',
-    icon: Music,
-    category: 'INPUT',
-    defaultTone: 'purple',
-    isMediaHolder: false,
-    isVideoMedia: false,
-    controls: [],
-  },
   mediaInput: {
     kind: 'mediaInput',
     archetype: 'transform',
@@ -146,17 +132,7 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
     defaultTone: 'blue',
     isMediaHolder: true,
     isVideoMedia: false,
-    controls: ['model', 'aspectRatio', 'batch'],
-  },
-  imageSelect: {
-    kind: 'imageSelect',
-    archetype: 'utility',
-    icon: Layers,
-    category: 'IMAGE',
-    defaultTone: 'blue',
-    isMediaHolder: false,
-    isVideoMedia: false,
-    controls: [],
+    controls: ['model', 'aspectRatio'],
   },
   imageWatermarkRemove: {
     kind: 'imageWatermarkRemove', archetype: 'transform', icon: Crop,
@@ -172,16 +148,6 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
     isMediaHolder: true,
     isVideoMedia: false,
     controls: ['targetResolution'],
-  },
-  imageTransform: {
-    kind: 'imageTransform',
-    archetype: 'transform',
-    icon: Crop,
-    category: 'IMAGE',
-    defaultTone: 'blue',
-    isMediaHolder: true,
-    isVideoMedia: false,
-    controls: [],
   },
 
   // 4. VIDEO
@@ -272,16 +238,6 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
   },
 
   // 5. CHARACTER
-  characterAssign: {
-    kind: 'characterAssign',
-    archetype: 'character-card',
-    icon: UserCheck,
-    category: 'CHARACTER',
-    defaultTone: 'blue',
-    isMediaHolder: true,
-    isVideoMedia: false,
-    controls: [],
-  },
   likenessCheck: {
     kind: 'likenessCheck',
     archetype: 'logic',
@@ -348,17 +304,6 @@ export const NODE_PRESENTATION_SPECS: Record<string, NodePresentationSpec> = {
     isVideoMedia: false,
     controls: [],
     width: 220,
-  },
-  cancelGeneration: {
-    kind: 'cancelGeneration',
-    archetype: 'utility',
-    icon: Ban,
-    category: 'LOGIC',
-    defaultTone: 'orange',
-    isMediaHolder: false,
-    isVideoMedia: false,
-    controls: [],
-    width: 210,
   },
   storyboardSplit: {
     kind: 'storyboardSplit',

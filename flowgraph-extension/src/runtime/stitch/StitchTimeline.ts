@@ -118,7 +118,7 @@ export function* stitchFrames(
   durations: number[],
   config: Record<string, unknown>,
 ): Generator<StitchFrame> {
-  const fps = Number(config.fps ?? 30);
+  const fps = Number(config.fps ?? 60);
   if (![24, 25, 30, 60].includes(fps)) {
     invalidTimeline('Stitch fps must be one of 24, 25, 30 or 60.');
   }

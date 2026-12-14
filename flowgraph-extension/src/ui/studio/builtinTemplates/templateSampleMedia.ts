@@ -68,65 +68,6 @@ export const BUILTIN_TEMPLATE_SAMPLES: Partial<Record<string, TemplateSamplePack
       source: 'flowgraph-live-run',
     },
   },
-  'tpl-pro-image-batch-select': {
-    thumbnail: {
-      kind: 'image',
-      src: 'template-previews/tpl-pro-image-batch-select/thumb.webp',
-      alt: 'Ảnh biến thể ×2 · Bình gốm thủ công và cành khuynh diệp bên cửa sổ nắng (16:9)',
-      aspect: '16/9',
-    },
-    preview: {
-      kind: 'image',
-      src: 'template-previews/tpl-pro-image-batch-select/sample-output.webp',
-      alt: 'Đầu ra chọn từ Batch ×2 (1376×768)',
-      aspect: '16/9',
-    },
-    referenceAssets: [],
-    sampleOutput: {
-      kind: 'image',
-      src: 'template-previews/tpl-pro-image-batch-select/sample-output.webp',
-      alt: 'Đầu ra Ảnh biến thể ×2 (index 0, 1376×768)',
-      aspect: '16/9',
-    },
-    compare: {
-      mode: 'variants',
-      label: 'So sánh 2 biến thể từ cùng một Prompt',
-      items: [
-        {
-          role: 'variant',
-          label: 'Biến thể 0 (Đã chọn)',
-          resolution: '1376×768',
-          media: {
-            kind: 'image',
-            src: 'template-previews/tpl-pro-image-batch-select/sample-output.webp',
-            alt: 'Biến thể 0 · Bình gốm trên bàn gỗ sồi tròn có bát gia vị bên cửa sổ nắng',
-            aspect: '16/9',
-          },
-        },
-        {
-          role: 'variant',
-          label: 'Biến thể 1',
-          resolution: '1376×768',
-          media: {
-            kind: 'image',
-            src: 'template-previews/tpl-pro-image-batch-select/variant-1.webp',
-            alt: 'Biến thể 1 · Bình gốm tráng men hai tông đặt cạnh khung cửa sổ gỗ',
-            aspect: '16/9',
-          },
-        },
-      ],
-    },
-    metadata: {
-      models: ['Nano Banana Pro'],
-      durationSec: null,
-      aspectRatio: '16:9',
-      resolution: '1376×768',
-      creditsUsed: 0,
-      verifiedAt: '2026-12-06T11:19:09.735Z',
-      runId: 'd10bb769-5f1e-41ee-a897-24153a67e2df',
-      source: 'flowgraph-live-run',
-    },
-  },
   'tpl-pro-character-bible-sheet': {
     thumbnail: {
       kind: 'image',

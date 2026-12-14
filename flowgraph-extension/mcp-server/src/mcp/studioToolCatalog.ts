@@ -294,6 +294,15 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
     },
     serviceTier: { type: 'string', enum: ['SERVICE_TIER_ENTRY', 'SERVICE_TIER_INTERMEDIATE', 'SERVICE_TIER_ADVANCED'] },
     qualityTarget: { type: 'string', enum: ['draft', 'standard', 'master'] },
+    enhancePrompts: {
+      type: 'boolean',
+      description: 'When true, inserts a Gemini Enhance (kind="gemini") node between each shot Prompt and its video node (Prompt -> Gemini Enhance -> Video). Use when the user asks to enhance prompts with Gemini Enhance.',
+    },
+    enhanceStyle: {
+      type: 'string',
+      maxLength: 80,
+      description: 'Optional style preset for Gemini Enhance nodes (e.g., "Cinematic", "Anime", "Commercial", "Documentary"; default "Cinematic").',
+    },
     atomicActions: {
       type: 'array',
       maxItems: 64,
@@ -389,6 +398,7 @@ export const VIDEO_INTENT_JSON_SCHEMA: JsonSchemaNode = {
             description: 'Optional compiled prompt role override.',
           },
           mediumLock: { type: 'string', maxLength: 200, description: 'Optional shot-level visual medium lock.' },
+          enhancePrompt: { type: 'boolean', description: 'Optional per-shot override to insert a Gemini Enhance node between this shot prompt and its video node.' },
           hardConstraints: {
             type: 'array',
             maxItems: 24,
@@ -975,7 +985,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     description: formatMcpDoc({
       what: 'Inspects sampled or dense temporal video/image frames of rendered nodes using the configured Vision model (up to 4 nodes per call).',
       when: 'Call when visual quality inspection is requested on rendered clips or Stage-1 keyframes.',
-      params: 'Optional nodeIds[] filter, limit (integer 1..4), fresh (boolean to force rescan), qcLevel (integer 1..5 temporal QC depth), includeImages (boolean to inspect t2i/imageSelect/imageUpscale/videoLastFrame nodes).',
+      params: 'Optional nodeIds[] filter, limit (integer 1..4), fresh (boolean to force rescan), qcLevel (integer 1..5 temporal QC depth), includeImages (boolean to inspect t2i/imageUpscale/videoLastFrame nodes).',
       returns: 'JSON vision review findings, temporal QC summary, and remaining QC turn budget.',
     }),
     annotations: { readOnlyHint: false, openWorldHint: true },
@@ -993,7 +1003,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
         },
         includeImages: {
           type: 'boolean',
-          description: 'Include rendered Stage-1/intermediate image nodes (t2i, imageSelect, imageUpscale, videoLastFrame) in QC.',
+          description: 'Include rendered Stage-1/intermediate image nodes (t2i, imageUpscale, videoLastFrame) in QC.',
         },
       },
       additionalProperties: false,
@@ -1238,7 +1248,7 @@ export const STUDIO_TOOL_CATALOG: readonly StudioCatalogEntry[] = [
     title: 'Apply Workflow Template',
     category: 'bible',
     description: formatMcpDoc({
-      what: 'Instantiates a built-in or custom workflow template onto the live Canvas while preserving its exact verified Google Flow topology (including Storyboard Split, Image/Video Upscale, Select Image, and Watermark Remove nodes).',
+      what: 'Instantiates a built-in or custom workflow template onto the live Canvas while preserving its exact verified Google Flow topology (including Storyboard Split, Image/Video Upscale, and Watermark Remove nodes).',
       when: 'Call when the user chooses or mentions (@templateId) a template to load or remix on Canvas instead of rebuilding a different graph from scratch.',
       params: 'templateId (string, required), optional mode (replace|append, default replace), optional variables (object of string values for {tokens}/tỷ_lệ/thời_lượng), optional promptOverrides (object mapping template prompt nodeId -> new prompt text).',
       returns: 'JSON apply receipt with applied nodeIds, mode, and validation report.',

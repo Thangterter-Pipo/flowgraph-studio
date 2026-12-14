@@ -173,4 +173,17 @@ describe('DirectorWorkflowArchitect — captured Chrome regression',()=>{
   expect(b.errors.some((e:any)=>e.code==='MISSING_REQUIRED_INPUT')).toBe(true);
   expect(s.mutate).not.toHaveBeenCalled();
  });
+ it('compiles Prompt -> Gemini Enhance -> Video natively when intent.enhancePrompts=true',async()=>{
+  const s=setup();
+  const plan=await s.runner.executeTool('plan_video_workflow',{intent:{...fixture.intent,enhancePrompts:true,enhanceStyle:'Cinematic'},autoBuild:true,buildMode:'replace'});
+  expect(plan.success,JSON.stringify(plan)).toBe(true);
+  expect(plan.autoBuilt).toBe(true);
+  const geminiNodes=s.nodes.filter(n=>n.data.kind==='gemini');
+  expect(geminiNodes).toHaveLength(fixture.intent.shots.length);
+  for(const g of geminiNodes){
+   expect(s.edges.some(e=>e.target===g.id && e.targetHandle==='prompt')).toBe(true);
+   expect(s.edges.some(e=>e.source===g.id && e.sourceHandle==='enhancedPrompt' && e.targetHandle==='prompt')).toBe(true);
+  }
+  expect((await s.runner.executeTool('validate_graph',{})).valid).toBe(true);
+ });
 });

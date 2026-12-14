@@ -79,7 +79,6 @@ describe('Node compatibility matrix (all 21 runtime node kinds)', () => {
   it('allows Flow-generated image sources into imageUpscale', () => {
     const allowedSources: Array<{ kind: string; config?: Record<string, string> }> = [
       { kind: 't2i' },
-      { kind: 'imageSelect' },
       { kind: 'imageInput', config: { mediaId: 'flow-img-uuid-456' } },
     ];
     for (const src of allowedSources) {
@@ -91,7 +90,6 @@ describe('Node compatibility matrix (all 21 runtime node kinds)', () => {
   it('requires Image Upscale (4K) before storyboardSplit when sourced from T2I', () => {
     expect(checkNodeConnectionSemantics({ kind: 't2i' }, { kind: 'storyboardSplit' }).compatible).toBe(false);
     expect(checkNodeConnectionSemantics({ kind: 't2i' }, { kind: 'storyboardSplit' }).code).toBe('STORYBOARD_REQUIRES_UPSCALE');
-    expect(checkNodeConnectionSemantics({ kind: 'imageSelect' }, { kind: 'storyboardSplit' }).compatible).toBe(false);
     expect(checkNodeConnectionSemantics({ kind: 'imageUpscale', config: { targetResolution: '4K' } }, { kind: 'storyboardSplit' }).compatible).toBe(true);
   });
 

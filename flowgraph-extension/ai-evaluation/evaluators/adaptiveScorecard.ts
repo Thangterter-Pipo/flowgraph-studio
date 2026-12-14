@@ -17,7 +17,7 @@ import {
   type AdaptiveScorecardInput,
   type EvaluatedDimensionEntry,
   type AdaptiveScorecardReport,
-} from '../../src/agent/evaluation/AdaptiveQualityScorecard';
+} from './AdaptiveQualityScorecard';
 import { check } from './score';
 import type { Check, Dimension } from '../types';
 

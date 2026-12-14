@@ -57,17 +57,9 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('images', 'Images', 'IMAGE_LIST', 'Danh sách ảnh x2–x4', { required: false }),
     ],
   },
-  imageSelect: {
-    inputs: [p('images', 'Images', 'IMAGE_LIST', 'Danh sách ảnh', { required: true })],
-    outputs: [p('image', 'Image', 'IMAGE', 'Ảnh được chọn')],
-  },
   uploadImage: {
     inputs: [p('file', 'File', 'FILE', 'File máy', { required: true, connectable: false, configKey: 'mediaId' })],
     outputs: [p('image', 'Image', 'IMAGE', 'Ảnh tải lên')],
-  },
-  imageTransform: {
-    inputs: [p('image', 'Image', 'IMAGE', 'Ảnh gốc', { required: true })],
-    outputs: [p('image', 'Image', 'IMAGE', 'Ảnh biến đổi')],
   },
   imageWatermarkRemove: {
     inputs: [p('image', 'Ảnh gốc', 'IMAGE', 'Ảnh Gemini cần làm sạch', { required: true })],
@@ -156,10 +148,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
       p('shot9', 'Shot 9', 'IMAGE', 'Cảnh 9 kết thúc', { required: false }),
     ],
   },
-  cancelGeneration: {
-    inputs: [p('media', 'Task', 'MEDIA', 'Tác vụ đang chạy', { required: true })],
-    outputs: [p('canceled', 'Canceled', 'BOOLEAN', 'Đã hủy')],
-  },
   likenessCheck: {
     inputs: [],
     outputs: [p('eligible', 'Eligible', 'BOOLEAN', 'Đủ likeness')],
@@ -167,13 +155,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
   likenessList: {
     inputs: [],
     outputs: [p('characters', 'Chars', 'CHARACTER_LIST', 'Danh sách likeness')],
-  },
-  characterAssign: {
-    inputs: [
-      p('image', 'Image', 'IMAGE', 'Ảnh gán', { required: true }),
-      p('character', 'Char', 'CHARACTER', 'Nhân vật'),
-    ],
-    outputs: [p('character', 'Char', 'CHARACTER', 'Nhân vật đã gán')],
   },
   creationAgent: {
     inputs: [p('prompt', 'Prompt', 'PROMPT', 'Yêu cầu', { required: true })],
@@ -194,10 +175,6 @@ export const nodePortCatalog: Record<string, NodePortSpec> = {
   videoInput: {
     inputs: [],
     outputs: [p('video', 'Video', 'VIDEO', 'Nguồn video')],
-  },
-  audioInput: {
-    inputs: [],
-    outputs: [p('audio', 'Audio', 'AUDIO', 'Coming soon · audio runtime not verified', { connectable: false })],
   },
   condition: {
     inputs: [p('value', 'If', 'BOOLEAN', 'Điều kiện', { required: true })],
@@ -376,7 +353,7 @@ export function checkNodeConnectionSemantics(
   }
 
   if (target.kind === 'storyboardSplit') {
-    if (source.kind === 't2i' || source.kind === 'imageSelect') {
+    if (source.kind === 't2i') {
       return {
         compatible: false,
         code: 'STORYBOARD_REQUIRES_UPSCALE',
@@ -429,7 +406,7 @@ export function checkTransitiveStoryboardUpscale(
     visited.add(curId);
     const node = nodesById.get(curId);
     if (!node) continue;
-    if (node.kind === 't2i' || node.kind === 'imageSelect') {
+    if (node.kind === 't2i') {
       return {
         compatible: false,
         code: 'STORYBOARD_REQUIRES_UPSCALE',

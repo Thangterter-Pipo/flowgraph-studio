@@ -359,7 +359,7 @@ function extensionForBlob(mediaType: 'IMAGE' | 'VIDEO', mimeType?: string): stri
 function categoryForNode(node: FlowNode): ProjectMediaCategory {
   if (node.data.kind === 'videoConcat') return 'master';
   if (node.data.result?.type === 'image') return 'keyframes';
-  if (['t2i', 'imageInput', 'uploadImage', 'imageUpscale', 'imageTransform', 'imageWatermarkRemove', 'imageSelect'].includes(node.data.kind)) {
+  if (['t2i', 'imageInput', 'uploadImage', 'imageUpscale', 'imageWatermarkRemove'].includes(node.data.kind)) {
     return 'keyframes';
   }
   return 'scenes';
@@ -440,9 +440,7 @@ const IMAGE_NODE_KINDS = new Set([
   'imageInput',
   'uploadImage',
   'imageUpscale',
-  'imageTransform',
   'imageWatermarkRemove',
-  'imageSelect',
 ]);
 
 const VIDEO_NODE_KINDS = new Set([
@@ -848,7 +846,7 @@ export async function applyBundleForTargetProject(args: {
 
     // 2. Stage completed/source images into local-handoff- ImageInput (auto-uploads once to Account B)
     const feedsImageSelectBatch = rawEdges.some(
-      (e) => e.source === node.id && (e.sourceHandle === 'images' || byId.get(e.target)?.data.kind === 'imageSelect'),
+      (e) => e.source === node.id && e.sourceHandle === 'images',
     );
     if (IMAGE_NODE_KINDS.has(node.data.kind) && asset.category === 'keyframes' && !feedsImageSelectBatch) {
       const blob = ensureTypedBlob(await readAssetBlob(asset), 'image/', asset.mimeType);

@@ -955,7 +955,6 @@ html[data-theme="modern-minimal-light"] .note-text-area {
 .flow-card-stitch.condition,
 .flow-card-stitch.delay,
 .flow-card-stitch.note,
-.flow-card-stitch.cancelGeneration,
 .flow-card-stitch.likenessCheck,
 .flow-card-stitch.likenessList {
   width: 205px;
@@ -964,8 +963,7 @@ html[data-theme="modern-minimal-light"] .note-text-area {
 
 .flow-card-stitch.condition .flow-card-body,
 .flow-card-stitch.delay .flow-card-body,
-.flow-card-stitch.note .flow-card-body,
-.flow-card-stitch.cancelGeneration .flow-card-body {
+.flow-card-stitch.note .flow-card-body {
   padding: 8px 10px;
   font-size: 11px;
 }

@@ -156,7 +156,7 @@ export async function renderOfflineStitch(sources: string[], config: Record<stri
   };
   try {
     check();
-    const fps = Number(config.fps ?? 30);
+    const fps = Number(config.fps ?? 60);
     if (!sources.length || sources.length > 32 || sources.some(s => typeof s !== 'string' || !s.trim()) || ![24, 25, 30, 60].includes(fps)) {
       throw new RuntimeError('INVALID_INPUT', 'Invalid Offline Stitch sources or frame rate.');
     }

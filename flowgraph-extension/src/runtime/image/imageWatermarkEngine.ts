@@ -110,7 +110,7 @@ interface RefinedFit {
 }
 
 const COARSE_GRID = 12;
-const COARSE_SIZES = [16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64, 72, 84, 96, 112] as const;
+const COARSE_SIZES = [14, 16, 18, 20, 22, 24, 28, 32, 36, 42, 48, 56, 64, 72, 84, 96, 112, 128, 144, 160, 184] as const;
 const PSF_SIGMAS = [0, 0.3, 0.5, 0.7, 1.0] as const;
 const EPS = 1e-8;
 
@@ -550,9 +550,9 @@ function evaluateCandidateBox(
   const rawMask = new Float32Array(bw * bh);
   sampleTemplateIntoBox(tmpl, cx, cy, sx, sy, bx0, by0, bw, bh, rawMask);
   const mask = psfSigma > 0.01 ? gaussianBlur2D(rawMask, bw, bh, psfSigma) : rawMask;
-  // Keep 1px crisp finite-difference step for <=83px stars (1K/crops) and 2px for 2K+ stars
-  // so real 1-2px watermark edges separate cleanly from soft natural background gradients.
-  const gStep = Math.max(1, Math.min(2, Math.round(Math.min(sx, sy) / 56)));
+  // Keep 1px crisp finite-difference step for <=83px stars (1K/crops), 2px for 2K,
+  // and 3px for 4K stars so real watermark edges separate cleanly from soft background gradients.
+  const gStep = Math.max(1, Math.min(3, Math.round(Math.min(sx, sy) / 56)));
   const inv2Step = 0.5 / gStep;
   const { gx: tx, gy: ty } = computeCentralGradients(mask, bw, bh, gStep);
 
@@ -730,8 +730,9 @@ function evaluateCandidateBox(
     spatialNcc = ncc(delta, mask);
     if (denPlane > EPS) {
       const gainPlane = numPlane / denPlane;
-      // Blend plane gain gently when consistent with directional gain
-      if (gainPlane >= 0.10 && gainPlane <= 0.80 && Math.abs(gainPlane - gainGrad) <= 0.16) {
+      // Blend plane gain gently only when the background genuinely fits a linear plane;
+      // on nonlinear reflections (wet roads, specular glare), pure directional gain stays unbiased.
+      if (spatialNcc >= 0.50 && gainPlane >= 0.10 && gainPlane <= 0.80 && Math.abs(gainPlane - gainGrad) <= 0.16) {
         gain = gainGrad * 0.7 + gainPlane * 0.3;
       }
     }
@@ -842,6 +843,7 @@ function findCoarseSparklePeaks(
   roiW: number,
   roiH: number,
   templates: NormalizedTemplate[],
+  minAllowedSize = 14,
 ): CoarsePeak[] {
   const sat = buildIntegralImage(roiGray, roiW, roiH);
   const satStride = roiW + 1;
@@ -851,7 +853,7 @@ function findCoarseSparklePeaks(
   const candidates: CoarsePeak[] = [];
 
   for (const size of COARSE_SIZES) {
-    if (size > Math.min(roiW, roiH) - 10) continue;
+    if (size < minAllowedSize || size > Math.min(roiW, roiH) - 10) continue;
     const half = size * 0.5;
     const step = Math.max(2, Math.round(size * 0.09));
     const maxMarginX = Math.min(roiW - size - 4, Math.max(260, Math.round(size * 5.0)));
@@ -955,13 +957,14 @@ function findCoarseSparklePeaks(
   }
 
   candidates.sort((a, b) => b.score - a.score);
-  // Keep top distinct spatial peaks across 4 scale bands (<32, 32..44, 45..68, >=72)
-  // deduplicated across templates so smaller ripples can never crowd out 48px/96px stars.
-  const bandCounts = [0, 0, 0, 0];
+  // Keep top distinct spatial peaks across 5 scale bands (<32, 32..44, 45..68, 69..111, >=112)
+  // deduplicated across templates so smaller ripples can never crowd out 48px/96px/4K stars.
+  const bandCounts = [0, 0, 0, 0, 0];
+  const bandCaps = [3, 2, 2, 2, 2];
   const peaks: CoarsePeak[] = [];
   for (const cand of candidates) {
-    const band = cand.size < 32 ? 0 : cand.size <= 44 ? 1 : cand.size <= 68 ? 2 : 3;
-    if (bandCounts[band] >= 2) continue;
+    const band = cand.size < 32 ? 0 : cand.size <= 44 ? 1 : cand.size <= 68 ? 2 : cand.size < 112 ? 3 : 4;
+    if (bandCounts[band] >= bandCaps[band]) continue;
     const duplicate = peaks.some(
       (p) =>
         Math.hypot(p.cx - cand.cx, p.cy - cand.cy) < Math.max(6, cand.size * 0.28) &&
@@ -970,7 +973,7 @@ function findCoarseSparklePeaks(
     if (!duplicate) {
       peaks.push(cand);
       bandCounts[band]++;
-      if (bandCounts[0] >= 2 && bandCounts[1] >= 2 && bandCounts[2] >= 2 && bandCounts[3] >= 2) break;
+      if (bandCounts.every((c, idx) => c >= bandCaps[idx])) break;
     }
   }
   return peaks;
@@ -1103,7 +1106,7 @@ function isVerifiedSparkleFit(
   hasRoiHint: boolean,
 ): fit is RefinedFit {
   if (!fit) return false;
-  if (fit.achromaticError > 0.32 || fit.dirCancelRatio < 0.70) {
+  if (fit.achromaticError > 0.32 || fit.dirCancelRatio < 0.60) {
     return false;
   }
   const combined = fit.vecGradNcc * 0.55 + fit.spatialNcc * 0.45;
@@ -1113,6 +1116,7 @@ function isVerifiedSparkleFit(
     fit.vecGradNcc >= 0.62 &&
     minAxis >= 0.42 &&
     fit.spatialNcc >= 0.36 &&
+    fit.dirCancelRatio >= 0.70 &&
     combined >= 0.56;
   // Resilient path when extreme horizontal/vertical scene stripes or glare (neon road, blinds, pillars)
   // partially depress one axis or raw spatialNcc while the orthogonal axis locks cleanly onto the star.
@@ -1123,7 +1127,16 @@ function isVerifiedSparkleFit(
     fit.spatialNcc >= 0.12 &&
     fit.dirCancelRatio >= 0.78 &&
     fit.achromaticError <= 0.22;
-  if (!passesStandard && !passesDirectionalStripe) {
+  // Resilient path when nonlinear reflective backgrounds (wet asphalt, puddles, bokeh) or compact
+  // thumbnails (512-768px) depress linear-plane spatialNcc, yet BOTH X and Y signed 4-pointed star
+  // contour gradients lock simultaneously with high achromatic fidelity.
+  const passesStrongContourLock =
+    fit.vecGradNcc >= 0.74 &&
+    minAxis >= 0.68 &&
+    fit.spatialNcc >= 0.08 &&
+    fit.dirCancelRatio >= 0.62 &&
+    fit.achromaticError <= 0.24;
+  if (!passesStandard && !passesDirectionalStripe && !passesStrongContourLock) {
     return false;
   }
   if (!hasRoiHint) {
@@ -1131,7 +1144,7 @@ function isVerifiedSparkleFit(
     // (>= 1.8% of min dimension) and stay anchored within ~4.5x logo size of bottom-right corner.
     const minSide = Math.min(fit.sx, fit.sy);
     const maxSide = Math.max(fit.sx, fit.sy);
-    if (minSide < Math.max(14, Math.min(fullWidth, fullHeight) * 0.018)) {
+    if (minSide < Math.max(13, Math.min(fullWidth, fullHeight) * 0.018)) {
       return false;
     }
     const marginR = fullWidth - (roiX + fit.cx + fit.sx * 0.5);
@@ -1155,10 +1168,15 @@ function isHighConfidenceSparkleFit(
   if (!isVerifiedSparkleFit(fit, fullWidth, fullHeight, roiX, roiY, hasRoiHint)) return false;
   const minAxis = Math.min(fit.xVecNcc, fit.yVecNcc);
   return (
-    fit.vecGradNcc >= 0.70 &&
-    minAxis >= 0.50 &&
-    fit.spatialNcc >= 0.44 &&
-    fit.dirCancelRatio >= 0.80
+    (fit.vecGradNcc >= 0.70 &&
+      minAxis >= 0.50 &&
+      fit.spatialNcc >= 0.44 &&
+      fit.dirCancelRatio >= 0.80) ||
+    (fit.vecGradNcc >= 0.78 &&
+      minAxis >= 0.72 &&
+      fit.spatialNcc >= 0.12 &&
+      fit.dirCancelRatio >= 0.68 &&
+      fit.achromaticError <= 0.22)
   );
 }
 
@@ -1242,8 +1260,8 @@ function isPilioResultClean(meta: WatermarkMeta): boolean {
 
 function computeDefaultCornerRoi(width: number, height: number): WatermarkRoiRect {
   const minDim = Math.min(width, height);
-  const roiW = Math.min(width, Math.max(160, Math.min(560, Math.round(minDim * 0.34))));
-  const roiH = Math.min(height, Math.max(160, Math.min(560, Math.round(minDim * 0.34))));
+  const roiW = Math.min(width, Math.max(160, Math.min(840, Math.round(minDim * 0.36))));
+  const roiH = Math.min(height, Math.max(160, Math.min(840, Math.round(minDim * 0.36))));
   return {
     x: Math.max(0, width - roiW),
     y: Math.max(0, height - roiH),
@@ -1309,7 +1327,8 @@ export async function removeGeminiImageWatermark(
     }
   }
   const templates = await getSparkleTemplates();
-  const peaks = findCoarseSparklePeaks(roiGray, rw, rh, templates);
+  const minCoarseSize = options.roiHint ? 14 : Math.max(14, Math.floor(Math.min(width, height) * 0.015));
+  const peaks = findCoarseSparklePeaks(roiGray, rw, rh, templates, minCoarseSize);
 
   const hasRoiHint = Boolean(options.roiHint);
   let bestFit: RefinedFit | null = null;

@@ -23,7 +23,6 @@ import { DownloadExecutor } from './DownloadExecutor';
 import { GeminiEnhanceExecutor } from './GeminiEnhanceExecutor';
 import { StoryboardSplitterExecutor } from './StoryboardSplitterExecutor';
 import { VideoLastFrameExecutor } from './VideoLastFrameExecutor';
-import { ImageCollectionSelectExecutor } from './ImageCollectionSelectExecutor';
 import { GatewayGeminiAdapter } from '../../adapters/gemini/GatewayGeminiAdapter';
 import { PollManager } from '../PollManager';
 
@@ -42,7 +41,6 @@ export const RUNTIME_SUPPORTED_KINDS: ReadonlySet<string> = new Set([
   'videoUpscale',
   'videoConcat',
   'videoLastFrame',
-  'imageSelect',
   'storyboardSplit',
   'mediaInput',
   'imageInput',
@@ -72,7 +70,6 @@ export function buildExecutors(adapter: GoogleFlowAdapter, poller?: PollManager)
     new VideoUpscaleExecutor({ adapter, poller }),
     new VideoConcatExecutor({ adapter }),
     new VideoLastFrameExecutor({ adapter }),
-    new ImageCollectionSelectExecutor(),
     new StoryboardSplitterExecutor({ adapter }),
     new MediaInputExecutor(),
     new UploadImageExecutor({ adapter }),
@@ -86,7 +83,5 @@ export function buildExecutors(adapter: GoogleFlowAdapter, poller?: PollManager)
 }
 
 export { RUNTIME_SUPPORTED_KINDS as supportedKinds };
-export { VideoConcatExecutor, VideoLastFrameExecutor };
-export { ImageUpscaleExecutor, VideoUpscaleExecutor, MediaInputExecutor, ImageInputExecutor, VideoInputExecutor, UploadImageExecutor, GeminiEnhanceExecutor, StoryboardSplitterExecutor };
 
 

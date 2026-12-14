@@ -166,9 +166,6 @@ export function executionScope(nodes: PlanNode[], edges: PlanEdge[]): Set<string
     .filter((node) => {
       if ((outdegree.get(node.id) ?? 0) !== 0) return false;
       if (PASSIVE_LEAF_KINDS.has(node.kind)) return false;
-      // imageSelect standing completely alone (no incoming batch) is a passive leaf,
-      // while a connected terminal `t2i(batch) -> imageSelect` is an active branch sink.
-      if (node.kind === 'imageSelect' && (incoming.get(node.id)?.length ?? 0) === 0) return false;
       return true;
     })
     .map((node) => node.id);

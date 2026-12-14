@@ -131,7 +131,7 @@ function queuedBatches(events: RuntimeEvent[]): string[][] {
 }
 
 describe('WorkflowRuntime', () => {
-  it('runs T2I x2 through an explicit image selector without collapsing the collection', async () => {
+  it('runs T2I x2 without collapsing the ordered image collection', async () => {
     const generate = vi.fn();
     const generateBatch = vi.fn(async () => [
       { mediaId: 'image-first', type: 'IMAGE' as const, projectId: PROJECT.projectId },
@@ -142,23 +142,17 @@ describe('WorkflowRuntime', () => {
       spec('prompt', 'prompt', { prompt: 'Two images' }),
       { ...spec('t2i', 'batch', { model: 'Nano Banana 2', usageKey: 'NARWHAL', batchCount: '2' }),
         outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }, { id: 'images', label: 'Images', type: 'IMAGE_LIST' as const }] },
-      { id: 'select', kind: 'imageSelect', config: { index: '1' },
-        inputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const, required: true }],
-        outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }] },
     ];
     const edges = [
       { id: 'prompt-batch', source: 'prompt', sourceHandle: 'prompt', target: 'batch', targetHandle: 'prompt' },
-      { id: 'batch-select', source: 'batch', sourceHandle: 'images', target: 'select', targetHandle: 'images' },
     ];
     const { events, emit } = collect();
     await runtime.run(nodes, edges, { workflowId: 'batch-select', activeProject: PROJECT, account: ACCOUNT, flow: FLOW }, emit);
     const batch = events.find((event) => event.type === 'node' && event.nodeId === 'batch' && event.state === 'success');
-    const selected = events.find((event) => event.type === 'node' && event.nodeId === 'select' && event.state === 'success');
     expect(batch).toMatchObject({ outputs: { images: [
       { value: { mediaId: 'image-first' } }, { value: { mediaId: 'image-second' } },
     ] } });
     expect(batch?.type === 'node' ? batch.result : undefined).toBeUndefined();
-    expect(selected).toMatchObject({ outputs: { image: { value: { mediaId: 'image-second' } } } });
     expect(generateBatch).toHaveBeenCalledOnce();
     expect(generate).not.toHaveBeenCalled();
   });
@@ -174,13 +168,9 @@ describe('WorkflowRuntime', () => {
       spec('prompt', 'prompt', { prompt: 'Two images' }),
       { ...spec('t2i', 'batch', { model: 'Nano Banana 2', usageKey: 'NARWHAL', batchCount }),
         outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }, { id: 'images', label: 'Images', type: 'IMAGE_LIST' as const }] },
-      { id: 'select', kind: 'imageSelect', config: { index: '1' },
-        inputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const, required: true }],
-        outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }] },
     ];
     const edges = [
       { id: 'prompt-batch', source: 'prompt', sourceHandle: 'prompt', target: 'batch', targetHandle: 'prompt' },
-      { id: 'batch-select', source: 'batch', sourceHandle: 'images', target: 'select', targetHandle: 'images' },
     ];
     const options = { workflowId: 'batch-cache', activeProject: PROJECT, account: ACCOUNT, flow: FLOW };
     await runtime.run(build('2'), edges, options, collect().emit);
@@ -195,36 +185,12 @@ describe('WorkflowRuntime', () => {
     if (!Array.isArray(images)) throw new Error('Expected cached image collection');
     expect(images.map((item) => (item.value as { mediaId: string }).mediaId)).toEqual(['image-1', 'image-2']);
     expect(JSON.stringify(images)).not.toContain('signed');
-    expect(second.events.find((event) => event.type === 'node' && event.nodeId === 'select' && event.state === 'success'))
-      .toMatchObject({ outputs: { image: { value: { mediaId: 'image-2' } } } });
 
     const third = collect();
     await runtime.run(build('3'), edges, options, third.emit);
     expect(generateBatch).toHaveBeenCalledTimes(2);
     expect(third.events.some((event) => event.type === 'node' && event.nodeId === 'batch' && event.cacheHit)).toBe(false);
     expect(generate).not.toHaveBeenCalled();
-  });
-
-  it('preserves an ordered image collection from a completed output across an edge', async () => {
-    const adapter = mockAdapter();
-    const runtime = new WorkflowRuntime(adapter);
-    const source = { ...spec('t2i', 'source', { model: 'Nano Banana 2', usageKey: 'NARWHAL', batchCount: '2', promptSource: 'Custom', customPrompt: 'Source' }),
-      inputs: [{ id: 'prompt', label: 'Prompt', type: 'PROMPT' as const, required: true, configKey: 'customPrompt' }],
-      outputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const }] };
-    const target = { id: 'target', kind: 'imageSelect', config: { index: '1' },
-      inputs: [{ id: 'images', label: 'Images', type: 'IMAGE_LIST' as const, required: true }],
-      outputs: [{ id: 'image', label: 'Image', type: 'IMAGE' as const }] };
-    const first = mediaValue({ provider: 'GOOGLE_FLOW', mediaId: 'first', type: 'IMAGE', projectId: PROJECT.projectId });
-    const second = mediaValue({ provider: 'GOOGLE_FLOW', mediaId: 'second', type: 'IMAGE', projectId: PROJECT.projectId });
-    const { events, emit } = collect();
-    await runtime.run([source, target], [{ id: 'refs', source: 'source', sourceHandle: 'images', target: 'target', targetHandle: 'images' }], {
-      workflowId: 'ordered-images', activeProject: PROJECT, account: ACCOUNT, flow: FLOW,
-      initialOutputs: new Map([['source', { images: [first, second] }]]), initialCompleted: new Set(['source']),
-    }, emit);
-    expect(events.find((event) => event.type === 'node' && event.nodeId === 'target' && event.state === 'success'))
-      .toMatchObject({ outputs: { image: { value: { mediaId: 'second' } } } });
-    expect(adapter.generate).not.toHaveBeenCalled();
-    expect(events.some((event) => event.type === 'run' && event.state === 'success')).toBe(true);
   });
 
   it('continues a partial run across persistence and restarts without reusing generated outputs', async () => {

@@ -93,15 +93,6 @@ const allPaletteSpecs: PaletteSpec[] = [
     },
   },
   {
-    kind: 'imageSelect',
-    title: 'Select Image',
-    subtitle: 'Choose one image from a batch',
-    tone: 'blue',
-    group: 'Image',
-    preview: 'image',
-    config: { index: '0' },
-  },
-  {
     kind: 'uploadImage',
     title: 'Upload Image',
     subtitle: 'Upload PNG/JPEG to Flow',
@@ -109,16 +100,6 @@ const allPaletteSpecs: PaletteSpec[] = [
     group: 'Image',
     preview: 'image',
     config: { source: 'Local File', inputFormat: 'PNG / JPEG', output: 'Image MediaRef' },
-  },
-  {
-    kind: 'imageTransform',
-    title: 'Image Transform',
-    subtitle: 'Crop / transform image',
-    tone: 'blue',
-    group: 'Image',
-    preview: 'image',
-    experimental: true,
-    config: { transform: 'Crop', aspectRatio: '16:9 (Landscape)', mediaSource: 'Input MediaRef' },
   },
   {
     kind: 'imageWatermarkRemove',
@@ -257,16 +238,7 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'green',
     group: 'Video',
     preview: 'video',
-    config: { transition: 'crossfade', transitionDuration: '0.5s', fps: '30' },
-  },
-  {
-    kind: 'cancelGeneration',
-    title: 'Cancel Generation',
-    subtitle: 'Attempt to cancel active media',
-    tone: 'orange',
-    group: 'Video',
-    experimental: true,
-    config: { mediaSource: 'Active MediaRef', behavior: 'Provider precondition applies' },
+    config: { transition: 'crossfade', transitionDuration: '0.5s', fps: '60' },
   },
   {
     kind: 'likenessCheck',
@@ -283,15 +255,6 @@ const allPaletteSpecs: PaletteSpec[] = [
     tone: 'purple',
     group: 'Character',
     config: { populateImage: 'Yes', output: 'Likeness List' },
-  },
-  {
-    kind: 'characterAssign',
-    title: 'Assign Character Image',
-    subtitle: 'Copy media into character slot',
-    tone: 'blue',
-    group: 'Character',
-    preview: 'image',
-    config: { characterId: 'Select Character', imageReferenceIndex: '1', mediaSource: 'Input MediaRef' },
   },
   {
     kind: 'creationAgent',
@@ -361,23 +324,13 @@ const allPaletteSpecs: PaletteSpec[] = [
     group: 'Utility',
     config: { note: 'Add workflow documentation here.' },
   },
-  {
-    kind: 'audioInput',
-    title: 'Audio Input',
-    subtitle: 'Coming soon · audio runtime not verified',
-    tone: 'orange',
-    group: 'Utility',
-    experimental: true,
-    paletteDisabled: true,
-    config: { mediaId: '', mediaType: 'AUDIO' },
-  },
 ];
 
 const runnableKinds = new Set(
   runtimeCapabilityMatrix.filter((row) => row.executor).map((row) => row.kind),
 );
 
-const HIDDEN_NEW_WORKFLOW_KINDS = new Set(['uploadImage', 'mediaInput', 'audioInput']);
+const HIDDEN_NEW_WORKFLOW_KINDS = new Set(['uploadImage', 'mediaInput']);
 
 export const palette: PaletteSpec[] = allPaletteSpecs.filter((spec) => {
   if (HIDDEN_NEW_WORKFLOW_KINDS.has(spec.kind)) return false;

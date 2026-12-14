@@ -184,7 +184,6 @@ function orderNodesForCapture(
     if (kind === 'download') return 20;
     if (downloadUpstreamIds.has(node.id)) return 21;
     if (kind === 'imageUpscale' || kind === 'imageWatermarkRemove') return 22;
-    if (kind === 'imageSelect') return 23;
     if (kind === 't2i' || kind === 'storyboardSplit') return 24;
     if (kind === 'videoLastFrame') return 25;
     if (kind === 'uploadImage' || kind === 'imageInput') return 26;
@@ -196,7 +195,6 @@ function orderNodesForCapture(
     if (kind === 'download') return 0;
     if (downloadUpstreamIds.has(node.id)) return 1;
     if (kind === 'imageUpscale' || kind === 'imageWatermarkRemove') return 2;
-    if (kind === 'imageSelect') return 3;
     if (kind === 't2i' || kind === 'storyboardSplit') return 4;
     if (kind === 'uploadImage' || kind === 'imageInput') return 5;
     return 10;

@@ -285,9 +285,6 @@ export function CompatibleNodesMenu({
       quickSpawnKinds.push({ kind: 't2v', label: 'Text to Video (Omni / Veo 3.1)', icon: Film });
       quickSpawnKinds.push({ kind: 'gemini', label: 'Gemini Enhance', icon: Sparkles });
     }
-    if (emitsTypes.has('IMAGE_LIST')) {
-      quickSpawnKinds.push({ kind: 'imageSelect', label: t('Chọn ảnh từ batch (Select Image)', 'Select Image from Batch'), icon: ImageIcon });
-    }
     if (emitsTypes.has('IMAGE')) {
       quickSpawnKinds.push({ kind: 'imageUpscale', label: 'Image Upscale (2K / 4K)', icon: Sparkles });
       quickSpawnKinds.push({ kind: 'storyboardSplit', label: t('Storyboard 9-Grid (Tách 9 cảnh)', 'Storyboard 9-Grid (Split 9 shots)'), icon: ImageIcon });

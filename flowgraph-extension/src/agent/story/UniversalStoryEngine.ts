@@ -1114,7 +1114,7 @@ export function compileStoryDnaToVideoIntent(
     genre: compiledGenre.slice(0, 96),
     durationSeconds,
     aspectRatio,
-    fps: options.fps ?? 24,
+    fps: options.fps ?? 60,
     ...(dna.presentation.visual_style ? { style: dna.presentation.visual_style.slice(0, 480) } : {}),
     ...(options.qualityTarget ? { qualityTarget: options.qualityTarget } : {}),
     entities,

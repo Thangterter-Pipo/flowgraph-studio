@@ -33,13 +33,13 @@ export type VisualQcReport = {
 /** Metadata-level quality gate. It is NOT a computer-vision inspection. */
 const MEDIA_NODE_KINDS = new Set([
   't2i','t2v','i2v','reference','interpolation','extend',
-  'imageUpscale','videoUpscale','videoConcat','videoWatermarkRemove','storyboardSplit',
+  'imageUpscale','videoUpscale','videoConcat','imageWatermarkRemove','videoWatermarkRemove','storyboardSplit',
   'imageInput','videoInput','mediaInput','uploadImage',
 ]);
 const EXPECTED_TYPE: Record<string,'image'|'video'> = {
   t2i:'image',t2v:'video',i2v:'video',reference:'video',
   interpolation:'video',extend:'video',imageUpscale:'image',
-  videoUpscale:'video',videoConcat:'video',videoWatermarkRemove:'video',imageInput:'image',
+  videoUpscale:'video',videoConcat:'video',imageWatermarkRemove:'image',videoWatermarkRemove:'video',imageInput:'image',
   videoInput:'video',uploadImage:'image',
 };
 const TOKEN_RE=/[\p{L}][\p{L}\p{N}_-]{2,}/gu;

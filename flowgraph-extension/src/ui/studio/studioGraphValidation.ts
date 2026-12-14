@@ -24,7 +24,6 @@ export const STUDIO_SUPPORTED_KINDS: ReadonlySet<string> = new Set([
   'videoUpscale',
   'videoConcat',
   'videoLastFrame',
-  'imageSelect',
   'storyboardSplit',
   'mediaInput',
   'imageInput',

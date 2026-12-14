@@ -267,22 +267,15 @@ describe('Template sample preview capture, showcase UI, and live-run contracts',
     expect(inspector.textContent).toContain('Nano Banana Pro');
     expect(inspector.textContent).toContain('Credits chưa xác minh');
     expect(inspector.textContent).not.toContain('Verified');
-
-    const batchTpl = BUILTIN_TEMPLATES.find((t) => t.id === 'tpl-pro-image-batch-select')!;
-    expect(batchTpl.sample?.metadata.source).toBe('flowgraph-live-run');
-    fireEvent.click(screen.getByRole('button', { name: batchTpl.title }));
-    expect(inspector.textContent).toContain('0 credits · Verified');
-    expect(inspector.textContent).toContain('Biến thể 0 (Đã chọn)');
-    expect(inspector.textContent).toContain('Biến thể 1');
   });
 
   it('validates all built-in templates with live-run sample packages on disk have valid byte budgets, zero orphan files, and honest empty states for uncaptured templates', () => {
     const publicDir = resolve(__dirname, '../../public');
-    expect(BUILTIN_TEMPLATES).toHaveLength(20);
+    expect(BUILTIN_TEMPLATES).toHaveLength(19);
     const referencedRelPaths = new Set<string>();
     const withSamples = BUILTIN_TEMPLATES.filter((tpl) => tpl.sample !== undefined);
     const withoutSamples = BUILTIN_TEMPLATES.filter((tpl) => tpl.sample === undefined);
-    expect(withSamples).toHaveLength(16);
+    expect(withSamples).toHaveLength(15);
     expect(withoutSamples.map((tpl) => tpl.id).sort()).toEqual([
       'tpl-pro-local-image-watermark-clean',
       'tpl-pro-local-video-watermark-clean',

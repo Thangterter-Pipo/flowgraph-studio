@@ -715,8 +715,8 @@ describe('Ponytail Slice C — MCP & Agent Security, Lifecycle, and Graph Integr
     };
     const runner = new FlowGraphAgentToolRunner(ctx);
 
-    // 1. toolAddNode rejects non-runnable kinds (delay, characterAssign, likenessCheck)
-    for (const nonRunnable of ['delay', 'characterAssign', 'likenessCheck']) {
+    // 1. toolAddNode rejects non-runnable kinds (delay, condition, likenessCheck)
+    for (const nonRunnable of ['delay', 'condition', 'likenessCheck']) {
       const res = await runner.executeTool('add_node', { kind: nonRunnable });
       expect(res).toMatchObject({ success: false, error: 'UNSUPPORTED_NODE_KIND' });
     }

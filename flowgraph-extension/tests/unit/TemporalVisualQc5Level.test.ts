@@ -578,9 +578,9 @@ describe('Section 15 — 5-Level Temporal Visual QC & CanvasAnomalyDetector', ()
     });
   });
 
-  describe('(d) AutonomousVisualQc image node inspection (t2i, videoLastFrame, imageSelect, imageUpscale)', () => {
+  describe('(d) AutonomousVisualQc image node inspection (t2i, videoLastFrame, imageUpscale)', () => {
     it('inspects t2i Start Keyframes and videoLastFrame image nodes instead of rejecting with QC_MEDIA_NOT_READY', async () => {
-      expect(IMAGE_QC_KINDS).toEqual(new Set(['t2i', 'imageSelect', 'imageUpscale', 'videoLastFrame']));
+      expect(IMAGE_QC_KINDS).toEqual(new Set(['t2i', 'imageUpscale', 'videoLastFrame']));
 
       const projectId = 'proj-image-qc';
       const p1 = node('p1', 'prompt', 0, 0, {

@@ -198,17 +198,114 @@ function harmonicFillRgbPatch(
       cnt++;
     }
   }
-  if (cnt > 0) {
-    const mr = sumR / cnt;
-    const mg = sumG / cnt;
-    const mb = sumB / cnt;
-    for (let i = 0; i < width * height; i++) {
-      if (mask[i]) {
-        const p = i * 3;
-        out[p] = mr;
-        out[p + 1] = mg;
-        out[p + 2] = mb;
+  // Seed masked pixels via distance-weighted horizontal + vertical linear interpolation
+  // between the nearest unmasked boundary pixels so steep background gradients (e.g. bright
+  // desk above dark floor in stitched scenes) converge accurately instead of biasing toward
+  // a flat ring mean.
+  const leftDist = new Int16Array(width * height);
+  const leftIdx = new Int32Array(width * height);
+  const rightDist = new Int16Array(width * height);
+  const rightIdx = new Int32Array(width * height);
+  const topDist = new Int16Array(width * height);
+  const topIdx = new Int32Array(width * height);
+  const botDist = new Int16Array(width * height);
+  const botIdx = new Int32Array(width * height);
+
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    let last = -1;
+    for (let x = 0; x < width; x++) {
+      const i = row + x;
+      if (!mask[i]) {
+        last = i;
+      } else {
+        leftIdx[i] = last;
+        leftDist[i] = last >= 0 ? x - (last - row) : 0;
       }
+    }
+    last = -1;
+    for (let x = width - 1; x >= 0; x--) {
+      const i = row + x;
+      if (!mask[i]) {
+        last = i;
+      } else {
+        rightIdx[i] = last;
+        rightDist[i] = last >= 0 ? (last - row) - x : 0;
+      }
+    }
+  }
+  for (let x = 0; x < width; x++) {
+    let last = -1;
+    let lastY = -1;
+    for (let y = 0; y < height; y++) {
+      const i = y * width + x;
+      if (!mask[i]) {
+        last = i;
+        lastY = y;
+      } else {
+        topIdx[i] = last;
+        topDist[i] = last >= 0 ? y - lastY : 0;
+      }
+    }
+    last = -1;
+    lastY = -1;
+    for (let y = height - 1; y >= 0; y--) {
+      const i = y * width + x;
+      if (!mask[i]) {
+        last = i;
+        lastY = y;
+      } else {
+        botIdx[i] = last;
+        botDist[i] = last >= 0 ? lastY - y : 0;
+      }
+    }
+  }
+
+  for (let i = 0; i < width * height; i++) {
+    if (!mask[i]) continue;
+    let wSum = 0;
+    let rAcc = 0;
+    let gAcc = 0;
+    let bAcc = 0;
+    const li = leftIdx[i];
+    const ri = rightIdx[i];
+    if (li >= 0 && ri >= 0) {
+      const dl = leftDist[i];
+      const dr = rightDist[i];
+      const span = dl + dr;
+      const t = dl / span;
+      const wh = 1 / Math.max(1, span);
+      const lp = li * 3;
+      const rp = ri * 3;
+      rAcc += wh * (srcRgb[lp] * (1 - t) + srcRgb[rp] * t);
+      gAcc += wh * (srcRgb[lp + 1] * (1 - t) + srcRgb[rp + 1] * t);
+      bAcc += wh * (srcRgb[lp + 2] * (1 - t) + srcRgb[rp + 2] * t);
+      wSum += wh;
+    }
+    const ti = topIdx[i];
+    const bi = botIdx[i];
+    if (ti >= 0 && bi >= 0) {
+      const dt = topDist[i];
+      const db = botDist[i];
+      const span = dt + db;
+      const t = dt / span;
+      const wv = 1 / Math.max(1, span);
+      const tp = ti * 3;
+      const bp = bi * 3;
+      rAcc += wv * (srcRgb[tp] * (1 - t) + srcRgb[bp] * t);
+      gAcc += wv * (srcRgb[tp + 1] * (1 - t) + srcRgb[bp + 1] * t);
+      bAcc += wv * (srcRgb[tp + 2] * (1 - t) + srcRgb[bp + 2] * t);
+      wSum += wv;
+    }
+    const p = i * 3;
+    if (wSum > 0) {
+      out[p] = rAcc / wSum;
+      out[p + 1] = gAcc / wSum;
+      out[p + 2] = bAcc / wSum;
+    } else if (cnt > 0) {
+      out[p] = sumR / cnt;
+      out[p + 1] = sumG / cnt;
+      out[p + 2] = sumB / cnt;
     }
   }
 
@@ -571,12 +668,13 @@ export function estimateVideoWatermarkAlpha(
       coarseMask[y * bw + x] = 1;
     }
   }
-  const pass1 = solveAlphaGivenMask(coarseMask, 40);
+  const pass1 = solveAlphaGivenMask(coarseMask, 56);
 
-  // Pass 2: tighten mask to exact watermark strokes dilated by 2px (gaps between letters V, e, o anchor!)
+  // Pass 2: tighten mask to exact watermark strokes + soft halo dilated by 2px
+  // (keeping gaps between letters V, e, o anchored to the scene!)
   const strokeSeed = new Uint8Array(subPlane);
   for (let i = 0; i < subPlane; i++) {
-    if (pass1.alpha[i] > 0.045) strokeSeed[i] = 1;
+    if (pass1.alpha[i] > 0.035) strokeSeed[i] = 1;
   }
   const tightMask = dilateMask(strokeSeed, bw, bh, 2);
   for (let y = 0; y < bh; y++) {
@@ -586,14 +684,14 @@ export function estimateVideoWatermarkAlpha(
       }
     }
   }
-  const pass2 = solveAlphaGivenMask(tightMask, 32);
+  const pass2 = solveAlphaGivenMask(tightMask, 40);
 
   const alphaPatch = new Float32Array(subPlane);
   const activeAlphas: number[] = [];
   const chSum = [0, 0, 0];
   let activeCnt = 0;
   for (let i = 0; i < subPlane; i++) {
-    const a = tightMask[i] && pass2.alpha[i] > 0.015 ? pass2.alpha[i] : 0;
+    const a = tightMask[i] && pass2.alpha[i] > 0.012 ? pass2.alpha[i] : 0;
     alphaPatch[i] = a;
     if (a > 0.12) {
       activeAlphas.push(a);
@@ -639,49 +737,76 @@ export function estimateVideoWatermarkAlpha(
     };
   }
 
-  // Step 4: Verify temporal gradient cancellation after subtracting alphaPatch
-  const restLums: Float32Array[] = new Array(N);
-  for (let f = 0; f < N; f++) {
-    const sub = subFramesRgb[f];
-    const rl = new Float32Array(subPlane);
-    for (let i = 0; i < subPlane; i++) {
-      const a = alphaPatch[i];
-      const inv = 1 / Math.max(0.10, 1 - a);
-      const p = i * 3;
-      const r = clamp((sub[p] - 255 * a) * inv, 0, 255);
-      const g = clamp((sub[p + 1] - 255 * a) * inv, 0, 255);
-      const b = clamp((sub[p + 2] - 255 * a) * inv, 0, 255);
-      rl[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    }
-    restLums[f] = rl;
-  }
-
+  // Step 4: Self-calibrating temporal-gradient gain optimization + cancellation verification.
+  // Re-encoded / stitched videos can under-estimate alpha by 10-25% due to H.264 softening
+  // or steep corner gradients; selecting the gain that minimizes temporal residual gradient
+  // energy cancels ghosting while preserving fail-closed rejection on non-watermarks.
   let beforeEnergy = 0;
-  let afterEnergy = 0;
   for (let y = 1; y < bh - 1; y++) {
-    const row = y * bw;
     const roiRow = (by0 + y) * roiWidth + bx0;
     for (let x = 1; x < bw - 1; x++) {
-      const i = row + x;
       const bgm = medGmag[roiRow + x];
       beforeEnergy += bgm * bgm;
-      for (let f = 0; f < N; f++) {
-        const rl = restLums[f];
-        scratchGx[f] = 0.5 * (rl[i + 1] - rl[i - 1]);
-        scratchGy[f] = 0.5 * (rl[i + bw] - rl[i - bw]);
-      }
-      const rgx = medianOf(scratchGx, N);
-      const rgy = medianOf(scratchGy, N);
-      afterEnergy += rgx * rgx + rgy * rgy;
     }
   }
+
+  const restLums: Float32Array[] = Array.from({ length: N }, () => new Float32Array(subPlane));
+  const evalResidualEnergy = (gain: number): number => {
+    for (let f = 0; f < N; f++) {
+      const sub = subFramesRgb[f];
+      const rl = restLums[f];
+      for (let i = 0; i < subPlane; i++) {
+        const a = clamp(alphaPatch[i] * gain, 0, 0.92);
+        const inv = 1 / Math.max(0.08, 1 - a);
+        const p = i * 3;
+        const r = clamp((sub[p] - 255 * a) * inv, 0, 255);
+        const g = clamp((sub[p + 1] - 255 * a) * inv, 0, 255);
+        const b = clamp((sub[p + 2] - 255 * a) * inv, 0, 255);
+        rl[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+    }
+    let energy = 0;
+    for (let y = 1; y < bh - 1; y++) {
+      const row = y * bw;
+      for (let x = 1; x < bw - 1; x++) {
+        const i = row + x;
+        for (let f = 0; f < N; f++) {
+          const rl = restLums[f];
+          scratchGx[f] = 0.5 * (rl[i + 1] - rl[i - 1]);
+          scratchGy[f] = 0.5 * (rl[i + bw] - rl[i - bw]);
+        }
+        const rgx = medianOf(scratchGx, N);
+        const rgy = medianOf(scratchGy, N);
+        energy += rgx * rgx + rgy * rgy;
+      }
+    }
+    return energy;
+  };
+
+  let bestGain = 1.0;
+  let afterEnergy = evalResidualEnergy(1.0);
+  for (const candidate of [0.96, 1.04, 1.08, 1.12, 1.16]) {
+    const e = evalResidualEnergy(candidate);
+    if (e < afterEnergy) {
+      afterEnergy = e;
+      bestGain = candidate;
+    }
+  }
+  let calibratedMaxAlpha = maxAlpha;
+  if (bestGain !== 1.0) {
+    for (let i = 0; i < subPlane; i++) {
+      alphaPatch[i] = clamp(alphaPatch[i] * bestGain, 0, 0.92);
+    }
+    calibratedMaxAlpha = clamp(maxAlpha * bestGain, 0, 0.92);
+  }
+
   const cancelRatio = 1 - afterEnergy / Math.max(EPS, beforeEnergy);
   if (cancelRatio < 0.70) {
     return {
       detected: false,
       reason: `Tỷ lệ triệt tiêu biên tĩnh chưa đủ cao (${(cancelRatio * 100).toFixed(1)}%).`,
       watermarkKind: 'none',
-      maxAlpha,
+      maxAlpha: calibratedMaxAlpha,
       achromaticError,
       cancelRatio,
       peakStaticGrad,
@@ -701,7 +826,7 @@ export function estimateVideoWatermarkAlpha(
     watermarkKind,
     bbox: { x: bx0, y: by0, width: bw, height: bh },
     alphaRoi,
-    maxAlpha,
+    maxAlpha: calibratedMaxAlpha,
     achromaticError,
     cancelRatio,
     peakStaticGrad,
@@ -732,7 +857,7 @@ export function buildVideoWatermarkCleanCache(
   const plane = width * height;
   const baseMask = new Uint8Array(plane);
   for (let i = 0; i < plane; i++) {
-    if (alphaMap[i] > 0.03) baseMask[i] = 1;
+    if (alphaMap[i] > 0.02) baseMask[i] = 1;
   }
 
   const chromaMask = dilateMask(baseMask, width, height, 2);
@@ -793,10 +918,10 @@ function cleanVideoWatermarkRoiBase(
     const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     const cb = -0.114572 * r - 0.385428 * g + 0.5 * b + 128;
     const cr = 0.5 * r - 0.454153 * g - 0.045847 * b + 128;
-    yPlane[i] = a > 0.002 ? clamp((y - 255 * a) / Math.max(0.10, 1 - a), 0, 255) : y;
+    yPlane[i] = a > 0.002 ? clamp((y - 255 * a) / Math.max(0.08, 1 - a), 0, 255) : y;
     cbPlane[i] = cb;
     crPlane[i] = cr;
-    if (baseMask && a > 0.03) baseMask[i] = 1;
+    if (baseMask && a > 0.02) baseMask[i] = 1;
   }
 
   let chromaMask: Uint8Array;
@@ -818,7 +943,32 @@ function cleanVideoWatermarkRoiBase(
 
   const polishIters = contourPolishIters ?? (useAi ? 2 : 4);
 
-  // Fast mode: edge-preserving 3x3 Bilateral luma denoise scaled by alpha
+  let edgeW: Float32Array;
+  if (hasCache) {
+    edgeW = cache!.edgeW;
+  } else {
+    const gmag = new Float32Array(plane);
+    let gmax = 0;
+    for (let y = 1; y < height - 1; y++) {
+      const row = y * width;
+      for (let x = 1; x < width - 1; x++) {
+        const i = row + x;
+        const gx = 0.5 * (alphaMap[i + 1] - alphaMap[i - 1]);
+        const gy = 0.5 * (alphaMap[i + width] - alphaMap[i - width]);
+        const m = Math.hypot(gx, gy);
+        gmag[i] = m;
+        if (m > gmax) gmax = m;
+      }
+    }
+    edgeW = new Float32Array(plane);
+    const invMax = gmax > EPS ? 1 / gmax : 0;
+    for (let i = 0; i < plane; i++) {
+      const e = clamp(gmag[i] * invMax * 1.8, 0, 1);
+      edgeW[i] = e > 0.25 ? Math.pow((e - 0.25) / 0.75, 1.35) * 0.40 : 0;
+    }
+  }
+
+  // Fast mode: edge-preserving 3x3 Bilateral luma denoise scaled by alpha + contour ringing ring
   if (!useAi) {
     const yBilat = new Float32Array(yPlane);
     const inv2sr2 = 0.5 / (16 * 16);
@@ -827,7 +977,8 @@ function cleanVideoWatermarkRoiBase(
       for (let x = 1; x < width - 1; x++) {
         const idx = row + x;
         const a = alphaMap[idx];
-        if (a <= 0.02) continue;
+        const ew = edgeW[idx];
+        if (a <= 0.012 && !(chromaMask[idx] && ew > 0.04)) continue;
         const center = yPlane[idx];
         let num = 0;
         let den = 0;
@@ -842,7 +993,7 @@ function cleanVideoWatermarkRoiBase(
             den += w;
           }
         }
-        const bw = clamp(a / 0.30, 0, 0.82);
+        const bw = clamp(Math.max(a / 0.28, ew), 0, 0.85);
         yBilat[idx] = center * (1 - bw) + (num / Math.max(EPS, den)) * bw;
       }
     }
@@ -851,30 +1002,6 @@ function cleanVideoWatermarkRoiBase(
 
   // Ultra-thin 1.5px luma contour polish along sharp alpha boundary
   if (polishIters > 0) {
-    let edgeW: Float32Array;
-    if (hasCache) {
-      edgeW = cache!.edgeW;
-    } else {
-      const gmag = new Float32Array(plane);
-      let gmax = 0;
-      for (let y = 1; y < height - 1; y++) {
-        const row = y * width;
-        for (let x = 1; x < width - 1; x++) {
-          const i = row + x;
-          const gx = 0.5 * (alphaMap[i + 1] - alphaMap[i - 1]);
-          const gy = 0.5 * (alphaMap[i + width] - alphaMap[i - width]);
-          const m = Math.hypot(gx, gy);
-          gmag[i] = m;
-          if (m > gmax) gmax = m;
-        }
-      }
-      edgeW = new Float32Array(plane);
-      const invMax = gmax > EPS ? 1 / gmax : 0;
-      for (let i = 0; i < plane; i++) {
-        const e = clamp(gmag[i] * invMax * 1.8, 0, 1);
-        edgeW[i] = e > 0.25 ? Math.pow((e - 0.25) / 0.75, 1.35) * 0.40 : 0;
-      }
-    }
     const nextY = new Float32Array(yPlane);
     for (let iter = 0; iter < polishIters; iter++) {
       nextY.set(yPlane);

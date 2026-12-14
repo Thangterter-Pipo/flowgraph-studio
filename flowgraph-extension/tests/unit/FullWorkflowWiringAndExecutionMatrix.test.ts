@@ -156,7 +156,7 @@ function createMockFlowAdapter(): GoogleFlowAdapter {
 }
 
 describe('Exhaustive Workflow Wiring, Preflight & Execution Matrix', () => {
-  it('keeps executable registry, palette, presentation spec, and port catalog aligned (including imageSelect)', () => {
+  it('keeps executable registry, palette, presentation spec, and port catalog aligned', () => {
     const executableRows = runtimeCapabilityMatrix.filter((row) => row.executor);
     for (const row of executableRows) {
       expect(RUNTIME_SUPPORTED_KINDS.has(row.kind)).toBe(true);
@@ -167,7 +167,6 @@ describe('Exhaustive Workflow Wiring, Preflight & Execution Matrix', () => {
     }
 
     expect(Boolean(paletteSpecForKind('imageUpscale')?.experimental)).toBe(false);
-    expect(getPresentationSpec('imageSelect').archetype).toBe('utility');
     expect(portsForKind('storyboardSplit').outputs.find((p) => p.id === 'shot5')?.required).toBe(false);
     expect(portsForKind('storyboardSplit').outputs.find((p) => p.id === 'shot9')?.required).toBe(false);
   });
@@ -254,12 +253,12 @@ describe('Exhaustive Workflow Wiring, Preflight & Execution Matrix', () => {
     );
     expect(unconnectableLastFrame.errors.some((e) => e.code === 'UNVERIFIED_LAST_FRAME')).toBe(true);
 
-    const unconnectableAudio = validateGraph(
-      [specFor('audioInput', 'a1'), specFor('download', 'p1')],
-      [{ id: 'bad-aud', source: 'a1', sourceHandle: 'audio', target: 'p1', targetHandle: 'media' }],
+    const unconnectablePrompt = validateGraph(
+      [specFor('prompt', 'p0', { prompt: 'hello' }), specFor('videoConcat', 'vc1', defaultNodeConfig('videoConcat'))],
+      [{ id: 'bad-vc-prompt', source: 'p0', sourceHandle: 'prompt', target: 'vc1', targetHandle: 'prompt' }],
       { activeProject: { projectId: PROJECT_ID } },
     );
-    expect(unconnectableAudio.errors.some((e) => e.code === 'UNCONNECTABLE_PORT')).toBe(true);
+    expect(unconnectablePrompt.errors.some((e) => e.code === 'UNCONNECTABLE_PORT')).toBe(true);
 
     const badT2iPort = validateGraph(
       [
@@ -317,7 +316,7 @@ describe('Exhaustive Workflow Wiring, Preflight & Execution Matrix', () => {
 
   it('estimates zeroFlowCredits for local/utility kinds and resolves Veo 3.1 - Lite cost accurately', () => {
     const estimate = estimateCreditConsumption([
-      specFor('imageSelect', 'n1', { index: '0' }),
+      specFor('imageWatermarkRemove', 'n1'),
       specFor('videoLastFrame', 'n2'),
       specFor('download', 'n3'),
       specFor('gemini', 'n4'),
@@ -380,20 +379,20 @@ describe('Exhaustive Workflow Wiring, Preflight & Execution Matrix', () => {
       throw new Error('Expected Extend lineage segments to be present on Extend output');
     }
 
-    // Pipeline B: prompt -> t2i (x3) -> imageSelect (0 & 1) -> interpolation + nodeMediaReconciliation
+    // Pipeline B: prompt -> t2i (start & end) -> interpolation + batch t2i (x3) nodeMediaReconciliation
     const nodesB: NodeSpecForValidation[] = [
       specFor('prompt', 'p2', { prompt: 'Robot opening eyes inside workshop.' }),
       specFor('t2i', 'batch1', { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '3' }),
-      specFor('imageSelect', 'sel0', { index: '0' }),
-      specFor('imageSelect', 'sel1', { index: '1' }),
+      specFor('t2i', 'start1', { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1' }),
+      specFor('t2i', 'end1', { model: '🍌 Nano Banana 2', aspectRatio: '16:9', batchCount: '1' }),
       specFor('interpolation', 'interp1', { model: 'Veo 3.1 - Lite', duration: '8 seconds', aspectRatio: '16:9 (Landscape)', prompt: 'Morph start frame to end frame.' }),
     ];
     const edgesB: RuntimePlanEdge[] = [
       { id: 'b1', source: 'p2', sourceHandle: 'prompt', target: 'batch1', targetHandle: 'prompt' },
-      { id: 'b2', source: 'batch1', sourceHandle: 'images', target: 'sel0', targetHandle: 'images' },
-      { id: 'b3', source: 'batch1', sourceHandle: 'images', target: 'sel1', targetHandle: 'images' },
-      { id: 'b4', source: 'sel0', sourceHandle: 'image', target: 'interp1', targetHandle: 'startImage' },
-      { id: 'b5', source: 'sel1', sourceHandle: 'image', target: 'interp1', targetHandle: 'endImage' },
+      { id: 'b2', source: 'p2', sourceHandle: 'prompt', target: 'start1', targetHandle: 'prompt' },
+      { id: 'b3', source: 'p2', sourceHandle: 'prompt', target: 'end1', targetHandle: 'prompt' },
+      { id: 'b4', source: 'start1', sourceHandle: 'image', target: 'interp1', targetHandle: 'startImage' },
+      { id: 'b5', source: 'end1', sourceHandle: 'image', target: 'interp1', targetHandle: 'endImage' },
     ];
 
     const eventsB: RuntimeEvent[] = [];

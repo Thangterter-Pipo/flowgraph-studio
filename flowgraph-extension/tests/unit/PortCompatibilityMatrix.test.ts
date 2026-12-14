@@ -26,7 +26,6 @@ import { ImageToVideoExecutor } from '../../src/runtime/executors/ImageToVideoEx
 import { ImageUpscaleExecutor } from '../../src/runtime/executors/ImageUpscaleExecutor';
 import { VideoInputExecutor } from '../../src/runtime/executors/VideoInputExecutor';
 import { mediaValue, textValue } from '../../src/runtime/RuntimeValue';
-import { NODE_PORTS } from '../../src/shared/graph-rules';
 import { isVideoPresentationNode } from '../../src/ui/studio/nodePresentationSpec';
 
 const PROJECT_ID = 'proj-port-matrix-1';
@@ -44,18 +43,17 @@ function makeSpec(id: string, kind: string, config: Record<string, string> = {})
 
 describe('Port Compatibility Audit — Full 31-Node & Cross-Layer Regression Suite', () => {
   describe('Catalog, Registry, Capabilities & Dead-Port Parity (all 31 kinds)', () => {
-    it('hydrates all 31 catalog kinds via node() without crashing and aligns 21 runnable kinds across all registries', () => {
+    it('hydrates all 26 catalog kinds via node() without crashing and aligns 20 runnable kinds across all registries', () => {
       const catalogKinds = Object.keys(nodePortCatalog);
-      expect(catalogKinds).toHaveLength(31);
+      expect(catalogKinds).toHaveLength(26);
       for (const kind of catalogKinds) {
         expect(paletteSpecForKind(kind), `paletteSpecForKind(${kind})`).toBeDefined();
         const created = node(`n-${kind}`, kind, 0, 0);
         expect(created.data.kind).toBe(kind);
-        expect(NODE_PORTS[kind as keyof typeof NODE_PORTS], `NODE_PORTS.${kind}`).toBeDefined();
       }
 
       const matrixRunnable = new Set(runtimeCapabilityMatrix.filter((r) => r.executor).map((r) => r.kind));
-      expect(STUDIO_SUPPORTED_KINDS.size).toBe(21);
+      expect(STUDIO_SUPPORTED_KINDS.size).toBe(20);
       expect([...STUDIO_SUPPORTED_KINDS].sort()).toEqual([...RUNTIME_SUPPORTED_KINDS].sort());
       expect([...STUDIO_SUPPORTED_KINDS].sort()).toEqual([...matrixRunnable].sort());
 
@@ -71,7 +69,6 @@ describe('Port Compatibility Audit — Full 31-Node & Cross-Layer Regression Sui
       expect(portsForKind('t2v').outputs.find((p) => p.id === 'lastFrame')?.connectable).toBe(false);
       expect(portsForKind('i2v').outputs.find((p) => p.id === 'lastFrame')?.connectable).toBe(false);
       expect(portsForKind('uploadImage').inputs.find((p) => p.id === 'file')?.connectable).toBe(false);
-      expect(portsForKind('audioInput').outputs.find((p) => p.id === 'audio')?.connectable).toBe(false);
       expect(portsForKind('gemini').inputs.find((p) => p.id === 'prompt')?.configKey).toBe('prompt');
     });
 
@@ -191,12 +188,6 @@ describe('Port Compatibility Audit — Full 31-Node & Cross-Layer Regression Sui
       expect(preflight.status, JSON.stringify(preflight.errors)).toBe('PASS');
     });
 
-    it('P0-4: resolveSpawnConnection from imageSelect.images spawns t2i on images handle', () => {
-      const select = node('sel-1', 'imageSelect', 300, 0);
-      const link = resolveSpawnConnection({ kind: 't2i', newId: 'new-t2i', targetNode: select, targetHandle: 'images', edges: [] });
-      expect(link).toEqual({ source: 'new-t2i', sourceHandle: 'images', target: 'sel-1', targetHandle: 'images' });
-    });
-
     it('P0-5: connect_nodes enforces i2v Start XOR Ref and <= 3 Refs cap', async () => {
       let nodes: FlowNode[] = [
         node('i1', 'imageInput', 0, 0, { config: { mediaId: 'flow-1', mediaType: 'IMAGE', projectId: PROJECT_ID } }),
@@ -227,26 +218,25 @@ describe('Port Compatibility Audit — Full 31-Node & Cross-Layer Regression Sui
       ).rejects.toMatchObject({ code: 'REFERENCE_LIMIT_EXCEEDED' });
     });
 
-    it('P0-6 & P1-15: GraphPlanner keeps terminal t2i(batch) -> imageSelect in scope while dropping isolated imageSelect and unwired uploadImage', () => {
+    it('P0-6 & P1-15: GraphPlanner keeps terminal t2i -> imageUpscale in scope while dropping unwired uploadImage and passive note', () => {
       const plan = planGraph(
         [
           { id: 'pA', kind: 'prompt' },
           { id: 't2iA', kind: 't2i' },
-          { id: 'selA', kind: 'imageSelect' },
+          { id: 'upA', kind: 'imageUpscale' },
           { id: 'pB', kind: 'prompt' },
           { id: 't2vB', kind: 't2v' },
-          { id: 'straySel', kind: 'imageSelect' },
           { id: 'strayUpload', kind: 'uploadImage' },
           { id: 'strayNote', kind: 'note' },
         ],
         [
           { id: 'e1', source: 'pA', target: 't2iA' },
-          { id: 'e2', source: 't2iA', target: 'selA' },
+          { id: 'e2', source: 't2iA', target: 'upA' },
           { id: 'e3', source: 'pB', target: 't2vB' },
         ],
       );
-      expect(plan.order).toEqual(expect.arrayContaining(['pA', 't2iA', 'selA', 'pB', 't2vB']));
-      expect(plan.disconnected.sort()).toEqual(['strayNote', 'straySel', 'strayUpload']);
+      expect(plan.order).toEqual(expect.arrayContaining(['pA', 't2iA', 'upA', 'pB', 't2vB']));
+      expect(plan.disconnected.sort()).toEqual(['strayNote', 'strayUpload']);
     });
   });
 
@@ -441,21 +431,6 @@ describe('Port Compatibility Audit — Full 31-Node & Cross-Layer Regression Sui
         { projectId: PROJECT_ID, requireConfiguredInputs: true },
       );
       expect(emptyPre.errors.some((e) => e.code === 'MISSING_MEDIA_INPUT')).toBe(true);
-
-      // imageSelect index >= batchCount blocked pre-run
-      const idxReport = validateGraph(
-        [
-          makeSpec('p', 'prompt', { prompt: 'Test' }),
-          makeSpec('t', 't2i', { model: '🍌 Nano Banana 2', batchCount: '2' }),
-          makeSpec('sel', 'imageSelect', { index: '3' }),
-        ],
-        [
-          { id: 'e1', source: 'p', sourceHandle: 'prompt', target: 't', targetHandle: 'prompt' },
-          { id: 'e2', source: 't', sourceHandle: 'images', target: 'sel', targetHandle: 'images' },
-        ],
-        { activeProject: { projectId: PROJECT_ID }, supportedKinds: STUDIO_SUPPORTED_KINDS },
-      );
-      expect(idxReport.errors.some((e) => e.code === 'INVALID_IMAGE_SELECT_INDEX')).toBe(true);
 
       // Deduplicated DUPLICATE_NODE_ID in validateRequiredSockets
       const dupNodeSockets = validateRequiredSockets([makeSpec('dup', 'prompt', { prompt: 'a' }), makeSpec('dup', 'prompt', { prompt: 'b' })], []);

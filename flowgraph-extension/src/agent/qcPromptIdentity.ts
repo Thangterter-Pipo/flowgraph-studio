@@ -5,14 +5,14 @@ export function qcShotPrompt(node:FlowNode,nodes:FlowNode[],edges:FlowEdge[]):st
     ...edges.filter(e=>e.target===node.id && e.targetHandle==='prompt')
       .map(e=>nodes.find(n=>n.id===e.source)?.data.config.prompt||'')]
     .filter(Boolean).join('\n');
-  if(direct || node.data.kind!=='videoWatermarkRemove')return direct;
+  if(direct || (node.data.kind!=='videoWatermarkRemove' && node.data.kind!=='imageWatermarkRemove'))return direct;
   // QC the cleaned output against the source shot's *actual* prompt.
-  // A local cleanup node has a VIDEO input, not a PROMPT input.
+  // A local cleanup node has a VIDEO/IMAGE input, not a PROMPT input.
   const seen=new Set<string>([node.id]);
   let current=node;
   for(let i=0;i<8;i++){
     const sourceEdges=edges.filter(e=>e.target===current.id &&
-      ['video','media'].includes(e.targetHandle||''));
+      ['video','image','media'].includes(e.targetHandle||''));
     if(sourceEdges.length!==1)return '';
     const upstream=nodes.find(n=>n.id===sourceEdges[0].source);
     if(!upstream||seen.has(upstream.id))return '';
