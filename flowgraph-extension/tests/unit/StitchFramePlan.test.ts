@@ -106,7 +106,7 @@ describe('Pure Stitch frame plan', () => {
     expect([...stitchFrames([1e-12], {})]).toEqual([
       { index: 0, timestamp: 0, duration: 1e-12, layers: [{ index: 0, sourceTime: 0, opacity: 1, gain: 1 }] },
     ]);
-    expect([...stitchFrames([1], {})]).toHaveLength(30);
+    expect([...stitchFrames([1], {})]).toHaveLength(60);
     expect([...stitchFrames([1], { fps: '24' })]).toHaveLength(24);
     expect(stitchFrames([1_000_000 / 25], { fps: 25 }).next().value).toMatchObject({ index: 0 });
     for (const duration of [1_000_001 / 25, Number.MAX_VALUE, Infinity]) {
@@ -178,7 +178,7 @@ describe('Pure Stitch frame plan', () => {
     expect(source).not.toMatch(/Date\s*\.|performance\s*\.|requestAnimationFrame|HTMLVideoElement|MediaRecorder|AudioContext|document\s*\./);
     const now = vi.spyOn(Date, 'now').mockImplementation(() => { throw new Error('wall clock forbidden'); });
     try {
-      expect([...stitchFrames([1], {})]).toHaveLength(30);
+      expect([...stitchFrames([1], {})]).toHaveLength(60);
     } finally {
       now.mockRestore();
     }

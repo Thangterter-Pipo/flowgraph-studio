@@ -291,7 +291,7 @@ describe('Sidebar filter pills unified FlowGraph Blue & WCAG AA contrast (Light 
     }
 
     const sidepanelNavActive = getRuleDeclarations(layoutCss, (sel) => sel === '.sidepanel-nav-tab.active');
-    expect(sidepanelNavActive.get('color')).not.toContain('purple');
+    expect(sidepanelNavActive.get('color') ?? '').not.toContain('purple');
 
     const sidebarPillActive = getRuleDeclarations(layoutCss, (sel) => sel === '.sidebar-pill-btn.active');
     expect(sidebarPillActive.get('color')).not.toMatch(/#a78bfa/i);

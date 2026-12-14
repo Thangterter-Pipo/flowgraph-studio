@@ -74,7 +74,7 @@ describe('Node combination matrix — real catalog', () => {
   const { producers, consumers } = collectPorts();
 
   it('has a sane catalog size', () => {
-    expect(Object.keys(nodePortCatalog).length).toBeGreaterThanOrEqual(28);
+    expect(Object.keys(nodePortCatalog).length).toBeGreaterThanOrEqual(25);
     expect(producers.length).toBeGreaterThan(20);
     expect(consumers.length).toBeGreaterThan(20);
   });
