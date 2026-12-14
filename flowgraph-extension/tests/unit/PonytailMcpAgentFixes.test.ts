@@ -247,20 +247,23 @@ describe('Ponytail Slice C — MCP & Agent Security, Lifecycle, and Graph Integr
       chunk[2] = 0x4e;
       chunk[3] = 0x47;
       let sent = 0;
-      const maxToSend = 24 * 1024 * 1024;
+      const maxToSend = 64 * 1024 * 1024;
       const pump = () => {
-        while (sent < maxToSend && !res.destroyed && !req.destroyed) {
-          const ok = res.write(chunk);
-          sent += chunk.length;
-          streamBytesWritten = sent;
-          if (!ok) {
-            res.once('drain', pump);
-            return;
-          }
+        if (sent >= maxToSend || res.destroyed || req.destroyed) {
+          if (!res.destroyed && sent >= maxToSend) res.end();
+          return;
         }
-        if (!res.destroyed) res.end();
+        const ok = res.write(chunk);
+        sent += chunk.length;
+        streamBytesWritten = sent;
+        if (!ok) {
+          res.once('drain', pump);
+        } else {
+          setImmediate(pump);
+        }
       };
       req.once('close', () => res.destroy());
+      res.once('close', () => res.destroy());
       pump();
     });
     await new Promise<void>((resolve) => mediaHttp.listen(0, '127.0.0.1', () => resolve()));
